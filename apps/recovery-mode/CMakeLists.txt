@@ -56,7 +56,7 @@ endif()
 # The live desktop and its language packs may be unavailable during repairs.
 qt_add_translations(
     TARGETS ${recovery_targets}
-    SOURCES main.cpp
+    SOURCES main.cpp ../../src/recovery/recovery_engine.cpp
     TS_FILES recovery_de.ts
     RESOURCE_PREFIX "/recovery"
     LUPDATE_OPTIONS -no-obsolete -locations none

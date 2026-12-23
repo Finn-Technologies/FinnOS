@@ -277,6 +277,47 @@ void test_owner_signed_install_profile() {
     assert(!plan_install(req, disks, env).valid);
 }
 
+void test_planner_messages_preserve_targets_and_arguments() {
+    const PlanText lookup{[](const char* context, const char* source) {
+        assert(std::string_view(context) == "RecoveryPlan");
+        if (std::string_view(source) == "%1 is already mounted at %2.")
+            return std::string("%2 (%1)");
+        return std::string("translated ") + source;
+    }};
+    const auto disks = parse_lsblk_json(kFixtureLsblk);
+    InstallRequest req;
+    req.mode = InstallMode::CleanEraseAB;
+    req.target_disk = "/dev/nvme0n1";
+    req.create_recovery_partition = true;
+    req.confirmed = true;
+    const auto original = plan_install(req, disks);
+    const auto localized = plan_install(req, disks, {}, lookup);
+    assert(original.valid && localized.valid);
+    assert(localized.warnings.at(0).starts_with("translated ") &&
+           localized.warnings.at(0).find(req.target_disk) != std::string::npos);
+    assert(localized.steps.at(0).starts_with("translated "));
+    assert(localized.finn_install_args == original.finn_install_args);
+    assert(localized.reviewed_disks == original.reviewed_disks);
+    assert(localized == plan_install(req, disks, {}, lookup));
+    req.target_disk = "/dev/sda";
+    const PlanText missing{[](const char*, const char*) { return std::string{}; }};
+    const auto refused = plan_install(req, disks, {}, missing);
+    assert(!refused.valid && refused.finn_install_args.empty() && !refused.error.empty());
+    assert(refused == plan_install(req, disks));
+
+    PartitionInfo part;
+    part.path = "/dev/test%2";
+    part.name = "test%2";
+    part.mountpoint = "/mnt/%1";
+    const auto busy = plan_disk_op(DiskOpKind::Mount, part, 0, {}, lookup);
+    assert(!busy.valid && busy.error == "/mnt/%1 (/dev/test%2)");
+    part.mountpoint.clear();
+    const auto plain = plan_disk_op(DiskOpKind::Mount, part);
+    const auto operation = plan_disk_op(DiskOpKind::Mount, part, 0, {}, lookup);
+    assert(plain.valid && operation.valid && operation.summary.starts_with("translated "));
+    assert(operation.program == plain.program && operation.args == plain.args);
+}
+
 void test_clean_erase_gpt_mbr_ab_and_offline_only() {
     const auto disks = parse_lsblk_json(kFixtureLsblk);
 
@@ -1043,6 +1084,7 @@ int main() {
     test_live_media_without_a_boot_mount();
     test_probe_os_directory();
     test_sha512_and_offline_image_integrity();
+    test_planner_messages_preserve_targets_and_arguments();
     test_clean_erase_gpt_mbr_ab_and_offline_only();
     test_owner_signed_install_profile();
     test_windows11_100m_esp_and_missing_efi_auto_remediation();

@@ -9,13 +9,42 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
 
 namespace fs = std::filesystem;
 
 namespace finn::recovery {
+
+std::string PlanText::operator()(const char* context, const char* source) const {
+    if (!lookup) return source;
+    std::string text = lookup(context, source);
+    // A missing translation must never turn a validation error into success.
+    if (text.empty()) return source;
+    return text;
+}
+
 namespace {
+
+// Insert values in one pass. A filesystem label or path containing "%2"
+// must never be treated as a second placeholder.
+std::string insert_values(std::string_view pattern, std::initializer_list<std::string_view> values) {
+    std::string result;
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+        if (pattern[i] == '%' && i + 1 < pattern.size() &&
+            pattern[i + 1] >= '1' && pattern[i + 1] <= '9') {
+            const auto index = static_cast<std::size_t>(pattern[i + 1] - '1');
+            if (index < values.size()) {
+                result += values.begin()[index];
+                ++i;
+                continue;
+            }
+        }
+        result += pattern[i];
+    }
+    return result;
+}
 
 constexpr std::uint64_t kMiB = 1024ULL * 1024ULL;
 constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
@@ -527,18 +556,19 @@ bool esp_is_spacious_for_boot_mount(const PartitionInfo& esp) noexcept {
 bool mbr_can_add_partitions(const DiskInfo& disk,
                             int needed_partitions,
                             bool inside_existing_extended,
-                            std::string* out_error) {
+                            std::string* out_error, PlanText translate) {
     if (disk.table_kind != PartitionTableKind::MBR) return true;
     if (inside_existing_extended && disk.has_extended_part) {
         if (needed_partitions == 1) return true;
-        if (out_error) *out_error = "A new EFI System Partition needs a primary MBR slot.";
+        if (out_error) *out_error = translate("RecoveryPlan", "A new EFI System Partition needs a primary MBR slot.");
         return false;
     }
     const int free_primary_slots = std::max(0, 4 - disk.primary_part_count);
     if (needed_partitions <= free_primary_slots) return true;
     if (out_error) {
-        *out_error = "MBR disk " + disk.path +
-                     " has too few of its 4 primary slots left for the requested layout.";
+        *out_error = insert_values(
+            translate("RecoveryPlan", "MBR disk %1 has too few of its 4 primary slots left for the requested layout."),
+            {disk.path});
     }
     return false;
 }
@@ -584,15 +614,15 @@ const char* new_esp_label(const DiskInfo& disk) noexcept {
     return is_low_storage_tier(disk) ? "256 MiB" : "512 MiB";
 }
 
-void apply_low_tier_install(InstallPlan& plan, const DiskInfo& disk, bool ab_slots) {
+void apply_low_tier_install(InstallPlan& plan, const DiskInfo& disk, bool ab_slots, PlanText translate) {
     if (!is_low_storage_tier(disk)) return;
     if (ab_slots) {
-        plan.warnings.push_back(
-            "This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies, which leaves less room for files.");
+        plan.warnings.push_back(translate("RecoveryPlan",
+            "This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies, which leaves less room for files."));
         return;
     }
-    plan.warnings.push_back(
-        "This drive is eMMC, SD, or USB flash. FinnOS keeps one system copy and a 256 MiB EFI partition so more of the drive stays free.");
+    plan.warnings.push_back(translate("RecoveryPlan",
+        "This drive is eMMC, SD, or USB flash. FinnOS keeps one system copy and a 256 MiB EFI partition so more of the drive stays free."));
     plan.finn_install_args.push_back("--compact");
 }
 
@@ -1261,13 +1291,13 @@ InstallPlan plan_install(const InstallRequest& req,
 
 InstallPlan plan_install(const InstallRequest& req,
                          const std::vector<DiskInfo>& disks,
-                         const HostEnvironment& env) {
+                         const HostEnvironment& env, PlanText translate) {
     InstallPlan plan;
     plan.mode = req.mode;
     plan.firmware = env.firmware;
 
     if (!req.confirmed) {
-        plan.error = "Explicit confirmation is required before modifying storage.";
+        plan.error = translate("RecoveryPlan", "Explicit confirmation is required before modifying storage.");
         return plan;
     }
 
@@ -1275,14 +1305,17 @@ InstallPlan plan_install(const InstallRequest& req,
         (env.firmware != FirmwareMode::UEFI || req.mode != InstallMode::CleanErase ||
          req.preferred_table != PartitionTableKind::GPT || req.create_recovery_partition ||
          !req.offline_only)) {
-        plan.error = "This Secure Boot image requires a single-system, clean GPT installation in UEFI mode.";
+        plan.error = translate("RecoveryPlan",
+            "This Secure Boot image requires a single-system, clean GPT installation in UEFI mode.");
         return plan;
     }
 
     // If caller explicitly verified an offline image and it failed integrity, refuse immediately.
     if (req.mode != InstallMode::RepairBootloader &&
         env.image.integrity_checked && !env.image.integrity_ok) {
-        plan.error = "Offline OS image integrity verification failed: " + env.image.integrity_detail;
+        plan.error = insert_values(
+            translate("RecoveryPlan", "Offline OS image integrity verification failed: %1"),
+            {env.image.integrity_detail});
         return plan;
     }
 
@@ -1301,8 +1334,9 @@ InstallPlan plan_install(const InstallRequest& req,
             const DiskInfo* owner = nullptr;
             const auto* part = find_partition(disks, path, &owner);
             if (!part || !usable(*owner, *part)) {
-                plan.error = "Cannot use " + path + " as an EFI System Partition. "
-                             "Check the partition type, filesystem and mount status.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Cannot use %1 as an EFI System Partition. Check the partition type, filesystem and mount status."),
+                    {path});
                 return nullptr;
             }
             return part;
@@ -1323,14 +1357,16 @@ InstallPlan plan_install(const InstallRequest& req,
         strategy = boot ? BootloaderStrategy::SystemdBoot : BootloaderStrategy::GrubUefi;
         if (esp.fstype.empty()) {
             action = EspAction::FormatExistingEsp;
-            plan.auto_fixes.push_back("Check that EFI partition " + esp.path +
-                                      " is blank before formatting it as FAT32.");
+            plan.auto_fixes.push_back(insert_values(
+                translate("RecoveryPlan", "Check that EFI partition %1 is blank before formatting it as FAT32."),
+                {esp.path}));
         } else if (boot) {
             action = EspAction::UseExistingAtBoot;
         } else {
             action = EspAction::UseExistingAtBootEfi;
-            plan.auto_fixes.push_back("Mount " + esp.path + " at /boot/efi with GRUB UEFI "
-                                      "and keep the kernel on the FinnOS root.");
+            plan.auto_fixes.push_back(insert_values(
+                translate("RecoveryPlan", "Mount %1 at /boot/efi with GRUB UEFI and keep the kernel on the FinnOS root."),
+                {esp.path}));
         }
     };
 
@@ -1361,32 +1397,40 @@ InstallPlan plan_install(const InstallRequest& req,
         case InstallMode::CleanEraseAB: {
             const DiskInfo* disk = find_disk(disks, req.target_disk);
             if (!disk) {
-                plan.error = "Select a valid target disk.";
+                plan.error = translate("RecoveryPlan", "Select a valid target disk.");
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot erase the active live/recovery medium (" + disk->path + ").";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Cannot erase the active live/recovery medium (%1)."),
+                    {disk->path});
                 return plan;
             }
             if (disk->read_only) {
-                plan.error = "Target disk " + disk->path + " is read-only.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Target disk %1 is read-only."),
+                    {disk->path});
                 return plan;
             }
             const bool low = is_low_storage_tier(*disk);
             const char* esp_label = env.owner_signed_live ? "1024 MiB" : low ? "256 MiB" : "512 MiB";
             const std::uint64_t min_disk = low ? kMinLowTierDiskBytes : kMinFinnRootBytes;
             if (disk->size_bytes == 0) {
-                plan.error = "Cannot determine disk capacity for " + disk->path + ". Refusing to erase.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Cannot determine disk capacity for %1. Refusing to erase."),
+                    {disk->path});
                 return plan;
             }
             if (disk->size_bytes < min_disk) {
                 plan.error = low
-                    ? "Target disk is smaller than the 8 GB minimum for eMMC, SD, and USB flash."
-                    : "Target disk is smaller than the 12 GiB minimum for FinnOS.";
+                    ? translate("RecoveryPlan",
+                        "Target disk is smaller than the 8 GB minimum for eMMC, SD, and USB flash.")
+                    : translate("RecoveryPlan", "Target disk is smaller than the 12 GiB minimum for FinnOS.");
                 return plan;
             }
             if (req.mode == InstallMode::CleanEraseAB && disk->size_bytes < kMinAbDiskBytes) {
-                plan.error = "A/B slots require at least 14 GiB. The selected image may need more space.";
+                plan.error = translate("RecoveryPlan",
+                    "A/B slots require at least 14 GiB. The selected image may need more space.");
                 return plan;
             }
 
@@ -1417,53 +1461,77 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.create_recovery_partition = make_recovery;
 
             if (req.mode == InstallMode::CleanEraseAB) {
-                plan.summary = "Erase " + disk->path +
-                               " and install FinnOS offline with GPT A/B OTA slots (FINNOS_A / FINNOS_B / FINNOS_DATA).";
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Erase %1 and install FinnOS offline with GPT A/B OTA slots (FINNOS_A / FINNOS_B / FINNOS_DATA)."),
+                    {disk->path});
             } else if (env.owner_signed_live) {
-                plan.summary = "Erase " + disk->path +
-                               " and install one GPT system with a 1024 MiB EFI partition and an owner-signed UKI.";
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Erase %1 and install one GPT system with a 1024 MiB EFI partition and an owner-signed UKI."),
+                    {disk->path});
             } else if (table == PartitionTableKind::MBR) {
-                plan.summary = "Erase " + disk->path +
-                               " and install FinnOS offline with MBR partition table (" +
-                               std::string(firmware_mode_label(env.firmware)) + ").";
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Erase %1 and install FinnOS offline with MBR partition table (%2)."),
+                    {disk->path, firmware_mode_label(env.firmware)});
             } else {
-                plan.summary = "Erase " + disk->path +
-                               " and install FinnOS offline (GPT: " + esp_label +
-                               " FAT32 ESP + 1 MiB BIOS Boot + ext4 root).";
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Erase %1 and install FinnOS offline (GPT: %2 FAT32 ESP + 1 MiB BIOS Boot + ext4 root)."),
+                    {disk->path, esp_label});
             }
 
-            plan.warnings.push_back("All existing partitions and data on " + disk->path + " will be permanently erased.");
-            plan.warnings.push_back("Language, Wi-Fi, user account, hostname, and appearance will be configured on first boot in OOBE.");
+            plan.warnings.push_back(insert_values(
+                translate("RecoveryPlan", "All existing partitions and data on %1 will be permanently erased."),
+                {disk->path}));
+            plan.warnings.push_back(translate("RecoveryPlan",
+                "Language, Wi-Fi, user account, hostname, and appearance will be configured on first boot in OOBE."));
 
             if (req.mode == InstallMode::CleanEraseAB) {
-                plan.steps.push_back("Check space for both system slots and an unpacked update before erasing the disk");
+                plan.steps.push_back(translate("RecoveryPlan",
+                    "Check space for both system slots and an unpacked update before erasing the disk"));
             }
             if (env.owner_signed_live) {
-                plan.steps.push_back("Verify the signed USB payload before erasing " + disk->path);
-                plan.steps.push_back("Create GPT with a 1024 MiB FAT32 EFI partition, 1 MiB reserved and an ext4 root");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Verify the signed USB payload before erasing %1"),
+                    {disk->path}));
+                plan.steps.push_back(translate("RecoveryPlan",
+                    "Create GPT with a 1024 MiB FAT32 EFI partition, 1 MiB reserved and an ext4 root"));
             } else if (table == PartitionTableKind::GPT) {
-                plan.steps.push_back("Create clean GPT partition table on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Create clean GPT partition table on %1"),
+                    {disk->path}));
                 plan.steps.push_back(req.mode == InstallMode::CleanEraseAB
-                    ? "Format 1024 MiB FAT32 ESP + 1 MiB BIOS Boot + FINNOS_A, FINNOS_B, FINNOS_DATA ext4 volumes"
-                    : std::string("Format ") + esp_label + " FAT32 ESP + 1 MiB BIOS Boot + ext4 root volume");
+                    ? translate("RecoveryPlan",
+                        "Format 1024 MiB FAT32 ESP + 1 MiB BIOS Boot + FINNOS_A, FINNOS_B, FINNOS_DATA ext4 volumes")
+                    : insert_values(
+                        translate("RecoveryPlan", "Format %1 FAT32 ESP + 1 MiB BIOS Boot + ext4 root volume"),
+                        {esp_label}));
             } else {
-                plan.steps.push_back("Create clean MBR partition table on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Create clean MBR partition table on %1"),
+                    {disk->path}));
                 plan.steps.push_back(env.firmware == FirmwareMode::UEFI
-                    ? std::string("Format ") + esp_label + " FAT32 EFI partition (0xef) + ext4 root partition"
-                    : "Format bootable ext4 root partition");
+                    ? insert_values(
+                        translate("RecoveryPlan", "Format %1 FAT32 EFI partition (0xef) + ext4 root partition"),
+                        {esp_label})
+                    : translate("RecoveryPlan", "Format bootable ext4 root partition"));
             }
             if (make_recovery) {
-                plan.steps.push_back("Create FINNOS_RECOVERY partition and copy verified offline OS image");
+                plan.steps.push_back(translate("RecoveryPlan",
+                    "Create FINNOS_RECOVERY partition and copy verified offline OS image"));
             }
-            plan.steps.push_back("Deploy FinnOS directly from local offline image (zero internet required)");
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Deploy FinnOS directly from local offline image (zero internet required)"));
             if (env.owner_signed_live) {
-                plan.steps.push_back("Install and verify shim, MokManager and the owner-signed UEFI system image");
+                plan.steps.push_back(translate("RecoveryPlan",
+                    "Install and verify shim, MokManager and the owner-signed UEFI system image"));
             } else {
                 plan.steps.push_back(table == PartitionTableKind::GPT
-                    ? "Install FinnOS UEFI (finn-boot / systemd-boot) + BIOS (GRUB) bootloaders and mark first-boot OOBE pending"
+                    ? translate("RecoveryPlan",
+                        "Install FinnOS UEFI (finn-boot / systemd-boot) + BIOS (GRUB) bootloaders and mark first-boot OOBE pending")
                     : (env.firmware == FirmwareMode::UEFI
-                           ? "Install GRUB UEFI bootloader on MBR ESP and mark first-boot OOBE pending"
-                           : "Install GRUB BIOS bootloader on MBR and mark first-boot OOBE pending"));
+                        ? translate("RecoveryPlan",
+                            "Install GRUB UEFI bootloader on MBR ESP and mark first-boot OOBE pending")
+                        : translate("RecoveryPlan",
+                            "Install GRUB BIOS bootloader on MBR and mark first-boot OOBE pending")));
             }
 
             plan.finn_install_args = {
@@ -1479,7 +1547,7 @@ InstallPlan plan_install(const InstallRequest& req,
             }
             attach_offline_image_args(plan, req, env);
             if (!env.owner_signed_live) {
-                apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB);
+                apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB, translate);
             }
             confirm_targets(*disk);
             return plan;
@@ -1488,20 +1556,24 @@ InstallPlan plan_install(const InstallRequest& req,
         case InstallMode::DualBootFreeSpace: {
             const DiskInfo* disk = find_disk(disks, req.target_disk);
             if (!disk) {
-                plan.error = "Select a valid target disk with unallocated free space.";
+                plan.error = translate("RecoveryPlan",
+                    "Select a valid target disk with unallocated free space.");
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot partition the active live/recovery medium.";
+                plan.error = translate("RecoveryPlan", "Cannot partition the active live/recovery medium.");
                 return plan;
             }
             if (disk->read_only) {
-                plan.error = "Target disk " + disk->path + " is read-only.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Target disk %1 is read-only."),
+                    {disk->path});
                 return plan;
             }
 
             if ((req.free_start_mb == 0) != (req.free_size_mb == 0)) {
-                plan.error = "Provide both a start and a size for the requested free region.";
+                plan.error = translate("RecoveryPlan",
+                    "Provide both a start and a size for the requested free region.");
                 return plan;
             }
             std::uint64_t start_mb = 0;
@@ -1530,7 +1602,9 @@ InstallPlan plan_install(const InstallRequest& req,
                 inside_ext = region.inside_extended;
             }
             if (!size_mb) {
-                plan.error = "No matching unallocated region on " + disk->path + ". Refresh the disk list.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "No matching unallocated region on %1. Refresh the disk list."),
+                    {disk->path});
                 return plan;
             }
             const auto region_bytes = size_mb * kMiB;
@@ -1556,9 +1630,9 @@ InstallPlan plan_install(const InstallRequest& req,
                         ? BootloaderStrategy::SystemdBoot
                         : BootloaderStrategy::GrubUefi;
                     ++parts_needed;
-                    plan.auto_fixes.push_back(
-                        std::string("No EFI System Partition found — Recovery Mode will automatically create a ") +
-                        new_esp_label(*disk) + " FAT32 EFI partition.");
+                    plan.auto_fixes.push_back(insert_values(
+                        translate("RecoveryPlan", "No EFI System Partition found — Recovery Mode will automatically create a %1 FAT32 EFI partition."),
+                        {new_esp_label(*disk)}));
                 }
             } else {
                 // Legacy BIOS
@@ -1566,7 +1640,8 @@ InstallPlan plan_install(const InstallRequest& req,
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically create a 2 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back(translate("RecoveryPlan",
+                        "GPT disk has no BIOS Boot partition — Recovery Mode will automatically create a 2 MiB BIOS Boot (ef02) partition."));
                 }
             }
 
@@ -1575,13 +1650,14 @@ InstallPlan plan_install(const InstallRequest& req,
                 (esp_act == EspAction::CreateNewEspFromFreeSpace ? install_esp_bytes(*disk) : 0ULL) +
                 (need_bios_boot ? 2ULL * kMiB : 0ULL);
             if (region_bytes < required_bytes) {
-                plan.error = "Unallocated space (" + format_bytes(region_bytes) +
-                             ") is smaller than the " + format_bytes(required_bytes) + " required.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unallocated space (%1) is smaller than the %2 required."),
+                    {format_bytes(region_bytes), format_bytes(required_bytes)});
                 return plan;
             }
 
             std::string mbr_err;
-            if (!mbr_can_add_partitions(*disk, parts_needed, inside_ext, &mbr_err)) {
+            if (!mbr_can_add_partitions(*disk, parts_needed, inside_ext, &mbr_err, translate)) {
                 plan.error = mbr_err;
                 return plan;
             }
@@ -1591,28 +1667,44 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.esp_action = esp_act;
             plan.bootloader = strat;
             plan.need_bios_boot = need_bios_boot;
-            plan.summary = "Install FinnOS offline into " + format_bytes(size_mb * kMiB) +
-                           " of unallocated space on " + disk->path + " alongside existing OSes.";
-            plan.warnings.push_back("Existing system partitions are preserved. EFI boot files may change.");
-            plan.warnings.push_back("Personal setup (user account, language, Wi-Fi) runs on first boot in OOBE.");
+            plan.summary = insert_values(
+                translate("RecoveryPlan", "Install FinnOS offline into %1 of unallocated space on %2 alongside existing OSes."),
+                {format_bytes(size_mb * kMiB), disk->path});
+            plan.warnings.push_back(translate("RecoveryPlan",
+                "Existing system partitions are preserved. EFI boot files may change."));
+            plan.warnings.push_back(translate("RecoveryPlan",
+                "Personal setup (user account, language, Wi-Fi) runs on first boot in OOBE."));
 
             if (esp_act == EspAction::FormatExistingEsp) {
-                plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Format blank EFI partition %1 as FAT32"),
+                    {esp->path}));
             } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back(std::string("Create ") + new_esp_label(*disk) +
-                                     " FAT32 EFI System Partition in unallocated space on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Create %1 FAT32 EFI System Partition in unallocated space on %2"),
+                    {new_esp_label(*disk), disk->path}));
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Create 2 MiB BIOS Boot (ef02) partition on GPT disk " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Create 2 MiB BIOS Boot (ef02) partition on GPT disk %1"),
+                    {disk->path}));
             }
-            plan.steps.push_back("Create and format ext4 FinnOS root partition in unallocated space on " + disk->path);
+            plan.steps.push_back(insert_values(
+                translate("RecoveryPlan", "Create and format ext4 FinnOS root partition in unallocated space on %1"),
+                {disk->path}));
             if (esp && (esp_act == EspAction::UseExistingAtBoot || esp_act == EspAction::UseExistingAtBootEfi)) {
                 plan.steps.push_back(esp_act == EspAction::UseExistingAtBoot
-                    ? ("Share existing EFI partition " + esp->path + " at /mnt/boot without formatting")
-                    : ("Share existing EFI partition " + esp->path + " at /mnt/boot/efi without formatting"));
+                    ? insert_values(
+                        translate("RecoveryPlan", "Share existing EFI partition %1 at /mnt/boot without formatting"),
+                        {esp->path})
+                    : insert_values(
+                        translate("RecoveryPlan", "Share existing EFI partition %1 at /mnt/boot/efi without formatting"),
+                        {esp->path}));
             }
-            plan.steps.push_back("Deploy FinnOS offline from local recovery/live image");
-            plan.steps.push_back("Install dual-boot bootloader preserving Windows, macOS, and Linux entries");
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Deploy FinnOS offline from local recovery/live image"));
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Install dual-boot bootloader preserving Windows, macOS, and Linux entries"));
 
             plan.finn_install_args = {
                 "--disk", disk->path,
@@ -1625,7 +1717,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
-            apply_low_tier_install(plan, *disk, false);
+            apply_low_tier_install(plan, *disk, false, translate);
             confirm_targets(*disk, esp);
             return plan;
         }
@@ -1634,24 +1726,28 @@ InstallPlan plan_install(const InstallRequest& req,
             const DiskInfo* disk = nullptr;
             const PartitionInfo* part = find_partition(disks, req.resize_partition, &disk);
             if (!part || !disk) {
-                plan.error = "Select an existing partition to shrink for dual-boot.";
+                plan.error = translate("RecoveryPlan", "Select an existing partition to shrink for dual-boot.");
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot partition the active live/recovery medium.";
+                plan.error = translate("RecoveryPlan", "Cannot partition the active live/recovery medium.");
                 return plan;
             }
             if (disk->read_only) {
-                plan.error = "Target disk " + disk->path + " is read-only.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Target disk %1 is read-only."),
+                    {disk->path});
                 return plan;
             }
             if (part->read_only || !part->mountpoint.empty()) {
-                plan.error = "Select an unmounted, writable partition to resize.";
+                plan.error = translate("RecoveryPlan", "Select an unmounted, writable partition to resize.");
                 return plan;
             }
             if (!part->can_shrink) {
                 plan.error = part->shrink_reason.empty()
-                    ? ("Partition " + part->path + " cannot be shrunk safely.")
+                    ? insert_values(
+                        translate("RecoveryPlan", "Partition %1 cannot be shrunk safely."),
+                        {part->path})
                     : part->shrink_reason;
                 return plan;
             }
@@ -1679,26 +1775,29 @@ InstallPlan plan_install(const InstallRequest& req,
                         ? BootloaderStrategy::SystemdBoot
                         : BootloaderStrategy::GrubUefi;
                     ++parts_needed;
-                    plan.auto_fixes.push_back(
-                        std::string("No EFI System Partition detected on UEFI system — Recovery Mode will automatically generate a ") +
-                        new_esp_label(*disk) + " FAT32 EFI partition.");
+                    plan.auto_fixes.push_back(insert_values(
+                        translate("RecoveryPlan", "No EFI System Partition detected on UEFI system — Recovery Mode will automatically generate a %1 FAT32 EFI partition."),
+                        {new_esp_label(*disk)}));
                 }
             } else {
                 strat = BootloaderStrategy::GrubBios;
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically generate a 2 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back(translate("RecoveryPlan",
+                        "GPT disk has no BIOS Boot partition — Recovery Mode will automatically generate a 2 MiB BIOS Boot (ef02) partition."));
                 }
             }
 
             if (req.resize_new_size_mb > part->size_bytes / kMiB) {
-                plan.error = "Requested resize exceeds the original partition.";
+                plan.error = translate("RecoveryPlan", "Requested resize exceeds the original partition.");
                 return plan;
             }
             const std::uint64_t new_bytes = req.resize_new_size_mb * kMiB;
             if (new_bytes < part->min_size_bytes) {
-                plan.error = "Shrunk size must be at least " + format_bytes(part->min_size_bytes) + ".";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Shrunk size must be at least %1."),
+                    {format_bytes(part->min_size_bytes)});
                 return plan;
             }
             const std::uint64_t extra_bytes =
@@ -1715,12 +1814,14 @@ InstallPlan plan_install(const InstallRequest& req,
             const auto min_freed = minimum_install_bytes(*disk) + extra_bytes + head + tail +
                                    (logical ? 5ULL : 4ULL) * kMiB;
             if (new_bytes >= part->size_bytes || (part->size_bytes - new_bytes) < min_freed) {
-                plan.error = "Shrinking must free at least " + format_bytes(min_freed) + " for FinnOS.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Shrinking must free at least %1 for FinnOS."),
+                    {format_bytes(min_freed)});
                 return plan;
             }
 
             std::string mbr_err;
-            if (!mbr_can_add_partitions(*disk, parts_needed, part->is_logical, &mbr_err)) {
+            if (!mbr_can_add_partitions(*disk, parts_needed, part->is_logical, &mbr_err, translate)) {
                 plan.error = mbr_err;
                 return plan;
             }
@@ -1730,41 +1831,67 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.esp_action = esp_act;
             plan.bootloader = strat;
             plan.need_bios_boot = need_bios_boot;
-            plan.summary = "Shrink " + part->path + " (" + part->fstype + ") to " +
-                           format_bytes(new_bytes) + ", install FinnOS offline into " +
-                           format_bytes(part->size_bytes - new_bytes) + " freed space" +
-                           ((env.firmware == FirmwareMode::UEFI && esp)
-                                ? (", preserving ESP " + esp->path + ".")
-                                : (esp_act == EspAction::CreateNewEspFromFreeSpace
-                                       ? std::string(", and auto-create a ") + new_esp_label(*disk) + " FAT32 EFI partition."
-                                       : " (BIOS/MBR bootloader)."));
-            if (env.firmware == FirmwareMode::UEFI && esp && esp_act != EspAction::FormatExistingEsp) {
-                plan.warnings.push_back("Existing EFI bootloaders on " + esp->path +
-                                        " (Windows/macOS/Linux) will be preserved untouched.");
+            if (env.firmware == FirmwareMode::UEFI && esp) {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Shrink %1 (%2) to %3, install FinnOS offline into %4 freed space, preserving ESP %5."),
+                    {part->path, part->fstype, format_bytes(new_bytes),
+                     format_bytes(part->size_bytes - new_bytes), esp->path});
+            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Shrink %1 (%2) to %3, install FinnOS offline into %4 freed space, and auto-create a %5 FAT32 EFI partition."),
+                    {part->path, part->fstype, format_bytes(new_bytes),
+                     format_bytes(part->size_bytes - new_bytes), new_esp_label(*disk)});
+            } else {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Shrink %1 (%2) to %3, install FinnOS offline into %4 freed space (BIOS/MBR bootloader)."),
+                    {part->path, part->fstype, format_bytes(new_bytes),
+                     format_bytes(part->size_bytes - new_bytes)});
             }
-            plan.warnings.push_back("Any trailing recovery partition (e.g. Windows Recovery) will be preserved untouched.");
-            plan.warnings.push_back("User account, hostname, Wi-Fi, and preferences will be set on first normal boot in OOBE.");
+            if (env.firmware == FirmwareMode::UEFI && esp && esp_act != EspAction::FormatExistingEsp) {
+                plan.warnings.push_back(insert_values(
+                    translate("RecoveryPlan", "Existing EFI bootloaders on %1 (Windows/macOS/Linux) will be preserved untouched."),
+                    {esp->path}));
+            }
+            plan.warnings.push_back(translate("RecoveryPlan",
+                "Any trailing recovery partition (e.g. Windows Recovery) will be preserved untouched."));
+            plan.warnings.push_back(translate("RecoveryPlan",
+                "User account, hostname, Wi-Fi, and preferences will be set on first normal boot in OOBE."));
 
-            plan.steps.push_back("Verify & shrink " + part->path + " (" + part->fstype + ") to " +
-                                 std::to_string(req.resize_new_size_mb) + " MiB");
+            plan.steps.push_back(insert_values(
+                translate("RecoveryPlan", "Verify & shrink %1 (%2) to %3 MiB"),
+                {part->path, part->fstype, std::to_string(req.resize_new_size_mb)}));
             if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back(std::string("Automatically create ") + new_esp_label(*disk) +
-                                     " FAT32 EFI System Partition in freed space");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Automatically create %1 FAT32 EFI System Partition in freed space"),
+                    {new_esp_label(*disk)}));
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Automatically create 2 MiB BIOS Boot (ef02) partition on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Automatically create 2 MiB BIOS Boot (ef02) partition on %1"),
+                    {disk->path}));
             }
-            plan.steps.push_back("Create new ext4 FinnOS root partition in the freed space on " + disk->path);
+            plan.steps.push_back(insert_values(
+                translate("RecoveryPlan", "Create new ext4 FinnOS root partition in the freed space on %1"),
+                {disk->path}));
             if (esp && esp_act == EspAction::UseExistingAtBoot) {
-                plan.steps.push_back("Mount existing ESP " + esp->path + " at /mnt/boot without formatting");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Mount existing ESP %1 at /mnt/boot without formatting"),
+                    {esp->path}));
             } else if (esp && esp_act == EspAction::UseExistingAtBootEfi) {
-                plan.steps.push_back("Mount existing ESP " + esp->path + " at /mnt/boot/efi without formatting (GRUB UEFI)");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Mount existing ESP %1 at /mnt/boot/efi without formatting (GRUB UEFI)"),
+                    {esp->path}));
             } else if (esp && esp_act == EspAction::FormatExistingEsp) {
-                plan.steps.push_back("Format uninitialized ESP " + esp->path + " as FAT32");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Format uninitialized ESP %1 as FAT32"),
+                    {esp->path}));
             } else if (env.firmware == FirmwareMode::LegacyBios) {
-                plan.steps.push_back("Install BIOS/MBR GRUB bootloader on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Install BIOS/MBR GRUB bootloader on %1"),
+                    {disk->path}));
             }
-            plan.steps.push_back("Deploy FinnOS offline from local recovery/live media and register dual-boot OSes");
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Deploy FinnOS offline from local recovery/live media and register dual-boot OSes"));
 
             plan.finn_install_args = {
                 "--disk", disk->path,
@@ -1777,7 +1904,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
-            apply_low_tier_install(plan, *disk, false);
+            apply_low_tier_install(plan, *disk, false, translate);
             confirm_targets(*disk, esp);
             return plan;
         }
@@ -1786,20 +1913,23 @@ InstallPlan plan_install(const InstallRequest& req,
             const DiskInfo* disk = nullptr;
             const PartitionInfo* part = find_partition(disks, req.target_partition, &disk);
             if (!part || !disk) {
-                plan.error = "Select a target partition for FinnOS.";
+                plan.error = translate("RecoveryPlan", "Select a target partition for FinnOS.");
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot install onto the active live/recovery medium.";
+                plan.error = translate("RecoveryPlan", "Cannot install onto the active live/recovery medium.");
                 return plan;
             }
             if (disk->read_only) {
-                plan.error = "Target disk " + disk->path + " is read-only.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Target disk %1 is read-only."),
+                    {disk->path});
                 return plan;
             }
             if (part->read_only || !part->mountpoint.empty() || part->is_esp ||
                 part->is_bios_boot || part->is_extended || part->is_recovery_part || is_ab_volume(*part)) {
-                plan.error = "Select a writable, unmounted data partition for the FinnOS root.";
+                plan.error = translate("RecoveryPlan",
+                    "Select a writable, unmounted data partition for the FinnOS root.");
                 return plan;
             }
 
@@ -1822,14 +1952,14 @@ InstallPlan plan_install(const InstallRequest& req,
                     const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                     if (free_esp) {
                         esp_act = EspAction::CreateNewEspFromFreeSpace;
-                        plan.auto_fixes.push_back(
-                            std::string("No EFI System Partition found — Recovery Mode will automatically create a ") +
-                            new_esp_label(*disk) + " FAT32 EFI partition in free space.");
+                        plan.auto_fixes.push_back(insert_values(
+                            translate("RecoveryPlan", "No EFI System Partition found — Recovery Mode will automatically create a %1 FAT32 EFI partition in free space."),
+                            {new_esp_label(*disk)}));
                     } else {
                         esp_act = EspAction::SplitTargetForEsp;
-                        plan.auto_fixes.push_back(
-                            std::string("No EFI System Partition found — Recovery Mode will automatically carve a ") +
-                            new_esp_label(*disk) + " FAT32 EFI partition from " + part->path + ".");
+                        plan.auto_fixes.push_back(insert_values(
+                            translate("RecoveryPlan", "No EFI System Partition found — Recovery Mode will automatically carve a %1 FAT32 EFI partition from %2."),
+                            {new_esp_label(*disk), part->path}));
                     }
                     strat = (table == PartitionTableKind::GPT)
                         ? BootloaderStrategy::SystemdBoot
@@ -1841,7 +1971,8 @@ InstallPlan plan_install(const InstallRequest& req,
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++extra_parts;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically carve a 2 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back(translate("RecoveryPlan",
+                        "GPT disk has no BIOS Boot partition — Recovery Mode will automatically carve a 2 MiB BIOS Boot (ef02) partition."));
                 }
             }
 
@@ -1850,13 +1981,14 @@ InstallPlan plan_install(const InstallRequest& req,
                 (esp_act == EspAction::SplitTargetForEsp ? install_esp_bytes(*disk) : 0ULL) +
                 (need_bios_boot ? 2ULL * kMiB : 0ULL);
             if (part->size_bytes > 0 && part->size_bytes < min_part_bytes) {
-                plan.error = "Selected partition is smaller than the " +
-                             format_bytes(min_part_bytes) + " minimum required.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Selected partition is smaller than the %1 minimum required."),
+                    {format_bytes(min_part_bytes)});
                 return plan;
             }
 
             std::string mbr_err;
-            if (extra_parts > 0 && !mbr_can_add_partitions(*disk, extra_parts, part->is_logical, &mbr_err)) {
+            if (extra_parts > 0 && !mbr_can_add_partitions(*disk, extra_parts, part->is_logical, &mbr_err, translate)) {
                 plan.error = mbr_err;
                 return plan;
             }
@@ -1866,36 +1998,61 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.esp_action = esp_act;
             plan.bootloader = strat;
             plan.need_bios_boot = need_bios_boot;
-            plan.summary = "Format " + part->path + " as ext4, install FinnOS offline" +
-                           (esp ? (", sharing ESP " + esp->path + ".")
-                                : (esp_act == EspAction::SplitTargetForEsp || esp_act == EspAction::CreateNewEspFromFreeSpace
-                                       ? std::string(", and auto-generate a ") + new_esp_label(*disk) + " FAT32 EFI partition."
-                                       : " (BIOS/MBR bootloader)."));
-            plan.warnings.push_back("Data on " + part->path + " will be erased; other partitions are preserved.");
+            if (esp) {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Format %1 as ext4, install FinnOS offline, sharing ESP %2."),
+                    {part->path, esp->path});
+            } else if (esp_act == EspAction::SplitTargetForEsp || esp_act == EspAction::CreateNewEspFromFreeSpace) {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Format %1 as ext4, install FinnOS offline, and auto-generate a %2 FAT32 EFI partition."),
+                    {part->path, new_esp_label(*disk)});
+            } else {
+                plan.summary = insert_values(
+                    translate("RecoveryPlan", "Format %1 as ext4, install FinnOS offline (BIOS/MBR bootloader)."),
+                    {part->path});
+            }
+            plan.warnings.push_back(insert_values(
+                translate("RecoveryPlan", "Data on %1 will be erased; other partitions are preserved."),
+                {part->path}));
 
             if (esp_act == EspAction::FormatExistingEsp) {
-                plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Format blank EFI partition %1 as FAT32"),
+                    {esp->path}));
             }
             if (esp_act == EspAction::SplitTargetForEsp) {
-                plan.steps.push_back("Automatically split " + part->path + " into " + new_esp_label(*disk) +
-                                     " FAT32 ESP + ext4 FinnOS root");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Automatically split %1 into %2 FAT32 ESP + ext4 FinnOS root"),
+                    {part->path, new_esp_label(*disk)}));
             } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back(std::string("Automatically create ") + new_esp_label(*disk) +
-                                     " FAT32 ESP in unallocated space on " + disk->path);
-                plan.steps.push_back("Format " + part->path + " as ext4 (label finnos)");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Automatically create %1 FAT32 ESP in unallocated space on %2"),
+                    {new_esp_label(*disk), disk->path}));
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Format %1 as ext4 (label finnos)"),
+                    {part->path}));
             } else {
-                plan.steps.push_back("Format " + part->path + " as ext4 (label finnos)");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Format %1 as ext4 (label finnos)"),
+                    {part->path}));
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Automatically create 2 MiB BIOS Boot (ef02) partition on " + disk->path);
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Automatically create 2 MiB BIOS Boot (ef02) partition on %1"),
+                    {disk->path}));
             }
             if (esp && esp_act == EspAction::UseExistingAtBoot) {
-                plan.steps.push_back("Mount existing ESP " + esp->path + " at /mnt/boot without formatting");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Mount existing ESP %1 at /mnt/boot without formatting"),
+                    {esp->path}));
             } else if (esp && esp_act == EspAction::UseExistingAtBootEfi) {
-                plan.steps.push_back("Mount existing ESP " + esp->path + " at /mnt/boot/efi without formatting");
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Mount existing ESP %1 at /mnt/boot/efi without formatting"),
+                    {esp->path}));
             }
-            plan.steps.push_back("Deploy FinnOS offline from local recovery/live image");
-            plan.steps.push_back("Register FinnOS + existing OSes in bootloader");
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Deploy FinnOS offline from local recovery/live image"));
+            plan.steps.push_back(translate("RecoveryPlan", "Register FinnOS + existing OSes in bootloader"));
 
             plan.finn_install_args = {
                 "--disk", disk->path,
@@ -1907,7 +2064,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
-            apply_low_tier_install(plan, *disk, false);
+            apply_low_tier_install(plan, *disk, false, translate);
             confirm_targets(*disk, esp);
             return plan;
         }
@@ -1919,21 +2076,22 @@ InstallPlan plan_install(const InstallRequest& req,
             const DiskInfo* disk = nullptr;
             const PartitionInfo* part = find_partition(disks, req.target_partition, &disk);
             if (!part || !disk || disk->table_kind == PartitionTableKind::None) {
-                plan.error = "Select an existing FinnOS root on a GPT or MBR disk.";
+                plan.error = translate("RecoveryPlan", "Select an existing FinnOS root on a GPT or MBR disk.");
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot modify the active live or recovery medium.";
+                plan.error = translate("RecoveryPlan", "Cannot modify the active live or recovery medium.");
                 return plan;
             }
             const auto fs = to_lower(part->fstype);
             if (fs != "ext4" && fs != "btrfs") {
-                plan.error = "Select an existing ext4 or Btrfs FinnOS root partition.";
+                plan.error = translate("RecoveryPlan",
+                    "Select an existing ext4 or Btrfs FinnOS root partition.");
                 return plan;
             }
             if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
                 part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended || is_ab_volume(*part)) {
-                plan.error = "Select an unmounted, writable FinnOS root partition.";
+                plan.error = translate("RecoveryPlan", "Select an unmounted, writable FinnOS root partition.");
                 return plan;
             }
 
@@ -1947,7 +2105,8 @@ InstallPlan plan_install(const InstallRequest& req,
                     if (p.parttype != "21686148-6449-6e6f-744e-656564454649") continue;
                     if (++entries > 1 || !p.fstype.empty() || p.size_bytes < kMiB ||
                         p.read_only || !p.mountpoint.empty()) {
-                        plan.error = "Check the BIOS Boot partition. GRUB needs one writable partition of at least 1 MiB with no filesystem.";
+                        plan.error = translate("RecoveryPlan",
+                            "Check the BIOS Boot partition. GRUB needs one writable partition of at least 1 MiB with no filesystem.");
                         return plan;
                     }
                 }
@@ -1955,7 +2114,9 @@ InstallPlan plan_install(const InstallRequest& req,
             if (esp) {
                 plan_existing_esp(*esp, disk->table_kind, plan.esp_action, plan.bootloader);
                 if (plan.esp_action == EspAction::FormatExistingEsp) {
-                    plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
+                    plan.steps.push_back(insert_values(
+                        translate("RecoveryPlan", "Format blank EFI partition %1 as FAT32"),
+                        {esp->path}));
                 }
             } else if (uefi || (disk->table_kind == PartitionTableKind::GPT && !disk->has_bios_boot)) {
                 // Existing roots cannot be split to make room. Round both ends
@@ -1971,34 +2132,48 @@ InstallPlan plan_install(const InstallRequest& req,
                     });
                 if (!room || (disk->table_kind == PartitionTableKind::MBR && disk->primary_part_count >= 4)) {
                     plan.error = uefi
-                        ? "UEFI requires an EFI System Partition or enough free space to create one."
-                        : "GPT requires a BIOS Boot partition or 2 MiB of aligned free space.";
+                        ? translate("RecoveryPlan",
+                            "UEFI requires an EFI System Partition or enough free space to create one.")
+                        : translate("RecoveryPlan",
+                            "GPT requires a BIOS Boot partition or 2 MiB of aligned free space.");
                     return plan;
                 }
                 if (uefi) {
                     plan.esp_action = EspAction::CreateNewEspFromFreeSpace;
                     plan.bootloader = disk->table_kind == PartitionTableKind::MBR
                         ? BootloaderStrategy::GrubUefi : BootloaderStrategy::SystemdBoot;
-                    plan.steps.push_back(std::string("Create a ") + new_esp_label(*disk) +
-                                         " FAT32 EFI System Partition on " + disk->path);
+                    plan.steps.push_back(insert_values(
+                        translate("RecoveryPlan", "Create a %1 FAT32 EFI System Partition on %2"),
+                        {new_esp_label(*disk), disk->path}));
                 } else {
                     plan.need_bios_boot = true;
-                    plan.steps.push_back("Create a 2 MiB BIOS Boot partition in free space on " + disk->path);
+                    plan.steps.push_back(insert_values(
+                        translate("RecoveryPlan", "Create a 2 MiB BIOS Boot partition in free space on %1"),
+                        {disk->path}));
                 }
                 plan.auto_fixes.push_back(plan.steps.back());
             }
 
             plan.summary = repair
-                ? "Repair the " + std::string(bootloader_strategy_id(plan.bootloader)) +
-                  " bootloader on " + (esp ? esp->path : disk->path) + " for " + part->path + "."
-                : "Reinstall FinnOS on " + part->path + " while preserving /home, accounts, hostname and Wi-Fi profiles.";
-            plan.steps.push_back("Check and mount " + part->path + " without formatting it");
+                ? insert_values(
+                    translate("RecoveryPlan", "Repair the %1 bootloader on %2 for %3."),
+                    {bootloader_strategy_id(plan.bootloader), esp ? esp->path : disk->path, part->path})
+                : insert_values(
+                    translate("RecoveryPlan", "Reinstall FinnOS on %1 while preserving /home, accounts, hostname and Wi-Fi profiles."),
+                    {part->path});
+            plan.steps.push_back(insert_values(
+                translate("RecoveryPlan", "Check and mount %1 without formatting it"),
+                {part->path}));
             if (uefi) {
-                plan.steps.push_back(std::string("Mount ") + (esp ? esp->path : "the new EFI partition") + " at " +
-                    (plan.bootloader == BootloaderStrategy::GrubUefi ? "/boot/efi" : "/boot"));
+                plan.steps.push_back(insert_values(
+                    translate("RecoveryPlan", "Mount %1 at %2"),
+                    {esp ? esp->path : translate("RecoveryPlan", "the new EFI partition"),
+                     plan.bootloader == BootloaderStrategy::GrubUefi ? "/boot/efi" : "/boot"}));
             }
-            if (!repair) plan.steps.push_back("Refresh the kernel and system files while keeping user data");
-            plan.steps.push_back("Rebuild initramfs and refresh the bootloader and filesystem table");
+            if (!repair) plan.steps.push_back(translate("RecoveryPlan",
+                "Refresh the kernel and system files while keeping user data"));
+            plan.steps.push_back(translate("RecoveryPlan",
+                "Rebuild initramfs and refresh the bootloader and filesystem table"));
             plan.finn_install_args = {
                 "--disk", disk->path, "--mode", repair ? "repair-boot" : "reinstall",
                 "--root-part", part->path, "--esp-action", std::string(esp_action_id(plan.esp_action)),
@@ -2017,21 +2192,21 @@ InstallPlan plan_install(const InstallRequest& req,
         }
     }
 
-    plan.error = "Unsupported install mode.";
+    plan.error = translate("RecoveryPlan", "Unsupported install mode.");
     return plan;
 }
 
 DiskOpPlan plan_disk_op(DiskOpKind op,
                         const PartitionInfo& part,
                         std::uint64_t new_size_mb,
-                        const std::string& new_label) {
+                        const std::string& new_label, PlanText translate) {
     DiskOpPlan plan;
     if (!part.path.starts_with("/dev/") || part.is_extended) {
-        plan.error = "Select a filesystem partition.";
+        plan.error = translate("RecoveryPlan", "Select a filesystem partition.");
         return plan;
     }
     if (part.read_only && op != DiskOpKind::FirstAidCheck && op != DiskOpKind::Unmount) {
-        plan.error = part.path + " is read-only.";
+        plan.error = insert_values(translate("RecoveryPlan", "%1 is read-only."), {part.path});
         return plan;
     }
     const std::string fs_l = to_lower(part.fstype);
@@ -2041,7 +2216,9 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
         case DiskOpKind::FirstAidRepair: {
             const bool repair = (op == DiskOpKind::FirstAidRepair);
             if (!part.mountpoint.empty()) {
-                plan.error = "Unmount " + part.path + " before running First Aid.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unmount %1 before running First Aid."),
+                    {part.path});
                 return plan;
             }
             if (fs_l == "ext4" || fs_l == "ext3" || fs_l == "ext2") {
@@ -2049,36 +2226,47 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                 plan.program = "e2fsck";
                 plan.args = {repair ? "-f" : "-fn", repair ? "-p" : part.path};
                 if (repair) plan.args.push_back(part.path);
-                plan.summary = (repair ? "Repair ext filesystem on " : "Verify ext filesystem on ") + part.path;
+                plan.summary = repair
+                    ? insert_values(translate("RecoveryPlan", "Repair ext filesystem on %1"), {part.path})
+                    : insert_values(translate("RecoveryPlan", "Verify ext filesystem on %1"), {part.path});
             } else if (fs_l == "vfat" || fs_l == "fat32") {
                 plan.valid = true;
                 plan.program = "fsck.fat";
                 plan.args = {repair ? "-a" : "-n", part.path};
-                plan.summary = (repair ? "Repair FAT32 volume " : "Verify FAT32 volume ") + part.path;
+                plan.summary = repair
+                    ? insert_values(translate("RecoveryPlan", "Repair FAT32 volume %1"), {part.path})
+                    : insert_values(translate("RecoveryPlan", "Verify FAT32 volume %1"), {part.path});
             } else if (fs_l == "ntfs") {
                 plan.valid = true;
                 plan.program = "ntfsfix";
                 plan.args = repair ? std::vector<std::string>{part.path}
                                    : std::vector<std::string>{"--no-action", part.path};
-                plan.summary = (repair ? "Repair NTFS volume " : "Inspect NTFS volume ") + part.path;
+                plan.summary = repair
+                    ? insert_values(translate("RecoveryPlan", "Repair NTFS volume %1"), {part.path})
+                    : insert_values(translate("RecoveryPlan", "Inspect NTFS volume %1"), {part.path});
             } else if (fs_l == "btrfs") {
                 if (repair) {
-                    plan.error = "Automatic repair is unavailable for Btrfs. Run a read-only check first.";
+                    plan.error = translate("RecoveryPlan",
+                        "Automatic repair is unavailable for Btrfs. Run a read-only check first.");
                     return plan;
                 }
                 plan.valid = true;
                 plan.program = "btrfs";
                 plan.args = {"check", "--readonly", part.path};
-                plan.summary = "Verify Btrfs volume " + part.path;
+                plan.summary = insert_values(translate("RecoveryPlan", "Verify Btrfs volume %1"), {part.path});
             } else {
-                plan.error = "First Aid does not support filesystem type '" + part.fstype + "'.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "First Aid does not support filesystem type '%1'."),
+                    {part.fstype});
             }
             return plan;
         }
 
         case DiskOpKind::FormatExt4:
             if (!part.mountpoint.empty()) {
-                plan.error = "Unmount " + part.path + " before formatting.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unmount %1 before formatting."),
+                    {part.path});
                 return plan;
             }
             plan.valid = true;
@@ -2086,12 +2274,14 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
             plan.args = {"-F"};
             if (!new_label.empty()) { plan.args.push_back("-L"); plan.args.push_back(new_label); }
             plan.args.push_back(part.path);
-            plan.summary = "Format " + part.path + " as ext4";
+            plan.summary = insert_values(translate("RecoveryPlan", "Format %1 as ext4"), {part.path});
             return plan;
 
         case DiskOpKind::FormatFat32:
             if (!part.mountpoint.empty()) {
-                plan.error = "Unmount " + part.path + " before formatting.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unmount %1 before formatting."),
+                    {part.path});
                 return plan;
             }
             plan.valid = true;
@@ -2099,12 +2289,14 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
             plan.args = {"-F", "32"};
             if (!new_label.empty()) { plan.args.push_back("-n"); plan.args.push_back(new_label); }
             plan.args.push_back(part.path);
-            plan.summary = "Format " + part.path + " as FAT32";
+            plan.summary = insert_values(translate("RecoveryPlan", "Format %1 as FAT32"), {part.path});
             return plan;
 
         case DiskOpKind::FormatBtrfs:
             if (!part.mountpoint.empty()) {
-                plan.error = "Unmount " + part.path + " before formatting.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unmount %1 before formatting."),
+                    {part.path});
                 return plan;
             }
             plan.valid = true;
@@ -2112,29 +2304,33 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
             plan.args = {"-f"};
             if (!new_label.empty()) { plan.args.push_back("-L"); plan.args.push_back(new_label); }
             plan.args.push_back(part.path);
-            plan.summary = "Format " + part.path + " as btrfs";
+            plan.summary = insert_values(translate("RecoveryPlan", "Format %1 as btrfs"), {part.path});
             return plan;
 
         case DiskOpKind::Mount:
             if (!part.mountpoint.empty()) {
-                plan.error = part.path + " is already mounted at " + part.mountpoint + ".";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "%1 is already mounted at %2."),
+                    {part.path, part.mountpoint});
                 return plan;
             }
             plan.valid = true;
             plan.program = "mount";
             plan.args = {part.path, "/mnt/recovery-" + part.name};
-            plan.summary = "Mount " + part.path + " at /mnt/recovery-" + part.name;
+            plan.summary = insert_values(
+                translate("RecoveryPlan", "Mount %1 at /mnt/recovery-%2"),
+                {part.path, part.name});
             return plan;
 
         case DiskOpKind::Unmount:
             if (part.mountpoint.empty()) {
-                plan.error = part.path + " is not mounted.";
+                plan.error = insert_values(translate("RecoveryPlan", "%1 is not mounted."), {part.path});
                 return plan;
             }
             plan.valid = true;
             plan.program = "umount";
             plan.args = {part.path};
-            plan.summary = "Unmount " + part.path;
+            plan.summary = insert_values(translate("RecoveryPlan", "Unmount %1"), {part.path});
             return plan;
 
         case DiskOpKind::Resize:
@@ -2143,16 +2339,18 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                 return plan;
             }
             if (!part.mountpoint.empty() && fs_l != "btrfs") {
-                plan.error = "Unmount " + part.path + " before resizing.";
+                plan.error = insert_values(
+                    translate("RecoveryPlan", "Unmount %1 before resizing."),
+                    {part.path});
                 return plan;
             }
             if (!new_size_mb || new_size_mb > part.size_bytes / kMiB ||
                 new_size_mb * kMiB < part.min_size_bytes || new_size_mb * kMiB >= part.size_bytes) {
-                plan.error = "Target resize size is out of safe range.";
+                plan.error = translate("RecoveryPlan", "Target resize size is out of safe range.");
                 return plan;
             }
             if (fs_l == "btrfs" && !part.mountpoint.starts_with('/')) {
-                plan.error = "Mount the selected Btrfs volume before resizing it.";
+                plan.error = translate("RecoveryPlan", "Mount the selected Btrfs volume before resizing it.");
                 return plan;
             }
             plan.valid = true;
@@ -2166,11 +2364,13 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                 plan.program = "resize2fs";
                 plan.args = {part.path, std::to_string(new_size_mb) + "M"};
             }
-            plan.summary = "Resize " + part.path + " to " + std::to_string(new_size_mb) + " MiB";
+            plan.summary = insert_values(
+                translate("RecoveryPlan", "Resize %1 to %2 MiB"),
+                {part.path, std::to_string(new_size_mb)});
             return plan;
     }
 
-    plan.error = "Unknown disk operation.";
+    plan.error = translate("RecoveryPlan", "Unknown disk operation.");
     return plan;
 }
 
@@ -2219,19 +2419,21 @@ udevadm settle --timeout=10
 check_media
 )disk";
 
-bool prepare_disk_operation(DiskOpPlan& plan, const DiskInfo& disk, bool require_table) {
+bool prepare_disk_operation(DiskOpPlan& plan, const DiskInfo& disk, bool require_table, PlanText translate) {
     if (disk.path.empty() || !disk.size_bytes || disk.read_only || disk.is_live_medium) {
-        plan.error = "Choose a writable drive other than the active live medium.";
+        plan.error = translate("RecoveryPlan", "Choose a writable drive other than the active live medium.");
         return false;
     }
     for (const auto& part : disk.partitions) {
         if (part.read_only || !part.mountpoint.empty()) {
-            plan.error = "Check write access and unmount " + part.path + " before modifying the drive.";
+            plan.error = insert_values(
+                translate("RecoveryPlan", "Check write access and unmount %1 before modifying the drive."),
+                {part.path});
             return false;
         }
     }
     if (require_table && disk.table_kind == PartitionTableKind::None) {
-        plan.error = "Create a GPT or MBR partition table first.";
+        plan.error = translate("RecoveryPlan", "Create a GPT or MBR partition table first.");
         return false;
     }
     const auto* table = disk.table_kind == PartitionTableKind::GPT ? "gpt" :
@@ -2242,8 +2444,9 @@ bool prepare_disk_operation(DiskOpPlan& plan, const DiskInfo& disk, bool require
     return true;
 }
 
-bool prepare_partition_operation(DiskOpPlan& plan, const DiskInfo& disk, const PartitionInfo& part) {
-    if (!prepare_disk_operation(plan, disk, true)) return false;
+bool prepare_partition_operation(DiskOpPlan& plan, const DiskInfo& disk, const PartitionInfo& part,
+                                 PlanText translate) {
+    if (!prepare_disk_operation(plan, disk, true, translate)) return false;
     const auto selected = std::find_if(disk.partitions.begin(), disk.partitions.end(),
         [&](const PartitionInfo& p) { return p.path == part.path; });
     if (selected == disk.partitions.end() || part.path.empty() || part.parent_disk != disk.path ||
@@ -2252,7 +2455,8 @@ bool prepare_partition_operation(DiskOpPlan& plan, const DiskInfo& disk, const P
         selected->start_bytes != part.start_bytes || selected->size_bytes != part.size_bytes ||
         !part.start_bytes || part.start_bytes % 512 || !part.size_bytes || part.read_only ||
         !part.mountpoint.empty() || part.is_extended || selected->is_extended) {
-        plan.error = "Select an unmounted partition on this drive and refresh the layout.";
+        plan.error = translate("RecoveryPlan",
+            "Select an unmounted partition on this drive and refresh the layout.");
         return false;
     }
     plan.args[1] += R"disk(
@@ -2274,9 +2478,9 @@ read -r parent n start size id <<< "$row"
     return true;
 }
 
-DiskOpPlan plan_new_table(const DiskInfo& disk, bool gpt) {
+DiskOpPlan plan_new_table(const DiskInfo& disk, bool gpt, PlanText translate) {
     DiskOpPlan plan;
-    if (!prepare_disk_operation(plan, disk, false)) return plan;
+    if (!prepare_disk_operation(plan, disk, false, translate)) return plan;
     plan.args[1] += R"disk(
 parted -s "$disk" mklabel "$1"
 refresh
@@ -2286,28 +2490,31 @@ refresh
 )disk";
     plan.args.insert(plan.args.end(), {gpt ? "gpt" : "msdos", gpt ? "gpt" : "dos"});
     plan.valid = true;
-    plan.summary = std::string("Created an empty ") + (gpt ? "GPT" : "MBR") + " table on " + disk.path + ".";
+    plan.summary = insert_values(
+        translate("RecoveryPlan", "Created an empty %1 table on %2."),
+        {gpt ? "GPT" : "MBR", disk.path});
     return plan;
 }
 
 }  // namespace
 
-DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk) {
-    return plan_new_table(disk, true);
+DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk, PlanText translate) {
+    return plan_new_table(disk, true, translate);
 }
 
-DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk) {
-    return plan_new_table(disk, false);
+DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk, PlanText translate) {
+    return plan_new_table(disk, false, translate);
 }
 
-DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part) {
+DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part,
+                               PlanText translate) {
     DiskOpPlan plan;
-    if (!prepare_partition_operation(plan, disk, part)) return plan;
+    if (!prepare_partition_operation(plan, disk, part, translate)) return plan;
     if (op == DiskOpKind::Mount || op == DiskOpKind::Unmount || op == DiskOpKind::Resize) {
-        plan.error = "Choose an offline filesystem check or format operation.";
+        plan.error = translate("RecoveryPlan", "Choose an offline filesystem check or format operation.");
         return plan;
     }
-    const auto command = plan_disk_op(op, part);
+    const auto command = plan_disk_op(op, part, 0, {}, translate);
     if (!command.valid) return command;
     plan.args[1] += R"disk(
 if [ -n "$1" ]; then
@@ -2325,9 +2532,10 @@ exec "$@"
     return plan;
 }
 
-DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part) {
+DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part,
+                                     PlanText translate) {
     DiskOpPlan plan;
-    if (!prepare_partition_operation(plan, disk, part)) return plan;
+    if (!prepare_partition_operation(plan, disk, part, translate)) return plan;
     plan.args[1] += R"disk(
 sfdisk --verify "$disk"
 parted -s "$disk" rm "$number"
@@ -2340,26 +2548,26 @@ lsblk -brno TYPE,START,SIZE "$disk" |
     ' || fail "The original partition is still visible. Refresh the drive list."
 )disk";
     plan.valid = true;
-    plan.summary = "Deleted " + part.path + ".";
+    plan.summary = insert_values(translate("RecoveryPlan", "Deleted %1."), {part.path});
     return plan;
 }
 
 DiskOpPlan plan_disk_create_partition(const DiskInfo& disk,
                                       std::uint64_t size_gib,
                                       bool use_all_remaining,
-                                      std::string_view fstype) {
+                                      std::string_view fstype, PlanText translate) {
     DiskOpPlan plan;
-    if (!prepare_disk_operation(plan, disk, true)) return plan;
+    if (!prepare_disk_operation(plan, disk, true, translate)) return plan;
     const auto fs = to_lower(fstype);
     const bool esp = fs == "efi";
     const bool fat = esp || fs == "fat32" || fs == "vfat";
     if (!fat && fs != "ext4" && fs != "btrfs") {
-        plan.error = "Select ext4, Btrfs, FAT32 or EFI.";
+        plan.error = translate("RecoveryPlan", "Select ext4, Btrfs, FAT32 or EFI.");
         return plan;
     }
-    if (!mbr_can_add_partitions(disk, 1, false, &plan.error)) return plan;
+    if (!mbr_can_add_partitions(disk, 1, false, &plan.error, translate)) return plan;
     if (!esp && !use_all_remaining && (size_gib == 0 || size_gib > disk.size_bytes / kGiB)) {
-        plan.error = "Select a partition size that fits the drive.";
+        plan.error = translate("RecoveryPlan", "Select a partition size that fits the drive.");
         return plan;
     }
     // Constrain formatting to the exact aligned extent shown for confirmation.
@@ -2382,7 +2590,7 @@ DiskOpPlan plan_disk_create_partition(const DiskInfo& disk,
     }
     const auto needed = esp ? 512ULL : use_all_remaining ? length : size_gib * 1024ULL;
     if (needed == 0 || needed > length || (fat && needed < 64) || (fs == "btrfs" && needed < 128)) {
-        plan.error = "No aligned free region can hold the requested partition.";
+        plan.error = translate("RecoveryPlan", "No aligned free region can hold the requested partition.");
         return plan;
     }
 
@@ -2444,7 +2652,9 @@ case "$fs" in efi|fat32) expected=vfat ;; esac
     plan.new_partition_bytes = needed * kMiB;
     plan.args.insert(plan.args.end(), {std::to_string(first * kMiB), std::to_string(plan.new_partition_bytes), fs});
     plan.valid = true;
-    plan.summary = "Created a " + std::to_string(needed) + " MiB " + fs + " partition on " + disk.path + ".";
+    plan.summary = insert_values(
+        translate("RecoveryPlan", "Created a %1 MiB %2 partition on %3."),
+        {std::to_string(needed), fs, disk.path});
     return plan;
 }
 

@@ -64,8 +64,13 @@ the paths and capacities with `lsblk` before selecting any target.
 
 The same test loads the embedded German catalog, checks language selection
 and drive labels, and cancels a German deletion warning before reopening
-Recovery in English. `python3 tests/test_recovery_language.py` checks
-placeholders and diagnostic line breaks. With Qt Linguist tools installed
+Recovery in English. On a short screen it also scrolls a German install
+plan and verifies that the confirmation starts unchecked. A stub installer
+reports a step, then exits without a completion marker. Recovery must
+show the translated step, keep the original log and refuse success.
+`python3 tests/test_recovery_language.py` checks placeholders, diagnostic
+line breaks and coverage of the installer’s progress labels.
+With Qt Linguist tools installed
 it also compares the catalog with a fresh extraction in a temporary folder.
 Use `recovery-mode --language de --page install --screenshot install-de.png`
 to inspect the German install options in the VM.

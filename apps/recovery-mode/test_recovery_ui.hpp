@@ -37,7 +37,11 @@ static int checkGermanRecovery(const QTemporaryDir& bin) {
         german_recovery("en", "finn.recovery.lang=de", de)) return 101;
     QTranslator translator;
     if (!load_german_recovery(translator)) return 102;
-    RecoveryWindow window(false, bin.filePath("fake-installer"));
+    if (install_step_text("REPAIR BOOTLOADER") != "Bootloader reparieren" ||
+        install_step_text("REINSTALL (PRESERVING USER DATA ON /dev/testa1)") !=
+            "Neu installieren und Benutzerdaten auf /dev/testa1 erhalten" ||
+        install_step_text("OTHER /dev/testa1") != "OTHER /dev/testa1") return 113;
+    RecoveryWindow window(false, bin.filePath("test-progress"));
     window.resize(1280, 800);
     window.show();
     QTest::qWait(80);
@@ -55,6 +59,24 @@ static int checkGermanRecovery(const QTemporaryDir& bin) {
         disks[1]->isEnabled() || !disks[1]->accessibleName().contains("Live-Medium") ||
         disks[2]->isEnabled() || !disks[2]->accessibleName().contains(QStringLiteral("Schreibgeschützt")))
         return 106;
+    window.resize(854, 480);
+    window.openPage("review");
+    QTest::qWait(80);
+    auto* review = pages->currentWidget()->findChild<QScrollArea*>();
+    auto* confirm = pages->currentWidget()->findChild<OobeToggleRow*>();
+    if (!review || !confirm || confirm->toggle()->isChecked() ||
+        confirm->toggle()->accessibleName() != QStringLiteral("/dev/testa löschen")) return 108;
+    auto* warning = review->widget()->findChild<QLabel*>(QString{}, Qt::FindDirectChildrenOnly);
+    if (!warning || !warning->text().contains(QStringLiteral("Auf /dev/testa werden alle Partitionen")) ||
+        warning->text().contains("%1") || warning->height() < warning->heightForWidth(warning->width())) return 109;
+    auto* bar = review->verticalScrollBar();
+    if (bar->maximum() <= 0 || bar->value() != 0) return 110;
+    QTest::keyClick(review, Qt::Key_PageDown);
+    if (bar->value() == 0 || confirm->toggle()->isChecked()) return 111;
+    window.openPage("review");
+    QTest::qWait(80);
+    if (bar->value() != 0) return 112;
+    window.resize(1280, 800);
     window.openPage("disks");
     QTest::qWait(80);
     bool canceled = false;
@@ -73,6 +95,30 @@ static int checkGermanRecovery(const QTemporaryDir& bin) {
     }
     if (!canceled || QFileInfo::exists(bin.filePath("called")) ||
         QFileInfo::exists(bin.filePath("unrelated"))) return 107;
+    window.openPage("review");
+    QTest::qWait(80);
+    confirm = pages->currentWidget()->findChild<OobeToggleRow*>();
+    OobeCircleNavButton* next = nullptr;
+    for (auto* button : window.findChildren<OobeCircleNavButton*>())
+        if (button->isVisible() && button->accessibleName() == "Weiter") next = button;
+    if (!confirm || !next || next->isEnabled() || confirm->toggle()->isChecked()) return 114;
+    confirm->toggle()->click();
+    next->click();
+    if (pages->currentIndex() != RecoveryWindow::PageInstallProgress) return 115;
+    auto* log = pages->currentWidget()->findChild<QPlainTextEdit*>();
+    if (!log || !QTest::qWaitFor([&] {
+            for (auto* label : pages->currentWidget()->findChildren<QLabel*>())
+                if (label->text() == "Chroot und Bootloader einrichten") return true;
+            return false;
+        }, 2500)) return 116;
+    QFile resume(bin.filePath("test-progress.resume"));
+    if (!resume.open(QIODevice::WriteOnly)) return 117;
+    if (!QTest::qWaitFor([&] { return log->isVisible(); }, 2500)) return 118;
+    const auto raw = log->toPlainText();
+    if (!raw.contains("--disk /dev/testa") || !raw.contains("--mode clean") ||
+        raw.contains("--language") || raw.contains("--keyboard") ||
+        !raw.contains("===== [7/8] CHROOT & BOOTLOADER =====") ||
+        !raw.contains(QStringLiteral("den Abschluss nicht bestätigt"))) return 119;
     return 0;
 }
 
@@ -87,6 +133,16 @@ static int checkDiskChoices() {
     };
     const auto marker = bin.filePath("called");
     const auto unrelated = bin.filePath("unrelated");
+    if (!tool("test-progress", R"(echo "$@"
+echo '===== [7/8] CHROOT & BOOTLOADER ====='
+echo '===== [8/0] INVALID ====='
+i=0
+while [ ! -f "$0.resume" ] && [ "$i" -lt 100 ]; do
+    /bin/sleep 0.05
+    i=$((i + 1))
+done
+exit 0
+)")) return 51;
     if (!tool("bash", "echo called >> \"" + marker.toUtf8() + "\"\nexit 1\n")) return 51;
     for (const auto* name : {"sgdisk", "mkfs.ext4", "swapoff", "umount", "partprobe", "bootctl"}) {
         if (!tool(name, "echo called >> \"" + unrelated.toUtf8() + "\"\nexit 1\n")) return 51;

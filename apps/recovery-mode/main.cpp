@@ -618,6 +618,7 @@ public:
 
     QVBoxLayout* listLayout() const { return list_lay_; }
     QWidget* hostWidget() const { return host_; }
+    void scrollToTop() { scroll_->verticalScrollBar()->setValue(0); }
 
 protected:
     void resizeEvent(QResizeEvent* event) override {
@@ -1097,6 +1098,44 @@ bool german_recovery(const QString& requested, const QByteArray& cmdline, const 
 bool load_german_recovery(QTranslator& translator) {
     return translator.load(QStringLiteral(":/recovery/recovery_de.qm")) &&
            QCoreApplication::installTranslator(&translator);
+}
+
+constexpr PlanText plan_text{[](const char* context, const char* source) {
+    return QCoreApplication::translate(context, source).toStdString();
+}};
+
+// Keep the wire format and diagnostic log verbatim, including unfamiliar stages.
+QString install_step_text(const QString& label) {
+    static constexpr const char* steps[] = {
+        QT_TRANSLATE_NOOP("RecoveryStep", "CHECK AND SHRINK FILESYSTEM"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "CHROOT & BOOTLOADER"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "DEPLOY BASE SYSTEM"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "FORMAT"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "FORMAT FINNOS ROOT (PRESERVING EXISTING OS)"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "FORMAT FINNOS ROOT (PRESERVING EXISTING OSES)"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "FORMAT SELECTED PARTITION (PRESERVING OTHER OSES)"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "FSTAB"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "MANAGED SETUP"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "MOUNT"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "MOUNT FOR BOOTLOADER REPAIR"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "PARTITION UNALLOCATED SPACE (PRESERVING EXISTING OSES)"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "PREPARE STORAGE"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "PREREQS"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "REPAIR BOOTLOADER"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "REPAIR COMPLETE"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "VERIFY"),
+        QT_TRANSLATE_NOOP("RecoveryStep", "VERIFY OFFLINE OS IMAGE"),
+    };
+    for (const char* step : steps) {
+        if (label == QLatin1String(step)) return QCoreApplication::translate("RecoveryStep", step);
+    }
+    static const QRegularExpression reinstall(QStringLiteral(R"(^REINSTALL \(PRESERVING USER DATA ON (.+)\)$)"));
+    const auto match = reinstall.match(label);
+    if (match.hasMatch()) {
+        return QCoreApplication::translate("RecoveryStep", "REINSTALL (PRESERVING USER DATA ON %1)")
+            .arg(match.captured(1));
+    }
+    return label;
 }
 
 bool owner_signed_live() {
@@ -2020,13 +2059,13 @@ private:
 
     // ── Page 3: Review & Explicit Destructive Confirmation ───────────────────
     QWidget* buildInstallReviewPage() {
-        auto* host = new QWidget();
-        host->setFixedWidth(oobe_content_width() + 6);
-        auto* col = new QVBoxLayout(host);
-        col->setContentsMargins(0, 0, 6, 0);
+        review_list_ = new OobeProgressiveList();
+        auto* host = review_list_->hostWidget();
+        auto* col = review_list_->listLayout();
         col->setSpacing(12);
 
         review_label_ = new QLabel(host);
+        review_label_->setFixedWidth(oobe_content_width());
         review_label_->setTextFormat(Qt::PlainText);
         review_label_->setFont(oobe_font(14, QFont::Normal));
         review_label_->setWordWrap(true);
@@ -2042,7 +2081,14 @@ private:
         return create_oobe_split_page(QStringLiteral("shield"),
                                       tr("Review changes"),
                                       tr("Review carefully before proceeding."),
-                                      host);
+                                      review_list_);
+    }
+
+    void showReviewText(const QString& text) {
+        // Keep every warning above the confirmation, even at large text scales.
+        review_label_->setText(text);
+        review_label_->setMinimumHeight(review_label_->heightForWidth(review_label_->width()));
+        review_list_->scrollToTop();
     }
 
     InstallRequest buildCurrentRequest() const {
@@ -2087,13 +2133,13 @@ private:
         }
 
         const InstallRequest req = buildCurrentRequest();
-        current_plan_ = plan_install(req, disks_, host_env_);
+        current_plan_ = plan_install(req, disks_, host_env_, plan_text);
 
         std::string destructive_target = req.target_disk;
         if (req.mode == InstallMode::TargetPartition) destructive_target = req.target_partition;
 
         if (!current_plan_.valid) {
-            review_label_->setText(QString::fromStdString(current_plan_.error));
+            showReviewText(QString::fromStdString(current_plan_.error));
         } else {
             QStringList lines;
             for (const auto& fix : current_plan_.auto_fixes) {
@@ -2105,7 +2151,7 @@ private:
             for (const auto& warn : current_plan_.warnings) {
                 lines << QStringLiteral("\u26A0 ") + QString::fromStdString(warn);
             }
-            review_label_->setText(lines.join(QLatin1Char('\n')));
+            showReviewText(lines.join(QLatin1Char('\n')));
 
             if (needsConfirmation() && review_confirm_lay_) {
                 auto* toggle = new OobeToggleRow(
@@ -2169,13 +2215,22 @@ private:
     }
 
     void parseInstallStepLine(const QString& line) {
-        static const QRegularExpression step_re(QStringLiteral(R"(=====\s*\[(\d+)/(\d+)\]\s*(.+?)\s*=====)"));
+        if (line == QLatin1String("===== MANAGED SETUP =====")) {
+            install_step_lbl_->setText(install_step_text(QStringLiteral("MANAGED SETUP")));
+            return;
+        }
+        static const QRegularExpression step_re(QStringLiteral(R"(^=====\s*\[(\d+)/(\d+)\]\s*(.+?)\s*=====$)"));
         const auto m = step_re.match(line);
         if (m.hasMatch()) {
-            const int cur = m.captured(1).toInt();
-            const int tot = std::max(1, m.captured(2).toInt());
+            bool valid = false;
+            const int cur = m.captured(1).toInt(&valid);
+            const int tot = m.captured(2).toInt();
+            if (!valid || tot <= 0 || cur > tot) return;
             const QString label = m.captured(3).trimmed();
-            if (install_step_lbl_) install_step_lbl_->setText(label);
+            if (install_step_lbl_) {
+                install_step_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader && cur == 0
+                    ? tr("Checking the selected system.") : install_step_text(label));
+            }
             if (install_detail_lbl_) {
                 install_detail_lbl_->setText(tr("Step %1 of %2").arg(cur).arg(tot));
             }
@@ -2224,12 +2279,12 @@ private:
         if (needsConfirmation() && !destructive_confirmed_) return;
         if (!writableDiskAt(selected_disk_idx_)) return;
         const auto fresh = probe_system_disks();
-        if (plan_install(buildCurrentRequest(), fresh, host_env_) != current_plan_) {
+        if (plan_install(buildCurrentRequest(), fresh, host_env_, plan_text) != current_plan_) {
             disks_ = fresh;
             detected_oses_ = detect_oses(disks_);
             current_plan_ = {};
             destructive_confirmed_ = false;
-            review_label_->setText(tr("The drive or partition layout changed. Go back and review the target again."));
+            showReviewText(tr("The drive or partition layout changed. Go back and review the target again."));
             review_confirm_host_->hide();
             updateChrome();
             return;
@@ -2441,7 +2496,7 @@ private:
         connect(b_efi, &QAbstractButton::clicked, this, [this]() {
             if (!writableDiskAt(du_selected_disk_)) return;
             const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-            const auto plan = plan_disk_create_partition(d, 0, false, "efi");
+            const auto plan = plan_disk_create_partition(d, 0, false, "efi", plan_text);
             if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
             if (!confirmDiskChange(tr("Create and format a 512 MiB EFI partition on %1?")
                                        .arg(drive_label(d)), tr("Create partition"))) return;
@@ -2488,8 +2543,8 @@ private:
     void updateNewPartitionSliderBounds(bool reset = true) {
         if (!writableDiskAt(du_selected_disk_) || !du_new_size_slider_) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        const auto plan = plan_disk_create_partition(d, 0, true, du_new_fs_.toStdString());
-        du_create_efi_->setEnabled(plan_disk_create_partition(d, 0, false, "efi").valid);
+        const auto plan = plan_disk_create_partition(d, 0, true, du_new_fs_.toStdString(), plan_text);
+        du_create_efi_->setEnabled(plan_disk_create_partition(d, 0, false, "efi", plan_text).valid);
         du_create_apply_->setEnabled(plan.valid);
         du_new_size_slider_->setVisible(plan.valid);
         if (!plan.valid) {
@@ -2641,7 +2696,7 @@ private:
         const bool use_all = size_gib == du_new_size_slider_->maximum();
         const auto plan = plan_disk_create_partition(
             d, static_cast<std::uint64_t>(size_gib),
-            use_all, du_new_fs_.toStdString());
+            use_all, du_new_fs_.toStdString(), plan_text);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (!confirmDiskChange(tr("Create and format a %1 MiB %2 partition on %3?")
                                    .arg(plan.new_partition_bytes / (1024 * 1024)).arg(du_new_fs_, drive_label(d)),
@@ -2660,7 +2715,7 @@ private:
         }
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
-        const auto plan = plan_disk_delete_partition(d, part);
+        const auto plan = plan_disk_delete_partition(d, part, plan_text);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (!confirmDiskChange(tr("Delete %1? The data on this partition will be lost.")
                                    .arg(QString::fromStdString(part.path)), tr("Delete partition"))) return;
@@ -2672,7 +2727,8 @@ private:
     void wipeDiskTable(PartitionTableKind kind) {
         if (!writableDiskAt(du_selected_disk_)) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        const auto plan = (kind == PartitionTableKind::MBR) ? plan_disk_wipe_mbr(d) : plan_disk_wipe_gpt(d);
+        const auto plan = (kind == PartitionTableKind::MBR)
+            ? plan_disk_wipe_mbr(d, plan_text) : plan_disk_wipe_gpt(d, plan_text);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         const auto table = kind == PartitionTableKind::MBR ? QStringLiteral("MBR") : QStringLiteral("GPT");
         if (!confirmDiskChange(tr("Create a new %1 table on %2? This erases all partitions on the drive.")
@@ -2690,7 +2746,7 @@ private:
         }
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
         const auto& disk = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        const auto plan = plan_offline_disk_op(kind, disk, part);
+        const auto plan = plan_offline_disk_op(kind, disk, part, plan_text);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (kind == DiskOpKind::FormatExt4 &&
             !confirmDiskChange(tr("Format %1 as ext4? This erases all data on the partition.")
@@ -3182,6 +3238,7 @@ private:
     QPointer<FinnPointerOverlay> pointer_overlay_;
     InstallPlan current_plan_;
     bool destructive_confirmed_ = false;
+    OobeProgressiveList* review_list_ = nullptr;
     QLabel* review_label_ = nullptr;
     QWidget* review_confirm_host_ = nullptr;
     QVBoxLayout* review_confirm_lay_ = nullptr;

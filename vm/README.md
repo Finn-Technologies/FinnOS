@@ -67,8 +67,11 @@ otherwise. To select German on live media, append `finn.recovery.lang=de`
 to the Recovery boot entry. Use `finn.recovery.lang=en` for English. The
 last recognized option wins. When launching the program directly,
 `recovery-mode --language de` or `--language en` overrides the boot option.
-This controls the Recovery interface only. Keyboard layout, installed
-language and the original output from system tools stay independent.
+This controls the Recovery interface, including proposed disk changes,
+erasure warnings and installer progress. Scroll through long plans with
+Page Down and Page Up. Review the target device before confirming.
+Language selection leaves the keyboard layout, installed language, device
+names and original output from system tools unchanged.
 
 With an explicit `console=ttyS0,115200` on x86_64 or `console=ttyAMA0,115200` on ARM64, the installer mirrors progress once to the writable serial port and carries the console into the installed boot entry. The live image permits root access through that port. Keep it private. The installed serial console requires a login.
 

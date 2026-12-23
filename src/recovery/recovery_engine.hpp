@@ -283,13 +283,21 @@ OfflineImageInfo discover_offline_image(const std::vector<std::string>& extra_se
 // Verify integrity of a discovered offline image (checks required structure + SHA-512 sidecar if present).
 bool verify_offline_image(OfflineImageInfo& image);
 
+// Only static display messages are looked up. Disk metadata, process arguments
+// and the offline install protocol stay independent of the UI language.
+struct PlanText {
+    using Lookup = std::string (*)(const char* context, const char* source);
+    Lookup lookup = nullptr;
+    std::string operator()(const char* context, const char* source) const;
+};
+
 // Validate and generate an auto-remediating installation / dual-boot / recovery plan.
 // Automatically handles missing EFI partitions, tiny 100 MiB Windows ESPs, missing
 // GPT BIOS Boot partitions, MBR 4-primary limits, and offline-only deployment.
 // Never includes user account, hostname, or timezone flags (strictly OOBE).
 InstallPlan plan_install(const InstallRequest& req,
                          const std::vector<DiskInfo>& disks,
-                         const HostEnvironment& env);
+                         const HostEnvironment& env, PlanText translate = {});
 
 // Overload defaulting to UEFI host environment (with offline image check skipped unless provided).
 InstallPlan plan_install(const InstallRequest& req,
@@ -299,20 +307,22 @@ InstallPlan plan_install(const InstallRequest& req,
 DiskOpPlan plan_disk_op(DiskOpKind op,
                         const PartitionInfo& part,
                         std::uint64_t new_size_mb = 0,
-                        const std::string& new_label = {});
+                        const std::string& new_label = {}, PlanText translate = {});
 
 // Recheck the parent and partition in the same process as the offline operation.
-DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part);
+DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part,
+                               PlanText translate = {});
 
 // Build safe Disk Utility whole-disk / partition-table command plans (GPT & MBR safe).
 // Every plan refuses the active live/recovery medium and read-only disks.
-DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk);
-DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk);
-DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part);
+DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk, PlanText translate = {});
+DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk, PlanText translate = {});
+DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part,
+                                     PlanText translate = {});
 DiskOpPlan plan_disk_create_partition(const DiskInfo& disk,
                                       std::uint64_t size_gib,
                                       bool use_all_remaining,
-                                      std::string_view fstype);
+                                      std::string_view fstype, PlanText translate = {});
 
 // Format byte count as human-readable size (e.g. "256.0 GB").
 std::string format_bytes(std::uint64_t bytes);

@@ -41,13 +41,22 @@ class RecoveryLanguageTest(unittest.TestCase):
         self.assertIn(("RecoveryWindow", "Install FinnOS"), seen)
         self.assertIn(("RecoveryWindow", "Delete %1? The data on this partition will be lost."), seen)
         self.assertIn(("OobeCircleNavButton", "Back"), seen)
+        self.assertIn(("RecoveryPlan", "All existing partitions and data on %1 will be permanently erased."), seen)
+
+    def test_installer_progress_labels(self):
+        script = (RECOVERY.parents[1] / "vm/finn-install.sh").read_text()
+        steps = re.findall(r'^\s*step "(?:\[\d+/\d+\] )?([^"]+)"', script, re.MULTILINE)
+        expected = {label.replace("$ROOT", "%1") for label in steps}
+        actual = {label for (context, label), _ in messages(GERMAN) if context == "RecoveryStep"}
+        self.assertEqual(expected, actual)
 
     @unittest.skipUnless(LUPDATE, "Qt Linguist tools unavailable")
     def test_catalog_matches_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             extracted = Path(tmp) / "extracted.ts"
             subprocess.run(
-                [LUPDATE, "main.cpp", "-no-obsolete", "-locations", "none", "-ts", str(extracted)],
+                [LUPDATE, "main.cpp", "../../src/recovery/recovery_engine.cpp",
+                 "-no-obsolete", "-locations", "none", "-ts", str(extracted)],
                 cwd=RECOVERY, check=True, capture_output=True,
             )
             self.assertEqual({key for key, _ in messages(extracted)}, {key for key, _ in messages(GERMAN)})
