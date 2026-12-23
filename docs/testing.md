@@ -39,11 +39,17 @@ For a standard ISO with graphical Recovery, run
 `FINNOS_ISO=finnos.iso FINN_REQUIRE_LIVE_RECOVERY=1 python3 -m unittest tests.test_x86_boot.QemuBootTest`.
 Check both the serial installer prompt and the tty1 startup message, then
 interact with Recovery to verify rendering and input. With `FINNOS_FULL_INSTALL=1`,
-the separate `QemuFullInstallTest` checks unattended installs and disk-only boots.
+the separate `QemuFullInstallTest` checks unattended installations and disk-only
+boots on single-slot BIOS, A/B BIOS and A/B UEFI systems. Each disk must
+reach the serial login prompt after removal of the ISO and direct kernel.
 These guests use the local serial log and run with networking disabled.
 The UEFI test keeps the guest's firmware variables across the reboot. Use
 `OVMF_CODE` and `OVMF_VARS` to select a matching firmware pair when needed.
 The full install check extracts the kernel and initramfs with xorriso or bsdtar.
+The installer harness also checks the generated Recovery entries. With a
+separate `/boot` partition, GRUB locates the kernel by that partition’s UUID
+and mounts the system by its root UUID. On an A/B disk both firmware paths
+use slot A’s kernel and initramfs for that original root.
 
 The offscreen Recovery UI test uses duplicate drive names and isolated stub
 tools. It checks that canceling a disk change runs no helper, a confirmed

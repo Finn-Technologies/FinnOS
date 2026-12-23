@@ -1749,8 +1749,8 @@ exec /usr/bin/install "$@"
 
     def test_chroot_installs_the_requested_firmware_and_checks_its_menu(self):
         script = (Path(ROOT) / "vm/finn-chroot.sh").read_text()
-        script = script[script.index("\nefi=0\n"):script.rindex("\nfinish_install")]
-        script = re.sub(r"(?<![a-zA-Z0-9_/])/(boot|usr)\b", r"./\1", script)
+        script = script[script.index("\nrecovery_uuid="):script.rindex("\nfinish_install")]
+        script = re.sub(r"(?<![a-zA-Z0-9_/])/(boot|usr|etc)\b", r"./\1", script)
         for firmware, mode, esp, failure, success in (
             ("uefi", "repair-boot", "./boot", "", True),
             ("uefi", "partition", "./boot/efi", "", True),
@@ -1762,16 +1762,27 @@ exec /usr/bin/install "$@"
             ("bios", "clean", "./boot", "bios", False),
             ("bios", "repair-boot", "", "menu", False),
             ("bios", "repair-boot", "", "", True),
+            ("bios", "ab", "./boot", "menu", False),
+            ("bios", "ab", "./boot", "", True),
+            ("uefi", "ab", "./boot", "", True),
+            ("bios", "clean", "./boot", "missing-uuid", False),
         ):
             with self.subTest(firmware=firmware, mode=mode, failure=failure), tempfile.TemporaryDirectory() as tmp:
                 h = _InstallerHarness(tmp)
                 boot = Path(h.tmp) / "boot"
+                drop_ins = Path(h.tmp) / "etc/grub.d"
+                drop_ins.mkdir(parents=True)
                 (boot / "loader/entries").mkdir(parents=True)
                 (boot / "loader/entries/stale.conf").write_text("root=UUID=test-root\n")
                 if failure == "occupied":
                     (boot / "efi/EFI/BOOT").mkdir(parents=True)
                     (boot / "efi/EFI/BOOT/BOOTX64.EFI").write_text("existing")
                 h._write_tool("uname", "echo x86_64")
+                h._write_tool("findmnt", '[[ "$*" == "-nro SOURCE -M ./boot" ]] && echo /dev/test-esp')
+                h._write_tool("blkid", '''
+if [ "$1" = -p ]; then echo gpt
+elif [[ "$*" == "-s UUID -o value /dev/test-esp" && "$FAILURE" != missing-uuid ]]; then echo test-esp
+fi''')
                 h._write_tool("bootctl", '[ "$FAILURE" != efi ]')
                 h._write_tool("grub-install", f'''
 echo "grub-install $*" >> "{h.calls_log}"
@@ -1786,14 +1797,28 @@ case "$1" in
 esac''')
                 h._write_tool("grub-mkconfig", '''
 if [ "$FAILURE" = menu ]; then echo "root=UUID=wrong" > "$2"
+elif [ "$FINN_AB_SLOTS" = "1" ]; then
+    echo 'root=PARTLABEL=$finnos_root_slot root=PARTLABEL=FINNOS_A root=PARTLABEL=FINNOS_B' > "$2"
 else echo "root=UUID=$ROOTUUID" > "$2"; fi''')
                 env = dict(os.environ, PATH=h.bin_dir + os.pathsep + os.environ["PATH"], ROOTUUID="test-root",
-                           FINN_DISK=h.disk, FINN_FIRMWARE=firmware, FINN_INSTALL_MODE=mode,
-                           FINN_AB_SLOTS="0", ESP_MOUNT=esp, serial_args="", t2_args="", FAILURE=failure)
+                           FINN_DISK=h.disk, FINN_FIRMWARE=firmware, FINN_INSTALL_MODE="clean" if mode == "ab" else mode,
+                           FINN_AB_SLOTS=str(int(mode == "ab")), ESP_MOUNT=esp, serial_args="", t2_args="", FAILURE=failure)
                 result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=h.tmp,
                                         capture_output=True, text=True, env=env)
                 self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-                if firmware == "uefi" and mode != "clean":
+                if success:
+                    grub = (drop_ins / "40_finnos_dualboot").read_text()
+                    uuid = "test-esp" if esp == "./boot" else "test-root"
+                    self.assertIn(f"--set=root {uuid}\n", grub)
+                    prefix = "" if esp == "./boot" else "./boot"
+                    kernel = "/finnos/a/vmlinuz" if mode == "ab" else f"{prefix}/vmlinuz-linux"
+                    initrd = "/finnos/a/initramfs.img" if mode == "ab" else f"{prefix}/initramfs-linux.img"
+                    self.assertIn(f"linux {kernel} root=UUID=test-root rw finn.recovery", grub)
+                    self.assertIn(f"initrd {initrd}\n", grub)
+                    if esp == "./boot":
+                        recovery = (boot / "loader/entries/finnos-recovery.conf").read_text()
+                        self.assertIn(f"linux {kernel}\ninitrd {initrd}\noptions root=UUID=test-root", recovery)
+                if firmware == "uefi" and mode not in ("clean", "ab"):
                     self.assertNotIn("--target=i386-pc", h.calls())
                 if failure == "occupied":
                     self.assertNotIn("--removable", h.calls())

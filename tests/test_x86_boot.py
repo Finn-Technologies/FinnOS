@@ -636,6 +636,9 @@ class QemuFullInstallTest(unittest.TestCase):
     def test_uefi_ab_installer_completes_on_a_disk(self):
         self._run_disk_install(uefi=True, ab_slots=True)
 
+    def test_bios_ab_installer_completes_on_a_disk(self):
+        self._run_disk_install(uefi=False, ab_slots=True)
+
 
 if __name__ == "__main__":
     unittest.main()
