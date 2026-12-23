@@ -92,6 +92,7 @@ struct OfflineImageInfo {
 };
 
 struct FreeRegion {
+    bool operator==(const FreeRegion&) const = default;
     std::uint64_t start_bytes = 0;
     std::uint64_t end_bytes = 0; // exclusive, including for ranges reported by parted
     std::uint64_t size_bytes = 0;
@@ -99,6 +100,7 @@ struct FreeRegion {
 };
 
 struct PartitionInfo {
+    bool operator==(const PartitionInfo&) const = default;
     std::string name;        // e.g. nvme0n1p1
     std::string path;        // e.g. /dev/nvme0n1p1
     std::string parent_disk; // e.g. /dev/nvme0n1
@@ -128,6 +130,7 @@ struct PartitionInfo {
 };
 
 struct DiskInfo {
+    bool operator==(const DiskInfo&) const = default;
     std::string name;        // e.g. nvme0n1
     std::string path;        // e.g. /dev/nvme0n1
     std::string model;
@@ -195,6 +198,7 @@ struct InstallRequest {
 };
 
 struct InstallPlan {
+    bool operator==(const InstallPlan&) const = default;
     bool valid = false;
     std::string error;
     InstallMode mode = InstallMode::CleanErase;
@@ -209,6 +213,8 @@ struct InstallPlan {
     std::vector<std::string> warnings;
     std::vector<std::string> steps;
     std::vector<std::string> finn_install_args;
+    // An unchanged device path or command line can still point at different media.
+    std::vector<DiskInfo> reviewed_disks;
 };
 
 enum class DiskOpKind {

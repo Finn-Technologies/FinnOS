@@ -18,7 +18,7 @@ static int checkDiskChoices() {
     for (const auto* name : {"sgdisk", "mkfs.ext4", "swapoff", "umount", "partprobe", "bootctl"}) {
         if (!tool(name, "echo called >> \"" + unrelated.toUtf8() + "\"\nexit 1\n")) return 51;
     }
-    if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[
+    const QByteArray layout = R"(printf '%s\n' '{"blockdevices":[
         {"name":"testa","type":"disk","model":"Same","size":51539607552,"pttype":"gpt",
          "children":[{"name":"testa1","type":"part","fstype":"ext4","start":2048,
                       "partuuid":"f4d71c7a-cdf8-4374-b649-6dc89a783b05","size":4294967296}]},
@@ -26,7 +26,8 @@ static int checkDiskChoices() {
          "children":[{"name":"testb1","type":"part","mountpoint":"/run/archiso/bootmnt"}]},
         {"name":"testc","type":"disk","ro":true,"model":"Same","size":2147483648,
          "children":[{"name":"testc1","type":"part","fstype":"ext4"}]}]}'
-)")) return 52;
+)";
+    if (!tool("lsblk", layout)) return 52;
     const auto path = qgetenv("PATH");
     qputenv("PATH", bin.path().toUtf8());
     RecoveryWindow window(false, bin.filePath("fake-installer"));
@@ -161,6 +162,15 @@ exit 7
         QTest::keyClick(&window, Qt::Key_Escape);
         if (pages->currentIndex() != RecoveryWindow::PageHub) return 79;
     }
+    auto* reviewed = selectRepair();
+    if (!reviewed || !tool("fake-installer", "echo started > \"" + unrelated.toUtf8() + "\"\n")) return 80;
+    if (!tool("lsblk", QByteArray(layout).replace("f4d71c7a", "ad1b9a4e"))) return 81;
+    reviewed->click();
+    if (reviewed->isEnabled() || pages->currentIndex() != RecoveryWindow::PageInstallReview) return 82;
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTest::qWait(60);
+    const auto replacement = pages->currentWidget()->findChildren<OobeOptionRow*>();
+    if (replacement.size() != 1 || replacement.first()->isSelected() || QFileInfo::exists(unrelated)) return 83;
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[{"name":"testc","type":"disk","ro":true}]}'
 )")) return 58;
     RecoveryWindow blocked(true);

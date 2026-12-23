@@ -1637,6 +1637,7 @@ private:
             if (selected_mode_ == InstallMode::RepairBootloader) goTo(PageBootRepair);
             else goTo(selected_mode_ == InstallMode::ReinstallPreserveData ? PageHub : PageInstallMode);
         } else if (idx == PageInstallReview) {
+            if (!current_plan_.valid) refreshTargets();
             goTo(PageInstallTarget);
         }
     }
@@ -2093,6 +2094,7 @@ private:
 
     void refreshReview() {
         destructive_confirmed_ = false;
+        review_confirm_host_->show();
         if (review_confirm_lay_) {
             while (QLayoutItem* it = review_confirm_lay_->takeAt(0)) {
                 if (it->widget()) it->widget()->deleteLater();
@@ -2233,6 +2235,18 @@ private:
         if (!current_plan_.valid || current_plan_.finn_install_args.empty()) return;
         if (needsConfirmation() && !destructive_confirmed_) return;
         if (!writableDiskAt(selected_disk_idx_)) return;
+        const auto fresh = probe_system_disks();
+        if (plan_install(buildCurrentRequest(), fresh, host_env_) != current_plan_) {
+            disks_ = fresh;
+            detected_oses_ = detect_oses(disks_);
+            current_plan_ = {};
+            destructive_confirmed_ = false;
+            review_label_->setText(QStringLiteral("The drive or partition layout changed. "
+                                                   "Go back and review the target again."));
+            review_confirm_host_->hide();
+            updateChrome();
+            return;
+        }
         install_failed_ = false;
         install_error_.clear();
         goTo(PageInstallProgress);

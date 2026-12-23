@@ -523,6 +523,8 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
 
     def test_invalid_storage_request_never_becomes_clean_install(self):
         for args, message in (
+            (["--disk-seq", "1+2"], "disk sequence"),
+            (["--esp-disk-seq", "13"], "--esp-part"),
             (["--mode", "dual-boot-free"], "--mode"),
             (["--mode="], "--mode"),
             (["--mode", "repair-boot", "--mode=clean"], "--mode"),
@@ -583,6 +585,26 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
                 result = h.run(["--disk", h.disk, "--yes", "--offline-only"])
                 self.assert_no_disk_writes(h, result, message)
                 self.assertNotIn("umount ", h.calls())
+
+    def test_recheck_reviewed_drive_sequences_before_storage_changes(self):
+        for target, esp, message in (("41", "42", "changed since review"),
+                                     ("42", "43", "changed since review"),
+                                     ("42", "42", ""), ("42", "42", "cannot verify disk sequence")):
+            with self.subTest(target=target, esp=esp, message=message), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "vfat", "size": 512 * 1024**2},
+                    {"name": "nvme0n1p2", "partn": 2, "fstype": "ext4", "size": 50 * 1024**3},
+                ])
+                h._write_tool("blockdev", "exit 1" if message.startswith("cannot") else
+                              '[ "$1" = --getdiskseq ] && echo 42')
+                result = h.run(["--disk", h.disk, "--disk-seq", target, "--esp-disk-seq", esp,
+                                "--mode", "partition", "--root-part", h.disk + "p2",
+                                "--esp-part", h.disk + "p1", "--esp-action", "share-boot",
+                                "--firmware", "uefi", "--offline-only", "--yes"])
+                if message:
+                    self.assert_no_disk_writes(h, result, message)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_selected_root_and_resize_targets_must_belong_to_disk(self):
         for mode in ("partition", "reinstall", "repair-boot", "dualboot-resize"):

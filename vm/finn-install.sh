@@ -32,6 +32,8 @@ LOG="${FINN_INSTALL_LOG:-/tmp/finn-install.log}"
 SRC=""
 DISK=""
 DISK_ARG=""
+DISK_SEQ=""
+ESP_DISK_SEQ=""
 HOSTNAME_ARG=""
 TIMEZONE_ARG=""
 KEYBOARD_ARG=""
@@ -199,6 +201,8 @@ usage() {
 usage: finn-install --disk <device> [options]
 
   --disk <device>            target whole disk, e.g. /dev/nvme0n1 or /dev/sda
+  --disk-seq <number>        expected Linux disk sequence at review
+  --esp-disk-seq <number>    expected sequence of the disk holding --esp-part
   --mode <mode>              clean (default), dualboot-free, dualboot-resize,
                              partition, reinstall, repair-boot
   --table <gpt|mbr>          partition table for clean erase (default: gpt)
@@ -237,7 +241,7 @@ while [ $# -gt 0 ]; do
     option="${1%%=*}"
     case "$option" in
         --disk|--mode|--table|--firmware|--esp-action|--root-part|--esp-part|--resize-part|\
-        --resize-mb|--free-start-mb|--free-end-mb|--image)
+        --resize-mb|--free-start-mb|--free-end-mb|--image|--disk-seq|--esp-disk-seq)
             case "$storage_options" in *" $option "*) die "duplicate $option" ;; esac
             storage_options+="$option "
             if [ "$1" = "$option" ]; then
@@ -249,6 +253,8 @@ while [ $# -gt 0 ]; do
             case "$value" in ""|--*) die "$option needs a value" ;; esac
             case "$option" in
                 --disk)          DISK_ARG="$value" ;;
+                --disk-seq)      DISK_SEQ="$value" ;;
+                --esp-disk-seq)  ESP_DISK_SEQ="$value" ;;
                 --mode)          INSTALL_MODE="$value" ;;
                 --table)         TABLE_KIND="$value" ;;
                 --firmware)      FIRMWARE_ARG="$value" ;;
@@ -336,6 +342,10 @@ if [ -z "$FIRMWARE_ARG" ]; then
 fi
 [ "$FIRMWARE_ARG" = "uefi" ] || [ "$FIRMWARE_ARG" = "bios" ] || die "invalid --firmware: $FIRMWARE_ARG"
 
+for seq in "$DISK_SEQ" "$ESP_DISK_SEQ"; do
+    [[ -z "$seq" || "$seq" =~ ^[1-9][0-9]*$ ]] || die "invalid disk sequence"
+done
+[ -z "$ESP_DISK_SEQ" ] || [ -n "$ESP_PART_ARG" ] || die "--esp-disk-seq requires --esp-part"
 case "$INSTALL_MODE" in
     clean|dualboot-free|dualboot-resize|partition|reinstall|repair-boot) ;;
     *) die "invalid --mode: $INSTALL_MODE" ;;
@@ -977,6 +987,13 @@ EXISTING_EFI_FALLBACK=0
 
 # An ESP may be shared with another internal drive. Never infer that a small
 # FAT partition or an unknown filesystem is safe to overwrite.
+check_disk_sequence() {
+    local path="$1" expected="$2" current
+    [ -n "$expected" ] || return 0
+    current="$(blockdev --getdiskseq "$path")" || die "cannot verify disk sequence for $path"
+    [ "$current" = "$expected" ] || die "$path changed since review. Select the target again."
+}
+
 check_existing_esp() {
     [ -n "$ESP_PART_ARG" ] || return 0
     local parent type info size signatures
@@ -992,6 +1009,7 @@ check_existing_esp() {
         *) die "$ESP_PART_ARG is not an EFI System Partition" ;;
     esac
     is_dev_node "$parent" || die "cannot identify the disk containing $ESP_PART_ARG"
+    check_disk_sequence "$parent" "$ESP_DISK_SEQ"
     if [ ! "$parent" -ef "$DISK" ]; then
         [ "$ESP_ACTION" != format-esp ] || die "Refusing to format an EFI partition on another disk."
         info="$(lsblk -dnro TYPE,RM,TRAN "$parent")" || die "cannot inspect EFI disk"
@@ -1040,6 +1058,8 @@ check_data_partition() {
 }
 
 check_storage() {
+    # Verification of the offline image can take several minutes after review.
+    check_disk_sequence "$DISK" "$DISK_SEQ"
     protect_install_sources "$DISK"
     check_target_idle "$DISK" "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
     check_data_partition "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"

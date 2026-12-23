@@ -67,6 +67,8 @@ In Recovery, **Repair startup** offers a read-only scan for recognized volumes a
 
 If the installer cannot start or stops with an error, Recovery opens the log. Use Back or Escape to return to the main menu and check the disk layout before retrying. An interrupted installation may already have changed the disk. Navigation stays locked while the installer runs.
 
+At confirmation Recovery probes the selected disk and any disk supplying a shared EFI partition again. A change to the device, partition layout or proposed actions requires a new review. When Linux exposes disk sequence numbers, Recovery passes them as `--disk-seq` and `--esp-disk-seq`. The installer checks them again after image verification, before changing storage.
+
 For `repair-boot` and `reinstall`, choose the existing ext4 or Btrfs FinnOS root. Before changing EFI, the installer mounts the root read-only with journal or tree-log replay disabled, checks its UUID and FinnOS identity, and checks the T2 profile when applicable. An unreadable root or missing FinnOS identity stops the operation. UEFI repair requires an existing ESP or sufficient unallocated space for a new one.
 
 If the boot kernel is missing, repair looks for one installed kernel with its matching module tree. On ARM64 it can also restore the package's `Image` after checking its SHA-256 digest against the installed package manifest. A copy from the live system requires matching module releases on both systems. Recovery stops before creating or formatting an EFI partition if it cannot identify a suitable kernel. Intel T2 repair uses the installed T2 package and its own boot checks.

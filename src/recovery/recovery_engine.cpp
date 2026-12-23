@@ -1318,6 +1318,28 @@ InstallPlan plan_install(const InstallRequest& req,
         }
     };
 
+    auto confirm_targets = [&](const DiskInfo& disk, const PartitionInfo* esp = nullptr) {
+        plan.reviewed_disks.push_back(disk);
+        auto& args = plan.finn_install_args;
+        if (!disk.disk_sequence.empty()) {
+            args.insert(args.end(), {"--disk-seq", disk.disk_sequence});
+        }
+        if (esp && (plan.esp_action == EspAction::UseExistingAtBoot ||
+                    plan.esp_action == EspAction::UseExistingAtBootEfi ||
+                    plan.esp_action == EspAction::FormatExistingEsp)) {
+            args.insert(args.end(), {"--esp-part", esp->path});
+            const DiskInfo* owner = nullptr;
+            find_partition(disks, esp->path, &owner);
+            if (owner) {
+                if (owner != &disk) plan.reviewed_disks.push_back(*owner);
+                if (!owner->disk_sequence.empty()) {
+                    args.insert(args.end(), {"--esp-disk-seq", owner->disk_sequence});
+                }
+            }
+        }
+        args.push_back("--yes");
+    };
+
     switch (req.mode) {
         case InstallMode::CleanErase:
         case InstallMode::CleanEraseAB: {
@@ -1440,7 +1462,7 @@ InstallPlan plan_install(const InstallRequest& req,
             if (!env.owner_signed_live) {
                 apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB);
             }
-            plan.finn_install_args.push_back("--yes");
+            confirm_targets(*disk);
             return plan;
         }
 
@@ -1580,16 +1602,12 @@ InstallPlan plan_install(const InstallRequest& req,
                 "--free-end-mb", std::to_string(start_mb + size_mb),
                 "--esp-action", std::string(esp_action_id(esp_act)),
             };
-            if (esp && esp_act != EspAction::CreateNewEspFromFreeSpace && esp_act != EspAction::None) {
-                plan.finn_install_args.push_back("--esp-part");
-                plan.finn_install_args.push_back(esp->path);
-            }
             if (need_bios_boot) {
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
             apply_low_tier_install(plan, *disk, false);
-            plan.finn_install_args.push_back("--yes");
+            confirm_targets(*disk, esp);
             return plan;
         }
 
@@ -1736,16 +1754,12 @@ InstallPlan plan_install(const InstallRequest& req,
                 "--resize-mb", std::to_string(req.resize_new_size_mb),
                 "--esp-action", std::string(esp_action_id(esp_act)),
             };
-            if (esp && esp_act != EspAction::CreateNewEspFromFreeSpace && esp_act != EspAction::None) {
-                plan.finn_install_args.push_back("--esp-part");
-                plan.finn_install_args.push_back(esp->path);
-            }
             if (need_bios_boot) {
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
             apply_low_tier_install(plan, *disk, false);
-            plan.finn_install_args.push_back("--yes");
+            confirm_targets(*disk, esp);
             return plan;
         }
 
@@ -1870,17 +1884,12 @@ InstallPlan plan_install(const InstallRequest& req,
                 "--root-part", part->path,
                 "--esp-action", std::string(esp_action_id(esp_act)),
             };
-            if (esp && esp_act != EspAction::CreateNewEspFromFreeSpace &&
-                esp_act != EspAction::SplitTargetForEsp && esp_act != EspAction::None) {
-                plan.finn_install_args.push_back("--esp-part");
-                plan.finn_install_args.push_back(esp->path);
-            }
             if (need_bios_boot) {
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
             apply_low_tier_install(plan, *disk, false);
-            plan.finn_install_args.push_back("--yes");
+            confirm_targets(*disk, esp);
             return plan;
         }
 
@@ -1966,7 +1975,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 : "Reinstall FinnOS on " + part->path + " while preserving /home, accounts, hostname and Wi-Fi profiles.";
             plan.steps.push_back("Check and mount " + part->path + " without formatting it");
             if (uefi) {
-                plan.steps.push_back(std::string("Mount the EFI partition at ") +
+                plan.steps.push_back(std::string("Mount ") + (esp ? esp->path : "the new EFI partition") + " at " +
                     (plan.bootloader == BootloaderStrategy::GrubUefi ? "/boot/efi" : "/boot"));
             }
             if (!repair) plan.steps.push_back("Refresh the kernel and system files while keeping user data");
@@ -1975,10 +1984,6 @@ InstallPlan plan_install(const InstallRequest& req,
                 "--disk", disk->path, "--mode", repair ? "repair-boot" : "reinstall",
                 "--root-part", part->path, "--esp-action", std::string(esp_action_id(plan.esp_action)),
             };
-            if (esp) {
-                plan.finn_install_args.push_back("--esp-part");
-                plan.finn_install_args.push_back(esp->path);
-            }
             if (plan.need_bios_boot) plan.finn_install_args.push_back("--need-bios-boot");
             if (repair) {
                 plan.finn_install_args.push_back("--firmware");
@@ -1987,7 +1992,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 attach_offline_image_args(plan, req, env);
             }
             if (is_low_storage_tier(*disk)) plan.finn_install_args.push_back("--compact");
-            plan.finn_install_args.push_back("--yes");
+            confirm_targets(*disk, esp);
             plan.valid = true;
             return plan;
         }
