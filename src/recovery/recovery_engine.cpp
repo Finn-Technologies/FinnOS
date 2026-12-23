@@ -683,6 +683,7 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
         }
         d.size_bytes = dev.u64("size");
         d.table_kind = parse_pttype(dev.str("pttype"));
+        d.table_uuid = dev.str("ptuuid");
         d.removable = dev.flag("rm");
         d.read_only = dev.flag("ro");
         if (!live_backing_disk.empty() &&
@@ -2225,121 +2226,175 @@ DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo&
     return plan;
 }
 
+namespace {
+
+// Disk names can be reused while the confirmation dialog is open. Check
+// the selected media again in the process that will perform the write.
+constexpr auto kCheckDisk = R"disk(
+set -euo pipefail
+export LC_ALL=C
+disk=$1
+bytes=$2
+table=$3
+uuid=$4
+sequence=$5
+shift 5
+fail() { echo "$*" >&2; exit 1; }
+check_media() {
+    [ -b "$disk" ] && [ "$(lsblk -bdnro SIZE "$disk")" = "$bytes" ] ||
+        fail "The selected drive has changed. Refresh the drive list."
+    if [ -n "$sequence" ]; then
+        [ "$(cat "/sys/class/block/${disk##*/}/diskseq")" = "$sequence" ] ||
+            fail "The selected media has changed."
+    fi
+    if [ -n "$table" ]; then
+        [ "$(blkid -p -s PTTYPE -o value "$disk")" = "$table" ] ||
+            fail "The partition table type has changed."
+    fi
+    if [ -n "$uuid" ]; then
+        [ "$(blkid -p -s PTUUID -o value "$disk")" = "$uuid" ] ||
+            fail "The partition table identity has changed."
+    fi
+    tree=$(lsblk -rpn -o PATH,TYPE,RO,MOUNTPOINTS "$disk")
+    [ -n "$tree" ] || fail "Cannot inspect the selected drive."
+    while read -r node kind ro mounted; do
+        [ "$node" = "$disk" ] || [ "$kind" = part ] || fail "Close active mappings on $disk first."
+        [ "$ro" = 0 ] && [ -z "$mounted" ] || fail "Unmount $node and check write access first."
+    done <<< "$tree"
+}
+refresh() {
+    partprobe "$disk"
+    udevadm settle --timeout=10
+}
+udevadm settle --timeout=10
+check_media
+)disk";
+
+bool prepare_disk_operation(DiskOpPlan& plan, const DiskInfo& disk, bool require_table) {
+    if (disk.path.empty() || !disk.size_bytes || disk.read_only || disk.is_live_medium) {
+        plan.error = "Choose a writable drive other than the active live medium.";
+        return false;
+    }
+    for (const auto& part : disk.partitions) {
+        if (part.read_only || !part.mountpoint.empty()) {
+            plan.error = "Check write access and unmount " + part.path + " before modifying the drive.";
+            return false;
+        }
+    }
+    if (require_table && disk.table_kind == PartitionTableKind::None) {
+        plan.error = "Create a GPT or MBR partition table first.";
+        return false;
+    }
+    const auto* table = disk.table_kind == PartitionTableKind::GPT ? "gpt" :
+                        disk.table_kind == PartitionTableKind::MBR ? "dos" : "";
+    plan.program = "bash";
+    plan.args = {"-c", kCheckDisk, "_", disk.path, std::to_string(disk.size_bytes),
+                 table, disk.table_uuid, disk.disk_sequence};
+    return true;
+}
+
+}  // namespace
+
 DiskOpPlan plan_disk_create_partition(const DiskInfo& disk,
                                       std::uint64_t size_gib,
                                       bool use_all_remaining,
                                       std::string_view fstype) {
     DiskOpPlan plan;
-    if (disk.path.empty()) {
-        plan.error = "No target disk available.";
+    if (!prepare_disk_operation(plan, disk, true)) return plan;
+    const auto fs = to_lower(fstype);
+    const bool esp = fs == "efi";
+    const bool fat = esp || fs == "fat32" || fs == "vfat";
+    if (!fat && fs != "ext4" && fs != "btrfs") {
+        plan.error = "Select ext4, Btrfs, FAT32 or EFI.";
         return plan;
     }
-    if (disk.is_live_medium) {
-        plan.error = "Cannot partition the active Live USB drive (" + disk.path + ").";
+    if (!mbr_can_add_partitions(disk, 1, false, &plan.error)) return plan;
+    if (!esp && !use_all_remaining && (size_gib == 0 || size_gib > disk.size_bytes / kGiB)) {
+        plan.error = "Select a partition size that fits the drive.";
         return plan;
     }
-    if (disk.read_only) {
-        plan.error = "Target disk " + disk.path + " is read-only.";
-        return plan;
+    // Constrain formatting to the exact aligned extent shown for confirmation.
+    // A primary MBR partition cannot live inside an extended container.
+    std::uint64_t first = 0;
+    std::uint64_t length = 0;
+    for (const auto& gap : disk.free_regions) {
+        if (gap.inside_extended || gap.end_bytes <= gap.start_bytes ||
+            gap.end_bytes > disk.size_bytes || gap.size_bytes != gap.end_bytes - gap.start_bytes) continue;
+        const auto start = std::max<std::uint64_t>(1, gap.start_bytes / kMiB + (gap.start_bytes % kMiB != 0));
+        const auto limit = gap.end_bytes / kMiB;
+        if (limit <= start || limit - start <= length) continue;
+        const auto overlaps = std::any_of(disk.partitions.begin(), disk.partitions.end(), [&](const auto& p) {
+            if (!p.start_bytes || p.start_bytes >= limit * kMiB) return false;
+            return p.start_bytes >= start * kMiB || p.size_bytes > start * kMiB - p.start_bytes;
+        });
+        if (overlaps) continue;
+        first = start;
+        length = limit - start;
     }
-    const std::string fs = to_lower(fstype);
-    std::string type_guid;
-    std::string parted_fs;
-    std::string mkfs_cmd;
-    std::string size_arg;
-    std::uint64_t size_mib = 0;
-
-    if (fs == "efi") {
-        type_guid = "ef00";
-        parted_fs = "fat32";
-        mkfs_cmd = "mkfs.vfat -F32 -n FINNOS_EFI \"$NEWPART\"";
-        size_arg = "0:0:+512M";
-        size_mib = 512;
-    } else if (fs == "ext4") {
-        type_guid = "8300";
-        parted_fs = "ext4";
-        mkfs_cmd = "mkfs.ext4 -F \"$NEWPART\"";
-    } else if (fs == "btrfs") {
-        type_guid = "8300";
-        parted_fs = "btrfs";
-        mkfs_cmd = "mkfs.btrfs -f \"$NEWPART\"";
-    } else if (fs == "fat32" || fs == "vfat") {
-        type_guid = "ef00";
-        parted_fs = "fat32";
-        mkfs_cmd = "mkfs.vfat -F32 -n FINNOS_EFI \"$NEWPART\"";
-    } else {
-        plan.error = "Unsupported filesystem '" + std::string(fstype) + "'.";
+    const auto needed = esp ? 512ULL : use_all_remaining ? length : size_gib * 1024ULL;
+    if (needed == 0 || needed > length || (fat && needed < 64) || (fs == "btrfs" && needed < 128)) {
+        plan.error = "No aligned free region can hold the requested partition.";
         return plan;
     }
 
-    if (size_arg.empty()) {
-        if (!use_all_remaining && size_gib == 0) {
-            plan.error = "Partition size must be at least 1 GiB.";
-            return plan;
-        }
-        size_arg = use_all_remaining
-            ? "0:0:0"
-            : ("0:0:+" + std::to_string(size_gib) + "G");
-        size_mib = use_all_remaining ? 0 : (size_gib * 1024ULL);
-    }
-
-    if (disk.table_kind == PartitionTableKind::MBR) {
-        std::string mbr_err;
-        if (!mbr_can_add_partitions(disk, 1, false, &mbr_err)) {
-            plan.error = mbr_err;
-            return plan;
-        }
-        const std::string end_expr = (size_mib == 0)
-            ? "END_MB=\"$FREE_END\""
-            : ("END_MB=$((FREE_START + " + std::to_string(size_mib) + ")); [ \"$END_MB\" -gt \"$FREE_END\" ] && END_MB=\"$FREE_END\"");
-        const std::string esp_flag = (fs == "efi" || fs == "fat32" || fs == "vfat")
-            ? "parted -s \"$DISK\" set \"$NEWNUM\" esp on 2>/dev/null || true; "
-            : "";
-        const std::string script =
-            "set -e; "
-            "DISK=\"$1\"; PTYPE=\"$2\"; "
-            "FREE=$(parted -ms \"$DISK\" unit MiB print free | awk -F: '$5==\"free;\"{gsub(/MiB/,\"\",$2);gsub(/MiB/,\"\",$3);gsub(/MiB/,\"\",$4); if(int($4)>best){best=int($4);s=int($2)+1;e=int($3)}} END{if(best>0) print s,e}'); "
-            "read -r FREE_START FREE_END <<< \"$FREE\"; "
-            "[ -n \"$FREE_START\" ] || { echo 'No unallocated free space on disk' >&2; exit 1; }; " +
-            end_expr + "; "
-            "BEFORE=$(mktemp); AFTER=$(mktemp); trap 'rm -f \"$BEFORE\" \"$AFTER\"' EXIT; "
-            "lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{print $1}' | sort > \"$BEFORE\"; "
-            "parted -s \"$DISK\" unit MiB mkpart primary \"$PTYPE\" \"${FREE_START}MiB\" \"${END_MB}MiB\"; "
-            "partprobe \"$DISK\" 2>/dev/null || true; "
-            "udevadm settle --timeout=10 2>/dev/null || true; "
-            "lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{print $1}' | sort > \"$AFTER\"; "
-            "NEWPART=$(comm -13 \"$BEFORE\" \"$AFTER\" | head -n1); "
-            "[ -b \"$NEWPART\" ] || NEWPART=$(lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{p=$1} END{print p}'); "
-            "NEWNUM=$(lsblk -no PARTN \"$NEWPART\" 2>/dev/null | tr -d '[:space:]'); " +
-            esp_flag +
-            "if [ -b \"$NEWPART\" ]; then " + mkfs_cmd + "; fi";
-        plan.valid = true;
-        plan.program = "bash";
-        plan.args = {"-c", script, "_", disk.path, parted_fs};
-        plan.summary = "Created & formatted " + fs + " MBR partition on " + disk.path + ".";
-        return plan;
-    }
-
-    // GPT path: repair moved backup GPT header if needed, create partition, format.
-    const std::string script =
-        "set -e; "
-        "DISK=\"$1\"; SIZE=\"$2\"; TYPE=\"$3\"; "
-        "sgdisk -p \"$DISK\" >/dev/null 2>&1 || sgdisk -o \"$DISK\"; "
-        "sgdisk -e \"$DISK\" >/dev/null 2>&1 || true; "
-        "BEFORE=$(mktemp); AFTER=$(mktemp); trap 'rm -f \"$BEFORE\" \"$AFTER\"' EXIT; "
-        "lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{print $1}' | sort > \"$BEFORE\"; "
-        "sgdisk -n \"$SIZE\" -t \"0:$TYPE\" \"$DISK\"; "
-        "partprobe \"$DISK\" 2>/dev/null || true; "
-        "udevadm settle --timeout=10 2>/dev/null || true; "
-        "lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{print $1}' | sort > \"$AFTER\"; "
-        "NEWPART=$(comm -13 \"$BEFORE\" \"$AFTER\" | head -n1); "
-        "[ -b \"$NEWPART\" ] || NEWPART=$(lsblk -lno PATH,TYPE \"$DISK\" | awk '$2==\"part\"{p=$1} END{print p}'); "
-        "if [ -b \"$NEWPART\" ]; then " + mkfs_cmd + "; fi";
-
+    plan.args[1] += R"disk(
+start=$1
+size=$2
+fs=$3
+end=$((start + size - 1))
+snapshot() {
+    lsblk -brnpo PATH,TYPE,PARTN,START,SIZE,PARTUUID "$disk" |
+        awk '$2 == "part" { if (NF != 6) exit 1; print }' | sort
+}
+before=$(snapshot)
+sfdisk --verify "$disk"
+parted -ms "$disk" unit B print free |
+    awk -F: -v lo="$start" -v hi="$end" '
+        $5 == "free;" && $2 ~ /^[0-9]+B$/ && $3 ~ /^[0-9]+B$/ &&
+        $2 + 0 <= lo && $3 + 0 >= hi { found=1 }
+        END { exit !found }
+    ' || fail "The selected space is no longer free. Refresh the drive list."
+name=primary
+[ "$table" = dos ] || name=FinnOS
+hint=$fs
+case "$fs" in efi|vfat) hint=fat32 ;; esac
+parted -s "$disk" unit B mkpart "$name" "$hint" "${start}B" "${end}B"
+refresh
+check_media
+after=$(snapshot)
+added=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
+removed=$(comm -23 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))
+[ -z "$removed" ] && [ -n "$added" ] && [[ "$added" != *$'\n'* ]] ||
+    fail "Cannot identify exactly one new partition. No filesystem was written."
+read -r target _ number sectors actual _ <<< "$added"
+[ -b "$target" ] && [[ "$number" =~ ^[1-9][0-9]*$ ]] && [ "$actual" = "$size" ] &&
+    [ "$sectors" = "$((start / 512))" ] && [ "$(lsblk -dnrpo PKNAME "$target")" = "$disk" ] ||
+    fail "The new partition does not match the requested region. No filesystem was written."
+if [ "$fs" = efi ]; then
+    parted -s "$disk" set "$number" esp on
+    refresh
+    case "$(lsblk -dnro PARTTYPE "$target")" in
+        c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef|ef) ;;
+        *) fail "Could not mark the EFI System Partition." ;;
+    esac
+fi
+check_media
+[ "$(snapshot)" = "$after" ] || fail "The partition layout changed before formatting."
+case "$fs" in
+    efi)   mkfs.vfat -F32 -n FINNOS_EFI "$target" ;;
+    fat32|vfat) mkfs.vfat -F32 "$target" ;;
+    ext4)  mkfs.ext4 "$target" ;;
+    btrfs) mkfs.btrfs "$target" ;;
+esac
+udevadm settle --timeout=10
+expected=$fs
+case "$fs" in efi|fat32) expected=vfat ;; esac
+[ "$(blkid -p -s TYPE -o value "$target")" = "$expected" ] ||
+    fail "Could not verify the new filesystem."
+)disk";
+    plan.args.insert(plan.args.end(), {std::to_string(first * kMiB), std::to_string(needed * kMiB), fs});
     plan.valid = true;
-    plan.program = "bash";
-    plan.args = {"-c", script, "_", disk.path, size_arg, type_guid};
-    plan.summary = "Created & formatted " + fs + " partition on " + disk.path + ".";
+    plan.summary = "Created a " + std::to_string(needed) + " MiB " + fs + " partition on " + disk.path + ".";
     return plan;
 }
 

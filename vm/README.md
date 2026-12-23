@@ -71,6 +71,8 @@ Repair and reinstall update the UUIDs of the selected root and EFI filesystems i
 
 On GPT disks booted in legacy BIOS mode, GRUB needs a dedicated BIOS Boot partition. The installer recognizes its GPT type and checks that it has no filesystem and at least 1 MiB of space. If missing, Recovery offers to create one in 2 MiB of aligned unallocated space. For manual installs, pass `--need-bios-boot` after reviewing the layout. Repair and reinstall leave the existing root partition boundaries intact.
 
+Disk Utility creates a partition only in an aligned, contiguous free region on an existing GPT or MBR table. The selected size must fit. EFI creates a 512 MiB system partition, while FAT32 creates a data volume. Disk Utility checks the disk and free space again before writing. It formats only a single newly discovered partition with the expected parent, start and size. If the table changes or discovery fails, refresh the drive list and inspect it before retrying. A newly created partition may still need formatting.
+
 The bootloader for the requested firmware must install successfully. A clean x86 GPT install can also set up the other firmware path. UEFI installation alongside another system and UEFI repair leave BIOS boot code alone. When firmware registration fails, GRUB only uses the removable path if the fallback filename is free. The installer checks for a nonempty EFI loader for the machine architecture. Boot the disk on the target machine to verify firmware behavior.
 
 On success or failure, the installer releases its target mounts in reverse order. If a mount was replaced or is busy, inspect the reported location before retrying. The installer leaves unrelated mounts alone.

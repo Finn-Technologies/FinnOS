@@ -148,6 +148,8 @@ struct DiskInfo {
     int extended_part_number = 0;
     std::vector<PartitionInfo> partitions;
     std::vector<FreeRegion> free_regions;
+    std::string table_uuid;
+    std::string disk_sequence;  // Linux increments diskseq when media changes.
 };
 
 struct DetectedOs {

@@ -589,10 +589,18 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
     assert(mbr_del.valid && mbr_del.program == "parted");
     assert(mbr_del.args.size() == 4 && mbr_del.args[2] == "rm" && mbr_del.args[3] == "2");
 
-    const auto mbr_create = plan_disk_create_partition(disks[1], 32, false, "ext4");
+    constexpr std::uint64_t mib = 1024 * 1024;
+    auto mbr = disks[1];
+    assert(!plan_disk_create_partition(mbr, 32, false, "ext4").valid);
+    mbr.free_regions = {{197000 * mib, 237000 * mib, 40000 * mib, false}};
+    const auto mbr_create = plan_disk_create_partition(mbr, 32, false, "ext4");
     assert(mbr_create.valid && mbr_create.program == "bash");
     assert(mbr_create.args[1].find("parted -s") != std::string::npos);
     assert(mbr_create.args[1].find("sgdisk") == std::string::npos);
+    assert(!plan_disk_create_partition(mbr, 41, false, "ext4").valid);
+    assert(!plan_disk_create_partition(mbr, UINT64_MAX, false, "ext4").valid);
+    mbr.free_regions[0].inside_extended = true;
+    assert(!plan_disk_create_partition(mbr, 1, false, "ext4").valid);
 
     // Full 4-primary MBR disk with NO extended container MUST refuse DualBootResize BEFORE shrinking!
     HostEnvironment bios_env;
@@ -614,8 +622,23 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
     assert(mbr_wipe.valid && mbr_wipe.args[1].find("mklabel msdos") != std::string::npos);
     const auto gpt_del = plan_disk_delete_partition(gpt_disks[1], gpt_disks[1].partitions[3]);
     assert(gpt_del.valid && gpt_del.program == "sgdisk" && gpt_del.args[1] == "4");
-    const auto gpt_create = plan_disk_create_partition(gpt_disks[1], 0, false, "efi");
-    assert(gpt_create.valid && gpt_create.args[4] == "0:0:+512M" && gpt_create.args[5] == "ef00");
+    auto gpt = gpt_disks[1];
+    gpt.free_regions = {{mib + 512, 514 * mib, 513 * mib - 512, false}};
+    const auto gpt_create = plan_disk_create_partition(gpt, 0, false, "efi");
+    assert(gpt_create.valid && gpt_create.args[8] == std::to_string(2 * mib));
+    assert(gpt_create.args[9] == std::to_string(512 * mib) && gpt_create.args.back() == "efi");
+    assert(gpt_create.args[1].find("sgdisk") == std::string::npos);
+    assert(gpt_create.args[1].find("head -n1") == std::string::npos);
+    const auto data = plan_disk_create_partition(gpt, 0, true, "fat32");
+    assert(data.valid && data.args.back() == "fat32");
+    gpt.partitions[0].start_bytes = 3 * mib;
+    assert(!plan_disk_create_partition(gpt, 0, true, "fat32").valid);
+    gpt.partitions[0].start_bytes = 0;
+    gpt.partitions[0].mountpoint = "/media/user";
+    assert(!plan_disk_create_partition(gpt, 0, false, "efi").valid);
+    gpt.partitions[0].mountpoint.clear();
+    gpt.table_kind = PartitionTableKind::None;
+    assert(!plan_disk_create_partition(gpt, 0, false, "efi").valid);
 }
 
 void test_windows_bios_mbr_3_primary_dualboot_and_bls() {
