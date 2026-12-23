@@ -457,6 +457,8 @@ def _emit(payload: Dict[str, Any], as_json: bool) -> None:
             f"  pending slot:  {payload['pending_slot']} (tries left: {payload['tries_left']})\n"
             f"  last check:    {payload['last_check'] or 'never'}"
         )
+        if payload.get("notes"):
+            print(f"  note:          {payload['notes']}")
         return
     if status == "error":
         print(f"error: {payload.get('error')}", file=sys.stderr)

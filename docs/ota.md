@@ -60,6 +60,18 @@ The client regenerates locales and the initramfs in the new root and
 publishes its own kernel and initramfs under `/boot/finnos/<slot>/`.
 File and loop-device simulations use a private boot tree with a seed kernel.
 
+Before replacing the inactive system and again before scheduling a trial,
+the updater checks that the running slot still has its kernel and initramfs.
+UEFI also requires a confirmed boot entry for that slot.
+
+If an older updater left slot B pending with all attempts remaining,
+run `sudo finn-update status` with the current client. With access to the
+EFI partition it names any missing trial boot file. If A is both the
+confirmed and running slot and B is pending with missing files, run
+`sudo finn-update rollback` to cancel that trial. Check that the pending
+slot is clear, then apply the signed update with the current client.
+Each slot needs the kernel and initramfs that match its own system.
+
 The EFI client records slot versions and the current trial in
 `/data/.finn-slots.json`. GRUB publishes just the version and trial fields
 and boot ID to `/data/.finn-grub.json`. Only the bootloader environment

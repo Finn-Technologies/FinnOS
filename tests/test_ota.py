@@ -782,9 +782,11 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             target = source.with_name("b")
             source.mkdir(parents=True)
             (source / "vmlinuz").write_bytes(b"kernel")
+            confirmed = Path(entries, "finnos-a.conf")
+            confirmed.write_text("title FinnOS (A)\nlinux /finnos/a/vmlinuz\ninitrd /finnos/a/initramfs.img\n")
             with self.assertRaises(BackendError):
                 sb.stage_image("b", img_new, "0.3.0")
-            self.assertFalse(list(Path(entries).iterdir()))
+            self.assertEqual(list(Path(entries).iterdir()), [confirmed])
 
             (source / "initramfs.img").write_bytes(b"initrd")
             sb.stage_image("b", img_new, "0.3.0")
@@ -797,11 +799,13 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
                 with self.assertRaises(BackendError):
                     sb.mark_bootable_once("b")
                 bootctl_call.assert_not_called()
-                self.assertFalse(list(Path(entries).iterdir()))
+                self.assertEqual(list(Path(entries).iterdir()), [confirmed])
                 sb.stage_image("b", img_new, "0.3.0")
                 sb.mark_bootable_once("b", tries=3, version="0.3.0")
                 self.assertEqual([c.args for c in bootctl_call.call_args_list],
                                  [("set-default", ""), ("set-oneshot", "finnos-b.conf")])
+                self.assertEqual(sb.rollback(), "a")
+                sb.stage_image("b", img_new, "0.3.0")
                 finn_boot.return_value = True
                 sb.mark_bootable_once("b")
                 bootctl_call.assert_called_with("set-oneshot", "finnos-b+3.conf")

@@ -245,6 +245,7 @@ def _stage_system(
     try:
         if not simulation:
             check_layout(source, target, slot, boot)
+            _require_boot_files(boot_dir, status.booted_slot)
             target_uuid = filesystem_id(Path(target), allow_blank=True)
             if target_uuid == filesystem_id(Path(source)):
                 raise ValueError("duplicate slot filesystem IDs")
@@ -260,7 +261,7 @@ def _require_boot_files(boot_dir: str, slot: str) -> None:
     for name in ("vmlinuz", "initramfs.img"):
         path = Path(boot_files_dir(boot_dir, slot)) / name
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-            raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
+            raise BackendError(f"slot {slot} has a missing or empty boot file: {path}")
 
 
 def _replace_text(path: Path, text: str, *, public: bool = False) -> None:
@@ -623,6 +624,14 @@ class SystemdBootBackend(BootBackend):
         committed = pending_slot != booted and (
             booted not in entries or entries[booted]["tries"] is None
         )
+        notes = None
+        # A previous client could create a counted entry without its kernel.
+        # A desktop reader may see only the public trial record, not the ESP.
+        if pending_slot and pending_slot in entries:
+            try:
+                _require_boot_files(self.boot_dir, pending_slot)
+            except BackendError as error:
+                notes = str(error)
 
         return SlotStatus(
             backend=self.name,
@@ -633,6 +642,7 @@ class SystemdBootBackend(BootBackend):
             pending_slot=pending_slot,
             tries_left=tries_left,
             slot_committed=committed,
+            notes=notes,
             slot_versions=versions,
             slot_devices={
                 "a": self.get_slot_device("a"),
@@ -640,13 +650,25 @@ class SystemdBootBackend(BootBackend):
             },
         )
 
+    def _confirmed_entry(self, entries: dict, slot: str) -> dict:
+        entry = entries.get(slot)
+        if not entry or entry["tries"] is not None:
+            raise BackendError("no confirmed boot entry for rollback")
+        path = Path(entry["path"])
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise BackendError(f"invalid boot entry for rollback: {path}")
+        _require_boot_files(self.boot_dir, slot)
+        return entry
+
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
 
         def retire_entry() -> None:
             # A previous installation in this slot ceases to be a safe
             # rollback destination as soon as its first block is replaced.
-            entry = self._scan_entries().get(slot)
+            entries = self._scan_entries()
+            self._confirmed_entry(entries, st.booted_slot)
+            entry = entries.get(slot)
             if entry:
                 Path(entry["path"]).unlink()
 
@@ -717,13 +739,14 @@ class SystemdBootBackend(BootBackend):
         st = self.get_status()
         if st.layout != "ab":
             raise BackendError("cannot arm A/B boot on single-slot installation")
-        if slot not in ("a", "b") or slot == st.booted_slot or not st.slot_committed:
+        if (st.pending_slot or st.active_slot != st.booted_slot or not st.slot_committed
+                or slot != other_slot(st.booted_slot)):
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
         validate_boot_tries(self.name, tries)
         _require_boot_files(self.boot_dir, slot)
         entries = self._scan_entries()
         target = Path(self.entries_dir) / f"finnos-{slot}+{tries}.conf"
-        contents = self._entry(slot, entries.get(st.booted_slot), trial=True)
+        contents = self._entry(slot, self._confirmed_entry(entries, st.booted_slot), trial=True)
         loader = Path(self.boot_dir) / "loader/loader.conf"
         previous = loader.read_text() if loader.exists() else None
         finn_boot = self._is_finn_boot()
@@ -789,9 +812,7 @@ class SystemdBootBackend(BootBackend):
             raise BackendError("cannot rollback on single-slot layout")
         entries = self._scan_entries()
         target = st.active_slot if st.pending_slot else other_slot(st.booted_slot)
-        if not target or target not in entries or entries[target]["tries"] is not None:
-            raise BackendError("no confirmed boot entry for rollback")
-        _require_boot_files(self.boot_dir, target)
+        self._confirmed_entry(entries, target)
         name = f"finnos-{target}.conf"
         self._run_bootctl("set-oneshot", "")
         self._run_bootctl("set-default", name)

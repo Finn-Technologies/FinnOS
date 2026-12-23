@@ -468,6 +468,22 @@ class GrubTrialTest(SlotFixture):
         refresh.assert_called_once()
         self.assertIsNone(self.grub.get_status().pending_slot)
 
+    def test_missing_installed_fallback_stops_before_retiring_grub_version(self):
+        self.initrd.unlink()
+        self.grub.boot_dir = "/boot"
+        with (
+            patch.object(self.grub, "_status_environment", return_value={"finn_active_slot": "a"}),
+            patch.object(backend, "check_layout"),
+            patch.object(backend, "boot_files_dir", side_effect=lambda _, s: str(self.boot / "finnos" / s)),
+            patch.object(backend, "_write_slot_image") as image,
+            patch.object(self.grub, "_write_grubenv_vars") as write,
+            self.assertRaisesRegex(backend.BackendError, "initramfs"),
+        ):
+            self.grub.stage_image("b", str(self.image), "0.3.0")
+        image.assert_not_called()
+        write.assert_not_called()
+        self.assertEqual(self.b.read_bytes(), b"system B")
+
     def test_absent_boot_files_and_invalid_counters_never_arm_a_slot(self):
         self.grub.stage_image("b", str(self.image), "0.3.0")
         (self.boot / "finnos/b/initramfs.img").write_bytes(b"")
@@ -521,6 +537,49 @@ class TrialEntryTest(SlotFixture):
         self.loader.write_text("default finnos-a.conf\ntimeout 3\neditor no\n")
         self.efi.stage_image("b", str(self.image), "0.3.0")
         self.pending = self.entries / "finnos-b+3.conf"
+
+    def test_broken_fallback_preserves_previous_slot_and_loader(self):
+        previous = self.entries / "finnos-b.conf"
+        previous.write_text("title FinnOS (B)\n")
+        self.b.write_bytes(b"previous root")
+        default = self.loader.read_bytes()
+        for file in (self.initrd, self.entry_a):
+            data = file.read_bytes()
+            file.unlink()
+            with self.subTest(file=file.name), patch.object(self.efi, "_run_bootctl") as bootctl:
+                with self.assertRaises(backend.BackendError):
+                    self.efi.stage_image("b", str(self.image), "0.4.0")
+                with self.assertRaises(backend.BackendError):
+                    self.efi.mark_bootable_once("b")
+                bootctl.assert_not_called()
+                self.assertEqual(self.b.read_bytes(), b"previous root")
+                self.assertTrue(previous.exists())
+                self.assertFalse(self.pending.exists())
+                self.assertEqual(self.loader.read_bytes(), default)
+            file.write_bytes(data)
+
+    def test_incomplete_trial_is_reported_without_consuming_or_rearming_it(self):
+        self.efi.mark_bootable_once("b")
+        initrd = self.boot / "finnos/b/initramfs.img"
+        initrd.unlink()
+        with patch.object(self.efi, "_run_bootctl") as bootctl, patch("sys.stdout", new_callable=io.StringIO) as out:
+            status = cli._status_payload(self.config, self.efi, "test-machine")
+            self.assertEqual((status["pending_slot"], status["tries_left"]), ("b", 3))
+            self.assertIn(str(initrd), status["notes"])
+            cli._emit(status, as_json=False)
+            self.assertIn(str(initrd), out.getvalue())
+            self.assertFalse(initrd.exists())
+            self.assertTrue(self.pending.exists())
+            initrd.write_bytes(b"restored")
+            with self.assertRaises(backend.BackendError):
+                self.efi.mark_bootable_once("b")
+            bootctl.assert_not_called()
+        initrd.unlink()
+        self.assertEqual(self.efi.rollback(), "a")
+        self.assertIsNone(self.efi.get_status().pending_slot)
+        self.efi.stage_image("b", str(self.image), "0.3.0")
+        self.assertEqual(initrd.read_bytes(), self.initrd.read_bytes())
+        self.assertIsNone(self.efi.get_status().notes)
 
     def test_private_esp_uses_loader_records_and_shared_trial_state(self):
         for product in ("finn-boot 1.0", "systemd-boot 262"):
