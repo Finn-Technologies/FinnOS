@@ -85,9 +85,14 @@ pub struct Pane {
 fn default_metrics() -> Metrics { Metrics { cw: 8.0, ch: 20.0, ascent: 12.0 } }
 
 pub fn new_pane(app: &Rc<RefCell<AppState>>, id: u64) -> Rc<RefCell<Pane>> {
+    new_pane_at(app, id, None)
+}
+
+pub fn new_pane_at(app: &Rc<RefCell<AppState>>, id: u64, dir: Option<std::path::PathBuf>) -> Rc<RefCell<Pane>> {
     let (scheme, config, start_dir) = {
         let s = app.borrow();
-        (s.current_scheme(), s.config.clone(), s.start_dir.clone())
+        let dir = dir.filter(|p| p.is_dir()).or_else(|| Some(s.start_dir.clone()));
+        (s.current_scheme(), s.config.clone(), dir.unwrap_or_else(|| std::path::PathBuf::from("/")))
     };
     let mut grid = TerminalGrid::new(80, 24);
     grid.set_scrollback_limit(config.scrollback_limit as usize);

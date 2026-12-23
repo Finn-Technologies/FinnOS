@@ -436,7 +436,17 @@ pub(crate) fn open_config_in_tab(app: &Rc<RefCell<AppState>>, path: &std::path::
 
 pub fn add_tab(app: &Rc<RefCell<AppState>>) {
     let id = { let mut s = app.borrow_mut(); let id = s.next_id; s.next_id += 1; id };
-    let pane = terminal::new_pane(app, id);
+    let cwd = app.borrow().active_pane().and_then(|p| {
+        let b = p.borrow();
+        let osc = b.grid.borrow().pwd().to_owned();
+        if let Some(path) = osc.strip_prefix("file://").and_then(|s| s.strip_prefix("localhost")).or_else(|| osc.strip_prefix("file://")) {
+            let decoded = path.replace("%20", " ");
+            let p = std::path::PathBuf::from(decoded);
+            if p.is_dir() { return Some(p); }
+        }
+        b.pty.as_ref().and_then(|pty| pty.cwd())
+    });
+    let pane = terminal::new_pane_at(app, id, cwd);
     { let mut s = app.borrow_mut(); s.tabs.push(pane); s.active_id = id; let icon = s.config.tab_icon.clone(); s.tab_icons.insert(id, icon); }
     show_active(app);
     refresh_tabs(app);
@@ -444,6 +454,14 @@ pub fn add_tab(app: &Rc<RefCell<AppState>>) {
 }
 
 pub fn refresh_tabs(app: &Rc<RefCell<AppState>>) {
+    let (window, title) = {
+        let s = app.borrow();
+        let title = s.active_pane().map(|p| p.borrow().title.clone()).unwrap_or_else(|| "Terminal".into());
+        (s.window.clone(), title)
+    };
+    if !title.is_empty() {
+        window.set_title(&format!("{title} — Terminal"));
+    }
     let s = app.borrow();
     s.header.queue_draw();
     s.rail.queue_draw();
