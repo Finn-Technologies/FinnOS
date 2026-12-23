@@ -177,6 +177,31 @@ static void test_boot_preferences(void) {
     entries[1].has_boot_count = 1;
     entries[2].kind = ENTRY_KIND_FIRMWARE_SETUP;
     assert(boot_selection(&cfg, entries, 3) == 0 && cfg.timeout_sec == -1);
+
+    /* A saved bootctl ID stays the same when the file is renamed. */
+    entries[0].has_boot_count = 0;
+    entries[1] = (BootEntry){.id = "second+2-1.conf", .has_boot_count = 1, .tries_left = 2};
+    preferences[2].value = L"SECOND.conf";
+    assert(boot_selection(&cfg, entries, 3) == 1);
+    preferences[2].value = L"first.conf";
+    preferences[3].value = L"second.conf";
+    assert(boot_selection(&cfg, entries, 3) == 1 && !preferences[3].value);
+    assert(boot_selection(&cfg, entries, 3) == 0);
+    preferences[2].value = L"second+3.conf";
+    assert(boot_selection(&cfg, entries, 3) == 0);
+    preferences[2].value = L"second.conf";
+    entries[1] = (BootEntry){.id = "second+0-3.conf", .has_boot_count = 1};
+    assert(boot_selection(&cfg, entries, 3) == 0);
+    preferences[3].value = L"second+0-3.conf";
+    assert(boot_selection(&cfg, entries, 3) == 1 && !preferences[3].value);
+    preferences[2].value = NULL;
+    strcpy(cfg.default_pattern, "second.conf");
+    assert(boot_selection(&cfg, entries, 3) == 0);
+    entries[1] = (BootEntry){.id = "second+1.conf", .has_boot_count = 1, .tries_left = 1};
+    assert(boot_selection(&cfg, entries, 3) == 1);
+    entries[2] = (BootEntry){.id = "second.conf"};
+    preferences[2].value = L"second.conf";
+    assert(boot_selection(&cfg, entries, 3) == 2);
     gRT = NULL;
 }
 

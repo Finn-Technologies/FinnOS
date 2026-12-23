@@ -12,7 +12,7 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
   - The update service creates `/var/lib/finn/ota` before applying its read-only system mount policy. On a fresh installation, the first check can write state there without an earlier manual check.
   - Public trust key: `/etc/finn/ota/pubkey.pem` (staged from `ota/finnos-ota-pubkey.pem` by `make install`, `base/setup.sh`, `base/mkfinniso`, and `vm/finn-chroot.sh`; `finn-ota-trust-key` installs/rotates it).
 - **Boot Backends:**
-  - **UEFI (`SystemdBootBackend`):** Uses BLS `+tries` counters (`finn-boot` / systemd-boot). Staging copies a nonempty `vmlinuz` and `initramfs.img` pair from the running slot (or the ESP root on older installations) to `/boot/finnos/<target>/`. The updater checks both files before arming a trial. For example, `finnos-b+3.conf` has the systemd-boot ID `finnos-b.conf`, while `finn-boot` uses the full filename.
+  - **UEFI (`SystemdBootBackend`)** uses BLS `+tries` counters. Staging copies a nonempty `vmlinuz` and `initramfs.img` pair from the running slot (or the ESP root on older installations) to `/boot/finnos/<target>/`. The updater checks both files before arming a trial. A saved ID such as `finnos-b.conf` follows the trial as `finnos-b+2.conf` becomes `finnos-b+1-1.conf`. At zero attempts the stable ID no longer selects that trial. The FinnOS picker also accepts a literal filename for one-shot choices made by earlier updaters.
   - **BIOS / GRUB (`GrubBootBackend`):** Uses `grubenv` with `ota/grub-ab.cfg` (installed to `/usr/share/finn/ota/grub-ab.cfg`).
 - **Systemd Units:**
   - `finn-update-check.timer` / `.service`: checks for updates 5 minutes after boot and every 6 hours (gated on `/etc/finn/ota/pubkey.pem`).

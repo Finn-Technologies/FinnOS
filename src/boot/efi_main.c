@@ -129,6 +129,30 @@ static int get_loader_var_ascii(const CHAR16 *name, char out[FINN_BOOT_MAX_STR],
     return 1;
 }
 
+static int preferred_entry(const BootEntry *entries, int count, const char *choice, int pattern) {
+    int trial = -1;
+    for (int i = 0; i < count; ++i) {
+        const BootEntry *entry = &entries[i];
+        /* An explicit EFI filename can retry a failed entry. A persistent
+           slot ID must stop matching when its boot budget runs out. */
+        if (!pattern && str_eq_ci(choice, entry->id)) return i;
+        if (entry->has_boot_count && !entry->tries_left) continue;
+        if (pattern && bls_glob_match(choice, entry->id)) return i;
+        if (!entry->has_boot_count || trial >= 0) continue;
+
+        /* bootctl also accepts the stable ID without the +left-done suffix.
+           Prefer a literal match if a separate uncounted entry exists. */
+        size_t end = str_len(entry->id);
+        while (end && entry->id[end - 1] != '+') --end;
+        if (!end) continue;
+        char id[FINN_BOOT_MAX_STR];
+        str_copy(id, sizeof(id), entry->id, end - 1);
+        str_copy(id + end - 1, sizeof(id) - (end - 1), ".conf", 5);
+        if (pattern ? bls_glob_match(choice, id) : str_eq_ci(choice, id)) trial = i;
+    }
+    return trial;
+}
+
 static int boot_selection(BootLoaderConfig *cfg, const BootEntry *entries, int count) {
     char value[FINN_BOOT_MAX_STR];
     if (get_loader_var_ascii(L"LoaderConfigTimeout", value, 0))
@@ -136,22 +160,21 @@ static int boot_selection(BootLoaderConfig *cfg, const BootEntry *entries, int c
     if (get_loader_var_ascii(L"LoaderConfigTimeoutOneShot", value, 1))
         bls_apply_timeout(cfg, value, 1);
 
-    /* EFI variables name literal entries. Only loader.conf uses glob patterns. */
+    /* Only loader.conf uses glob patterns. */
     if (get_loader_var_ascii(L"LoaderEntryOneShot", value, 1)) {
-        for (int i = 0; i < count; ++i)
-            if (str_eq_ci(value, entries[i].id)) return i;
+        int selected = preferred_entry(entries, count, value, 0);
+        if (selected >= 0) return selected;
     }
     if (get_loader_var_ascii(L"LoaderEntryDefault", value, 0)) {
-        for (int i = 0; i < count; ++i)
-            if (str_eq_ci(value, entries[i].id)) return i;
+        int selected = preferred_entry(entries, count, value, 0);
+        if (selected >= 0) return selected;
     }
-    int fallback = -1;
+    int selected = preferred_entry(entries, count, cfg->default_pattern, 1);
+    if (selected >= 0) return selected;
     for (int i = 0; i < count; ++i) {
         if (entries[i].has_boot_count && !entries[i].tries_left) continue;
-        if (bls_glob_match(cfg->default_pattern, entries[i].id)) return i;
-        if (fallback < 0 && entries[i].kind != ENTRY_KIND_FIRMWARE_SETUP) fallback = i;
+        if (entries[i].kind != ENTRY_KIND_FIRMWARE_SETUP) return i;
     }
-    if (fallback >= 0) return fallback;
     /* Leave exhausted entries available for an explicit manual retry. */
     cfg->timeout_sec = -1;
     return 0;
