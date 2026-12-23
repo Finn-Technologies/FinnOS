@@ -38,8 +38,10 @@ operation reaches the stub, controls recover from failure, and a read-only
 disk cannot advance to installation review. In a disposable VM, compare
 the paths and capacities with `lsblk` before selecting any target.
 
-The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
-render before sending keys. Both x86_64 and ARM64 boot a test payload and
+The x86_64 OVMF test starts with a hidden menu and a missing default
+kernel. It waits up to 20 seconds for the picker to reopen, views empty
+kernel options, then selects a working alternative. Both architectures
+boot a test payload and
 check the selected entry, loader identity and actual EFI path over serial.
 The payload also checks that its own loaded image points to the ESP
 filesystem and requested file. The C harness verifies that a kernel with

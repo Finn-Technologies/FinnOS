@@ -621,12 +621,29 @@ static EFI_STATUS boot_selected_entry(const BootVolume *volume, BootEntry *entry
     return st;
 }
 
-static void render_text_fallback(const BootEntry *entries, int count, int selected) {
+static void publish_entries(const BootEntry *entries, int count) {
+    static CHAR16 packed[FINN_BOOT_MAX_ENTRIES * FINN_BOOT_MAX_STR];
+    size_t pos = 0;
+    for (int i = 0; i < count; ++i) {
+        for (size_t k = 0; entries[i].id[k]; ++k)
+            packed[pos++] = (CHAR16)(unsigned char)entries[i].id[k];
+        packed[pos++] = 0;
+    }
+    gRT->SetVariable(L"LoaderEntries", &gSystemdLoaderGuid,
+                     EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+                     pos * sizeof(CHAR16), packed);
+}
+
+static void render_text_fallback(const BootEntry *entries, int count, const BootUiState *ui) {
     if (!gST || !gST->ConOut) return;
     gST->ConOut->ClearScreen(gST->ConOut);
     for (int i = 0; i < count; ++i) {
-        con_puts(i == selected ? "> " : "  ");
+        con_puts(i == ui->selected_index ? "> " : "  ");
         con_puts(entries[i].title);
+        con_puts("\n");
+    }
+    if (ui->status_banner) {
+        con_puts(ui->status_banner);
         con_puts("\n");
     }
 }
@@ -742,25 +759,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
     bls_sort_entries(entries, entry_count);
 
-    /* 5. Publish LoaderEntries (packed NUL-separated UTF-16LE list) */
-    {
-        static CHAR16 packed[FINN_BOOT_MAX_ENTRIES * FINN_BOOT_MAX_STR];
-        size_t pos = 0;
-        for (int i = 0; i < entry_count; ++i) {
-            for (size_t k = 0; entries[i].id[k]; ++k) {
-                packed[pos++] = (CHAR16)(unsigned char)entries[i].id[k];
-            }
-            packed[pos++] = 0;
-        }
-        gRT->SetVariable(L"LoaderEntries", &gSystemdLoaderGuid,
-                         EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
-                         pos * sizeof(CHAR16), packed);
-    }
-
+    publish_entries(entries, entry_count);
     int selected = boot_selection(&cfg, entries, entry_count);
-    if (cfg.timeout_sec == 0 && !interrupt_hidden_menu()) {
-        return boot_selected_entry(&volume, &entries[selected]);
-    }
+    int launch = cfg.timeout_sec == 0 && !interrupt_hidden_menu();
 
     /* 7. Locate GOP and optional Simple Pointer Protocol */
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
@@ -770,11 +771,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_SIMPLE_POINTER_PROTOCOL *pointer = NULL;
     gBS->LocateProtocol(&gEfiSimplePointerProtocolGuid, NULL, (void **)&pointer);
 
-    int text_mode = (gop == NULL || gop->Mode == NULL || gop->Mode->Info == NULL);
+    int text_mode = (!gop || !gop->Blt || !gop->Mode || !gop->Mode->Info);
     int fb_w = text_mode ? 0 : (int)gop->Mode->Info->HorizontalResolution;
     int fb_h = text_mode ? 0 : (int)gop->Mode->Info->VerticalResolution;
     uint32_t *backbuf = NULL;
-    if (!text_mode && fb_w > 0 && fb_h > 0) {
+    if (fb_w <= 0 || fb_h <= 0 || fb_w > INT32_MAX / fb_h) text_mode = 1;
+    if (!text_mode) {
         if (EFI_ERROR(gBS->AllocatePool(EFI_LOADER_DATA, (UINTN)fb_w * (UINTN)fb_h * 4U, (void **)&backbuf)) || !backbuf) {
             text_mode = 1;
         }
@@ -791,19 +793,34 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
     int prev_left_btn = 0;
     int dirty = 1;
-    char status_buf[FINN_BOOT_MAX_STR];
-    status_buf[0] = '\0';
-
-    /* 8. Interactive 60Hz Startup Manager Loop */
     for (;;) {
+        if (launch) {
+            EFI_STATUS result = boot_selected_entry(&volume, &entries[ui.selected_index]);
+            if (!EFI_ERROR(result)) {
+                if (backbuf) gBS->FreePool(backbuf);
+                return result;
+            }
+            /* A failed default must leave a way to select Recovery, even with a hidden menu. */
+            launch = 0;
+            ui.countdown_ms = 0;
+            ui.status_banner = result == EFI_NOT_FOUND
+                ? "Boot file not found. Choose another entry."
+                : "Could not start this entry. Choose another entry.";
+            con_puts(ui.status_banner);
+            con_puts("\n");
+            publish_entries(entries, entry_count);
+            dirty = 1;
+        }
         if (dirty) {
             if (text_mode) {
-                render_text_fallback(entries, entry_count, ui.selected_index);
+                render_text_fallback(entries, entry_count, &ui);
             } else {
-                ui.status_banner = status_buf[0] ? status_buf : NULL;
                 boot_ui_render(backbuf, fb_w, fb_h, entries, entry_count, &ui);
-                gop->Blt(gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)backbuf,
-                         EfiBltBufferToVideo, 0, 0, 0, 0, (UINTN)fb_w, (UINTN)fb_h, 0);
+                if (EFI_ERROR(gop->Blt(gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)backbuf,
+                                      EfiBltBufferToVideo, 0, 0, 0, 0, (UINTN)fb_w, (UINTN)fb_h, 0))) {
+                    text_mode = 1;
+                    continue;
+                }
             }
             dirty = 0;
         }
@@ -812,7 +829,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         EFI_INPUT_KEY key;
         if (gST->ConIn && !EFI_ERROR(gST->ConIn->ReadKeyStroke(gST->ConIn, &key))) {
             ui.countdown_ms = 0;
-            status_buf[0] = '\0';
+            ui.status_banner = NULL;
             dirty = 1;
             if (key.ScanCode == 0x03 || key.ScanCode == 0x01 || key.UnicodeChar == '\t') {
                 /* Right / Up / Tab */
@@ -821,8 +838,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                 /* Left / Down */
                 ui.selected_index = (ui.selected_index + entry_count - 1) % entry_count;
             } else if (key.UnicodeChar == '\r' || key.UnicodeChar == '\n' || key.UnicodeChar == ' ') {
-                if (backbuf) gBS->FreePool(backbuf);
-                return boot_selected_entry(&volume, &entries[ui.selected_index]);
+                launch = 1;
+                continue;
             } else if (key.UnicodeChar == 't' || key.UnicodeChar == 'T' ||
                        key.UnicodeChar == 'd' || key.UnicodeChar == 'D') {
                 if (backbuf) text_mode = !text_mode;
@@ -831,9 +848,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                     if (entries[i].icon == OS_ICON_RECOVERY) { ui.selected_index = i; break; }
                 }
             } else if ((key.UnicodeChar == 'e' || key.UnicodeChar == 'E') && cfg.editor_allowed) {
-                str_copy(status_buf, sizeof(status_buf),
-                         entries[ui.selected_index].options[0] ? entries[ui.selected_index].options : "(no kernel options)",
-                         FINN_BOOT_MAX_STR - 1);
+                const char *options = entries[ui.selected_index].options;
+                ui.status_banner = *options ? options : "(no kernel options)";
             } else if (key.UnicodeChar >= '1' && key.UnicodeChar <= '9') {
                 int idx = (int)(key.UnicodeChar - '1');
                 if (idx < entry_count) ui.selected_index = idx;
@@ -863,11 +879,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                     int hit = boot_ui_hit_test(fb_w, fb_h, entry_count, ui.selected_index,
                                                ui.pointer_x, ui.pointer_y, &hit_arrow);
                     if (hit >= 0) {
-                        if (hit_arrow || hit == ui.selected_index) {
-                            if (backbuf) gBS->FreePool(backbuf);
-                            return boot_selected_entry(&volume, &entries[hit]);
-                        }
+                        launch = hit_arrow || hit == ui.selected_index;
                         ui.selected_index = hit;
+                        ui.countdown_ms = 0;
+                        ui.status_banner = NULL;
                         dirty = 1;
                     }
                 }
@@ -879,11 +894,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         gBS->Stall(16000);
         if (ui.countdown_ms > 0) {
             ui.countdown_ms -= 16;
-            if (ui.countdown_ms <= 0) {
-                if (backbuf) gBS->FreePool(backbuf);
-                return boot_selected_entry(&volume, &entries[ui.selected_index]);
-            }
-
+            if (ui.countdown_ms <= 0) launch = 1;
         }
     }
 }

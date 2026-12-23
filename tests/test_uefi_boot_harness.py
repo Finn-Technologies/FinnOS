@@ -3,8 +3,8 @@
 Builds src/boot/finn-bootx64.efi and src/boot/test-stubx64.efi, mounts a
 virtual FAT32 EFI System Partition populated with:
   - /EFI/BOOT/BOOTX64.EFI (finn-bootx64.efi)
-  - /loader/loader.conf (timeout 10)
-  - /loader/entries/01-finnos.conf (FinnOS -> test-stubx64.efi)
+  - /loader/loader.conf (hidden menu)
+  - /loader/entries/01-finnos.conf (missing default kernel)
   - /loader/entries/02-finnos-recovery.conf (Recovery)
   - /loader/entries/03-ubuntu.conf (Linux)
   - /EFI/Microsoft/Boot/bootmgfw.efi (Windows auto-detection -> test-stubx64.efi)
@@ -125,9 +125,9 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
             shutil.copyfile(stub_efi, os.path.join(esp, "vmlinuz-stub.efi"))
 
             with open(os.path.join(esp, "loader", "loader.conf"), "w", encoding="utf-8") as f:
-                f.write("default 01-finnos.conf\ntimeout 12\neditor yes\nauto-entries yes\n")
+                f.write("default 01-finnos.conf\ntimeout 0\neditor yes\nauto-entries yes\n")
             with open(os.path.join(esp, "loader", "entries", "01-finnos.conf"), "w", encoding="utf-8") as f:
-                f.write("title FinnOS\nversion 1.0\nsort-key finnos\nefi /vmlinuz-stub.efi\noptions quiet splash\n")
+                f.write("title FinnOS\nversion 1.0\nsort-key finnos\nlinux /missing-kernel\n")
             with open(os.path.join(esp, "loader", "entries", "02-finnos-recovery.conf"), "w", encoding="utf-8") as f:
                 f.write("title FinnOS Recovery\nversion 1.0\nefi /vmlinuz-stub.efi\noptions finn.recovery\n")
             with open(os.path.join(esp, "loader", "entries", "03-ubuntu.conf"), "w", encoding="utf-8") as f:
@@ -181,9 +181,18 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
                     if accent in ppm_data or time.monotonic() >= deadline:
                         break
                     time.sleep(0.25)
-                self.assertIn(accent, ppm_data, "GOP Startup Manager did not render FinnOS accent mark/cards")
+                self.assertTrue(accent in ppm_data, "GOP Startup Manager did not render FinnOS accent mark/cards")
 
-                # Navigate right (FinnOS -> Windows) and press Enter to chainload bootmgfw.efi
+                # The missing default must leave the picker usable, including an empty options view.
+                qmp_cmd(sock, reader, "send-key", {"keys": [{"type": "qcode", "data": "e"}]})
+                options_ppm = os.path.join(work, "options.ppm")
+                for _ in range(20):
+                    time.sleep(0.1)
+                    qmp_cmd(sock, reader, "screendump", {"filename": options_ppm})
+                    if Path(options_ppm).read_bytes() != ppm_data:
+                        break
+                else:
+                    self.fail("Picker did not respond to the options key")
                 qmp_cmd(sock, reader, "send-key", {"keys": [{"type": "qcode", "data": "right"}]})
                 time.sleep(0.3)
                 qmp_cmd(sock, reader, "send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
@@ -200,6 +209,7 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
             with open(serial_log, "r", encoding="utf-8", errors="replace") as sf:
                 serial_out = sf.read()
 
+            self.assertIn("Boot file not found", serial_out, serial_out)
             self.assertIn("FINN_UEFI_HANDOFF_OK", serial_out, serial_out)
             self.assertIn("LoaderInfo=finn-boot 1.0", serial_out, serial_out)
             self.assertRegex(serial_out, r"LoaderFirmwareType=UEFI [0-9]+\.[0-9]+")
