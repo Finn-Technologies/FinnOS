@@ -871,6 +871,35 @@ void test_reinstall_and_bootloader_repair() {
     assert(!plan_install(br, disks, uefi_env).valid);
     br.target_partition = "/dev/nvme0n1p1";
     assert(!plan_install(br, disks, uefi_env).valid);
+
+    HostEnvironment bios_env;
+    bios_env.firmware = FirmwareMode::LegacyBios;
+    constexpr std::uint64_t mib = 1024 * 1024;
+    for (auto mode : {InstallMode::ReinstallPreserveData, InstallMode::RepairBootloader}) {
+        auto targets = disks;
+        auto& disk = targets[1];
+        InstallRequest req = rein;
+        req.mode = mode;
+        disk.free_regions = {{mib + 512, 3 * mib, 2 * mib - 512, false}};
+        assert(!plan_install(req, targets, bios_env).valid);
+        disk.free_regions = {{mib + 512, 4 * mib, 3 * mib - 512, false}};
+        const auto create = plan_install(req, targets, bios_env);
+        assert(create.valid && create.need_bios_boot && create.esp_action == EspAction::None);
+        assert(has_arg(create.finn_install_args, "--need-bios-boot"));
+        assert(!has_arg(create.finn_install_args, "--esp-part"));
+        assert(create.steps.front().find("BIOS Boot") != std::string::npos);
+
+        disk.free_regions.clear();
+        disk.has_bios_boot = true;
+        auto& boot = disk.partitions[0];
+        boot.parttype = "21686148-6449-6e6f-744e-656564454649";
+        assert(!plan_install(req, targets, bios_env).valid);
+        boot.fstype.clear();
+        boot.size_bytes = mib;
+        const auto reuse = plan_install(req, targets, bios_env);
+        assert(reuse.valid && !reuse.need_bios_boot);
+        assert(!has_arg(reuse.finn_install_args, "--need-bios-boot"));
+    }
 }
 
 }  // namespace

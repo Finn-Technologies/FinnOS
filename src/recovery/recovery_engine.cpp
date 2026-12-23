@@ -730,7 +730,8 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                     d.is_live_medium = true;
                 }
                 classify_partition(p, d.table_kind);
-                if (p.is_bios_boot) {
+                // A volume name alone cannot reserve space for GRUB.
+                if (p.parttype == "21686148-6449-6e6f-744e-656564454649") {
                     d.has_bios_boot = true;
                 }
                 if (p.is_extended) {
@@ -1870,95 +1871,23 @@ InstallPlan plan_install(const InstallRequest& req,
             return plan;
         }
 
-        case InstallMode::ReinstallPreserveData: {
-            const DiskInfo* disk = nullptr;
-            const PartitionInfo* part = find_partition(disks, req.target_partition, &disk);
-            if (!part || !disk) {
-                plan.error = "Select an existing FinnOS root partition to reinstall.";
-                return plan;
-            }
-            if (disk->is_live_medium) {
-                plan.error = "Cannot reinstall onto the active live/recovery medium.";
-                return plan;
-            }
-            const std::string fsl = to_lower(part->fstype);
-            if (fsl != "ext4" && fsl != "btrfs") {
-                plan.error = "Reinstall requires an existing ext4 or btrfs FinnOS root partition.";
-                return plan;
-            }
-            if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
-                part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended) {
-                plan.error = "Select an unmounted, writable FinnOS root partition.";
-                return plan;
-            }
-            const PartitionInfo* esp = resolve_esp(*disk);
-            if (!plan.error.empty()) return plan;
-            EspAction esp_act = EspAction::None;
-            BootloaderStrategy strat = BootloaderStrategy::GrubBios;
-            if (env.firmware == FirmwareMode::UEFI && esp) {
-                plan_existing_esp(*esp, disk->table_kind, esp_act, strat);
-            } else if (env.firmware == FirmwareMode::UEFI && !esp) {
-                const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
-                if (free_esp) {
-                    esp_act = EspAction::CreateNewEspFromFreeSpace;
-                    strat = BootloaderStrategy::SystemdBoot;
-                    plan.auto_fixes.push_back(
-                        std::string("Missing EFI partition — will automatically create a ") +
-                        new_esp_label(*disk) + " FAT32 ESP in free space.");
-                }
-            }
-
-            if (env.firmware == FirmwareMode::UEFI && esp_act == EspAction::None) {
-                plan.error = "UEFI requires an EFI System Partition or enough free space to create one.";
-                return plan;
-            }
-            plan.valid = true;
-            plan.target_table = disk->table_kind;
-            plan.esp_action = esp_act;
-            plan.bootloader = strat;
-            plan.summary = "Reinstall FinnOS offline on " + part->path +
-                           " while preserving /home, accounts, hostname, and Wi-Fi profiles.";
-            plan.steps = {
-                esp ? ("Mount " + part->path + " and ESP " + esp->path + " without formatting root")
-                    : ("Mount " + part->path + " without formatting"),
-                "Preserve /home, user accounts/passwords, /etc/hostname, OOBE completion, and Wi-Fi profiles",
-                "Refresh FinnOS kernel, initramfs, and userland directly from local offline image",
-                "Verify & refresh dual-boot bootloader entries",
-            };
-            if (esp_act == EspAction::FormatExistingEsp) {
-                plan.steps.insert(plan.steps.begin(), "Format blank EFI partition " + esp->path + " as FAT32");
-            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.insert(plan.steps.begin(), "Create an EFI System Partition on " + disk->path);
-            }
-            plan.finn_install_args = {
-                "--disk", disk->path,
-                "--mode", "reinstall",
-                "--root-part", part->path,
-                "--esp-action", std::string(esp_action_id(esp_act)),
-            };
-            if (esp && esp_act != EspAction::CreateNewEspFromFreeSpace && esp_act != EspAction::None) {
-                plan.finn_install_args.push_back("--esp-part");
-                plan.finn_install_args.push_back(esp->path);
-            }
-            attach_offline_image_args(plan, req, env);
-            plan.finn_install_args.push_back("--yes");
-            return plan;
-        }
-
+        case InstallMode::ReinstallPreserveData:
         case InstallMode::RepairBootloader: {
+            const bool repair = req.mode == InstallMode::RepairBootloader;
+            const bool uefi = env.firmware == FirmwareMode::UEFI;
             const DiskInfo* disk = nullptr;
             const PartitionInfo* part = find_partition(disks, req.target_partition, &disk);
-            if (!part || !disk) {
-                plan.error = "Select the FinnOS root partition whose bootloader should be repaired.";
+            if (!part || !disk || disk->table_kind == PartitionTableKind::None) {
+                plan.error = "Select an existing FinnOS root on a GPT or MBR disk.";
                 return plan;
             }
             if (disk->is_live_medium) {
-                plan.error = "Cannot repair bootloader on the active live/recovery medium.";
+                plan.error = "Cannot modify the active live or recovery medium.";
                 return plan;
             }
             const auto fs = to_lower(part->fstype);
             if (fs != "ext4" && fs != "btrfs") {
-                plan.error = "Boot repair requires an existing ext4 or Btrfs FinnOS root partition.";
+                plan.error = "Select an existing ext4 or Btrfs FinnOS root partition.";
                 return plan;
             }
             if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
@@ -1966,77 +1895,87 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Select an unmounted, writable FinnOS root partition.";
                 return plan;
             }
+
             const PartitionInfo* esp = resolve_esp(*disk);
             if (!plan.error.empty()) return plan;
-            EspAction esp_act = EspAction::None;
-            BootloaderStrategy strat = BootloaderStrategy::GrubBios;
-            bool need_bios_boot = false;
-
-            if (env.firmware == FirmwareMode::UEFI) {
-                if (esp) {
-                    plan_existing_esp(*esp, disk->table_kind, esp_act, strat);
-                } else {
-                    const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
-                    if (free_esp) {
-                        esp_act = EspAction::CreateNewEspFromFreeSpace;
-                        strat = BootloaderStrategy::SystemdBoot;
-                        plan.auto_fixes.push_back(
-                            std::string("No EFI partition existed — Recovery Mode will automatically create a ") +
-                            new_esp_label(*disk) + " FAT32 ESP in free space.");
+            plan.target_table = disk->table_kind;
+            plan.bootloader = BootloaderStrategy::GrubBios;
+            if (!uefi && disk->table_kind == PartitionTableKind::GPT && disk->has_bios_boot) {
+                int entries = 0;
+                for (const auto& p : disk->partitions) {
+                    if (p.parttype != "21686148-6449-6e6f-744e-656564454649") continue;
+                    if (++entries > 1 || !p.fstype.empty() || p.size_bytes < kMiB ||
+                        p.read_only || !p.mountpoint.empty()) {
+                        plan.error = "Check the BIOS Boot partition. GRUB needs one writable partition of at least 1 MiB with no filesystem.";
+                        return plan;
                     }
                 }
-            } else {
-                strat = BootloaderStrategy::GrubBios;
-                if (disk->table_kind == PartitionTableKind::GPT && !disk->has_bios_boot) {
-                    need_bios_boot = true;
-                    plan.auto_fixes.push_back("GPT disk lacks a BIOS Boot partition — will create one if free space exists.");
+            }
+            if (esp) {
+                plan_existing_esp(*esp, disk->table_kind, plan.esp_action, plan.bootloader);
+                if (plan.esp_action == EspAction::FormatExistingEsp) {
+                    plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
                 }
+            } else if (uefi || (disk->table_kind == PartitionTableKind::GPT && !disk->has_bios_boot)) {
+                // Existing roots cannot be split to make room. Round both ends
+                // inwards as the installer does before making a new partition.
+                const auto required = uefi ? install_esp_bytes(*disk) / kMiB : 2;
+                const bool room = std::any_of(disk->free_regions.begin(), disk->free_regions.end(),
+                    [&](const FreeRegion& r) {
+                        if (r.inside_extended || r.end_bytes <= r.start_bytes ||
+                            r.end_bytes - r.start_bytes != r.size_bytes ||
+                            (disk->size_bytes && r.end_bytes > disk->size_bytes)) return false;
+                        const auto first = std::max<std::uint64_t>(1, r.start_bytes / kMiB + (r.start_bytes % kMiB != 0));
+                        return r.end_bytes / kMiB >= first + required;
+                    });
+                if (!room || (disk->table_kind == PartitionTableKind::MBR && disk->primary_part_count >= 4)) {
+                    plan.error = uefi
+                        ? "UEFI requires an EFI System Partition or enough free space to create one."
+                        : "GPT requires a BIOS Boot partition or 2 MiB of aligned free space.";
+                    return plan;
+                }
+                if (uefi) {
+                    plan.esp_action = EspAction::CreateNewEspFromFreeSpace;
+                    plan.bootloader = disk->table_kind == PartitionTableKind::MBR
+                        ? BootloaderStrategy::GrubUefi : BootloaderStrategy::SystemdBoot;
+                    plan.steps.push_back(std::string("Create a ") + new_esp_label(*disk) +
+                                         " FAT32 EFI System Partition on " + disk->path);
+                } else {
+                    plan.need_bios_boot = true;
+                    plan.steps.push_back("Create a 2 MiB BIOS Boot partition in free space on " + disk->path);
+                }
+                plan.auto_fixes.push_back(plan.steps.back());
             }
 
-            if (env.firmware == FirmwareMode::UEFI && esp_act == EspAction::None) {
-                plan.error = "UEFI requires an EFI System Partition or enough free space to create one.";
-                return plan;
+            plan.summary = repair
+                ? "Repair the " + std::string(bootloader_strategy_id(plan.bootloader)) +
+                  " bootloader on " + (esp ? esp->path : disk->path) + " for " + part->path + "."
+                : "Reinstall FinnOS on " + part->path + " while preserving /home, accounts, hostname and Wi-Fi profiles.";
+            plan.steps.push_back("Check and mount " + part->path + " without formatting it");
+            if (uefi) {
+                plan.steps.push_back(std::string("Mount the EFI partition at ") +
+                    (plan.bootloader == BootloaderStrategy::GrubUefi ? "/boot/efi" : "/boot"));
             }
-            plan.valid = true;
-            plan.target_table = disk->table_kind;
-            plan.esp_action = esp_act;
-            plan.bootloader = strat;
-            plan.need_bios_boot = need_bios_boot;
-            plan.summary = (env.firmware == FirmwareMode::LegacyBios)
-                ? ("Repair BIOS/MBR GRUB bootloader on " + disk->path + " and rebuild initramfs for " + part->path + ".")
-                : ("Repair UEFI bootloader (" + std::string(bootloader_strategy_id(strat)) + ") on " +
-                   (esp ? esp->path : disk->path) + " and rebuild initramfs for " + part->path + ".");
-            plan.steps = {
-                esp ? ("Mount " + part->path + " at /mnt and ESP " + esp->path +
-                       (strat == BootloaderStrategy::GrubUefi ? " at /mnt/boot/efi" : " at /mnt/boot"))
-                    : ("Mount " + part->path + " at /mnt"),
-                (env.firmware == FirmwareMode::LegacyBios)
-                    ? ("Reinstall GRUB BIOS bootloader on " + disk->path)
-                    : ("Reinstall FinnOS UEFI bootloader (" + std::string(bootloader_strategy_id(strat)) + ")"),
-                "Regenerate boot entries preserving Windows, macOS, and Linux dual-boot OSes",
-                "Rebuild initramfs (mkinitcpio -P)",
-            };
-            if (esp_act == EspAction::FormatExistingEsp) {
-                plan.steps.insert(plan.steps.begin(), "Format blank EFI partition " + esp->path + " as FAT32");
-            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.insert(plan.steps.begin(), "Create an EFI System Partition on " + disk->path);
-            }
+            if (!repair) plan.steps.push_back("Refresh the kernel and system files while keeping user data");
+            plan.steps.push_back("Rebuild initramfs and refresh the bootloader and filesystem table");
             plan.finn_install_args = {
-                "--disk", disk->path,
-                "--mode", "repair-boot",
-                "--root-part", part->path,
-                "--esp-action", std::string(esp_action_id(esp_act)),
+                "--disk", disk->path, "--mode", repair ? "repair-boot" : "reinstall",
+                "--root-part", part->path, "--esp-action", std::string(esp_action_id(plan.esp_action)),
             };
-            if (esp && esp_act != EspAction::CreateNewEspFromFreeSpace && esp_act != EspAction::None) {
+            if (esp) {
                 plan.finn_install_args.push_back("--esp-part");
                 plan.finn_install_args.push_back(esp->path);
             }
-            if (need_bios_boot) {
-                plan.finn_install_args.push_back("--need-bios-boot");
+            if (plan.need_bios_boot) plan.finn_install_args.push_back("--need-bios-boot");
+            if (repair) {
+                plan.finn_install_args.push_back("--firmware");
+                plan.finn_install_args.push_back(std::string(firmware_mode_id(env.firmware)));
+            } else {
+                attach_offline_image_args(plan, req, env);
             }
-            plan.finn_install_args.push_back("--firmware");
-            plan.finn_install_args.push_back(std::string(firmware_mode_id(env.firmware)));
+            if (is_low_storage_tier(*disk)) plan.finn_install_args.push_back("--compact");
             plan.finn_install_args.push_back("--yes");
+            plan.valid = true;
             return plan;
         }
     }

@@ -198,6 +198,11 @@ if [[ "$args" == *"-bno SIZE"* || "$args" == *"-dnbo SIZE"* ]]; then
     echo "${{sz:-{esp_size_bytes}}}"
     exit 0
 fi
+if [[ "$args" == *"-brno TYPE,PARTN,PARTTYPE,SIZE,FSTYPE"* ]]; then
+    echo disk
+    awk -F'|' '{{print "part",$5,$6,$4,$3}}' "{st}/parts.txt"
+    exit 0
+fi
 if [[ "$args" == *"-rno TYPE,PARTN,PARTTYPE"* ]]; then
     echo disk
     awk -F'|' '{{print "part",$5,$6}}' "{st}/parts.txt"
@@ -1178,6 +1183,36 @@ exec /usr/bin/install "$@"
                                 "--esp-action", "create-esp", "--firmware", "uefi", "--offline-only", "--yes"])
                 self.assert_no_disk_writes(h, result, "/etc/fstab")
                 self.assertEqual(Path(h.mounts_file).read_text(), "")
+
+    def test_installed_bios_boot_uses_only_an_authorized_gap(self):
+        for case in ("gap", "existing", "small", "filesystem", "no-room", "unrequested", "reinstall"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                parts = [{"name": "nvme0n1p1", "partn": 1, "fstype": "ext4", "size": 60 * 1024**3}]
+                if case in ("existing", "small", "filesystem"):
+                    parts.append({"name": "nvme0n1p2", "partn": 2, "fstype": "ext4" if case == "filesystem" else "",
+                                  "size": MIB // 2 if case == "small" else MIB,
+                                  "parttype": "21686148-6449-6E6F-744E-656564454649"})
+                h = _InstallerHarness(tmp, existing_parts=parts,
+                                      parted_free=_free_range(MIB + 512, (3 if case == "no-room" else 4) * MIB))
+                root = Path(h.mnt_dir)
+                (root / "etc").mkdir()
+                (root / "etc/os-release").write_text("ID=finnos\n")
+                (root / "boot").mkdir()
+                (root / "boot/vmlinuz-linux").write_bytes(b"existing")
+                args = [] if case == "unrequested" else ["--need-bios-boot"]
+                mode = "reinstall" if case == "reinstall" else "repair-boot"
+                result = h.run(["--disk", h.disk, "--mode", mode, "--root-part", h.disk + "p1",
+                                *args, "--firmware", "bios", "--offline-only", "--yes"])
+                if case in ("small", "filesystem", "unrequested", "no-room"):
+                    self.assert_no_disk_writes(h, result, "BIOS Boot")
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if case == "existing":
+                    self.assertNotIn("mkpart", h.calls())
+                else:
+                    self.assertIn("mkpart BIOS_BOOT ext2 2MiB 4MiB", h.calls())
+                    self.assertIn("set 2 bios_grub on", h.calls())
+                self.assertNotRegex(h.calls(), r"mkfs\.| resizepart | rm [0-9]|sgdisk -e")
 
     def test_repair_requires_matching_kernel_before_creating_an_esp(self):
         for case in ("arm", "different-digest", "different-release", "ambiguous", "symlink", "missing"):

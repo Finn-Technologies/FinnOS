@@ -369,6 +369,8 @@ fi
 if [ "$FIRMWARE_ARG" = bios ]; then
     [ -z "$ESP_PART_ARG" ] || die "--esp-part requires UEFI"
     case "$ESP_ACTION" in auto|none|new-table) ;; *) die "--esp-action $ESP_ACTION requires UEFI" ;; esac
+elif [ "$NEED_BIOS_BOOT" = 1 ]; then
+    die "--need-bios-boot requires BIOS mode"
 fi
 case "$INSTALL_MODE" in
     partition|reinstall|repair-boot) [ -n "$ROOT_PART_ARG" ] || die "--root-part is required for $INSTALL_MODE" ;;
@@ -1003,12 +1005,33 @@ if [ "$ASSUME_YES" != 1 ]; then
     check_storage
 fi
 
+check_bios_boot() {
+    local rows kind number type size fs found=0
+    rows="$(lsblk -brno TYPE,PARTN,PARTTYPE,SIZE,FSTYPE "$DISK" | tr '[:upper:]' '[:lower:]')" ||
+        die "Cannot inspect GPT BIOS Boot partitions."
+    while read -r kind number type size fs; do
+        [ "$kind" = part ] || continue
+        [[ "$number" =~ ^[1-9][0-9]*$ ]] && [[ "$size" =~ ^[0-9]+$ ]] ||
+            die "Incomplete GPT partition metadata."
+        [ "$type" = 21686148-6449-6e6f-744e-656564454649 ] || continue
+        [ "$found" = 0 ] && [ -z "$fs" ] && [ "$size" -ge 1048576 ] ||
+            die "Expected one BIOS Boot partition of at least 1 MiB with no filesystem."
+        found=1
+    done <<< "$rows"
+    if [ "$found" = 1 ]; then
+        NEED_BIOS_BOOT=0
+    elif [ "$NEED_BIOS_BOOT" != 1 ]; then
+        die "No GPT BIOS Boot partition. Review the layout and use --need-bios-boot to create one."
+    fi
+}
+
 if [ "$INSTALL_MODE" != clean ]; then
     PT_TYPE="$(blkid -p -s PTTYPE -o value "$DISK")" || die "cannot determine partition table on $DISK"
     case "$PT_TYPE" in
         gpt|dos) ;;
         *) die "Unsupported partition table on $DISK. Choose a GPT or MBR disk." ;;
     esac
+    if [ "$PT_TYPE" = gpt ] && [ "$FIRMWARE_ARG" = bios ]; then check_bios_boot; fi
 fi
 
 # Helpers for safe, overlap-free GPT & MBR partition creation.
@@ -1108,8 +1131,6 @@ create_part_in_range() {
         parted -s "$DISK" unit MiB mkpart "$part_kind" "$fs_hint" "${s_mb}MiB" "${e_mb}MiB" ||
             die "parted mkpart ($part_kind $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"
     else
-        # GPT: fix moved backup header first so parted never fails on cloned/resized disks.
-        command -v sgdisk >/dev/null 2>&1 && sgdisk -e "$DISK" >/dev/null 2>&1 || true
         parted -s "$DISK" unit MiB mkpart "$name" "$fs_hint" "${s_mb}MiB" "${e_mb}MiB" ||
             die "parted mkpart ($name $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"
     fi
@@ -1400,9 +1421,9 @@ probe_installed_root() {
         if [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; then
             die "The generic boot repair fallback cannot restore an Intel T2 boot entry."
         fi
-    elif [ "$INSTALL_MODE" = repair-boot ] && [ "$FIRMWARE_ARG" = uefi ] &&
+    elif [ "$INSTALL_MODE" = repair-boot ] &&
          { [ -z "$ESP" ] || [ "$ESP_ACTION" = format-esp ]; }; then
-        # Check the new ESP can actually be populated before creating it.
+        # Check we can populate the boot files before creating partitions.
         if [ "$ESP_MOUNT_REL" = /boot ] || [ ! -s "$MNT/boot/vmlinuz-linux" ]; then
             require_repair_kernel
         fi
@@ -1433,9 +1454,18 @@ prepare_installed_boot() {
         else
             resolve_esp_mount_policy "$ESP" "$PT_TYPE"
         fi
+    else
+        ESP_MOUNT_REL=""
     fi
     probe_installed_root
-    [ "$FIRMWARE_ARG" = uefi ] || return 0
+    if [ "$FIRMWARE_ARG" = bios ]; then
+        if [ "$PT_TYPE" = gpt ] && [ "$NEED_BIOS_BOOT" = 1 ]; then
+            find_free_gap_mb 2
+            [ -n "$GAP_START_MB" ] || die "No 2 MiB gap for a BIOS Boot partition. The FinnOS root must stay intact."
+            create_part_in_range gpt BIOS_BOOT ext2 "$GAP_START_MB" "$((GAP_START_MB + 2))" bios_boot
+        fi
+        return 0
+    fi
     if [ -z "$ESP" ]; then
         echo "Creating a $ESP_MIB MiB EFI System Partition in unallocated space"
         create_part_in_range "$PT_TYPE" FINNOS_EFI fat32 "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" esp
