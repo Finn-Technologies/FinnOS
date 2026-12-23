@@ -17,6 +17,38 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class BaseImageTest(unittest.TestCase):
 
+    def test_only_finished_builds_replace_the_output_image(self):
+        script = (Path(ROOT) / "base/mkfinniso").read_text()
+        output = script[script.index('OUT="${OUT:-$ROOT/finnos-$ARCH.iso}"'):
+                        script.index("\n}", script.index("publish_output() {")) + 2]
+        build = ('die() { echo "$1" >&2; exit 1; }\n' + output +
+                 '\nbegin_output\nprintf "%s" "$data" >"$OUTPUT_DIR/image.iso"\n'
+                 'test "$status" = success\npublish_output')
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            out = work / "previous result.iso"
+            out.write_bytes(b"good")
+
+            def run(status, data, dest=out):
+                result = subprocess.run(["bash", "-euc", build], cwd=work, capture_output=True,
+                                        env={**os.environ, "TMPDIR": temp, "OUT": dest.name,
+                                             "status": status, "data": data})
+                self.assertFalse(list(work.glob("*mkfinniso.*")))
+                return result.returncode
+
+            self.assertNotEqual(run("failed", "partial"), 0)
+            self.assertNotEqual(run("success", ""), 0)
+            link = work / "linked.iso"
+            link.symlink_to(out)
+            self.assertNotEqual(run("success", "bad", link), 0)
+            self.assertTrue(link.is_symlink())
+            directory = work / "images"
+            directory.mkdir()
+            self.assertNotEqual(run("success", "bad", directory), 0)
+            self.assertEqual(out.read_bytes(), b"good")
+            self.assertEqual(run("success", "finished"), 0)
+            self.assertEqual(out.read_bytes(), b"finished")
+
     def test_live_root_uses_target_profile_compression(self):
         if subprocess.run(["bash", "-c", "declare -A file_permissions"], capture_output=True).returncode:
             self.skipTest("sourcing the build profile needs Bash 4 or above")

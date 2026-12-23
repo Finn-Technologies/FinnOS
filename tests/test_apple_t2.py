@@ -140,7 +140,7 @@ class T2Test(unittest.TestCase):
             test -s usr/lib/systemd/system/finn-t2-lid.service
             grep -qx HandleLidSwitch=lock etc/systemd/logind.conf.d/70-finn-t2.conf
             grep -qx t2bce_audio usr/lib/modules-load.d/finn-t2.conf
-            touch "$out/test.iso"
+            printf 'test image' > "$out/test.iso"
         """)
         stub("lsinitcpio", "printf 'usr/lib/modules/test/%s.ko.zst\\n' " + MODULES)
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
@@ -150,6 +150,7 @@ class T2Test(unittest.TestCase):
         result = subprocess.run([BUILDER, "--t2", "--arch=x86_64", self.root / "test.iso"],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "test.iso").read_bytes(), b"test image")
         packages = (self.root / "packages.x86_64").read_text().splitlines()
         self.assertIn("linux-t2", packages)
         self.assertIn("apple-t2-audio-config", packages)

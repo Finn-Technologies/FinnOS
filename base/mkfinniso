@@ -474,9 +474,38 @@ if [ "$CHECK_ONLY" = 1 ]; then
 fi
 
 OUT="${OUT:-$ROOT/finnos-$ARCH.iso}"
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
+check_output() {
+  [ ! -L "$OUT" ] && { [ ! -e "$OUT" ] || [ -f "$OUT" ]; } ||
+    die "expected a regular ISO output file at $OUT"
+}
+check_output
+OUTPUT_DIR=''
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mkfinniso.XXXXXX")"
 chmod 0755 "$WORK"
-trap 'chmod -R u+rwX "$WORK" 2>/dev/null || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
+cleanup_build() {
+  if [ -n "$OUTPUT_DIR" ]; then
+    rm -f "$OUTPUT_DIR/image.iso" || true
+    rmdir "$OUTPUT_DIR" || true
+  fi
+  chmod -R u+rwX "$WORK" 2>/dev/null || true
+  rm -rf "$WORK" 2>/dev/null || true
+}
+trap cleanup_build EXIT
+
+# A full volume or interrupted xorriso must leave the previous disc usable.
+# Create the sibling only after staging sources from the checkout.
+begin_output() {
+  OUTPUT_DIR="$(mktemp -d "$(dirname "$OUT")/.mkfinniso.XXXXXX")"
+}
+
+publish_output() {
+  local image="$OUTPUT_DIR/image.iso"
+  [ -n "$OUTPUT_DIR" ] && [ -s "$image" ] && [ -f "$image" ] && [ ! -L "$image" ] ||
+    die "the image builder produced no ISO"
+  check_output
+  mv -f "$image" "$OUT"
+}
 
 # A build account's numeric UID can belong to a different user on the
 # installed machine. Only overlay entries should inherit the builder process's
@@ -867,7 +896,7 @@ EOF
   "$HERE/boot/make-arm64-optical" "$menus/grub/grub.cfg" "$iso/boot/arm64-eltorito.img"
 
   say "writing $OUT"
-  rm -f "$OUT"
+  begin_output
   xorriso -as mkisofs \
       -iso-level 3 \
       -full-iso9660-filenames \
@@ -880,7 +909,7 @@ EOF
       -no-emul-boot \
       -isohybrid-gpt-basdat \
       -append_partition 2 0xef "$efiboot" \
-      -o "$OUT" "$iso" >/dev/null
+      -o "$OUTPUT_DIR/image.iso" "$iso" >/dev/null
   BOOTS="UEFI (GRUB optical, systemd-boot disk)"
 }
 
@@ -1017,7 +1046,8 @@ build_native() {
     lsinitcpio "$WORK/archiso/x86_64/boot/initramfs-linux.img" |
       bash "$ROOT/tools/finn-macbook-setup" t2-boot --check
   fi
-  install -m644 "$built" "$OUT"
+  begin_output
+  install -m644 "$built" "$OUTPUT_DIR/image.iso"
   if [ "$ARCH" = 'x86_64' ]; then
     BOOTS="BIOS (syslinux) and UEFI (systemd-boot)"
   else
@@ -1147,13 +1177,13 @@ build_assemble() {
     die "the disc would have no boot image at all; install syslinux, or systemd + mtools + dosfstools"
 
   say "writing $OUT"
-  rm -f "$OUT"
+  begin_output
   xorriso -as mkisofs -iso-level 3 -full-iso9660-filenames -joliet \
       -volid FINNOS -publisher 'Finn Technologies <https://finnos.org>' \
       -appid 'FinnOS Live/Install Medium' \
       ${bios_args[@]+"${bios_args[@]}"} \
       ${efi_args[@]+"${efi_args[@]}"} \
-      -o "$OUT" "$iso" >/dev/null
+      -o "$OUTPUT_DIR/image.iso" "$iso" >/dev/null
 }
 
 case "$MODE" in
@@ -1170,6 +1200,7 @@ case "$MODE" in
     ;;
   *) die "no such mode: $MODE" ;;
 esac
+publish_output
 
 if command -v xorriso >/dev/null 2>&1; then
   say "boot images on $OUT"

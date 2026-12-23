@@ -50,6 +50,11 @@ cannot locate the live root. If `lsinitcpio` is unavailable, the build stops
 unless the operator explicitly accepts unverified media with
 `FINN_ALLOW_UNVERIFIED_INITRAMFS=1`. A failed inspection still stops the build.
 
+The builder writes the new ISO beside its destination, then renames it into
+place after the build succeeds. Allow space for both images during an update.
+Choose a regular output file. Symbolic links, directories and device nodes
+are rejected.
+
 ## 2. Seat management
 
 The packaged `seatd` service uses a private runtime directory. Its view of `/run` maps to `/run/seatd` on the host. This lets the daemon create its socket with `ProtectSystem=strict` enabled. The `finn-seatd.conf` tmpfiles rule links the standard client path `/run/seatd.sock` to that socket. Keep the service drop-in and the tmpfiles rule together when building an image or a runtime package.
