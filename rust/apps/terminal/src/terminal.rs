@@ -72,6 +72,7 @@ pub struct Pane {
     pub banner_visible: bool,
     pub alt_active: bool,
     pub last_clear: u64,
+    pub progress: Option<(crate::vt::ProgressState, Option<u8>)>,
     pub input_buffer: String,
     pub suggestions: Vec<String>,
     pub suggestion_sel: usize,
@@ -137,6 +138,7 @@ pub fn new_pane(app: &Rc<RefCell<AppState>>, id: u64) -> Rc<RefCell<Pane>> {
         banner_visible: config.fetch_banner,
         alt_active: false,
         last_clear: 0,
+        progress: None,
         input_buffer: String::new(),
         suggestions: Vec::new(),
         suggestion_sel: 0,
@@ -150,10 +152,10 @@ pub fn new_pane(app: &Rc<RefCell<AppState>>, id: u64) -> Rc<RefCell<Pane>> {
 
 pub fn resize_pane(app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, width: i32, height: i32) {
     if width < 20 || height < 20 { return; }
-    let (family, font_px, split, vertical, line_height, padding_x, show_sysinfo) = {
+    let (family, font_px, split, vertical, line_height, padding_x, show_sysinfo, scheme) = {
         let s = app.borrow();
         (s.font_family.clone(), s.font_size, s.is_split(), s.config.tab_position == "vertical",
-         s.config.line_height, s.config.padding_x, !s.config.show_status_bar || s.config.fetch_sysinfo_always)
+         s.config.line_height, s.config.padding_x, !s.config.show_status_bar || s.config.fetch_sysinfo_always, s.current_scheme())
     };
     let metrics = match cairo::ImageSurface::create(cairo::Format::ARgb32, 16, 16) {
         Ok(surf) => match cairo::Context::new(&surf) { Ok(cr) => render::measure(&cr, &family, font_px, line_height), Err(_) => default_metrics() },
@@ -171,6 +173,16 @@ pub fn resize_pane(app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, width:
     p.metrics = metrics;
     p.pad_x = px;
     p.pad_y = py;
+    {
+        let mut ansi = [((0u8, 0u8, 0u8)); 16];
+        for i in 0..8 {
+            let n = scheme.normal[i];
+            ansi[i] = (n.r, n.g, n.b);
+            let b = scheme.bright[i];
+            ansi[i + 8] = (b.r, b.g, b.b);
+        }
+        p.grid.borrow_mut().set_scheme_colors(&scheme.name, (scheme.ink.r, scheme.ink.g, scheme.ink.b), (scheme.bg.r, scheme.bg.g, scheme.bg.b), ansi);
+    }
     p.grid.borrow_mut().resize(cols, rows);
     if let Some(ref pty) = p.pty { pty.resize(cols as u16, rows as u16); }
     let has_search = p.search.active && !p.search.query.is_empty();
@@ -325,10 +337,10 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                     }
                 }
             }
-            let (app_cursor, alt_screen, page_lines) = {
+            let (app_cursor, alt_screen, page_lines, gdk_keyval, key_text) = {
                 let p = pane_k.borrow();
                 let g = p.grid.borrow();
-                (g.app_cursor_keys, g.alt_screen_active(), g.rows.saturating_sub(1).max(1) as isize)
+                (g.app_cursor_keys, g.alt_screen_active(), g.rows.saturating_sub(1).max(1) as isize, key, key.to_unicode().map(|c| c.to_string()))
             };
             if matches!(key, k::Page_Up | k::Page_Down) && !alt_screen {
                 if key == k::Page_Up { bump_scroll(&pane_k, page_lines); } else { bump_scroll(&pane_k, -page_lines); }
@@ -337,7 +349,14 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                 return glib::Propagation::Stop;
             }
             scroll_to_bottom(&app_k, &pane_k);
-            if let Some(bytes) = encode_key(ev, app_cursor) {
+            let alt_m = mods.contains(gdk::ModifierType::MOD1_MASK);
+            let super_m = mods.contains(gdk::ModifierType::SUPER_MASK);
+            let encoded = {
+                let p = pane_k.borrow();
+                let g = p.grid.borrow();
+                g.encode_key(*gdk_keyval, key_text.as_deref(), shift, alt_m, ctrl, super_m)
+            };
+            if let Some(bytes) = encoded.or_else(|| encode_key(ev, app_cursor)) {
                 write_input(&app_k, &pane_k, &bytes);
                 pane_k.borrow().area.queue_draw();
             }
@@ -490,20 +509,20 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                 any_data = true;
                                 let (scheme, _) = { let s = app_io.borrow(); (s.current_scheme(), s.config.clone()) };
                                 let mut new_title: Option<String> = None;
+                                let mut notes: Vec<(String, String)> = Vec::new();
                                 {
                                     let mut g = p.grid.borrow_mut();
                                     let prev_title = g.title.clone();
                                     g.feed_bytes(&buf[..n]);
-                                    while let Some(q) = g.take_color_query() {
-                                        let color = if q == 10 { scheme.ink } else { scheme.bg };
-                                        let hex = format!("rgb:{:04x}/{:04x}/{:04x}", u16::from(color.r) * 257, u16::from(color.g) * 257, u16::from(color.b) * 257);
-                                        responses.push(format!("\x1b]{q};{hex}\x1b\\").into_bytes());
-                                    }
+                                    responses.extend(g.take_pty_writes());
                                     if let Some(text) = g.take_clipboard_write() { clipboard = Some(text); }
+                                    notes.extend(g.take_notifications().into_iter().map(|n| (n.title, n.body)));
                                     if g.title != prev_title && !g.title.is_empty() { new_title = Some(g.title.clone()); }
                                     let alt = g.alt_screen_active();
                                     let clear = g.clear_count;
+                                    let progress = g.progress.clone();
                                     drop(g);
+                                    p.progress = progress;
                                     if alt != p.alt_active { p.alt_active = alt; need_resize = true; }
                                     if clear != p.last_clear {
                                         p.last_clear = clear;
@@ -512,6 +531,13 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                     }
                                 }
                                 if let Some(t) = new_title { if !p.renamed { p.title = t; title_changed = true; } }
+                                for (nt, nb) in notes {
+                                    let title = if nt.is_empty() { "Notification".to_owned() } else { nt };
+                                    let mut s = app_io.borrow_mut();
+                                    let body = if nb.is_empty() { "Terminal notification".to_owned() } else { nb };
+                                    s.notify(&title, &body, "bell");
+                                }
+                                let _ = &scheme;
                             }
                             Ok(None) => break,
                             Err(_) => { eof = true; break; }
@@ -707,21 +733,7 @@ fn selection_text_inner(p: &Pane) -> String {
     if p.selection.is_empty() { return String::new(); }
     let grid = p.grid.borrow();
     let (r0, c0, r1, c1) = p.selection.normalized();
-    let mut out = Vec::new();
-    for r in r0..=r1 {
-        let Some(row) = grid.virtual_row(r) else { continue };
-        let width = row.len();
-        let sc0 = if r == r0 { c0.min(width.saturating_sub(1)) } else { 0 };
-        let sc1 = if r == r1 { c1.min(width.saturating_sub(1)) } else { width.saturating_sub(1) };
-        let mut line = String::new();
-        for c in sc0..=sc1 {
-            let ch = row.get(c).map(|x| x.ch).unwrap_or(' ');
-            line.push(if ch == '\0' { ' ' } else { ch });
-        }
-        while line.ends_with(' ') { line.pop(); }
-        out.push(line);
-    }
-    out.join("\n")
+    grid.selection_text(r0, c0, r1, c1)
 }
 
 fn cell_at_point(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) -> Option<(usize, usize)> {
@@ -739,18 +751,15 @@ fn cell_at_point(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) -> Option<(usize, usi
 }
 fn select_word_at(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) {
     let Some((vr, vc)) = cell_at_point(pane, x, y) else { return };
+    let word = pane.borrow().grid.borrow().select_word(vr, vc);
     let mut p = pane.borrow_mut();
-    let grid = p.grid.borrow();
-    let Some(row) = grid.virtual_row(vr) else { return };
-    let is_word = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | ':' | '~');
-    let mut c0 = vc; let mut c1 = vc;
-    if row.get(vc).map(|c| is_word(c.ch)).unwrap_or(false) {
-        while c0 > 0 && row.get(c0 - 1).map(|c| is_word(c.ch)).unwrap_or(false) { c0 -= 1; }
-        while c1 + 1 < row.len() && row.get(c1 + 1).map(|c| is_word(c.ch)).unwrap_or(false) { c1 += 1; }
+    if let Some((r0, c0, r1, c1)) = word {
+        p.selection.start_row = r0; p.selection.start_col = c0;
+        p.selection.end_row = r1; p.selection.end_col = c1;
+    } else {
+        p.selection.start_row = vr; p.selection.start_col = vc;
+        p.selection.end_row = vr; p.selection.end_col = vc;
     }
-    drop(grid);
-    p.selection.start_row = vr; p.selection.start_col = c0;
-    p.selection.end_row = vr; p.selection.end_col = c1;
     p.selection.active = true; p.selection.dragging = false;
     drop(p);
     let text = selection_text(pane);
@@ -795,22 +804,11 @@ pub fn rebuild_search(pane: &Rc<RefCell<Pane>>) { let mut p = pane.borrow_mut();
 fn rebuild_search_locked(p: &mut Pane) {
     p.search.matches.clear();
     if p.search.query.is_empty() { p.search.idx = None; return; }
-    let needle = if p.search.case_sensitive { p.search.query.clone() } else { p.search.query.to_lowercase() };
-    let needle_chars = needle.chars().count().max(1);
     let grid = p.grid.borrow();
-    let total = grid.total_lines();
-    for vrow in 0..total {
-        let line = grid.line_text(vrow);
-        let hay = if p.search.case_sensitive { line } else { line.to_lowercase() };
-        let mut from = 0usize;
-        while let Some(pos) = hay[from..].find(&needle) {
-            let byte_idx = from + pos;
-            let col = hay[..byte_idx].chars().count();
-            p.search.matches.push(SearchMatch { vrow, col, len: needle_chars });
-            from = byte_idx + 1;
-            if from >= hay.len() { break; }
-        }
+    for hit in grid.search(&p.search.query, p.search.case_sensitive) {
+        p.search.matches.push(SearchMatch { vrow: hit.vrow, col: hit.col, len: hit.len });
     }
+    drop(grid);
     let count = p.search.matches.len();
     if count == 0 { p.search.idx = None; }
     else if let Some(i) = p.search.idx { p.search.idx = Some(i.min(count - 1)); }
@@ -855,6 +853,9 @@ pub fn url_at_point(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) -> String {
     let Some((vr, vc)) = cell_at_point(pane, x, y) else { return String::new() };
     let p = pane.borrow();
     let grid = p.grid.borrow();
+    if let Some(uri) = grid.hyperlink_at(vr, vc) {
+        return uri;
+    }
     let Some(row) = grid.virtual_row(vr) else { return String::new() };
     let is_url_char = |cp: char| -> bool {
         let c = cp as u32;

@@ -674,14 +674,17 @@ pub fn draw(cr: &cairo::Context, width: f64, height: f64, st: &RenderState) {
         let cols = grid.cols.min(row.len());
         let mut c = 0usize;
         while c < cols {
+            if row[c].wide { c += 1; continue; }
             let cell = &row[c];
             let mut end = c + 1;
             while end < cols {
                 let n = &row[end];
-                if n.style.fg != cell.style.fg || n.style.bg != cell.style.bg
+                if n.wide
+                    || n.style.fg != cell.style.fg || n.style.bg != cell.style.bg
                     || n.style.bold != cell.style.bold || n.style.dim != cell.style.dim
                     || n.style.italic != cell.style.italic || n.style.underline != cell.style.underline
                     || n.style.inverse != cell.style.inverse || n.style.strike != cell.style.strike
+                    || n.hyperlink != cell.hyperlink
                 { break; }
                 end += 1;
             }
@@ -998,9 +1001,16 @@ fn draw_text_span(
     let mut run = String::with_capacity(i1 - i0);
     for c in &row[i0..i1] {
         let cp = c.ch as u32;
-        if (0x2800..=0x28FF).contains(&cp) || c.ch == '\0' { run.push(' '); } else { run.push(c.ch); }
+        if c.wide { continue; }
+        if (0x2800..=0x28FF).contains(&cp) || c.ch == '\0' {
+            run.push(' ');
+        } else if c.text.is_empty() {
+            run.push(' ');
+        } else {
+            run.push_str(&c.text);
+        }
     }
-    if run.trim().is_empty() && !(cell.style.underline || cell.style.strike) { return; }
+    if run.trim().is_empty() && !(cell.style.underline || cell.style.strike || cell.hyperlink) { return; }
     let weight = if cell.style.bold { 700 } else { 400 };
     cr.select_font_face(st.font_family, if cell.style.italic { cairo::FontSlant::Italic } else { cairo::FontSlant::Normal }, if weight >= 600 { cairo::FontWeight::Bold } else { cairo::FontWeight::Normal });
     cr.set_font_size(st.font_px);
@@ -1015,7 +1025,7 @@ fn draw_text_span(
     set_rgb(cr, fg, fg_alpha);
     cr.move_to(x, baseline);
     let _ = cr.show_text(&run);
-    if cell.style.underline {
+    if cell.style.underline || cell.hyperlink {
         cr.rectangle(x, row_top + m.ch - 3.0, (i1 - i0) as f64 * m.cw, 1.0); let _ = cr.fill(); cr.new_path();
     }
     if cell.style.strike {
