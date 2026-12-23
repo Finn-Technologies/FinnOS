@@ -231,12 +231,8 @@ static void format_guid_lower(const uint8_t sig[16], char out[37]) {
     out[pos] = '\0';
 }
 
-static int extract_esp_partuuid(EFI_HANDLE dev_handle, char out[37]) {
-    EFI_DEVICE_PATH_PROTOCOL *dp = NULL;
-    if (EFI_ERROR(gBS->HandleProtocol(dev_handle, &gEfiDevicePathProtocolGuid, (void **)&dp)) || !dp) {
-        return 0;
-    }
-    while (dp->Type != 0x7F) {
+static int extract_esp_partuuid(const EFI_DEVICE_PATH_PROTOCOL *dp, char out[37]) {
+    for (unsigned n = 0; dp && dp->Type != 0x7f && n < 256; ++n) {
         if (dp->Type == 0x04 && dp->SubType == 0x01 && dp->Length >= sizeof(HARDDRIVE_DEVICE_PATH)) {
             const HARDDRIVE_DEVICE_PATH *hd = (const HARDDRIVE_DEVICE_PATH *)dp;
             if (hd->SignatureType == 0x02) {
@@ -245,9 +241,34 @@ static int extract_esp_partuuid(EFI_HANDLE dev_handle, char out[37]) {
             }
         }
         if (dp->Length < sizeof(EFI_DEVICE_PATH_PROTOCOL)) break;
-        dp = (EFI_DEVICE_PATH_PROTOCOL *)((uint8_t *)dp + dp->Length);
+        dp = (const EFI_DEVICE_PATH_PROTOCOL *)((const uint8_t *)dp + dp->Length);
     }
     return 0;
+}
+
+/* A buffer alone leaves a chain-loaded OS without the filesystem it booted from. */
+static EFI_DEVICE_PATH_PROTOCOL *child_device_path(const EFI_DEVICE_PATH_PROTOCOL *device,
+                                                    const CHAR16 *file) {
+    const EFI_DEVICE_PATH_PROTOCOL *node = device;
+    size_t prefix = 0;
+    for (unsigned n = 0; node && node->Type != 0x7f; ++n) {
+        if (n >= 256 || node->Length < sizeof(*node)) return NULL;
+        prefix += node->Length;
+        node = (const EFI_DEVICE_PATH_PROTOCOL *)((const uint8_t *)device + prefix);
+    }
+    if (!node || node->SubType != 0xff || node->Length != sizeof(*node)) return NULL;
+    size_t bytes = (u16_len(file) + 1) * sizeof(CHAR16);
+    if (bytes > UINT16_MAX - sizeof(*node)) return NULL;
+
+    uint8_t *path = NULL;
+    UINTN size = prefix + 2 * sizeof(*node) + bytes;
+    if (EFI_ERROR(gBS->AllocatePool(EFI_LOADER_DATA, size, (void **)&path)) || !path) return NULL;
+    memcpy(path, device, prefix);
+    EFI_DEVICE_PATH_PROTOCOL *part = (EFI_DEVICE_PATH_PROTOCOL *)(path + prefix);
+    *part = (EFI_DEVICE_PATH_PROTOCOL){0x04, 0x04, (UINT16)(sizeof(*part) + bytes)};
+    memcpy(part + 1, file, bytes);
+    memcpy(path + size - sizeof(*node), node, sizeof(*node));
+    return (EFI_DEVICE_PATH_PROTOCOL *)path;
 }
 
 static int read_file_bounded(EFI_FILE_PROTOCOL *root, const CHAR16 *path, UINTN limit,
@@ -481,9 +502,46 @@ static int record_boot_attempt(EFI_FILE_PROTOCOL *root, BootEntry *entry) {
     return !EFI_ERROR(file->Close(file)) && saved;
 }
 
-static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
-                                      EFI_FILE_PROTOCOL *esp_root,
-                                      BootEntry *entry) {
+typedef struct {
+    EFI_HANDLE image;
+    EFI_FILE_PROTOCOL *root;
+    const EFI_DEVICE_PATH_PROTOCOL *device;
+} BootVolume;
+
+static EFI_STATUS start_image(const BootVolume *volume, const CHAR16 *target, void *image,
+                              UINTN size, const char *options) {
+    EFI_DEVICE_PATH_PROTOCOL *path = child_device_path(volume->device, target);
+    if (volume->device && !path) return EFI_LOAD_ERROR;
+    EFI_HANDLE child = NULL;
+    EFI_STATUS status = gBS->LoadImage(0, volume->image, path, image, size, &child);
+    if (path) gBS->FreePool(path);
+    if (EFI_ERROR(status) || !child) {
+        if (child) gBS->UnloadImage(child);
+        return EFI_ERROR(status) ? status : EFI_LOAD_ERROR;
+    }
+
+    /* A kernel without its requested root or slot arguments is unsafe to start. */
+    CHAR16 *args = NULL;
+    if (*options) {
+        EFI_LOADED_IMAGE_PROTOCOL *loaded = NULL;
+        size_t chars = str_len(options) + 1;
+        if (EFI_ERROR(gBS->HandleProtocol(child, &gEfiLoadedImageProtocolGuid, (void **)&loaded)) ||
+            !loaded || EFI_ERROR(gBS->AllocatePool(EFI_LOADER_DATA, chars * sizeof(CHAR16),
+                                                  (void **)&args)) || !args) {
+            gBS->UnloadImage(child);
+            return EFI_LOAD_ERROR;
+        }
+        ascii_to_u16(options, args, chars);
+        loaded->LoadOptions = args;
+        loaded->LoadOptionsSize = (UINT32)(chars * sizeof(CHAR16));
+    }
+    status = gBS->StartImage(child, NULL, NULL);
+    if (args) gBS->FreePool(args);
+    return status;
+}
+
+static EFI_STATUS boot_selected_entry(const BootVolume *volume, BootEntry *entry) {
+    EFI_FILE_PROTOCOL *esp_root = volume->root;
     /* Publish LoaderEntrySelected before handoff */
     set_loader_var_ascii(L"LoaderEntrySelected", entry->id);
 
@@ -549,23 +607,7 @@ static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
         }
     }
 
-    EFI_HANDLE child_handle = NULL;
-    EFI_STATUS st = gBS->LoadImage(0, image_handle, NULL, img_buf, img_sz, &child_handle);
-    if (!EFI_ERROR(st) && child_handle) {
-        if (entry->options[0] != '\0') {
-            EFI_LOADED_IMAGE_PROTOCOL *child_li = NULL;
-            if (!EFI_ERROR(gBS->HandleProtocol(child_handle, &gEfiLoadedImageProtocolGuid, (void **)&child_li)) && child_li) {
-                CHAR16 *wopts = NULL;
-                size_t olen = str_len(entry->options);
-                if (!EFI_ERROR(gBS->AllocatePool(EFI_LOADER_DATA, (olen + 1) * sizeof(CHAR16), (void **)&wopts)) && wopts) {
-                    ascii_to_u16(entry->options, wopts, olen + 1);
-                    child_li->LoadOptions = wopts;
-                    child_li->LoadOptionsSize = (UINT32)((olen + 1) * sizeof(CHAR16));
-                }
-            }
-        }
-        st = gBS->StartImage(child_handle, NULL, NULL);
-    }
+    EFI_STATUS st = start_image(volume, wtarget, img_buf, img_sz, entry->options);
 
     if (initrd_handle) {
         gBS->UninstallMultipleProtocolInterfaces(
@@ -641,9 +683,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                          EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
                          sizeof(features), &features);
     }
+    EFI_DEVICE_PATH_PROTOCOL *device = NULL;
+    if (EFI_ERROR(gBS->HandleProtocol(loaded_img->DeviceHandle, &gEfiDevicePathProtocolGuid,
+                                      (void **)&device))) device = NULL;
+    BootVolume volume = {ImageHandle, esp_root, device};
     {
         char partuuid[37];
-        if (extract_esp_partuuid(loaded_img->DeviceHandle, partuuid)) {
+        if (extract_esp_partuuid(device, partuuid)) {
             set_loader_var_ascii(L"LoaderDevicePartUUID", partuuid);
         }
     }
@@ -713,7 +759,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
     int selected = boot_selection(&cfg, entries, entry_count);
     if (cfg.timeout_sec == 0 && !interrupt_hidden_menu()) {
-        return boot_selected_entry(ImageHandle, esp_root, &entries[selected]);
+        return boot_selected_entry(&volume, &entries[selected]);
     }
 
     /* 7. Locate GOP and optional Simple Pointer Protocol */
@@ -776,7 +822,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                 ui.selected_index = (ui.selected_index + entry_count - 1) % entry_count;
             } else if (key.UnicodeChar == '\r' || key.UnicodeChar == '\n' || key.UnicodeChar == ' ') {
                 if (backbuf) gBS->FreePool(backbuf);
-                return boot_selected_entry(ImageHandle, esp_root, &entries[ui.selected_index]);
+                return boot_selected_entry(&volume, &entries[ui.selected_index]);
             } else if (key.UnicodeChar == 't' || key.UnicodeChar == 'T' ||
                        key.UnicodeChar == 'd' || key.UnicodeChar == 'D') {
                 if (backbuf) text_mode = !text_mode;
@@ -819,7 +865,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                     if (hit >= 0) {
                         if (hit_arrow || hit == ui.selected_index) {
                             if (backbuf) gBS->FreePool(backbuf);
-                            return boot_selected_entry(ImageHandle, esp_root, &entries[hit]);
+                            return boot_selected_entry(&volume, &entries[hit]);
                         }
                         ui.selected_index = hit;
                         dirty = 1;
@@ -835,7 +881,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             ui.countdown_ms -= 16;
             if (ui.countdown_ms <= 0) {
                 if (backbuf) gBS->FreePool(backbuf);
-                return boot_selected_entry(ImageHandle, esp_root, &entries[ui.selected_index]);
+                return boot_selected_entry(&volume, &entries[ui.selected_index]);
             }
 
         }

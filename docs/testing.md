@@ -41,6 +41,9 @@ the paths and capacities with `lsblk` before selecting any target.
 The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
 render before sending keys. Both x86_64 and ARM64 boot a test payload and
 check the selected entry, loader identity and actual EFI path over serial.
+The payload also checks that its own loaded image points to the ESP
+filesystem and requested file. The C harness verifies that a kernel with
+required options never starts if firmware cannot attach its arguments.
 The ARM64 test uses the fallback linker and the picker countdown. The
 loader reports the UEFI revision from the system table and omits the image
 identifier when firmware supplies no usable file path. These checks

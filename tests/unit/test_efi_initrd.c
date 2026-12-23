@@ -208,13 +208,48 @@ static EFI_STATUS EFIAPI flush_counter(EFI_FILE_PROTOCOL *file) {
     return write_failure == 3 ? EFI_LOAD_ERROR : EFI_SUCCESS;
 }
 
+static int pending_image;
+
+static EFI_STATUS EFIAPI load_stub(BOOLEAN policy, EFI_HANDLE parent, EFI_DEVICE_PATH_PROTOCOL *path,
+                                   void *image, UINTN bytes, EFI_HANDLE *child) {
+    assert(!policy && !parent && image && bytes == 1 && !pending_image);
+    CHAR16 parsed[32];
+    assert(path && image_file_path(path, parsed, 32));
+    assert(!memcmp(parsed, L"\\kernel", sizeof(L"\\kernel")));
+    pending_image = 1;
+    *child = &pending_image;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI missing_image_protocol(EFI_HANDLE handle, const EFI_GUID *protocol,
+                                                void **out) {
+    assert(handle == &pending_image && protocol == &gEfiLoadedImageProtocolGuid && out);
+    return EFI_NOT_FOUND;
+}
+
+static EFI_STATUS EFIAPI unload_stub(EFI_HANDLE child) {
+    assert(child == &pending_image && pending_image);
+    pending_image = 0;
+    return EFI_SUCCESS;
+}
+
+static void test_missing_options(void) {
+    EFI_DEVICE_PATH_PROTOCOL device[] = {{1, 1, 4}, {0x7f, 0xff, 4}};
+    BootVolume volume = {.device = device};
+    char buffer = 0;
+    assert(start_image(&volume, L"\\kernel", &buffer, 1, "root=/dev/test") == EFI_LOAD_ERROR);
+    assert(!pending_image && !live_buffers);
+    device[0].Length = 0;
+    assert(!child_device_path(device, L"\\kernel"));
+}
+
 static void test_counted_boot(void) {
     EFI_FILE_PROTOCOL root = {.Open = open_counter, .Close = close_file, .GetInfo = file_info,
                               .SetInfo = rename_counter, .Flush = flush_counter};
     for (write_failure = 0; write_failure <= 3; ++write_failure) {
         BootEntry entry = {.id = "finnos-a+1.conf", .has_boot_count = 1, .tries_left = 1};
         if (write_failure) {
-            assert(boot_selected_entry(NULL, &root, &entry) == EFI_LOAD_ERROR);
+            assert(boot_selected_entry(&(BootVolume){.root = &root}, &entry) == EFI_LOAD_ERROR);
         } else {
             assert(record_boot_attempt(&root, &entry));
         }
@@ -235,6 +270,8 @@ int main(void) {
     EFI_FILE_PROTOCOL root = {.Open = open_file, .Close = close_file,
                               .Read = read_data, .GetInfo = file_info};
     EFI_BOOT_SERVICES services = {.AllocatePool = allocate, .FreePool = release,
+                                  .LoadImage = load_stub, .HandleProtocol = missing_image_protocol,
+                                  .UnloadImage = unload_stub,
                                   .InstallMultipleProtocolInterfaces = fail_install};
     gBS = &services;
     LinuxInitrdProvider provider = {0};
@@ -285,10 +322,11 @@ int main(void) {
     /* Never start Linux with only part of the requested initial filesystem. */
     BootEntry entry = {.linux_path = "/linux", .initrd_paths = {"/first", "/x"},
                        .initrd_count = 2, .kind = ENTRY_KIND_BLS_LINUX};
-    assert(boot_selected_entry(NULL, &root, &entry) == EFI_LOAD_ERROR);
+    assert(boot_selected_entry(&(BootVolume){.root = &root}, &entry) == EFI_LOAD_ERROR);
     assert(!install_calls && !live_buffers && !open_files);
     entry.initrd_count = 1;
-    assert(boot_selected_entry(NULL, &root, &entry) == EFI_LOAD_ERROR);
+    assert(boot_selected_entry(&(BootVolume){.root = &root}, &entry) == EFI_LOAD_ERROR);
     assert(install_calls == 1 && !live_buffers && !open_files);
+    test_missing_options();
     return 0;
 }

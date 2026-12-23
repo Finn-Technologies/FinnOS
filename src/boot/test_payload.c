@@ -50,11 +50,20 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     dump_var(SystemTable, "LoaderEntryOneShot", L"LoaderEntryOneShot");
 
     EFI_LOADED_IMAGE_PROTOCOL *li = NULL;
-    if (!EFI_ERROR(SystemTable->BootServices->HandleProtocol(ImageHandle, &gEfiLoadedImageProtocolGuid, (void **)&li)) &&
-        li && li->LoadOptions && li->LoadOptionsSize >= sizeof(CHAR16)) {
-        put_ascii(SystemTable, "LoadOptions=");
-        SystemTable->ConOut->OutputString(SystemTable->ConOut, (const CHAR16 *)li->LoadOptions);
-        put_ascii(SystemTable, "\n");
+    if (!EFI_ERROR(SystemTable->BootServices->HandleProtocol(ImageHandle, &gEfiLoadedImageProtocolGuid, (void **)&li)) && li) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs = NULL;
+        if (li->DeviceHandle && !EFI_ERROR(SystemTable->BootServices->HandleProtocol(
+                li->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (void **)&fs)) &&
+            fs && li->FilePath && li->FilePath->Type == 4 && li->FilePath->SubType == 4) {
+            put_ascii(SystemTable, "ChildFileOnESP=");
+            SystemTable->ConOut->OutputString(SystemTable->ConOut, (const CHAR16 *)(li->FilePath + 1));
+            put_ascii(SystemTable, "\n");
+        }
+        if (li->LoadOptions && li->LoadOptionsSize >= sizeof(CHAR16)) {
+            put_ascii(SystemTable, "LoadOptions=");
+            SystemTable->ConOut->OutputString(SystemTable->ConOut, (const CHAR16 *)li->LoadOptions);
+            put_ascii(SystemTable, "\n");
+        }
     }
 
     SystemTable->BootServices->Stall(200000);

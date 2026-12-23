@@ -60,6 +60,7 @@ class ArmPicker(unittest.TestCase):
                     self.assertIn("LoaderInfo=finn-boot 1.0", serial, serial[-1200:])
                     self.assertIn(r"loaderimageidentifier=\efi\boot\bootaa64.efi", serial.lower())
                     self.assertIn("LoaderEntrySelected=finnos.conf", serial)
+                    self.assertIn(r"ChildFileOnESP=\vmlinuz-linux-aurora", serial)
                 finally:
                     if vm.poll() is None:
                         vm.kill()

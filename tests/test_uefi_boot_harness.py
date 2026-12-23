@@ -93,6 +93,7 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
                 serial = proc.stdout.decode(errors="replace")
                 self.assertIn(f"LoaderEntrySelected={expected}", serial, serial[-1200:])
                 self.assertIn(f"LoadOptions=slot={expected}", serial, serial[-1200:])
+                self.assertIn(r"ChildFileOnESP=\payload.efi", serial)
             self.assertIn("finnos-a+0-1.conf", serial)
 
     def test_gop_graphical_boot_picker_and_systemd_efi_vars_in_ovmf(self):
@@ -204,6 +205,7 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
             self.assertRegex(serial_out, r"LoaderFirmwareType=UEFI [0-9]+\.[0-9]+")
             self.assertIn(r"loaderimageidentifier=\efi\boot\bootx64.efi", serial_out.lower())
             self.assertIn("LoaderEntrySelected=auto-windows", serial_out, serial_out)
+            self.assertIn(r"ChildFileOnESP=\EFI\Microsoft\Boot\bootmgfw.efi", serial_out)
             self.assertIn("01-finnos.conf", serial_out, serial_out)
             self.assertIn("auto-windows", serial_out, serial_out)
             self.assertIn("auto-macos", serial_out, serial_out)
