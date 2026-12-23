@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional
@@ -51,6 +52,35 @@ def other_slot(slot: str) -> str:
     if slot == "b":
         return "a"
     raise BackendError(f"invalid slot name: {slot!r}")
+
+
+def validate_boot_tries(backend: str, tries: int) -> None:
+    # The installed GRUB menu only knows the three explicit counter states.
+    limit = 3 if backend == "grub" else 2**31 - 1
+    if type(tries) is not int or not 1 <= tries <= limit:
+        raise BackendError(f"{backend} requires a boot count between 1 and {limit}")
+
+
+def update_target(status: SlotStatus, slot: str) -> str:
+    if status.layout != "ab" or not status.booted_slot:
+        raise BackendError("cannot stage A/B image on single-slot installation")
+    if status.pending_slot or not status.slot_committed or status.booted_slot != status.active_slot:
+        raise BackendError("finish or roll back the pending update before starting another")
+    if slot != other_slot(status.booted_slot):
+        raise BackendError(f"refusing to overwrite booted slot {status.booted_slot!r}")
+    source = status.slot_devices.get(status.booted_slot)
+    target = status.slot_devices.get(slot)
+    if not source or not target:
+        raise BackendError("both slot devices must be present")
+    try:
+        a, b = os.stat(source), os.stat(target)
+    except OSError as exc:
+        raise BackendError(f"cannot inspect the update slots: {exc}") from exc
+    if os.path.samestat(a, b) or (
+        stat.S_ISBLK(a.st_mode) and stat.S_ISBLK(b.st_mode) and a.st_rdev == b.st_rdev
+    ):
+        raise BackendError("both slots refer to the same device")
+    return target
 
 
 def read_booted_slot_from_cmdline(cmdline_path: str = "/proc/cmdline") -> Optional[str]:
@@ -236,12 +266,8 @@ class FakeBootBackend(BootBackend):
         )
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
+        target = update_target(self.get_status(), slot)
         st = self._load_state()
-        if slot not in ("a", "b"):
-            raise BackendError(f"invalid slot: {slot!r}")
-        if slot == st["booted_slot"]:
-            raise BackendError(f"refusing to stage onto currently booted slot {slot!r}")
-        target = self.get_slot_device(slot)
         _write_slot_image(target, image_path)
         st.setdefault("staged_versions", {"a": None, "b": None})[slot] = version
         self._save_state(st)
@@ -249,8 +275,7 @@ class FakeBootBackend(BootBackend):
     def mark_bootable_once(self, slot: str, tries: int = 3, version: Optional[str] = None) -> None:
         if slot not in ("a", "b"):
             raise BackendError(f"invalid slot: {slot!r}")
-        if tries < 1:
-            raise BackendError("tries must be >= 1")
+        validate_boot_tries(self.name, tries)
         st = self._load_state()
         if slot == st["booted_slot"]:
             raise BackendError(f"slot {slot!r} is already booted")
@@ -313,6 +338,7 @@ class FakeBootBackend(BootBackend):
             target = st["active_slot"]
             st["pending_slot"] = None
             st["tries_left"] = 0
+            st["committed"] = st["booted_slot"] == target
             st["boot_history"].append(
                 {"action": "manual_rollback", "from": pending, "to": target, "reason": reason}
             )
@@ -437,7 +463,9 @@ class SystemdBootBackend(BootBackend):
         pending_slot = None
         tries_left = 0
         for s, info in entries.items():
-            if info["tries"] is not None:
+            # The final attempt runs with +0 on disk. It is still eligible
+            # for confirmation until the loader returns to the stable slot.
+            if info["tries"] is not None and (info["tries"] > 0 or s == booted):
                 pending_slot = s
                 tries_left = info["tries"]
 
@@ -472,13 +500,7 @@ class SystemdBootBackend(BootBackend):
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
-        if st.layout != "ab":
-            raise BackendError("cannot stage A/B image on single-slot installation")
-        if slot == st.booted_slot:
-            raise BackendError(f"refusing to overwrite currently booted slot {slot!r}")
-        dev = self.get_slot_device(slot)
-        if not dev:
-            raise BackendError(f"slot {slot!r} block device not found")
+        dev = update_target(st, slot)
         _write_slot_image(dev, image_path)
         if not seed_slot_boot_files(self.boot_dir, slot, st.booted_slot):
             raise BackendError(
@@ -518,8 +540,7 @@ class SystemdBootBackend(BootBackend):
             raise BackendError("cannot arm A/B boot on single-slot installation")
         if slot not in ("a", "b") or slot == st.booted_slot:
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
-        if tries < 1:
-            raise BackendError("tries must be >= 1")
+        validate_boot_tries(self.name, tries)
 
         for name in ("vmlinuz", "initramfs.img"):
             path = os.path.join(boot_files_dir(self.boot_dir, slot), name)
@@ -728,13 +749,7 @@ class GrubBootBackend(BootBackend):
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
-        if st.layout != "ab":
-            raise BackendError("cannot stage A/B image on single-slot installation")
-        if slot == st.booted_slot:
-            raise BackendError(f"refusing to overwrite currently booted slot {slot!r}")
-        dev = self.get_slot_device(slot)
-        if not dev:
-            raise BackendError(f"slot {slot!r} block device not found")
+        dev = update_target(st, slot)
         _write_slot_image(dev, image_path)
         self._stage_slot_boot_files(slot)
         self._write_grubenv_vars({f"finn_staged_version_{slot}": version})
@@ -770,8 +785,7 @@ class GrubBootBackend(BootBackend):
             raise BackendError("cannot arm A/B boot on single-slot installation")
         if slot not in ("a", "b") or slot == st.booted_slot:
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
-        if tries < 1:
-            raise BackendError("tries must be >= 1")
+        validate_boot_tries(self.name, tries)
         updates = {
             "finn_active_slot": st.active_slot or st.booted_slot or "a",
             "finn_pending_slot": slot,

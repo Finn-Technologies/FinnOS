@@ -10,7 +10,7 @@ import sys
 from typing import Any, Dict, Optional
 
 from . import __version__
-from .backend import BackendError, BootBackend, SlotStatus, select_backend
+from .backend import BackendError, BootBackend, SlotStatus, select_backend, update_target, validate_boot_tries
 from .config import (
     DEFAULT_CONFIG_PATH,
     OtaConfig,
@@ -340,6 +340,12 @@ def _do_apply(
         raise PolicyError(
             "cannot apply A/B update: system uses single-partition layout without FINNOS_A/FINNOS_B"
         )
+    tries = args.tries if args.tries is not None else cfg.boot_tries
+    try:
+        validate_boot_tries(backend.name, tries)
+        update_target(st, st.inactive_slot)
+    except BackendError as exc:
+        raise PolicyError(str(exc)) from exc
 
     dl_res, manifest, artifact_path = _do_download(cfg, backend, args)
     art = dl_res["artifact"]
@@ -365,7 +371,6 @@ def _do_apply(
 
     try:
         backend.stage_image(st.inactive_slot, staging_img, target_ver)
-        tries = args.tries if args.tries is not None else cfg.boot_tries
         backend.mark_bootable_once(st.inactive_slot, tries=tries, version=target_ver)
     finally:
         if os.path.exists(staging_img):
@@ -379,7 +384,7 @@ def _do_apply(
         "status": "reboot_required",
         "target_version": target_ver,
         "staged_slot": st.inactive_slot,
-        "tries_armed": args.tries if args.tries is not None else cfg.boot_tries,
+        "tries_armed": tries,
         "used_delta": art.get("delta_from") is not None,
         "delta_fallback_to_full": used_fallback_full,
         "sha256": art["sha256"],

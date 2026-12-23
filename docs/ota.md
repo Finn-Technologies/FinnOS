@@ -21,6 +21,12 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
 
 ---
 
+Check `finn-update status` before applying another update. During a trial the
+other slot holds the last confirmed system. The updater refuses a second
+write until the trial has been committed or the previous system is running
+again after rollback. A final attempt with zero tries left can still be
+confirmed before reboot. The GRUB menu accepts one to three attempts.
+
 ## 2. CLI Reference (`finn-update`)
 
 Settings runs the installed system updater and offers the password prompt
