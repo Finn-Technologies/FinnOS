@@ -421,6 +421,7 @@ EOF
   say "checking the held-out files"
   [ -x "$HERE/../vm/finn-install.sh" ] || problem "vm/finn-install.sh is not executable"
   [ -f "$HERE/../vm/finn-chroot.sh" ] || problem "vm/finn-chroot.sh is missing"
+  [ -f "$HERE/../vm/finn-verify-image.py" ] || problem "vm/finn-verify-image.py is missing"
   if [ "$T2" = 1 ]; then
     say "checking the Intel T2 profile"
     [ -x "$ROOT/tools/finn-macbook-setup" ] && bash -n "$ROOT/tools/finn-macbook-setup" ||

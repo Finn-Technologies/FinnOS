@@ -59,7 +59,7 @@ def verify(args):
     required("usr/bin/arch-chroot", executable=True)
     required("usr/local/bin/finn-install", executable=True)
     match("usr/local/bin/finn-install", "base/airootfs/usr/local/bin/finn-install")
-    for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py"):
+    for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py", "finn-verify-image.py"):
         match(f"opt/finnos/vm/{name}", f"vm/{name}")
     required("opt/finnos/vm/finn-install.sh", executable=True)
     if (source / "ota/finnos-ota-pubkey.pem").is_file():

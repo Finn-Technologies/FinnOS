@@ -74,7 +74,7 @@ class SecureBuildTest(unittest.TestCase):
         self.assertEqual(files, {"config", "hooks", "hooks/finnsecure", "finn-secure",
                                  "finn-secure/manifest", "finn-secure/root.uuid",
                                  "finn-secure/finn-install.sh", "finn-secure/finn-chroot.sh",
-                                 "finn-secure/finn-secure-boot.sh"})
+                                 "finn-secure/finn-secure-boot.sh", "finn-secure/finn-verify-image.py"})
         stage = self.work / "stage"
         self.assertIn('HOOKS="$HOOKS finnsecure"', (stage / "config").read_text())
         self.assertTrue((stage / "hooks/finnsecure").stat().st_mode & 0o111)

@@ -71,6 +71,14 @@ accounts. Both slots then see the same user files. The installer stops
 if it cannot mount the data partition or the shared home directory.
 Existing installations keep their current mount layout.
 
+For offline installations, the live installer checks FinnOS identification,
+the CPU type of Bash and systemd, kernel module metadata and the package
+database before changing storage. This also applies to an explicit
+`--image` directory, SquashFS file or tar archive. A checksum mismatch
+stops installation when a SHA-512 sidecar is present. Choose trusted
+media. Inspecting the contents alone cannot authenticate a source.
+Startup repair uses the installed system and its own kernel checks.
+
 An offline reinstall keeps the existing machine ID, root shell profiles
 and local console settings. It removes the live image’s automatic login
 overrides. A fresh installation also removes the image’s machine ID so the

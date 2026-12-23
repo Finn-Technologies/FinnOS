@@ -121,23 +121,35 @@ class _InstallerHarness:
                 with open(sfs_path, "wb") as f:
                     f.write(b"hsqs_TAMPERED_IMAGE_CONTENT_1234567890")
 
-            if not use_sfs_only:
-                self._populate_rootfs(self.airootfs)
+            self._populate_rootfs(Path(self.state_dir) / "sfs" if use_sfs_only else self.airootfs)
 
         self._install_mock_tools(pttype=pttype, disk_bytes=disk_bytes,
                                  live_disk=live_disk, esp_size_bytes=esp_size_bytes)
+
+    def _system_binaries(self, root_dir, arch):
+        machine = 62 if arch == "x86_64" else 183
+        for name in ("usr/bin/bash", "usr/lib/systemd/systemd"):
+            binary = Path(root_dir) / name
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+            binary.chmod(0o755)
 
     def _populate_rootfs(self, root_dir):
         for rel in (
             "usr/bin",
             "usr/local/bin",
-            "var/lib/pacman/local",
+            "var/lib/pacman/local/base",
+            "usr/lib/modules/test",
             "var/lib/finn",
             "etc/systemd/system/graphical.target.wants",
             "etc/systemd/system/getty@tty1.service.d",
             "root",
         ):
             os.makedirs(os.path.join(root_dir, rel), exist_ok=True)
+        self._system_binaries(root_dir, os.uname().machine)
+        (Path(root_dir) / "etc/os-release").write_text("ID=finnos\n")
+        (Path(root_dir) / "var/lib/pacman/local/base/desc").write_text("base\n")
+        (Path(root_dir) / "usr/lib/modules/test/modules.dep").write_text("module\n")
         for b in ("finn-comp", "finn-session", "finn-shell", "finn-wallpaper", "recovery-mode"):
             bp = os.path.join(root_dir, "usr/local/bin", b)
             with open(bp, "w", encoding="utf-8") as f:
@@ -468,7 +480,14 @@ echo "FINN_CHROOT_COMPLETE"
             if simple == "unsquashfs":
                 self._write_tool(simple, f"""
 echo "unsquashfs $*" >> "{st}/calls.log"
+if [ "$1" = -lln ]; then
+    for path in usr/bin/bash usr/lib/systemd/systemd etc/os-release var/lib/pacman/local/base/desc usr/lib/modules/test/modules.dep; do
+        echo "-rwxr-xr-x 0/0 20 2026-01-01 00:00 squashfs-root/$path"
+    done
+    exit 0
+fi
 if [ "$1" = -cat ]; then
+    if [ -f "{st}/sfs/$3" ]; then exec cat "{st}/sfs/$3"; fi
     test "$3" = usr/share/finn/t2/linux-t2.preset && test -f "{st}/t2" || exit 2
     exit 0
 fi
@@ -497,6 +516,9 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
         return str(installer)
 
     def run(self, extra_args, *, uefi=True, installer=INSTALLER, stdin=""):
+        verifier = Path(installer).with_name("finn-verify-image.py")
+        if Path(installer) != Path(INSTALLER) and not verifier.exists():
+            verifier.symlink_to(Path(INSTALLER).with_name(verifier.name))
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["FINN_TARGET_MNT"] = self.mnt_dir
@@ -806,6 +828,7 @@ esac
             (variables / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(
                 b"\x07\0\0\0\x01")
             h._write_tool("uname", "echo x86_64")
+            h._system_binaries(h.airootfs, "x86_64")
             h._write_tool("efibootmgr", f'echo "efibootmgr $*" >> "{h.calls_log}"')
             if os.uname().sysname == "Darwin":
                 h._write_tool("sha256sum", 'exec shasum -a 256 "$@"')

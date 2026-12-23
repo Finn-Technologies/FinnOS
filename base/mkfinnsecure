@@ -94,7 +94,7 @@ def live_overlay(work, config, root_uuid, files):
     hook = stage / "hooks/finnsecure"
     shutil.copyfile(BASE / "secure-boot/live-hook", hook)
     hook.chmod(0o755)
-    for script in ("finn-install.sh", "finn-chroot.sh", "finn-secure-boot.sh"):
+    for script in ("finn-install.sh", "finn-chroot.sh", "finn-secure-boot.sh", "finn-verify-image.py"):
         shutil.copyfile(BASE.parent / "vm" / script, payload / script)
     (payload / "root.uuid").write_text(root_uuid + "\n")
     (payload / "manifest").write_text("".join(

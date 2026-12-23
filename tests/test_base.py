@@ -69,7 +69,7 @@ class BaseImageTest(unittest.TestCase):
             put("etc/finn/ota/pubkey.pem", (root / "ota/finnos-ota-pubkey.pem").read_bytes())
             put("var/lib/pacman/local/base/desc", b"base")
             put("usr/lib/modules/test/modules.dep", b"module")
-            for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py"):
+            for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py", "finn-verify-image.py"):
                 put(f"opt/finnos/vm/{name}", (root / "vm" / name).read_bytes(), 0o755)
             for arch, suffix, elf, pe in (("aarch64", "aa64", 183, 0xaa64), ("x86_64", "x64", 62, 0x8664)):
                 with self.subTest(arch=arch):

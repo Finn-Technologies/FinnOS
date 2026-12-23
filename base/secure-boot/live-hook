@@ -31,7 +31,7 @@ finn_secure_mount() {
 
     # Keep the install backend in lockstep with the signed payload even
     # when the source ISO predates the Secure Boot installer.
-    for script in finn-install.sh finn-chroot.sh finn-secure-boot.sh; do
+    for script in finn-install.sh finn-chroot.sh finn-secure-boot.sh finn-verify-image.py; do
         install -m755 "/finn-secure/$script" "$1/opt/finnos/vm/$script" ||
             finn_stop "Failed to stage the installation tools"
     done

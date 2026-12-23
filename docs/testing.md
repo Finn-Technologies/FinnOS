@@ -29,6 +29,11 @@ Set `FINN_MANAGED_AB=1` for the A/B layout. The test checks the separate
 data partition on disk and confirms new accounts use the shared home
 directory after a disk-only reboot.
 
+Run `PYTHONPATH=tests python3 -m unittest test_installer_image` to check
+offline image inspection, including a mismatched CPU, missing package
+records and truncated archives. Install `zstd` and `squashfs-tools` for
+the compressed image cases. The tests run without disk privileges.
+
 With `bsdtar` installed, run
 `FINNOS_ISO=finnos.iso python3 -m unittest tests.test_x86_boot.InitramfsTest`
 on the x86_64 ISO. Both vendor payloads must be present in the first

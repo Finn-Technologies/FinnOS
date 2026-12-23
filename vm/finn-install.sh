@@ -644,6 +644,18 @@ if [ -z "$OFFLINE_IMAGE_KIND" ] && command -v blkid >/dev/null 2>&1; then
     done
 fi
 
+if [ "$OFFLINE_IMAGE_KIND" = sfs ] && [ "$INSTALL_MODE" != repair-boot ] &&
+        ! command -v unsquashfs >/dev/null; then
+    TMP_SFS="$(mktemp -d "${TMPDIR:-/tmp}/finn-sfs.XXXXXX")"
+    if ! mount -t squashfs -o ro,loop,nodev,nosuid,noexec "$OFFLINE_IMAGE_FILE" "$TMP_SFS"; then
+        rmdir "$TMP_SFS"
+        die "Cannot read the offline SquashFS image without unsquashfs."
+    fi
+    CLEANUP_MOUNTS+=("$TMP_SFS")
+    OFFLINE_ROOT="$TMP_SFS"
+    OFFLINE_IMAGE_KIND=dir
+fi
+
 # Recovery can select a different image from the one it booted. Inspect the
 # selected payload before making any partition changes for incompatible modes.
 t2_payload() {
@@ -686,7 +698,14 @@ if [ "$T2_PROFILE" = 1 ]; then
     [ "$FIRMWARE_ARG" = uefi ] || die "Boot the Intel T2 installer in UEFI mode."
     [ "$ESP_ACTION" != format-esp ] || die "Refusing to format an existing EFI partition on an Intel T2 Mac."
 fi
-if [ -n "$OFFLINE_IMAGE_KIND" ]; then
+IMAGE_MIB=0
+if [ -n "$OFFLINE_IMAGE_KIND" ] && [ "$INSTALL_MODE" != repair-boot ]; then
+    # Run the verifier from the booted installer, never from a selected image.
+    verifier="$(dirname "$(readlink -f "$0")")/finn-verify-image.py"
+    IMAGE_MIB="$(python3 -I "$verifier" "$ARCH_NOW" "$OFFLINE_IMAGE_KIND" "${OFFLINE_ROOT:-$OFFLINE_IMAGE_FILE}")" ||
+        die "Offline image verification failed. No partitions were changed."
+    [[ "$IMAGE_MIB" =~ ^[1-9][0-9]{0,12}$ ]] || die "Cannot determine the size of the offline image."
+    echo "Space required for the system image: $IMAGE_MIB MiB"
     echo "offline OS image ready ($OFFLINE_IMAGE_KIND): ${OFFLINE_ROOT:-$OFFLINE_IMAGE_FILE} (kernel: ${OFFLINE_KERNEL:-in-root})"
 elif [ "$OFFLINE_ONLY" = 1 ] && [ "$INSTALL_MODE" != "repair-boot" ]; then
     die "no local offline FinnOS image found (checked $LIVE_AIROOTFS, $LIVE_BOOTMNT, $RECOVERY_MNT, and LABEL=FINNOS_RECOVERY); refusing internet download under --offline-only"
