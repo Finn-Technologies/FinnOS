@@ -781,7 +781,21 @@ impl TerminalGrid {
         Some((r0, c0, r1, c1))
     }
 
-    pub fn search(&self, needle: &str, _case_sensitive: bool) -> Vec<SearchHit> {
+    pub fn select_line(&self, vrow: usize, col: usize) -> Option<(usize, usize, usize, usize)> {
+        let point = Point::Screen(PointCoordinate { x: col as u16, y: vrow as u32 });
+        let gr = self.term.grid_ref(point).ok()?;
+        let sel = self.term.select_line(ghostty_vt::selection::SelectLineOptions::new(gr)).ok()??;
+        let start = self.term.point_from_grid_ref(&sel.start(), PointSpace::Screen).ok()??;
+        let end = self.term.point_from_grid_ref(&sel.end(), PointSpace::Screen).ok()??;
+        let (mut r0, mut c0, mut r1, mut c1) = (start.y as usize, start.x as usize, end.y as usize, end.x as usize);
+        if (r0, c0) > (r1, c1) {
+            std::mem::swap(&mut r0, &mut r1);
+            std::mem::swap(&mut c0, &mut c1);
+        }
+        Some((r0, c0, r1, c1))
+    }
+
+    pub fn search(&self, needle: &str, case_sensitive: bool) -> Vec<SearchHit> {
         if needle.is_empty() {
             return Vec::new();
         }
@@ -802,6 +816,14 @@ impl TerminalGrid {
                     continue;
                 };
                 let len = (end.x as usize).saturating_sub(start.x as usize) + 1;
+                if case_sensitive {
+                    let row = self.virtual_row(start.y as usize).unwrap_or_default();
+                    let col = start.x as usize;
+                    let found: String = row.iter().skip(col).take(len).map(|c| c.ch).collect();
+                    if found != needle {
+                        continue;
+                    }
+                }
                 hits.push(SearchHit { vrow: start.y as usize, col: start.x as usize, len });
             }
         }
@@ -1160,6 +1182,14 @@ mod tests {
         let mut g = TerminalGrid::new(30, 3);
         g.feed_bytes(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\");
         assert_eq!(g.hyperlink_at(0, 0).as_deref(), Some("https://example.com"));
+    }
+
+    #[test]
+    fn osc133_prompt_marking_is_tracked() {
+        let mut g = TerminalGrid::new(20, 3);
+        g.feed_bytes(b"\x1b]133;A\x07$ ");
+        let cursor = g.cursor_y;
+        assert!(g.cursor_at_prompt() || g.row_is_prompt(cursor));
     }
 
     #[test]

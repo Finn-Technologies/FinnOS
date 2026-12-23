@@ -419,6 +419,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                         let url = url_at_point(&pane_m, x, y);
                         if !url.is_empty() { crate::open_url(&url); return glib::Propagation::Stop; }
                     }
+                    if ev.event_type() == gdk::EventType::TripleButtonPress { select_line_at(&pane_m, x, y); return glib::Propagation::Stop; }
                     if ev.event_type() == gdk::EventType::DoubleButtonPress { select_word_at(&pane_m, x, y); return glib::Propagation::Stop; }
                     if let Some((vr, vc)) = cell_at_point(&pane_m, x, y) {
                         let mut p = pane_m.borrow_mut();
@@ -864,6 +865,22 @@ fn cell_at_point(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) -> Option<(usize, usi
     let vrow = (sb.saturating_sub(p.scroll_offset) + row).min(sb + grid.rows.saturating_sub(1));
     Some((vrow, col))
 }
+fn select_line_at(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) {
+    let Some((vr, vc)) = cell_at_point(pane, x, y) else { return };
+    let line = pane.borrow().grid.borrow().select_line(vr, vc);
+    let mut p = pane.borrow_mut();
+    if let Some((r0, c0, r1, c1)) = line {
+        p.selection.start_row = r0; p.selection.start_col = c0;
+        p.selection.end_row = r1; p.selection.end_col = c1;
+    }
+    p.selection.active = true;
+    p.selection.dragging = false;
+    drop(p);
+    let text = selection_text(pane);
+    if !text.is_empty() { set_primary_text(&text); }
+    pane.borrow().area.queue_draw();
+}
+
 fn select_word_at(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) {
     let Some((vr, vc)) = cell_at_point(pane, x, y) else { return };
     let word = pane.borrow().grid.borrow().select_word(vr, vc);
