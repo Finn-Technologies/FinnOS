@@ -923,6 +923,34 @@ fn draw_header(cr: &cairo::Context, app: &AppState, width: f64, height: f64) {
             if let Some(cl) = tab.close {
                 draw_icon(cr, "x", cl.0, cl.1, cl.2, if ch.light { Rgb::hex(0x525A67) } else { ch.dim }, 0.9);
             }
+            if let Some((state, pct)) = &p.progress {
+                use crate::vt::ProgressState;
+                let track_x = tab.x + pad;
+                let track_w = (tab.w - pad * 2.0).max(8.0);
+                let track_y = tab.y + tab.h - 4.0;
+                match state {
+                    ProgressState::Indeterminate => {
+                        let phase = (app.started.elapsed().as_secs_f64() * 0.6).fract();
+                        let chunk = (track_w * 0.3).max(6.0);
+                        let x = track_x + (track_w - chunk) * phase;
+                        fill_round(cr, track_x, track_y, track_w, 2.0, 1.0, ch.status_track, 0.55);
+                        fill_round(cr, x, track_y, chunk, 2.0, 1.0, sch.accent, 0.95);
+                    }
+                    ProgressState::Pause => {
+                        fill_round(cr, track_x, track_y, track_w, 2.0, 1.0, ch.status_track, 0.35);
+                    }
+                    ProgressState::Error => {
+                        fill_round(cr, track_x, track_y, track_w, 2.0, 1.0, ch.status_bad, 0.95);
+                    }
+                    ProgressState::Set | ProgressState::Remove => {
+                        let frac = (pct.unwrap_or(0) as f64 / 100.0).clamp(0.0, 1.0);
+                        fill_round(cr, track_x, track_y, track_w, 2.0, 1.0, ch.status_track, 0.35);
+                        if frac > 0.0 {
+                            fill_round(cr, track_x, track_y, (track_w * frac).max(2.0), 2.0, 1.0, sch.accent, 0.95);
+                        }
+                    }
+                }
+            }
             cr.restore().ok();
         }
         if let Some(a) = layout.add {
