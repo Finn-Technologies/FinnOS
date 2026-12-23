@@ -27,6 +27,11 @@ write until the trial has been committed or the previous system is running
 again after rollback. A final attempt with zero tries left can still be
 confirmed before reboot. The GRUB menu accepts one to three attempts.
 
+The block writer requests exclusive access, checks the image against the
+partition capacity and verifies the ext4 image before copying. It then
+flushes the device and checks the filesystem and resize results before
+arming the trial. A failed write leaves the confirmed slot selected.
+
 ## 2. CLI Reference (`finn-update`)
 
 Settings runs the installed system updater and offers the password prompt

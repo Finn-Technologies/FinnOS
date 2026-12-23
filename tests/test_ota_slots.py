@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -99,3 +100,40 @@ class UpdateTargetTest(SlotFixture):
         self.assertIsNone(self.efi.get_status().pending_slot)
         self.efi.stage_image("b", str(self.image), "0.4.0")
         self.assertEqual(self.b.read_bytes(), b"update")
+
+
+class SlotWriterTest(SlotFixture):
+    def test_missing_empty_or_special_files_leave_the_target_intact(self):
+        empty = self.work / "empty"
+        empty.touch()
+        missing = self.work / "missing"
+        for target, image in ((self.b, empty), (self.b, missing), (missing, self.image),
+                              (self.b, self.b), (self.work, self.image)):
+            with self.subTest(target=target.name, image=image.name), self.assertRaises(backend.BackendError):
+                backend._write_slot_image(str(target), str(image))
+        self.assertEqual(self.b.read_bytes(), b"system B")
+        self.assertFalse(missing.exists())
+
+    def test_file_backed_slots_replace_the_file_behind_the_configured_link(self):
+        alias = self.work / "alias"
+        alias.symlink_to(self.b.name)
+        backend._write_slot_image(str(alias), str(self.image))
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(self.b.read_bytes(), self.image.read_bytes())
+
+    def test_interrupted_file_write_keeps_old_slot_and_removes_temporary_data(self):
+        before = set(self.work.iterdir())
+        with patch.object(os, "fsync", side_effect=OSError("I/O failed")), self.assertRaises(backend.BackendError):
+            backend._write_slot_image(str(self.b), str(self.image))
+        self.assertEqual(self.b.read_bytes(), b"system B")
+        self.assertEqual(set(self.work.iterdir()), before)
+
+    def test_filesystem_tools_must_succeed_before_a_slot_can_boot(self):
+        for operation, code in (("e2fsck", 4), ("e2fsck", 2), ("resize2fs", 1)):
+            result = subprocess.CompletedProcess([operation], code, "failed")
+            with (
+                self.subTest(operation=operation, code=code),
+                patch.object(subprocess, "run", return_value=result),
+                self.assertRaisesRegex(backend.BackendError, operation),
+            ):
+                backend._check_slot_filesystem(str(self.b), operation)

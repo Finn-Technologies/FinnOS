@@ -36,6 +36,9 @@ cleanup() {
         kill "$HTTP_PID" 2>/dev/null || true
         wait "$HTTP_PID" 2>/dev/null || true
     fi
+    if mountpoint -q "$WORK/mounted"; then
+        umount "$WORK/mounted" || { echo "cannot release test mount in $WORK" >&2; return 1; }
+    fi
     if [ -n "$LOOP_A" ]; then
         losetup -d "$LOOP_A" 2>/dev/null || true
     fi
@@ -188,7 +191,7 @@ img_040 = os.environ["FINN_VERIFY_IMG_040"]
 
 sys.path.insert(0, os.path.join(root, "src", "ota"))
 from finn_ota import cli  # noqa: E402
-from finn_ota.backend import GrubBootBackend, SystemdBootBackend  # noqa: E402
+from finn_ota.backend import BackendError, GrubBootBackend, SystemdBootBackend, _write_slot_image  # noqa: E402
 from finn_ota.config import OtaConfig  # noqa: E402
 from finn_ota.download import sha256_file  # noqa: E402
 from finn_ota.health import run_health_check  # noqa: E402
@@ -504,6 +507,33 @@ print("[PASS] Scenario B (grub): 0.4.0 broken image failed 3 health checks, auto
 if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     loop_a = os.environ["FINN_VERIFY_LOOP_A"]
     loop_b = os.environ["FINN_VERIFY_LOOP_B"]
+    def reject_without_writing(image):
+        before = sha256_file(loop_b)
+        try:
+            _write_slot_image(loop_b, image)
+        except BackendError:
+            pass
+        else:
+            raise AssertionError("slot preflight allowed a write")
+        assert sha256_file(loop_b) == before
+
+    too_big = os.path.join(work, "oversize")
+    with open(too_big, "wb") as f:
+        f.truncate(24 * 1024 * 1024 + 1)
+    reject_without_writing(too_big)
+    bad_fs = os.path.join(work, "not-ext4")
+    with open(bad_fs, "wb") as f:
+        f.write(b"invalid filesystem")
+    reject_without_writing(bad_fs)
+    mounted = os.path.join(work, "mounted")
+    os.mkdir(mounted)
+    subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", loop_b, mounted], check=True)
+    try:
+        reject_without_writing(img_030)
+    finally:
+        subprocess.run(["umount", mounted], check=True)
+    print("[PASS] Oversize, invalid and mounted slot tests kept the original bytes")
+
     subprocess.run(
         [
             sys.executable, os.path.join(root, "ota", "publish"),

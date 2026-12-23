@@ -15,8 +15,10 @@ import re
 import shutil
 import stat
 import subprocess
-from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional
+import tempfile
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import BinaryIO, Dict, Optional
 
 from .bootmenu import boot_files_dir, install_menu, seed_slot_boot_files
 
@@ -107,68 +109,96 @@ def _read_version_file(version_path: str) -> Optional[str]:
         return None
 
 
-def _current_root_source() -> Optional[str]:
-    try:
-        proc = subprocess.run(
-            ["findmnt", "-no", "SOURCE", "-T", "/"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return os.path.realpath(proc.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return None
+def _check_slot_filesystem(path: str, operation: str, *, readonly: bool = False) -> None:
+    if operation == "e2fsck":
+        flags = ["-fn" if readonly else "-fp"]
+        # A corrected filesystem (status 1) is usable without a reboot.
+        allowed = (0,) if readonly else (0, 1)
+    elif operation == "resize2fs":
+        flags = []
+        allowed = (0,)
+    else:
+        raise ValueError(f"unknown filesystem operation: {operation}")
+    proc = subprocess.run(
+        [operation, *flags, path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, errors="replace", check=False,
+    )
+    if proc.returncode not in allowed:
+        detail = proc.stdout.strip()[-500:]
+        raise BackendError(f"{operation} failed on {path} (status {proc.returncode}): {detail}")
+
+
+def _copy_image(image: str, dst: BinaryIO, size: int) -> None:
+    with open(image, "rb") as src:
+        if os.fstat(src.fileno()).st_size != size:
+            raise BackendError("staged image size changed before the write")
+        remaining = size
+        while remaining:
+            chunk = src.read(min(1024 * 1024, remaining))
+            if not chunk or dst.write(chunk) != len(chunk):
+                raise BackendError("incomplete slot write")
+            remaining -= len(chunk)
+        if src.read(1):
+            raise BackendError("staged image grew during the write")
+    dst.flush()
+    os.fsync(dst.fileno())
+
+
+def _write_block_image(target: str, device_id: int, image: str, size: int) -> None:
+    if os.stat("/").st_dev == device_id:
+        raise BackendError(f"refusing to overwrite the running root on {target}")
+    for tool in ("e2fsck", "resize2fs"):
+        if not shutil.which(tool):
+            raise BackendError(f"{tool} is required to install an ext4 slot")
+
+    # On Linux, O_EXCL on a block device also rejects an active filesystem
+    # or another kernel holder. Keep the claim until the last write is durable.
+    fd = os.open(target, os.O_RDWR | os.O_EXCL | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r+b") as dst:
+        info = os.fstat(dst.fileno())
+        if not stat.S_ISBLK(info.st_mode) or info.st_rdev != device_id:
+            raise BackendError(f"the slot device changed before opening {target}")
+        capacity = dst.seek(0, os.SEEK_END)
+        if size > capacity:
+            raise BackendError(f"image requires {size} bytes but {target} holds only {capacity}")
+        _check_slot_filesystem(image, "e2fsck", readonly=True)
+        dst.seek(0)
+        _copy_image(image, dst, size)
+
+    for tool in ("e2fsck", "resize2fs"):
+        if os.stat(target).st_rdev != device_id:
+            raise BackendError(f"the slot device changed after writing {target}")
+        _check_slot_filesystem(target, tool)
 
 
 def _write_slot_image(target_dev: str, image_path: str) -> None:
-    """Stream image_path to block device or slot file safely with fsync."""
-    if not os.path.isfile(image_path):
-        raise BackendError(f"staged image does not exist: {image_path}")
-    target_real = os.path.realpath(target_dev)
-    root_src = _current_root_source()
-    if root_src and target_real == root_src:
-        raise BackendError(
-            f"refusing to write to currently mounted root device {target_real}"
-        )
+    """Require an existing slot and a complete, nonempty source image."""
+    try:
+        target = os.path.realpath(target_dev)
+        image = os.path.abspath(image_path)
+        dest, source = os.stat(target), os.stat(image)
+        if not stat.S_ISREG(source.st_mode) or not source.st_size:
+            raise BackendError(f"invalid or empty staged image: {image}")
+        if os.path.samestat(dest, source):
+            raise BackendError("the image and target slot must be different files")
+        if stat.S_ISBLK(dest.st_mode):
+            _write_block_image(target, dest.st_rdev, image, source.st_size)
+            return
+        if not stat.S_ISREG(dest.st_mode):
+            raise BackendError(f"expected a block device or slot file: {target}")
 
-    # For regular files (tests / file-backed), write atomically via temp or in-place
-    if os.path.isfile(target_dev) or not os.path.exists(target_dev):
-        os.makedirs(os.path.dirname(os.path.abspath(target_dev)), exist_ok=True)
-        tmp = target_dev + ".staging"
-        shutil.copyfile(image_path, tmp)
-        with open(tmp, "rb") as f:
-            os.fsync(f.fileno())
-        os.replace(tmp, target_dev)
-        return
-
-    # Block device: stream chunks directly and fsync
-    with open(image_path, "rb") as src, open(target_dev, "r+b") as dst:
-        while True:
-            buf = src.read(1024 * 1024)
-            if not buf:
-                break
-            dst.write(buf)
-        dst.flush()
-        os.fsync(dst.fileno())
-
-    # Expand the ext4 filesystem to fill the slot partition so `/` is not
-    # permanently capped at the compact OTA slot image size (~6.8 GiB).
-    if shutil.which("resize2fs"):
-        if shutil.which("e2fsck"):
-            subprocess.run(
-                ["e2fsck", "-fy", target_dev],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-        subprocess.run(
-            ["resize2fs", target_dev],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        # A file-backed slot can be replaced atomically. Preserve the configured
+        # symlink and do not leave a partial image after an interrupted copy.
+        fd, tmp = tempfile.mkstemp(prefix=".slot-", dir=os.path.dirname(target))
+        try:
+            with os.fdopen(fd, "wb") as dst:
+                _copy_image(image, dst, source.st_size)
+            os.replace(tmp, target)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(tmp)
+    except OSError as exc:
+        raise BackendError(f"cannot stage {image_path} on {target_dev}: {exc}") from exc
 
 
 class BootBackend(abc.ABC):
