@@ -390,11 +390,9 @@ class BaseImageTest(unittest.TestCase):
         installer = os.path.join(ROOT, "vm", "finn-install.sh")
         with open(installer, "r", encoding="utf-8") as handle:
             script = handle.read()
-        self.assertNotIn(
-            "findmnt -o TARGET,SOURCE,FSTYPE /mnt /mnt/boot", script
-        )
-        self.assertIn("findmnt -o TARGET,SOURCE,FSTYPE /mnt\n", script)
-        self.assertIn("findmnt -o TARGET,SOURCE,FSTYPE /mnt/boot", script)
+        targets = re.findall(r"findmnt -o TARGET,SOURCE,FSTYPE ([^|&;\n]+)", script)
+        self.assertEqual({target.strip() for target in targets},
+                         {'"$MNT"', '"${MNT}${ESP_MOUNT_REL}"', '"$MNT/data"'})
 
     def test_app_launcher_units_do_not_set_no_new_privileges(self):
         """finn-session launches every desktop app via posix_spawnp. Because
