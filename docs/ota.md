@@ -62,8 +62,16 @@ finn-update simulate-boot              # Dry-run boot-counter state machine (tes
   ```
 - **Build slot image from an ISO:**
   ```sh
-  ota/build-slot-image --arch x86_64 ...
+  sudo ota/build-slot-image --arch x86_64 finnos.iso out/target.img
   ```
+  Build on Linux with xorriso, squashfs tools, Python 3, e2fsprogs and
+  zstd. Root access preserves file ownership, modes and capabilities.
+  The builder takes the kernel and module tree from the medium, uses
+  the installed initramfs configuration and removes the live login,
+  installer and boot hooks. It verifies the filesystem and compression
+  before replacing `out/target.img.zst`. Set `FINN_SLOT_COMPRESS=0`
+  for a raw image. A slot still needs the destination machine's accounts,
+  mounts and initramfs before it can boot.
 - **Sign & publish manifest + artifacts:**
   ```sh
   ota/publish --version 0.0.3 --channel stable --arch x86_64 --image ... --key ... --base-url ... --out-dir ...

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,8 +16,105 @@ SRC = str(Path(__file__).resolve().parents[1] / "src/ota")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-from finn_ota import backend, cli
+from finn_ota import backend, cli, slot
 from finn_ota.config import OtaConfig
+
+
+class SlotImageTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.tree = self.work / "root"
+        self.kernel = self.work / "kernel"
+        self.kernel.write_bytes(b"target kernel")
+        self.config = self.work / "config"
+        self.config.write_text("HOOKS=(base block filesystems)")
+        for path in ("usr/local/bin/finn-update", "usr/share/finn/version", "usr/lib/modules/new/modules.dep"):
+            self.add(path)
+
+    def add(self, relative):
+        path = self.tree / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("live")
+        return path
+
+    def test_build_removes_live_boot_paths_and_preserves_restricted_modes(self):
+        live = [
+            "boot/initramfs-linux.img", "root/.bash_profile", "root/.zprofile", "usr/local/bin/finn-install",
+            "etc/systemd/system/getty@tty1.service.d/autologin.conf",
+            "etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf",
+            "etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf",
+            "etc/systemd/system/multi-user.target.wants/pacman-init.service",
+            "etc/mkinitcpio.conf.d/archiso.conf", "etc/machine-id", "tmp/.leftover",
+        ]
+        for relative in live:
+            self.add(relative)
+        shadow = self.add("etc/shadow")
+        shadow.chmod(0o400)
+        self.add("etc/mkinitcpio.conf")
+        slot.prepare_image(self.tree, self.kernel, self.config)
+        for relative in live:
+            self.assertFalse(os.path.lexists(self.tree / relative), relative)
+        self.assertEqual(shadow.stat().st_mode & 0o777, 0o400)
+        self.assertEqual((self.tree / "boot/vmlinuz-linux").read_bytes(), self.kernel.read_bytes())
+        self.assertEqual((self.tree / "etc/mkinitcpio.conf").read_bytes(), self.config.read_bytes())
+
+    def test_build_rejects_ambiguous_modules_and_links_out_of_tree(self):
+        extra = self.add("usr/lib/modules/old/modules.dep")
+        with self.assertRaisesRegex(ValueError, "kernel module"):
+            slot.prepare_image(self.tree, self.kernel, self.config)
+        extra.unlink()
+        (self.tree / "etc").symlink_to(self.work)
+        with self.assertRaisesRegex(ValueError, "unsafe directory"):
+            slot.prepare_image(self.tree, self.kernel, self.config)
+        self.assertFalse((self.work / "mkinitcpio.conf").exists())
+
+    def test_builder_rejects_aliased_input_and_output_before_extraction(self):
+        script = Path(SRC).parents[1] / "ota/build-slot-image"
+        iso = self.work / "base.iso"
+        iso.write_bytes(b"installation image")
+        out = self.work / "target.img"
+        out.with_suffix(".img.zst").symlink_to(iso)
+        for destination in (iso, out, self.tree):
+            run = subprocess.run(["bash", str(script), str(iso), str(destination)], check=False,
+                                 env={**os.environ, "FINN_SLOT_COMPRESS": "1"}, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(b"unsafe slot output", run.stderr)
+            self.assertEqual(iso.read_bytes(), b"installation image")
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and os.geteuid() == 0 and all(shutil.which(t) for t in
+        ("xorriso", "mksquashfs", "unsquashfs", "mkfs.ext4", "e2fsck", "zstd")),
+        "image build requires root and the Linux ISO tools",
+    )
+    def test_compression_failure_preserves_previous_release(self):
+        media = self.work / "disc/finn"
+        root = media / "aarch64"
+        kernel = media / "boot/aarch64"
+        root.mkdir(parents=True)
+        kernel.mkdir(parents=True)
+        shutil.copyfile(self.kernel, kernel / "vmlinuz-linux")
+        iso = self.work / "disc.iso"
+        subprocess.run(["mksquashfs", self.tree, root / "airootfs.sfs", "-noappend", "-quiet"],
+                       check=True, capture_output=True)
+        subprocess.run(["xorriso", "-as", "mkisofs", "-R", "-o", iso, media.parent],
+                       check=True, capture_output=True)
+        previous = self.work / "release.img.zst"
+        previous.write_bytes(b"verified")
+        compressor = self.work / "zstd"
+        compressor.write_text("#!/bin/sh\necho 'compression failed' >&2\nexit 13\n")
+        compressor.chmod(0o755)
+        build = ["bash", Path(SRC).parents[1] / "ota/build-slot-image", iso, self.work / "release.img"]
+        env = {**os.environ, "FINN_SLOT_COMPRESS": "1", "FINN_SLOT_ZSTD_LEVEL": "1"}
+        failed = subprocess.run(build, env={**env, "PATH": str(self.work) + ":" + env["PATH"]},
+                                capture_output=True, check=False)
+        self.assertEqual(failed.returncode, 13, failed.stderr)
+        self.assertEqual(previous.read_bytes(), b"verified")
+        self.assertFalse(list(self.work.glob(".finn-slot.*")))
+        subprocess.run(build, env=env, check=True, capture_output=True)
+        subprocess.run(["zstd", "-tq", previous], check=True, capture_output=True)
+        self.assertFalse(list(self.work.glob(".finn-slot.*")))
 
 
 class SlotFixture(unittest.TestCase):

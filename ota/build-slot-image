@@ -3,15 +3,8 @@
 #
 #   ota/build-slot-image finnos.iso out/finnos-0.0.1A-x86_64.img
 #
-# finn-update applies the manifest's artifact onto an inactive ext4 slot, and
-# ota/publish signs whatever image it is handed. Nothing in the tree used to
-# produce that image, so the publisher had no input and the channel had no
-# artifact. This is that step: the ISO's live root is exactly the tree the
-# installer lays down, so unsquashing it into a fresh ext4 filesystem yields
-# the same slot the installer writes byte-for-byte in layout.
-#
-# The image is created with mkfs.ext4 -d, which populates the filesystem from
-# a directory without mounting it, so this runs unprivileged in CI.
+# Run as root so ownership, capabilities and file modes survive extraction.
+# Both the unpacked tree and the output are private until verification.
 set -euo pipefail
 
 ISO=""
@@ -24,7 +17,7 @@ usage: ota/build-slot-image [--arch=x86_64|aarch64] <finnos.iso> <out.img>
 
   --arch       target architecture inside the ISO (auto-detected if omitted)
   finnos.iso   a disc written by base/mkfinniso
-  out.img      the ext4 slot image to create
+  out.img      creates out.img.zst (set FINN_SLOT_COMPRESS=0 for out.img)
 EOF
 }
 
@@ -32,7 +25,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --arch=*) ARCH="${1#*=}"; shift ;;
-        --arch)   ARCH="${2:-}"; shift 2 ;;
+        --arch)   [ -n "${2:-}" ] || { usage >&2; exit 2; }; ARCH="$2"; shift 2 ;;
+        -*) usage >&2; exit 2 ;;
         *)  if [ -z "$ISO" ]; then ISO="$1"
             elif [ -z "$OUT" ]; then OUT="$1"
             else usage >&2; exit 2; fi
@@ -43,7 +37,24 @@ done
 [ -n "$ISO" ] && [ -n "$OUT" ] || { usage >&2; exit 2; }
 [ -f "$ISO" ] || { echo "error: no such ISO: $ISO" >&2; exit 1; }
 
-for tool in xorriso unsquashfs mkfs.ext4 zstd; do
+HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+DEST="$OUT"
+tools=(xorriso unsquashfs mkfs.ext4 e2fsck python3)
+if [ "${FINN_SLOT_COMPRESS:-1}" != 0 ]; then
+    DEST="$OUT.zst"
+    tools+=(zstd)
+fi
+for path in "$OUT" "$DEST"; do
+    if [[ -L $path || ( -e $path && ! -f $path ) || $ISO -ef $path ]]; then
+        echo "error: unsafe slot output: $path" >&2
+        exit 1
+    fi
+done
+if [ "$EUID" != 0 ]; then
+    echo "error: run as root to preserve installed file ownership and capabilities" >&2
+    exit 1
+fi
+for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null 2>&1 || {
         echo "error: $tool is required" >&2
         exit 1
@@ -54,49 +65,39 @@ if [ -z "$ARCH" ]; then
     # Auto-detect the architecture carried by the ISO so an x86_64 CI runner can
     # derive an aarch64 slot image (and vice versa) without requiring --arch.
     iso_listing="$(xorriso -indev "$ISO" -find /finn -name airootfs.sfs 2>/dev/null || true)"
-    if printf '%s\n' "$iso_listing" | grep -q '/finn/aarch64/airootfs.sfs'; then
+    if [[ $iso_listing == *'/finn/aarch64/airootfs.sfs'* ]]; then
         ARCH="aarch64"
-    elif printf '%s\n' "$iso_listing" | grep -q '/finn/x86_64/airootfs.sfs'; then
+    elif [[ $iso_listing == *'/finn/x86_64/airootfs.sfs'* ]]; then
         ARCH="x86_64"
     else
-        ARCH="$(uname -m)"
+        echo "error: cannot find an installation root in $ISO" >&2
+        exit 1
     fi
 fi
 [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ] || {
     echo "error: unsupported arch: $ARCH" >&2
     exit 1
 }
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/finn-slot.XXXXXX")"
-cleanup() {
-    # The tree may be root-owned or read-only; a scratch directory that
-    # cannot be deleted must not turn a successful build into a failure.
-    chmod -R u+w "$WORK" 2>/dev/null || true
-    rm -rf "$WORK" 2>/dev/null || true
-}
-trap cleanup EXIT
+parent="$(dirname -- "$DEST")"
+mkdir -p -- "$parent"
+WORK="$(mktemp -d "$parent/.finn-slot.XXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
 
 echo "==> extracting the live root from $ISO"
 xorriso -osirrox on -indev "$ISO" \
-    -extract "/finn/$ARCH/airootfs.sfs" "$WORK/airootfs.sfs" 2>/dev/null
+    -extract "/finn/$ARCH/airootfs.sfs" "$WORK/airootfs.sfs" \
+    -extract "/finn/boot/$ARCH/vmlinuz-linux" "$WORK/vmlinuz-linux"
 [ -s "$WORK/airootfs.sfs" ] || { echo "error: no /finn/$ARCH/airootfs.sfs in $ISO" >&2; exit 1; }
 
 echo "==> unsquashing"
 unsquashfs -q -d "$WORK/root" "$WORK/airootfs.sfs" >/dev/null
 
-# squashfs records the real ownership and modes, so the extracted tree is
-# root-owned and read-only. mkfs.ext4 -d only needs to read it, and the
-# scratch copy is deleted at the end, so make it writable for cleanup.
-chmod -R u+w "$WORK/root" 2>/dev/null || true
+rm -- "$WORK/airootfs.sfs"
+python3 -I "$HERE/../src/ota/finn_ota/slot.py" "$WORK/root" \
+    "$WORK/vmlinuz-linux" "$HERE/../base/installed/etc/mkinitcpio.conf"
 
-# The live root carries the live medium's own wiring: the archiso initramfs
-# hooks, the installer entry and the squashfs payload itself. A slot image is
-# an installed machine, so those are removed rather than shipped inside it.
-rm -rf "$WORK/root/opt/finnos" "$WORK/root/run/archiso" \
-       "$WORK/root/var/cache/pacman/pkg"/* "$WORK/root/tmp"/* 2>/dev/null || true
-
-echo "==> writing $OUT"
-mkdir -p "$(dirname "$OUT")"
-rm -f "$OUT"
+echo "==> writing $DEST"
+image="$WORK/slot.img"
 # mkfs.ext4 refuses to size a filesystem from -d, and a slot image has to be
 # large enough for the tree with room to grow. Round the in-use size up to
 # whole MiB and add a quarter, then let e2fsck confirm it holds everything.
@@ -104,21 +105,20 @@ tree_kb="$(du -sk "$WORK/root" | awk '{print $1}')"
 img_mb=$(( (tree_kb + 1023) / 1024 ))
 img_mb=$(( img_mb + img_mb / 4 + 32 ))
 echo "    tree ${tree_kb} KiB, image ${img_mb} MiB"
-mkfs.ext4 -q -F -L FINNOS_A -d "$WORK/root" "$OUT" "${img_mb}M"
+mkfs.ext4 -q -F -L FINNOS_SLOT -d "$WORK/root" "$image" "${img_mb}M"
+rm -rf -- "${WORK:?}/root"
 
 echo "==> checking the filesystem"
-e2fsck -fn "$OUT" >/dev/null 2>&1 || { echo "error: e2fsck rejected the image" >&2; exit 1; }
+e2fsck -fn "$image" >/dev/null || { echo "error: e2fsck rejected the image" >&2; exit 1; }
 
-if [ -n "${FINN_SLOT_COMPRESS:-1}" ] && [ "${FINN_SLOT_COMPRESS:-1}" != 0 ]; then
+if [ "$DEST" != "$OUT" ]; then
     echo "==> compressing"
     # Multi-threaded -19 keeps the root slot image comfortably under GitHub
     # Releases' 2 GiB per-asset limit while remaining 100% standard `zstd -d`
     # compatible (no --long / extra memory flag required on 4 GB machines).
-    zstd -T0 -"${FINN_SLOT_ZSTD_LEVEL:-19}" -f -q "$OUT" -o "$OUT.zst"
-    rm -f "$OUT"
-    zst_bytes="$(stat -c%s "$OUT.zst" 2>/dev/null || stat -f%z "$OUT.zst")"
-    echo "    compressed ${zst_bytes} bytes ($OUT.zst)"
-    echo "$OUT.zst"
-else
-    echo "$OUT"
+    zstd -T0 -"${FINN_SLOT_ZSTD_LEVEL:-19}" -q "$image" -o "$image.zst"
+    image="$image.zst"
+    zstd -tq "$image"
 fi
+mv -fT -- "$image" "$DEST"
+echo "$DEST"
