@@ -42,6 +42,8 @@ static void dump_var(EFI_SYSTEM_TABLE *st, const char *label, const CHAR16 *name
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     put_ascii(SystemTable, "\nFINN_UEFI_HANDOFF_OK\n");
     dump_var(SystemTable, "LoaderInfo", L"LoaderInfo");
+    dump_var(SystemTable, "LoaderFirmwareType", L"LoaderFirmwareType");
+    dump_var(SystemTable, "LoaderImageIdentifier", L"LoaderImageIdentifier");
     dump_var(SystemTable, "LoaderEntrySelected", L"LoaderEntrySelected");
     dump_var(SystemTable, "LoaderEntries", L"LoaderEntries");
     dump_var(SystemTable, "LoaderDevicePartUUID", L"LoaderDevicePartUUID");

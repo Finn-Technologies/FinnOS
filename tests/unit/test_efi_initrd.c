@@ -69,7 +69,44 @@ static EFI_STATUS EFIAPI fail_install(EFI_HANDLE *handle, ...) {
     return EFI_LOAD_ERROR;
 }
 
+static void test_firmware_identity(void) {
+    assert(efi_main(NULL, NULL) == EFI_INVALID_PARAMETER);
+    EFI_SYSTEM_TABLE empty = {0};
+    assert(efi_main(NULL, &empty) == EFI_INVALID_PARAMETER);
+    char type[20];
+    firmware_type((2u << 16) | 80, type);
+    assert(!strcmp(type, "UEFI 2.8"));
+    firmware_type((2u << 16) | 100, type);
+    assert(!strcmp(type, "UEFI 2.10"));
+    firmware_type((2u << 16) | 101, type);
+    assert(!strcmp(type, "UEFI 2.10.1"));
+    firmware_type(UINT32_MAX, type);
+    assert(!strcmp(type, "UEFI 65535.6553.5"));
+
+    /* An odd-sized hardware prefix and split file path from a chain loader. */
+    uint8_t path[] = {
+        1, 1, 5, 0, 3,
+        4, 4, 16, 0, '\\',0,'E',0,'F',0,'I',0,'\\',0,0,0,
+        4, 4, 16, 0, '\\',0,'F',0,'i',0,'n',0,'n',0,0,0,
+        4, 4, 16, 0, 'x',0,'.',0,'e',0,'f',0,'i',0,0,0,
+        0x7f, 0xff, 4, 0
+    };
+    const EFI_DEVICE_PATH_PROTOCOL *dp = (const EFI_DEVICE_PATH_PROTOCOL *)path;
+    CHAR16 buf[16];
+    assert(image_file_path(dp, buf, 16));
+    assert(!memcmp(buf, L"\\EFI\\Finn\\x.efi", sizeof(buf)));
+    assert(!image_file_path(dp, buf, 15));
+    assert(!image_file_path(NULL, buf, 16));
+    path[19] = 'x';
+    assert(!image_file_path(dp, buf, 16));
+    path[7] = 15;
+    assert(!image_file_path(dp, buf, 16));
+    path[2] = 0;
+    assert(!image_file_path(dp, buf, 16));
+}
+
 int main(void) {
+    test_firmware_identity();
     EFI_FILE_PROTOCOL root = {.Open = open_file, .Close = close_file,
                               .Read = read_data, .GetInfo = file_info};
     EFI_BOOT_SERVICES services = {.AllocatePool = allocate, .FreePool = release,

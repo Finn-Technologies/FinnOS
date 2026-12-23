@@ -39,8 +39,12 @@ disk cannot advance to installation review. In a disposable VM, compare
 the paths and capacities with `lsblk` before selecting any target.
 
 The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
-render before sending keys. It checks the selected entry and EFI variables
-on the serial port. This exercises the generic bootloader. Test the
+render before sending keys. Both x86_64 and ARM64 boot a test payload and
+check the selected entry, loader identity and actual EFI path over serial.
+The ARM64 test uses the fallback linker and the picker countdown. The
+loader reports the UEFI revision from the system table and omits the image
+identifier when firmware supplies no usable file path. These checks
+exercise the generic bootloader. Test the
 [owner-signed USB](secure-boot.md) separately with Secure Boot enabled.
 
 On a fresh installed disk, choose a username other than `finn` during

@@ -40,6 +40,9 @@ endif
 test-stubx64.obj: uefi_abi.h test_payload.c
 	$(CLANG) $(EFI_X64_CFLAGS) -c test_payload.c -o $@
 
+test-stubaa64.obj: uefi_abi.h test_payload.c
+	$(CLANG) $(EFI_AA64_CFLAGS) -c test_payload.c -o $@
+
 test-stubx64.efi: test-stubx64.obj
 ifneq ($(LLD_LINK),)
 	$(LLD_LINK) /subsystem:efi_application /entry:efi_main /out:$@ $<

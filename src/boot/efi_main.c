@@ -126,6 +126,63 @@ static void delete_loader_var(const CHAR16 *name) {
                      0, NULL);
 }
 
+static char *append_decimal(char *out, UINT32 value) {
+    if (value >= 10) out = append_decimal(out, value / 10);
+    *out++ = (char)('0' + value % 10);
+    return out;
+}
+
+static void firmware_type(UINT32 revision, char out[20]) {
+    str_copy(out, 20, "UEFI ", 5);
+    char *p = append_decimal(out + 5, revision >> 16);
+    *p++ = '.';
+    /* UEFI encodes 2.10.1 as (2 << 16) | 101. */
+    UINT32 minor = revision & 0xffff;
+    p = append_decimal(p, minor / 10);
+    if (minor % 10) {
+        *p++ = '.';
+        p = append_decimal(p, minor % 10);
+    }
+    *p = 0;
+}
+
+static int image_file_path(const EFI_DEVICE_PATH_PROTOCOL *node, CHAR16 *out, size_t cap) {
+    size_t pos = 0;
+    /* File path nodes can be unaligned and omit separators at either end. */
+    for (unsigned n = 0; node && n < 256; ++n) {
+        size_t len = node->Length;
+        if (len < sizeof(*node)) return 0;
+        if (node->Type == 0x7f) {
+            if (node->SubType != 0xff || len != sizeof(*node) || !pos) return 0;
+            out[pos] = 0;
+            return 1;
+        }
+        if (node->Type == 0x04 && node->SubType == 0x04) {
+            size_t bytes = len - sizeof(*node);
+            if (bytes < 2 || bytes % 2 || bytes / 2 > cap) return 0;
+            const uint8_t *name = (const uint8_t *)(node + 1);
+            if (name[bytes - 2] || name[bytes - 1]) return 0;
+            for (size_t i = 0; i + 2 < bytes; i += 2) {
+                CHAR16 ch = (CHAR16)(name[i] | (name[i + 1] << 8));
+                if (!ch) return 0;
+                if (!i && pos) {
+                    if (out[pos - 1] == '\\' && ch == '\\') continue;
+                    if (out[pos - 1] != '\\' && ch != '\\') {
+                        if (pos + 1 >= cap) return 0;
+                        out[pos++] = '\\';
+                    }
+                }
+                if (pos + 1 >= cap) return 0;
+                out[pos++] = ch;
+            }
+        } else if (pos) {
+            return 0;
+        }
+        node = (const EFI_DEVICE_PATH_PROTOCOL *)((const uint8_t *)node + len);
+    }
+    return 0;
+}
+
 static void format_guid_lower(const uint8_t sig[16], char out[37]) {
     static const char hex[] = "0123456789abcdef";
     static const int order[16] = {3,2,1,0, 5,4, 7,6, 8,9, 10,11,12,13,14,15};
@@ -484,11 +541,13 @@ static void render_text_fallback(const BootEntry *entries, int count, int select
 }
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+    if (!SystemTable || !SystemTable->BootServices || !SystemTable->RuntimeServices)
+        return EFI_INVALID_PARAMETER;
     gST = SystemTable;
     gBS = SystemTable->BootServices;
     gRT = SystemTable->RuntimeServices;
 
-    if (gBS && gBS->SetWatchdogTimer) {
+    if (gBS->SetWatchdogTimer) {
         gBS->SetWatchdogTimer(0, 0, 0, NULL);
     }
 
@@ -508,21 +567,25 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 
     /* 2. Publish systemd Boot Loader Interface metadata EFI variables */
-    set_loader_var_ascii(L"LoaderInfo", "systemd-boot 257 (finn-boot 1.0)");
-    set_loader_var_ascii(L"LoaderFirmwareType", "UEFI 2.10");
+    set_loader_var_ascii(L"LoaderInfo", "finn-boot 1.0");
+    if (gST->Hdr.Revision >> 16) {
+        char type[20];
+        firmware_type(gST->Hdr.Revision, type);
+        set_loader_var_ascii(L"LoaderFirmwareType", type);
+    }
     if (gST->FirmwareVendor) {
         set_loader_var_u16(L"LoaderFirmwareInfo", gST->FirmwareVendor,
                            EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS);
     }
-    set_loader_var_ascii(L"LoaderImageIdentifier", "\\EFI\\BOOT\\BOOTX64.EFI");
+    CHAR16 image_path[512];
+    if (image_file_path(loaded_img->FilePath, image_path, 512)) {
+        set_loader_var_u16(L"LoaderImageIdentifier", image_path,
+                           EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS);
+    }
     {
-        UINT64 features = EFI_LOADER_FEATURE_CONFIG_TIMEOUT |
-                          EFI_LOADER_FEATURE_CONFIG_TIMEOUT_ONE_SHOT |
-                          EFI_LOADER_FEATURE_ENTRY_DEFAULT |
+        UINT64 features = EFI_LOADER_FEATURE_ENTRY_DEFAULT |
                           EFI_LOADER_FEATURE_ENTRY_ONESHOT |
-                          EFI_LOADER_FEATURE_BOOT_COUNTING |
-                          EFI_LOADER_FEATURE_SORT_KEY |
-                          EFI_LOADER_FEATURE_SAVED_ENTRY;
+                          EFI_LOADER_FEATURE_SORT_KEY;
         gRT->SetVariable(L"LoaderFeatures", &gSystemdLoaderGuid,
                          EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
                          sizeof(features), &features);
@@ -584,10 +647,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 
     /* 5. Publish LoaderEntries (packed NUL-separated UTF-16LE list) */
     {
-        CHAR16 packed[1024];
+        static CHAR16 packed[FINN_BOOT_MAX_ENTRIES * FINN_BOOT_MAX_STR];
         size_t pos = 0;
-        for (int i = 0; i < entry_count && pos + 64 < 1024; ++i) {
-            for (size_t k = 0; entries[i].id[k] && pos + 2 < 1024; ++k) {
+        for (int i = 0; i < entry_count; ++i) {
+            for (size_t k = 0; entries[i].id[k]; ++k) {
                 packed[pos++] = (CHAR16)(unsigned char)entries[i].id[k];
             }
             packed[pos++] = 0;

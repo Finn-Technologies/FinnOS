@@ -168,7 +168,9 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
                 serial_out = sf.read()
 
             self.assertIn("FINN_UEFI_HANDOFF_OK", serial_out, serial_out)
-            self.assertIn("LoaderInfo=systemd-boot 257 (finn-boot 1.0)", serial_out, serial_out)
+            self.assertIn("LoaderInfo=finn-boot 1.0", serial_out, serial_out)
+            self.assertRegex(serial_out, r"LoaderFirmwareType=UEFI [0-9]+\.[0-9]+")
+            self.assertIn(r"loaderimageidentifier=\efi\boot\bootx64.efi", serial_out.lower())
             self.assertIn("LoaderEntrySelected=auto-windows", serial_out, serial_out)
             self.assertIn("01-finnos.conf", serial_out, serial_out)
             self.assertIn("auto-windows", serial_out, serial_out)
