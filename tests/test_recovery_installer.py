@@ -623,6 +623,28 @@ esac""")
             self.assert_no_disk_writes(h, h.run(["--disk", h.disk, "--yes", "--offline-only"]),
                                        "capacity")
 
+    def test_hostname_and_time_zone_are_checked_before_erasure(self):
+        for options in (
+            ["--hostname=desk-01\nother"], ["--hostname="], ["--hostname", "desk-01", "--hostname", "desk-02"],
+            ["--timezone=zone.tab"], ["--timezone", "Europe/Unknown"], ["--timezone="],
+            ["--timezone=Europe/Istanbul", "--timezone", "UTC"],
+        ):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                result = h.run(["--disk", h.disk, "--yes", "--offline-only", *options])
+                self.assert_no_disk_writes(h, result, options[0].split("=")[0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            args = ["--disk", h.disk, "--yes", "--offline-only", "--hostname=desk-01", "--timezone", "Europe/Istanbul"]
+            zone = Path(h.airootfs) / "usr/share/zoneinfo/Europe/Istanbul"
+            zone.parent.mkdir(parents=True)
+            zone.write_text("invalid")
+            self.assert_no_disk_writes(h, h.run(args), "--timezone")
+            zone.write_bytes(Path("/usr/share/zoneinfo/Europe/Istanbul").read_bytes())
+            result = h.run(args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_storage_preflight_never_evicts_active_devices(self):
         for state, message in (
             ("nested-live", "active live/recovery medium"),

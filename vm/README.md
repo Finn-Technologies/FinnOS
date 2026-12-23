@@ -86,6 +86,11 @@ target the interactive prompt lists unmounted writable disks and omits
 the installer image, optical drives, loop devices and RAM disks. Every
 selection still goes through the storage checks below.
 
+Use one host label for `--hostname` and a time zone such as
+`Europe/Istanbul` for `--timezone`. Before partitioning, the installer
+checks the zone file in the unpacked image or, for a compressed image
+or network install, on the live system.
+
 For `dualboot-free`, `--free-start-mb` is inclusive and `--free-end-mb` is exclusive. Both values must fit inside one current free region. Omit both to select the largest suitable gap. Recovery rounds the start up and the end down to whole MiB. The installer checks byte boundaries again with `parted` and reserves space for any required boot partitions before writing.
 
 Back up existing systems before resizing. For `dualboot-resize`, `--resize-mb` is the desired filesystem size. The installer keeps a 4 MiB margin before aligning the partition end. It checks the partition table against the kernel, checks MBR capacity and verifies the resulting space before formatting. NTFS needs a clean Windows shutdown with Fast Startup disabled. The installer tests the exact byte count with `ntfsresize --no-action` and leaves any pending Windows check intact. An ext filesystem check requiring a reboot stops the resize. Btrfs resizing supports single-device volumes only.

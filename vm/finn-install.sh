@@ -242,14 +242,14 @@ EOF
 # A second target or a missing value can change which disk a caller intended
 # to erase. Accept both option spellings, but only one value for each field.
 initial_args=$#
-storage_options=" "
+value_options=" "
 while [ $# -gt 0 ]; do
     option="${1%%=*}"
     case "$option" in
         --disk|--mode|--table|--firmware|--esp-action|--root-part|--esp-part|--resize-part|\
-        --resize-mb|--free-start-mb|--free-end-mb|--image|--disk-seq|--esp-disk-seq)
-            case "$storage_options" in *" $option "*) die "duplicate $option" ;; esac
-            storage_options+="$option "
+        --resize-mb|--free-start-mb|--free-end-mb|--image|--disk-seq|--esp-disk-seq|--hostname|--timezone)
+            case "$value_options" in *" $option "*) die "duplicate $option" ;; esac
+            value_options+="$option "
             if [ "$1" = "$option" ]; then
                 shift
                 value="${1:-}"
@@ -272,6 +272,8 @@ while [ $# -gt 0 ]; do
                 --free-start-mb) FREE_START_MB="$value" ;;
                 --free-end-mb)   FREE_END_MB="$value" ;;
                 --image)         IMAGE_ARG="$value" ;;
+                --hostname)      HOSTNAME_ARG="$value" ;;
+                --timezone)      TIMEZONE_ARG="$value" ;;
             esac
             shift
             continue ;;
@@ -287,10 +289,6 @@ while [ $# -gt 0 ]; do
             PROFILE_PACKAGES="$2"; shift 2 ;;
         --need-bios-boot)   NEED_BIOS_BOOT=1; shift ;;
         --create-recovery-part) CREATE_RECOVERY_PART=1; shift ;;
-        --hostname)         [ $# -ge 2 ] || die "--hostname needs a value"; HOSTNAME_ARG="$2"; shift 2 ;;
-        --hostname=*)       HOSTNAME_ARG="${1#*=}"; shift ;;
-        --timezone)         [ $# -ge 2 ] || die "--timezone needs a zone"; TIMEZONE_ARG="$2"; shift 2 ;;
-        --timezone=*)       TIMEZONE_ARG="${1#*=}"; shift ;;
         --keyboard)
             [ $# -ge 2 ] && [[ "$2" =~ ^[a-z0-9][a-z0-9_-]{0,15}(:[A-Za-z0-9_-]{1,24})?$ ]] ||
                 die "invalid --keyboard (expected layout or layout:variant)"
@@ -343,15 +341,17 @@ done
 [ "$ASSUME_YES" != 1 ] || [ -n "$DISK_ARG" ] ||
     die "unattended installation requires an explicit disk target"
 
-if [ -n "$HOSTNAME_ARG" ]; then
-    printf '%s' "$HOSTNAME_ARG" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$' ||
-        die "invalid --hostname: $HOSTNAME_ARG"
-fi
-if [ -n "$TIMEZONE_ARG" ]; then
-    case "$TIMEZONE_ARG" in
-        /*|*..*|*[[:space:]]*) die "invalid --timezone: $TIMEZONE_ARG" ;;
-    esac
-fi
+HOSTNAME_ARG="${HOSTNAME_ARG:-${FINN_HOSTNAME:-finnos}}"
+[[ "$HOSTNAME_ARG" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] ||
+    die "invalid --hostname (expected a single host label)"
+TIMEZONE_ARG="${TIMEZONE_ARG:-${FINN_TIMEZONE:-}}"
+check_timezone() {
+    local zone="$1/usr/share/zoneinfo/$TIMEZONE_ARG"
+    # tzdata also contains indexes and tables that cannot serve as localtime.
+    [[ "$TIMEZONE_ARG" =~ ^[a-zA-Z0-9_+-]+(/[a-zA-Z0-9_+-]+)*$ ]] &&
+        [ -f "$zone" ] && [ "$(head -c 4 "$zone")" = TZif ] ||
+        die "invalid --timezone (expected an installed time zone such as Europe/Istanbul)"
+}
 
 # Determine firmware mode honestly (UEFI vs Legacy BIOS).
 if [ -z "$FIRMWARE_ARG" ]; then
@@ -690,6 +690,10 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     echo "offline OS image ready ($OFFLINE_IMAGE_KIND): ${OFFLINE_ROOT:-$OFFLINE_IMAGE_FILE} (kernel: ${OFFLINE_KERNEL:-in-root})"
 elif [ "$OFFLINE_ONLY" = 1 ] && [ "$INSTALL_MODE" != "repair-boot" ]; then
     die "no local offline FinnOS image found (checked $LIVE_AIROOTFS, $LIVE_BOOTMNT, $RECOVERY_MNT, and LABEL=FINNOS_RECOVERY); refusing internet download under --offline-only"
+fi
+
+if [ -n "$TIMEZONE_ARG" ] && [ "$INSTALL_MODE" != repair-boot ]; then
+    check_timezone "$OFFLINE_ROOT"
 fi
 
 # Locate source tree for finn-chroot.sh, assets, and scripts.
@@ -2361,8 +2365,8 @@ export FINN_MANAGED=0
 if [ -n "$PROFILE" ]; then
     export FINN_MANAGED=1
 fi
-export FINN_HOSTNAME="${HOSTNAME_ARG:-${FINN_HOSTNAME:-finnos}}"
-export FINN_TIMEZONE="${TIMEZONE_ARG:-${FINN_TIMEZONE:-UTC}}"
+export FINN_HOSTNAME="$HOSTNAME_ARG"
+export FINN_TIMEZONE="${TIMEZONE_ARG:-UTC}"
 export FINN_AB_SLOTS="$AB_SLOTS"
 export FINN_SERIAL="$SERIAL"
 export FINN_SECURE_ROOT_UUID="$SECURE_ROOT_UUID"
