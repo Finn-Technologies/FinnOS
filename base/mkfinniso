@@ -507,14 +507,26 @@ publish_output() {
   mv -f "$image" "$OUT"
 }
 
+stage_tree() {
+  local src="$1" dest="$2"
+  shift 2
+  mkdir -p "$dest"
+  # A privileged container often sees a bind-mounted checkout with a foreign
+  # UID. Limit the ownership exception to this checkout and this listing.
+  if [ -e "$ROOT/.git" ]; then
+    git -c safe.directory="$(cd "$ROOT" && pwd -P)" -C "$src" ls-files --cached -z -- . |
+      tar -C "$src" -cf - "$@" --no-recursion --null -T -
+  else
+    tar -C "$src" -cf - "$@" .
+  fi | (umask 022; tar --no-same-owner --no-same-permissions -C "$dest" -xf -)
+}
+
 # A build account's numeric UID can belong to a different user on the
 # installed machine. Only overlay entries should inherit the builder process's
 # identity. A recursive chown would also reset package-owned service data.
 stage_overlay() {
   local dest="$1" admin="$1/usr/local/libexec/finn-school" path
-  mkdir -p "$dest"
-  tar -C "$HERE/airootfs" -cf - . |
-    (umask 022; tar --no-same-owner --no-same-permissions -C "$dest" -xf -)
+  stage_tree "$HERE/airootfs" "$dest"
 
   # The installed development checkout belongs to the local administrator.
   # Keep the privileged enrolment tool and its PAM template outside it.
@@ -537,15 +549,17 @@ stage_overlay() {
 stage_sources() {
   local dest="$1"
   say "staging the sources into $dest"
-  mkdir -p "$dest"
   # Captures and the screenshot index are for repository browsing. They
   # can be large and local captures may also contain personal data.
-  tar -C "$ROOT" -cf - \
-      --exclude='.git' --exclude='./rust/target' --exclude='./rust/*/target' \
+  stage_tree "$ROOT" "$dest" \
+      --exclude='.git' --exclude='rust/target' --exclude='rust/*/target' \
       --exclude='.cache' --exclude='.captures' --exclude='__pycache__' \
-      --exclude='./docs/*/*.png' --exclude='./docs/system-map.html' \
+      --exclude='docs/*/*.png' --exclude='docs/system-map.html' \
       --exclude='*.dSYM' \
-      --exclude='./build' \
+      --exclude='build' --exclude='dist' --exclude='*.qcow2' \
+      --exclude='src/boot/*.efi' --exclude='src/boot/*.obj' \
+      --exclude='src/comp/finn-comp' --exclude='src/session/finn-session' \
+      --exclude='src/shell/finn-shell' \
       --exclude='*.o' \
       --exclude='*.a' \
       --exclude='*.iso' \
@@ -553,19 +567,24 @@ stage_sources() {
       --exclude='firmware-raw.tar*' \
       --exclude='firmware-renamed.tar' \
       --exclude='apple-firmware-*.pkg.tar.*' \
-      --exclude='*.ppm' \
-      . | (umask 022; tar --no-same-owner --no-same-permissions -C "$dest" -xf -)
+      --exclude='*.ppm'
   # A checkout on a machine that does not keep the executable bit (Windows,
   # some archive tools) leaves the installer flat, and then the install
   # entry boots a disc whose installer cannot run. A file that starts with
   # a shebang is meant to be run.
-  local f files
-  files="$(mktemp "${TMPDIR:-/tmp}/mkfinniso-files.XXXXXX")"
-  find "$dest" -type f -print0 >"$files"
-  while IFS= read -r -d '' f; do
-    if [ "$(head -c 2 "$f" 2>/dev/null)" = '#!' ]; then chmod 755 "$f"; fi
-  done <"$files"
-  rm -f "$files"
+  python3 -I - "$dest" <<'PY'
+import os
+import stat
+import sys
+
+for directory, _, names in os.walk(sys.argv[1]):
+    for name in names:
+        path = os.path.join(directory, name)
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            with open(path, "rb") as source:
+                if source.read(2) == b"#!":
+                    os.chmod(path, 0o755)
+PY
 }
 
 # Build and install FinnOS binaries (full desktop + recovery-mode when the full

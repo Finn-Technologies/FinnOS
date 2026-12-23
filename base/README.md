@@ -77,6 +77,11 @@ and documentation PNGs. Product artwork and drivers stay on the image.
 The package profile omits Python bytecode caches. Python loads the source
 and can regenerate the cache where it has write access.
 
+In a Git checkout, native ISO builds stage the current contents of tracked
+files in the system overlay and source tree. Add new files to the index
+before building. A clean source export also works without Git metadata.
+Python 3 restores execute permissions for scripts in the source payload.
+
 Native builds stage the system overlay and the source archive under the
 builder process identity (root). File owners from the checkout do not
 carry over to the target. Package service data keeps its own owner.
