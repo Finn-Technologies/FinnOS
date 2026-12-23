@@ -7,22 +7,20 @@ The tests in this file are in three layers:
   * the QEMU tests, which are skipped unless FINNOS_ISO names a built
     image. The boot-to-installer test runs on every ISO build; the full
     install test is opt-in through FINNOS_FULL_INSTALL=1 because it
-    pacstraps a base system and builds the compositor on the target disk.
+    deploys the full offline system and boots the new disk.
 
-The ISO is built natively with mkarchiso from the tree in base/; there is
-no downloaded base image and no remaster path to test.
+The guest has no network interface. Only the local serial log supplies
+evidence of the installer and the first boot.
 """
 
-import glob
-import http.server
 import os
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 import unittest
-
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ISO = os.environ.get("FINNOS_ISO", "")
@@ -321,60 +319,6 @@ class PackageListTest(unittest.TestCase):
 # QEMU
 # ---------------------------------------------------------------------------
 
-class _CaptureServer(http.server.HTTPServer):
-    allow_reuse_address = True
-
-    def __init__(self, address, handler):
-        super().__init__(address, handler)
-        self.posts = []
-
-
-class _CaptureHandler(http.server.BaseHTTPRequestHandler):
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length).decode("utf-8", "replace")
-        self.server.posts.append(body)
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"ok")
-
-    def log_message(self, fmt, *args):
-        pass
-
-
-def start_capture():
-    server = _CaptureServer(("0.0.0.0", 8765), _CaptureHandler)
-    server.timeout = 0.5
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, thread
-
-
-def stop_capture(server, thread):
-    server.shutdown()
-    server.server_close()
-    thread.join(2)
-
-
-def wait_for(server, needle, timeout, process=None, stop=()):
-    """Wait for a needle in the captured posts.
-
-    A marker in stop means the run has already failed; returning as soon as
-    one appears keeps a failed install from waiting out the whole timeout.
-    """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        for body in list(server.posts):
-            if needle in body:
-                return True
-            if any(marker in body for marker in stop):
-                return False
-        if process is not None and process.poll() is not None:
-            return False
-        time.sleep(1)
-    return False
-
 
 def serial_text(path):
     try:
@@ -386,8 +330,8 @@ def serial_text(path):
 
 def wait_for_serial(path, needle, timeout, process=None):
     """Wait for a line the installed machine prints on its own console."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if needle in serial_text(path):
             return True
         if process is not None and process.poll() is not None:
@@ -396,23 +340,14 @@ def wait_for_serial(path, needle, timeout, process=None):
     return False
 
 
-def wait_for_installer(server, serial, timeout, process=None):
-    """Require the live installer to actually answer on the serial port.
-
-    An install entry that names a disk posts its log, and the first post
-    that says the payload was found is the whole chain. The default entry
-    names no disk, so the installer asks for one; that question is on the
-    serial console, and seeing it is the same proof without requiring a
-    post that a no-disk install never makes. The tty1 Recovery startup
-    message alone can appear even when the serial login is broken.
-    """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        for body in list(server.posts):
-            if "payload found in the live root" in body:
-                return True
+def wait_for_installer(serial, timeout, process=None):
+    """The Recovery startup message alone does not prove the serial installer ran."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         text = serial_text(serial)
-        if "Disk to install onto" in text and (
+        if "FINN_INSTALL_FAILED" in text:
+            return False
+        if ("Disk to install onto" in text or "payload found in the live root" in text) and (
             os.environ.get("FINN_REQUIRE_LIVE_RECOVERY") != "1"
             or "FinnOS Recovery Mode: starting recovery-mode" in text
         ):
@@ -436,17 +371,24 @@ def ovmf_pair():
     ):
         if os.path.isfile(code) and os.path.isfile(variables):
             return code, variables
+    if QEMU:
+        firmware = os.path.join(os.path.dirname(os.path.dirname(QEMU)), "share", "qemu")
+        code = os.path.join(firmware, "edk2-x86_64-code.fd")
+        variables = os.path.join(firmware, "edk2-i386-vars.fd")
+        if os.path.isfile(code) and os.path.isfile(variables):
+            return code, variables
     return None
 
 
-def qemu_network():
-    # The installer posts to 192.168.44.1:8765, so the host alias is that
-    # address rather than slirp's usual 10.0.2.2. The capture server then
-    # sees the guest's POSTs on the host loopback.
-    return [
-        "-netdev", "user,id=n0,net=192.168.44.0/24,host=192.168.44.1",
-        "-device", "e1000,netdev=n0",
-    ]
+def extract_boot_file(iso, source, destination):
+    if XORRISO:
+        subprocess.run([XORRISO, "-osirrox", "on", "-indev", iso, "-extract", source, destination],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    else:
+        with open(destination, "xb") as output:
+            subprocess.run([BSDTAR, "-xOf", iso, source.lstrip("/")], stdout=output, check=True)
+    if not os.path.getsize(destination):
+        raise ValueError(f"empty boot file {source}")
 
 
 def launch(iso, work, extra=(), uefi=False, boot="d", cdrom=True):
@@ -458,7 +400,7 @@ def launch(iso, work, extra=(), uefi=False, boot="d", cdrom=True):
         "-smp", "2",
         *(["-cdrom", iso] if cdrom else []),
         "-boot", "order=" + boot,
-        *qemu_network(),
+        "-nic", "none",
         "-display", "none",
         "-serial", "file:" + serial,
         "-monitor", "none",
@@ -469,18 +411,17 @@ def launch(iso, work, extra=(), uefi=False, boot="d", cdrom=True):
         pair = ovmf_pair()
         if pair is None:
             return None, None, None
-        code, variables = pair
+        code, template = pair
         variables = os.path.join(work, "OVMF_VARS.fd")
-        shutil.copyfile(pair[1], variables)
+        # A disk-only reboot must see the boot entries the installer wrote.
+        if not os.path.exists(variables):
+            shutil.copyfile(template, variables)
         command += [
             "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
             "-drive", "if=pflash,format=raw,file=" + variables,
         ]
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    with open(os.path.join(work, "qemu.log"), "wb") as diagnostics:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=diagnostics)
     return process, serial, command
 
 
@@ -503,6 +444,42 @@ def tail(path, lines=40):
         return ""
 
 
+class QemuHarnessTest(unittest.TestCase):
+    def test_disk_reboot_keeps_guest_firmware_state_without_network_or_iso(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(subprocess, "Popen") as start:
+            work = Path(temp)
+            template = work / "template.fd"
+            template.write_bytes(b"firmware defaults")
+            code = work / "code.fd"
+            code.touch()
+            variables = work / "OVMF_VARS.fd"
+            with patch.dict(os.environ, OVMF_CODE=str(code), OVMF_VARS=str(template)):
+                _, _, install = launch("test.iso", temp, uefi=True)
+                self.assertEqual(variables.read_bytes(), template.read_bytes())
+                variables.write_bytes(b"installed boot entry")
+                _, _, reboot = launch("test.iso", temp, uefi=True, boot="c", cdrom=False)
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(variables.read_bytes(), b"installed boot entry")
+            self.assertEqual(template.read_bytes(), b"firmware defaults")
+            self.assertIn("test.iso", install)
+            self.assertNotIn("test.iso", reboot)
+            for command in (install, reboot):
+                self.assertEqual(command[command.index("-nic") + 1], "none")
+                self.assertNotIn("-netdev", command)
+
+    def test_serial_success_requires_guest_evidence_and_rejects_failure(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, FINN_REQUIRE_LIVE_RECOVERY="1"):
+            serial = Path(temp) / "serial"
+            recovery = "FinnOS Recovery Mode: starting recovery-mode\n"
+            prompt = "Disk to install onto"
+            exited = Mock()
+            exited.poll.return_value = 0
+            for body, accepted in ((recovery, False), (prompt, False), (recovery + prompt, True),
+                                   (recovery + prompt + "\nFINN_INSTALL_FAILED", False)):
+                serial.write_text(body)
+                self.assertEqual(wait_for_installer(serial, 1, exited), accepted)
+
+
 @unittest.skipUnless(
     ISO and os.path.isfile(ISO) and QEMU,
     "set FINNOS_ISO to a built ISO and install qemu-system-x86_64",
@@ -513,37 +490,33 @@ class QemuBootTest(unittest.TestCase):
     The default install entry names no disk, so finn-install asks for one.
     That question reaching the serial console proves the whole chain ran:
     firmware, boot loader, kernel, initramfs, live root, autologin and
-    finn-install. An entry that does name a disk is also accepted when its
-    log says the payload was found in the live root. Under UEFI the run
-    also proves the menu inside the appended FAT partition is FinnOS's.
+    finn-install. Firmware can prefer the optical entry even on removable
+    disks. Checking the appended EFI partition requires a separate boot.
     """
 
     def boot(self, uefi):
         if uefi and ovmf_pair() is None:
             self.skipTest("no OVMF firmware; install ovmf for the UEFI check")
         timeout = int(os.environ.get("FINNOS_QEMU_TIMEOUT", "900"))
-        server, thread = start_capture()
         work = tempfile.mkdtemp(prefix="finnos-qemu-")
         process = None
         try:
             process, serial, command = launch(ISO, work, uefi=uefi)
             self.assertIsNotNone(process, " ".join(command or []))
-            found = wait_for_installer(server, serial, timeout, process)
+            found = wait_for_installer(serial, timeout, process)
             if not found:
                 self.fail(
                     "the guest did not reach the installer within {}s\n"
                     "command: {}\n"
-                    "posts:\n{}\n"
-                    "serial:\n{}".format(
+                    "QEMU:\n{}\nserial:\n{}".format(
                         timeout,
                         " ".join(command),
-                        "\n---\n".join(server.posts[-5:]) or "(none)",
+                        tail(os.path.join(work, "qemu.log")),
                         tail(serial, 120),
                     )
                 )
         finally:
             stop(process)
-            stop_capture(server, thread)
             shutil.rmtree(work, ignore_errors=True)
 
     def test_bios_boots_to_the_installer(self):
@@ -554,15 +527,14 @@ class QemuBootTest(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    ISO and os.path.isfile(ISO) and QEMU and XORRISO and
+    ISO and os.path.isfile(ISO) and QEMU and (XORRISO or BSDTAR) and
     os.environ.get("FINNOS_FULL_INSTALL") == "1",
-    "set FINNOS_ISO and FINNOS_FULL_INSTALL=1, with qemu and xorriso",
+    "set FINNOS_ISO and FINNOS_FULL_INSTALL=1, with qemu and xorriso or bsdtar",
 )
 class QemuFullInstallTest(unittest.TestCase):
     """An unattended install onto a real disk image.
 
-    This is opt-in because it downloads a base system and builds the
-    compositor. It verifies the installer's own final checks (the binaries,
+    This exercises the offline payload and the installer's checks (the binaries,
     the enabled units, the boot entry and the hardware packages on the
     disk), then detaches the ISO and boots the disk it wrote. The installer
     ran with a serial console, so the installed GRUB entry keeps ttyS0 and
@@ -575,7 +547,6 @@ class QemuFullInstallTest(unittest.TestCase):
             self.skipTest("no OVMF firmware; install ovmf for the UEFI install check")
         timeout = int(os.environ.get("FINNOS_QEMU_TIMEOUT", "3600"))
         work = tempfile.mkdtemp(prefix="finnos-install-")
-        server, thread = start_capture()
         process = None
         try:
             disk = os.path.join(work, "disk.img")
@@ -588,13 +559,7 @@ class QemuFullInstallTest(unittest.TestCase):
                 ("/finn/boot/x86_64/vmlinuz-linux", kernel),
                 ("/finn/boot/x86_64/initramfs-linux.img", initramfs),
             ):
-                subprocess.run(
-                    [XORRISO, "-osirrox", "on", "-indev", ISO,
-                     "-extract", source, destination],
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                extract_boot_file(ISO, source, destination)
             ab_flag = " finn.ab" if ab_slots else ""
             extra = [
                 "-drive", "file=" + disk + ",if=virtio,format=raw",
@@ -608,31 +573,29 @@ class QemuFullInstallTest(unittest.TestCase):
             ]
             process, serial, command = launch(ISO, work, extra=extra, uefi=uefi)
             self.assertIsNotNone(process, " ".join(command or []))
-            deadline = time.time() + timeout
+            deadline = time.monotonic() + timeout
             complete = False
-            while time.time() < deadline:
-                combined = "\n".join(server.posts) + "\n" + serial_text(serial)
-                if "FINN_INSTALL_COMPLETE" in combined:
+            while time.monotonic() < deadline:
+                serial_out = serial_text(serial)
+                if "FINN_INSTALL_COMPLETE" in serial_out:
                     complete = True
                     break
-                if "FINN_INSTALL_FAILED" in combined:
+                if "FINN_INSTALL_FAILED" in serial_out:
                     break
                 if process is not None and process.poll() is not None:
                     break
                 time.sleep(1)
-            posts = "\n---\n".join(server.posts[-10:])
             serial_out = serial_text(serial)
-            combined = posts + "\n" + serial_out
             self.assertTrue(
                 complete,
                 "the unattended install did not complete within {}s\n"
-                "posts:\n{}\nserial:\n{}".format(
-                    timeout, posts or "(none)", tail(serial, 80)
+                "QEMU:\n{}\nserial:\n{}".format(
+                    timeout, tail(os.path.join(work, "qemu.log")), tail(serial, 80)
                 ),
             )
-            self.assertIn("FINN_CHROOT_COMPLETE", combined)
-            self.assertIn("HARDWARE=", combined)
-            self.assertNotIn("FINN_INSTALL_FAILED", combined)
+            self.assertIn("FINN_CHROOT_COMPLETE", serial_out)
+            self.assertIn("HARDWARE=", serial_out)
+            self.assertNotIn("FINN_INSTALL_FAILED", serial_out)
             self.assertEqual(serial_out.count("FINN_INSTALL_COMPLETE"), 1)
 
             # The install wrote a disk; booting it is the other half of the
@@ -659,13 +622,12 @@ class QemuFullInstallTest(unittest.TestCase):
             self.assertTrue(
                 booted,
                 "the installed disk did not reach a login prompt within {}s\n"
-                "command: {}\nserial:\n{}".format(
-                    reboot_timeout, " ".join(command), tail(serial, 80)
+                "command: {}\nQEMU:\n{}\nserial:\n{}".format(
+                    reboot_timeout, " ".join(command), tail(os.path.join(work, "qemu.log")), tail(serial, 80)
                 ),
             )
         finally:
             stop(process)
-            stop_capture(server, thread)
             shutil.rmtree(work, ignore_errors=True)
 
     def test_installer_completes_on_a_disk(self):

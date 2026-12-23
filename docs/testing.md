@@ -37,6 +37,10 @@ For a standard ISO with graphical Recovery, run
 Check both the serial installer prompt and the tty1 startup message, then
 interact with Recovery to verify rendering and input. With `FINNOS_FULL_INSTALL=1`,
 the separate `QemuFullInstallTest` checks unattended installs and disk-only boots.
+These guests use the local serial log and run with networking disabled.
+The UEFI test keeps the guest's firmware variables across the reboot. Use
+`OVMF_CODE` and `OVMF_VARS` to select a matching firmware pair when needed.
+The full install check extracts the kernel and initramfs with xorriso or bsdtar.
 
 The offscreen Recovery UI test uses duplicate drive names and isolated stub
 tools. It checks that canceling a disk change runs no helper, a confirmed
