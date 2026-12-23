@@ -17,6 +17,28 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class BaseImageTest(unittest.TestCase):
 
+    def test_live_root_uses_target_profile_compression(self):
+        if subprocess.run(["bash", "-c", "declare -A file_permissions"], capture_output=True).returncode:
+            self.skipTest("sourcing the build profile needs Bash 4 or above")
+        base = Path(ROOT) / "base"
+        script = (base / "mkfinniso").read_text()
+        pack = re.search(r"^pack_live_root\(\) \(.*?^\)", script, re.S | re.M)
+        self.assertIsNotNone(pack)
+        self.assertEqual(script.count('pack_live_root "$live"'), 2)
+        source = (pack[0] + '\nmksquashfs() { printf "%s\\n" "$@" >&2; }\n'
+                  'pack_live_root "live tree" "image file"\n'
+                  'test "$FINN_ARCH" = unchanged && test -z "${arch+x}"')
+        for target, filter_name in (("aarch64", "arm"), ("x86_64", "x86")):
+            with self.subTest(target=target):
+                result = subprocess.run(["bash", "-eu", "-c", source], text=True, capture_output=True,
+                                        env={"PATH": os.environ["PATH"], "HERE": str(base),
+                                             "ARCH": target, "FINN_ARCH": "unchanged"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.splitlines(), [
+                    "live tree", "image file", "-noappend", "-comp", "xz", "-Xbcj",
+                    filter_name, "-b", "1M", "-Xdict-size", "1M", "-no-progress",
+                ])
+
     def test_assemble_checks_the_exact_live_hook_and_drains_the_listing(self):
         script = (Path(ROOT) / "base/mkfinniso").read_text()
         check = re.search(r"^verify_live_initramfs\(\) \{.*?^\}", script, re.S | re.M)

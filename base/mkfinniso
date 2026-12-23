@@ -696,6 +696,18 @@ generate_live_locale() {
   [ "$encoding" = UTF-8 ] || die "live locale $lang does not provide UTF-8"
 }
 
+pack_live_root() (
+  local live="$1" target="$2"
+  shift 2
+  # Live kernels only enable a subset of the compressors on the build host.
+  # Source the same target profile as mkarchiso without changing our globals.
+  export FINN_ARCH="$ARCH"
+  declare -A file_permissions
+  source "$HERE/profiledef.sh"
+  mksquashfs "$live" "$target" -noappend "${airootfs_image_tool_options[@]}" \
+      -no-progress "$@" >/dev/null
+)
+
 # Native ARM64 ISO builder: Arch Linux ARM does not package archiso (mkarchiso),
 # but ships mkinitcpio-archiso, arch-install-scripts (pacstrap), squashfs-tools,
 # dosfstools, mtools, and libisoburn (xorriso). Build the exact same /finn/aarch64
@@ -812,9 +824,8 @@ EOF
   # Trim package cache inside the live root before squashing so the ISO stays well under 2 GiB.
   rm -rf "$live/var/cache/pacman/pkg"/* "$live/tmp"/* "$live/var/tmp"/*
 
-  say "packing the live ARM64 root (squashfs xz/arm)"
-  mksquashfs "$live" "$iso/finn/$ARCH/airootfs.sfs" \
-      -noappend -comp xz -Xbcj arm -b 1M -Xdict-size 1M -no-progress >/dev/null
+  say "packing the live ARM64 root"
+  pack_live_root "$live" "$iso/finn/$ARCH/airootfs.sfs"
   (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
 
   # Stage systemd-boot UEFI menus onto both ISO9660 and the appended FAT32 ESP.
@@ -1056,10 +1067,7 @@ build_assemble() {
   cp "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
 
   say "packing the live root"
-  # -b 1M matches the ARM64 build: fewer, larger reads when the live root is
-  # decompressed, at the cost of one block of RAM per decompression thread.
-  mksquashfs "$live" "$iso/finn/$ARCH/airootfs.sfs" \
-      -noappend -comp zstd -b 1M -all-root -no-progress >/dev/null
+  pack_live_root "$live" "$iso/finn/$ARCH/airootfs.sfs" -all-root
   (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
 
   # The menus are read from the ISO9660 filesystem: syslinux from
