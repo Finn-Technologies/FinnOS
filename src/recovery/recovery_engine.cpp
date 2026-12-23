@@ -370,18 +370,9 @@ void classify_partition(PartitionInfo& p, PartitionTableKind parent_table) {
         p.is_recovery_part = true;
     }
 
-    // EFI System Partition: GPT GUID C12A7328-F81F-11D2-BA4B-00A0C93EC93B,
-    // MBR type 0xef, labeled/mounted as EFI, or a small FAT32 boot partition (#1, <= 2 GiB).
-    constexpr std::uint64_t kMaxEspBytes = 2ULL * kGiB;
-    if (pt_l == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ||
-        pt_l == "0xef" || pt_l == "ef" ||
-        (fs_l == "vfat" && !p.is_recovery_part &&
-         (pl_l.find("efi") != std::string::npos ||
-          lb_l.find("efi") != std::string::npos ||
-          p.mountpoint == "/boot" || p.mountpoint == "/boot/efi" ||
-          (p.part_number == 1 && p.size_bytes > 0 && p.size_bytes <= kMaxEspBytes)))) {
-        p.is_esp = true;
-    }
+    // A FAT volume with an EFI-looking name or size can still be a data disk.
+    p.is_esp = pt_l == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ||
+               pt_l == "0xef" || pt_l == "ef";
 
     // Determine safe offline shrink capability honestly.
     if (p.is_esp) {
@@ -478,6 +469,11 @@ const PartitionInfo* find_partition(const std::vector<DiskInfo>& disks,
         }
     }
     return nullptr;
+}
+
+bool is_fat_esp(const PartitionInfo& part) {
+    const auto fs = to_lower(part.fstype);
+    return fs == "vfat" || fs == "fat32" || fs == "fat16";
 }
 
 // Decide whether an existing ESP is spacious enough to mount at /boot (systemd-boot)
@@ -723,6 +719,7 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                 p.partuuid = ch.str("partuuid");
                 p.parttype = to_lower(ch.str("parttype"));
                 p.mountpoint = ch.str("mountpoint");
+                p.read_only = ch.flag("ro");
                 if (p.mountpoint.rfind("/run/archiso", 0) == 0 ||
                     p.mountpoint == "/run/finn/recovery") {
                     d.is_live_medium = true;
@@ -743,8 +740,7 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                     d.esp_partition_path = p.path;
                     d.esp_size_bytes = p.size_bytes;
                     d.esp_free_bytes = p.fs_avail_bytes;
-                    const std::string fsl = to_lower(p.fstype);
-                    d.esp_formatted = (fsl == "vfat" || fsl == "fat32" || fsl == "fat16");
+                    d.esp_formatted = is_fat_esp(p);
                 }
                 d.partitions.push_back(std::move(p));
             }
@@ -1249,21 +1245,51 @@ InstallPlan plan_install(const InstallRequest& req,
     }
 
     auto resolve_esp = [&](const DiskInfo& disk) -> const PartitionInfo* {
-        if (!req.esp_partition.empty()) {
-            const PartitionInfo* ov = find_partition(disks, req.esp_partition);
-            if (ov) return ov;
+        if (env.firmware != FirmwareMode::UEFI) return nullptr;
+        const auto& path = req.esp_partition.empty() ? disk.esp_partition_path : req.esp_partition;
+        auto usable = [&](const DiskInfo& owner, const PartitionInfo& part) {
+            const bool local = owner.path == disk.path;
+            return part.is_esp && !part.is_recovery_part && !part.is_bios_boot &&
+                   !part.read_only && part.mountpoint.empty() && !owner.read_only &&
+                   !owner.is_live_medium &&
+                   (local || (!owner.removable && owner.transport != "usb")) &&
+                   (is_fat_esp(part) || (local && part.fstype.empty()));
+        };
+        if (!path.empty()) {
+            const DiskInfo* owner = nullptr;
+            const auto* part = find_partition(disks, path, &owner);
+            if (!part || !usable(*owner, *part)) {
+                plan.error = "Cannot use " + path + " as an EFI System Partition. "
+                             "Check the partition type, filesystem and mount status.";
+                return nullptr;
+            }
+            return part;
         }
-        if (!disk.esp_partition_path.empty()) {
-            return find_partition(disks, disk.esp_partition_path);
-        }
-        // Check if another non-live internal disk already carries an ESP (multi-drive dual-boot).
+        // Sharing an existing internal ESP is supported. Never format another disk.
         for (const auto& other : disks) {
-            if (other.is_live_medium || other.path == disk.path) continue;
-            if (!other.esp_partition_path.empty()) {
-                return find_partition(disks, other.esp_partition_path);
+            if (other.path == disk.path) continue;
+            for (const auto& part : other.partitions) {
+                if (usable(other, part)) return &part;
             }
         }
         return nullptr;
+    };
+
+    auto plan_existing_esp = [&](const PartitionInfo& esp, PartitionTableKind table,
+                                 EspAction& action, BootloaderStrategy& strategy) {
+        const bool boot = table != PartitionTableKind::MBR && esp_is_spacious_for_boot_mount(esp);
+        strategy = boot ? BootloaderStrategy::SystemdBoot : BootloaderStrategy::GrubUefi;
+        if (esp.fstype.empty()) {
+            action = EspAction::FormatExistingEsp;
+            plan.auto_fixes.push_back("Check that EFI partition " + esp.path +
+                                      " is blank before formatting it as FAT32.");
+        } else if (boot) {
+            action = EspAction::UseExistingAtBoot;
+        } else {
+            action = EspAction::UseExistingAtBootEfi;
+            plan.auto_fixes.push_back("Mount " + esp.path + " at /boot/efi with GRUB UEFI "
+                                      "and keep the kernel on the FinnOS root.");
+        }
     };
 
     switch (req.mode) {
@@ -1431,6 +1457,7 @@ InstallPlan plan_install(const InstallRequest& req,
                     : disk->table_kind;
 
             const PartitionInfo* esp = resolve_esp(*disk);
+            if (!plan.error.empty()) return plan;
             EspAction esp_act = EspAction::None;
             BootloaderStrategy strat = BootloaderStrategy::GrubBios;
             bool need_bios_boot = false;
@@ -1438,25 +1465,7 @@ InstallPlan plan_install(const InstallRequest& req,
 
             if (env.firmware == FirmwareMode::UEFI) {
                 if (esp) {
-                    const std::string esp_fs = to_lower(esp->fstype);
-                    const bool esp_fmt = (esp_fs == "vfat" || esp_fs == "fat32" || esp_fs == "fat16");
-                    if (!esp_fmt) {
-                        esp_act = EspAction::FormatExistingEsp;
-                        strat = (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp))
-                            ? BootloaderStrategy::SystemdBoot
-                            : BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path +
-                                                  " is unformatted — will format as FAT32 automatically.");
-                    } else if (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp)) {
-                        esp_act = EspAction::UseExistingAtBoot;
-                        strat = BootloaderStrategy::SystemdBoot;
-                    } else {
-                        esp_act = EspAction::UseExistingAtBootEfi;
-                        strat = BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path + " (" +
-                                                  format_bytes(esp->size_bytes) +
-                                                  ") will be mounted at /boot/efi with GRUB UEFI so it never runs out of space.");
-                    }
+                    plan_existing_esp(*esp, table, esp_act, strat);
                 } else {
                     esp_act = EspAction::CreateNewEspFromFreeSpace;
                     strat = (table == PartitionTableKind::GPT)
@@ -1500,10 +1509,12 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.need_bios_boot = need_bios_boot;
             plan.summary = "Install FinnOS offline into " + format_bytes(size_mb * kMiB) +
                            " of unallocated space on " + disk->path + " alongside existing OSes.";
-            plan.warnings.push_back("All existing OS partitions (Windows, macOS, Linux) remain untouched.");
+            plan.warnings.push_back("Existing system partitions are preserved. EFI boot files may change.");
             plan.warnings.push_back("Personal setup (user account, language, Wi-Fi) runs on first boot in OOBE.");
 
-            if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
+            if (esp_act == EspAction::FormatExistingEsp) {
+                plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
+            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
                 plan.steps.push_back(std::string("Create ") + new_esp_label(*disk) +
                                      " FAT32 EFI System Partition in unallocated space on " + disk->path);
             }
@@ -1554,6 +1565,10 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Target disk " + disk->path + " is read-only.";
                 return plan;
             }
+            if (part->read_only || !part->mountpoint.empty()) {
+                plan.error = "Select an unmounted, writable partition to resize.";
+                return plan;
+            }
             if (!part->can_shrink) {
                 plan.error = part->shrink_reason.empty()
                     ? ("Partition " + part->path + " cannot be shrunk safely.")
@@ -1567,6 +1582,7 @@ InstallPlan plan_install(const InstallRequest& req,
                     : disk->table_kind;
 
             const PartitionInfo* esp = resolve_esp(*disk);
+            if (!plan.error.empty()) return plan;
             EspAction esp_act = EspAction::None;
             BootloaderStrategy strat = BootloaderStrategy::GrubBios;
             bool need_bios_boot = false;
@@ -1574,25 +1590,7 @@ InstallPlan plan_install(const InstallRequest& req,
 
             if (env.firmware == FirmwareMode::UEFI) {
                 if (esp) {
-                    const std::string esp_fs = to_lower(esp->fstype);
-                    const bool esp_fmt = (esp_fs == "vfat" || esp_fs == "fat32" || esp_fs == "fat16");
-                    if (!esp_fmt) {
-                        esp_act = EspAction::FormatExistingEsp;
-                        strat = (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp))
-                            ? BootloaderStrategy::SystemdBoot
-                            : BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path +
-                                                  " is unformatted — will format as FAT32 automatically.");
-                    } else if (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp)) {
-                        esp_act = EspAction::UseExistingAtBoot;
-                        strat = BootloaderStrategy::SystemdBoot;
-                    } else {
-                        esp_act = EspAction::UseExistingAtBootEfi;
-                        strat = BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path + " (" +
-                                                  format_bytes(esp->size_bytes) +
-                                                  ") will be mounted at /boot/efi with GRUB UEFI to avoid filling a small Windows/OEM ESP.");
-                    }
+                    plan_existing_esp(*esp, table, esp_act, strat);
                 } else {
                     // Carve an ESP from the freed dual-boot space on UEFI. Lower-tier
                     // drives use 256 MiB so the system root still fits.
@@ -1710,8 +1708,9 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Target disk " + disk->path + " is read-only.";
                 return plan;
             }
-            if (part->is_esp || part->is_bios_boot || part->is_extended) {
-                plan.error = "Cannot install FinnOS root onto an EFI, BIOS Boot, or extended container partition.";
+            if (part->read_only || !part->mountpoint.empty() || part->is_esp ||
+                part->is_bios_boot || part->is_extended || part->is_recovery_part) {
+                plan.error = "Select a writable, unmounted data partition for the FinnOS root.";
                 return plan;
             }
 
@@ -1721,6 +1720,7 @@ InstallPlan plan_install(const InstallRequest& req,
                     : disk->table_kind;
 
             const PartitionInfo* esp = resolve_esp(*disk);
+            if (!plan.error.empty()) return plan;
             EspAction esp_act = EspAction::None;
             BootloaderStrategy strat = BootloaderStrategy::GrubBios;
             bool need_bios_boot = false;
@@ -1728,25 +1728,7 @@ InstallPlan plan_install(const InstallRequest& req,
 
             if (env.firmware == FirmwareMode::UEFI) {
                 if (esp) {
-                    const std::string esp_fs = to_lower(esp->fstype);
-                    const bool esp_fmt = (esp_fs == "vfat" || esp_fs == "fat32" || esp_fs == "fat16");
-                    if (!esp_fmt) {
-                        esp_act = EspAction::FormatExistingEsp;
-                        strat = (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp))
-                            ? BootloaderStrategy::SystemdBoot
-                            : BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path +
-                                                  " is unformatted — will format as FAT32 automatically.");
-                    } else if (table == PartitionTableKind::GPT && esp_is_spacious_for_boot_mount(*esp)) {
-                        esp_act = EspAction::UseExistingAtBoot;
-                        strat = BootloaderStrategy::SystemdBoot;
-                    } else {
-                        esp_act = EspAction::UseExistingAtBootEfi;
-                        strat = BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("Existing EFI partition " + esp->path + " (" +
-                                                  format_bytes(esp->size_bytes) +
-                                                  ") will be mounted at /boot/efi with GRUB UEFI.");
-                    }
+                    plan_existing_esp(*esp, table, esp_act, strat);
                 } else {
                     const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                     if (free_esp) {
@@ -1802,6 +1784,9 @@ InstallPlan plan_install(const InstallRequest& req,
                                        : " (BIOS/MBR bootloader)."));
             plan.warnings.push_back("Data on " + part->path + " will be erased; other partitions are preserved.");
 
+            if (esp_act == EspAction::FormatExistingEsp) {
+                plan.steps.push_back("Format blank EFI partition " + esp->path + " as FAT32");
+            }
             if (esp_act == EspAction::SplitTargetForEsp) {
                 plan.steps.push_back("Automatically split " + part->path + " into " + new_esp_label(*disk) +
                                      " FAT32 ESP + ext4 FinnOS root");
@@ -1859,23 +1844,17 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Reinstall requires an existing ext4 or btrfs FinnOS root partition.";
                 return plan;
             }
+            if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
+                part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended) {
+                plan.error = "Select an unmounted, writable FinnOS root partition.";
+                return plan;
+            }
             const PartitionInfo* esp = resolve_esp(*disk);
+            if (!plan.error.empty()) return plan;
             EspAction esp_act = EspAction::None;
             BootloaderStrategy strat = BootloaderStrategy::GrubBios;
             if (env.firmware == FirmwareMode::UEFI && esp) {
-                const std::string esp_fs = to_lower(esp->fstype);
-                const bool esp_fmt = (esp_fs == "vfat" || esp_fs == "fat32" || esp_fs == "fat16");
-                if (!esp_fmt) {
-                    esp_act = EspAction::FormatExistingEsp;
-                    strat = BootloaderStrategy::GrubUefi;
-                    plan.auto_fixes.push_back("ESP " + esp->path + " has no FAT32 filesystem — will repair/format it.");
-                } else if (disk->table_kind != PartitionTableKind::MBR && esp_is_spacious_for_boot_mount(*esp)) {
-                    esp_act = EspAction::UseExistingAtBoot;
-                    strat = BootloaderStrategy::SystemdBoot;
-                } else {
-                    esp_act = EspAction::UseExistingAtBootEfi;
-                    strat = BootloaderStrategy::GrubUefi;
-                }
+                plan_existing_esp(*esp, disk->table_kind, esp_act, strat);
             } else if (env.firmware == FirmwareMode::UEFI && !esp) {
                 const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                 if (free_esp) {
@@ -1887,6 +1866,10 @@ InstallPlan plan_install(const InstallRequest& req,
                 }
             }
 
+            if (env.firmware == FirmwareMode::UEFI && esp_act == EspAction::None) {
+                plan.error = "UEFI requires an EFI System Partition or enough free space to create one.";
+                return plan;
+            }
             plan.valid = true;
             plan.target_table = disk->table_kind;
             plan.esp_action = esp_act;
@@ -1900,6 +1883,11 @@ InstallPlan plan_install(const InstallRequest& req,
                 "Refresh FinnOS kernel, initramfs, and userland directly from local offline image",
                 "Verify & refresh dual-boot bootloader entries",
             };
+            if (esp_act == EspAction::FormatExistingEsp) {
+                plan.steps.insert(plan.steps.begin(), "Format blank EFI partition " + esp->path + " as FAT32");
+            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
+                plan.steps.insert(plan.steps.begin(), "Create an EFI System Partition on " + disk->path);
+            }
             plan.finn_install_args = {
                 "--disk", disk->path,
                 "--mode", "reinstall",
@@ -1926,28 +1914,20 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Cannot repair bootloader on the active live/recovery medium.";
                 return plan;
             }
+            if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
+                part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended) {
+                plan.error = "Select an unmounted, writable FinnOS root partition.";
+                return plan;
+            }
             const PartitionInfo* esp = resolve_esp(*disk);
+            if (!plan.error.empty()) return plan;
             EspAction esp_act = EspAction::None;
             BootloaderStrategy strat = BootloaderStrategy::GrubBios;
             bool need_bios_boot = false;
 
             if (env.firmware == FirmwareMode::UEFI) {
                 if (esp) {
-                    const std::string esp_fs = to_lower(esp->fstype);
-                    const bool esp_fmt = (esp_fs == "vfat" || esp_fs == "fat32" || esp_fs == "fat16");
-                    if (!esp_fmt) {
-                        esp_act = EspAction::FormatExistingEsp;
-                        strat = (disk->table_kind != PartitionTableKind::MBR && esp_is_spacious_for_boot_mount(*esp))
-                            ? BootloaderStrategy::SystemdBoot
-                            : BootloaderStrategy::GrubUefi;
-                        plan.auto_fixes.push_back("ESP " + esp->path + " was corrupted/unformatted — will format as FAT32 and reinstall bootloader.");
-                    } else if (disk->table_kind != PartitionTableKind::MBR && esp_is_spacious_for_boot_mount(*esp)) {
-                        esp_act = EspAction::UseExistingAtBoot;
-                        strat = BootloaderStrategy::SystemdBoot;
-                    } else {
-                        esp_act = EspAction::UseExistingAtBootEfi;
-                        strat = BootloaderStrategy::GrubUefi;
-                    }
+                    plan_existing_esp(*esp, disk->table_kind, esp_act, strat);
                 } else {
                     const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                     if (free_esp) {
@@ -1966,25 +1946,34 @@ InstallPlan plan_install(const InstallRequest& req,
                 }
             }
 
+            if (env.firmware == FirmwareMode::UEFI && esp_act == EspAction::None) {
+                plan.error = "UEFI requires an EFI System Partition or enough free space to create one.";
+                return plan;
+            }
             plan.valid = true;
             plan.target_table = disk->table_kind;
             plan.esp_action = esp_act;
             plan.bootloader = strat;
             plan.need_bios_boot = need_bios_boot;
-            plan.summary = (env.firmware == FirmwareMode::LegacyBios || (!esp && esp_act == EspAction::None))
+            plan.summary = (env.firmware == FirmwareMode::LegacyBios)
                 ? ("Repair BIOS/MBR GRUB bootloader on " + disk->path + " and rebuild initramfs for " + part->path + ".")
                 : ("Repair UEFI bootloader (" + std::string(bootloader_strategy_id(strat)) + ") on " +
                    (esp ? esp->path : disk->path) + " and rebuild initramfs for " + part->path + ".");
             plan.steps = {
                 esp ? ("Mount " + part->path + " at /mnt and ESP " + esp->path +
-                       (esp_act == EspAction::UseExistingAtBootEfi ? " at /mnt/boot/efi" : " at /mnt/boot"))
+                       (strat == BootloaderStrategy::GrubUefi ? " at /mnt/boot/efi" : " at /mnt/boot"))
                     : ("Mount " + part->path + " at /mnt"),
-                (env.firmware == FirmwareMode::LegacyBios || (!esp && esp_act == EspAction::None))
+                (env.firmware == FirmwareMode::LegacyBios)
                     ? ("Reinstall GRUB BIOS bootloader on " + disk->path)
                     : ("Reinstall FinnOS UEFI bootloader (" + std::string(bootloader_strategy_id(strat)) + ")"),
                 "Regenerate boot entries preserving Windows, macOS, and Linux dual-boot OSes",
                 "Rebuild initramfs (mkinitcpio -P)",
             };
+            if (esp_act == EspAction::FormatExistingEsp) {
+                plan.steps.insert(plan.steps.begin(), "Format blank EFI partition " + esp->path + " as FAT32");
+            } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
+                plan.steps.insert(plan.steps.begin(), "Create an EFI System Partition on " + disk->path);
+            }
             plan.finn_install_args = {
                 "--disk", disk->path,
                 "--mode", "repair-boot",

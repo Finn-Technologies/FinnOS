@@ -311,7 +311,11 @@ fi
 [ "$INSTALL_MODE" = clean ] || [ "$CREATE_RECOVERY_PART" = 0 ] ||
     die "--create-recovery-part requires --mode clean"
 case "$ESP_ACTION" in
-    auto|none) ;;
+    auto) ;;
+    none)
+        [ -z "$ESP_PART_ARG" ] || die "--esp-action none conflicts with --esp-part"
+        [ "$FIRMWARE_ARG" != uefi ] || [ "$INSTALL_MODE" = clean ] ||
+            die "UEFI installation requires an EFI System Partition" ;;
     share-boot|share-boot-efi|format-esp)
         [ -n "$ESP_PART_ARG" ] || die "--esp-action $ESP_ACTION requires --esp-part" ;;
     create-esp|split-esp)
@@ -816,7 +820,7 @@ esac
 # The device mounted at / can be a Btrfs subvolume inside several
 # device-mapper layers. Check every ancestor, including all RAID legs.
 protect_install_sources() {
-    local mnt src ancestors dev
+    local disk="$1" mnt src ancestors dev
     for mnt in / /boot /boot/efi "$LIVE_BOOTMNT" "$LIVE_AIROOTFS" "$RECOVERY_MNT" \
                "$OFFLINE_IMAGE_FILE" "$OFFLINE_ROOT" "$OFFLINE_KERNEL" "$OFFLINE_SFS_PATH" \
                "$SRC" "$PROFILE_PACKAGES"; do
@@ -831,8 +835,8 @@ protect_install_sources() {
         ancestors="$(lsblk -srno PATH "$src")" || die "cannot determine which disk backs $mnt"
         [ -n "$ancestors" ] || die "cannot determine which disk backs $mnt"
         while IFS= read -r dev; do
-            if [ "$dev" = "$DISK" ] || [ "$dev" -ef "$DISK" ]; then
-                die "$DISK backs $mnt ($src); refusing to modify the active live/recovery medium"
+            if [ "$dev" = "$disk" ] || [ "$dev" -ef "$disk" ]; then
+                die "$disk backs $mnt ($src); refusing to modify the active live/recovery medium"
             fi
         done <<< "$ancestors"
     done
@@ -842,7 +846,7 @@ protect_install_sources() {
 # mounts under /mnt, disabling swap or writing through an active mapping.
 check_target_idle() {
     local mounts target swaps swap tree node type ro mounted found_disk=0 found_target=0
-    local selected="${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
+    local disk="$1" selected="$2"
     MNT="$(readlink -f "$MNT")" || die "cannot resolve the installation mount point"
     [ -n "$MNT" ] && [ "$MNT" != / ] || die "invalid installation mount point"
     mounts="$(findmnt -lno TARGET)" || die "cannot inspect existing mounts"
@@ -852,13 +856,13 @@ check_target_idle() {
         esac
     done <<< "$mounts"
     swaps="$(swapon --raw --show=NAME --noheadings)" || die "cannot check active swap"
-    tree="$(lsblk -rno PATH,TYPE,RO,MOUNTPOINTS "$DISK")" || die "cannot inspect $DISK"
+    tree="$(lsblk -rno PATH,TYPE,RO,MOUNTPOINTS "$disk")" || die "cannot inspect $disk"
     while read -r node type ro mounted; do
         [ -n "$node" ] || continue
-        if [ "$node" -ef "$DISK" ]; then
+        if [ "$node" -ef "$disk" ]; then
             found_disk=1
         elif [ "$type" != part ]; then
-            die "$node is an active mapping on $DISK. Close it before installation."
+            die "$node is an active mapping on $disk. Close it before installation."
         elif [ -n "$selected" ] && [ "$node" -ef "$selected" ]; then
             found_target=1
         fi
@@ -868,20 +872,90 @@ check_target_idle() {
         done <<< "$swaps"
         [ -z "$mounted" ] || die "$node is mounted at $mounted. Unmount it first."
     done <<< "$tree"
-    [ "$found_disk" = 1 ] || die "cannot inspect the disk layout for $DISK"
+    [ "$found_disk" = 1 ] || die "cannot inspect the disk layout for $disk"
     if [ -n "$selected" ]; then
         is_dev_node "$selected" && [ "$found_target" = 1 ] ||
-            die "$selected is not a partition on $DISK"
+            die "$selected is not a partition on $disk"
     fi
 }
 
-protect_install_sources
-check_target_idle
+# An ESP may be shared with another internal drive. Never infer that a small
+# FAT partition or an unknown filesystem is safe to overwrite.
+check_existing_esp() {
+    [ -n "$ESP_PART_ARG" ] || return 0
+    local parent type info size signatures
+    ESP_PART_ARG="$(readlink -f "$ESP_PART_ARG")" || die "cannot resolve --esp-part"
+    is_dev_node "$ESP_PART_ARG" || die "--esp-part must be a block device"
+    if [ "$ESP_PART_ARG" -ef "$ROOT_PART_ARG" ] || [ "$ESP_PART_ARG" -ef "$RESIZE_PART_ARG" ]; then
+        die "The EFI partition must be distinct from the root and resize partitions."
+    fi
+    info="$(lsblk -nrdpo PKNAME,PARTTYPE "$ESP_PART_ARG")" || die "cannot inspect EFI partition"
+    read -r parent type <<< "$info"
+    case "$(printf '%s' "$type" | tr '[:upper:]' '[:lower:]')" in
+        c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef|ef) ;;
+        *) die "$ESP_PART_ARG is not an EFI System Partition" ;;
+    esac
+    is_dev_node "$parent" || die "cannot identify the disk containing $ESP_PART_ARG"
+    if [ ! "$parent" -ef "$DISK" ]; then
+        [ "$ESP_ACTION" != format-esp ] || die "Refusing to format an EFI partition on another disk."
+        info="$(lsblk -dnro TYPE,RM,TRAN "$parent")" || die "cannot inspect EFI disk"
+        case "$info" in
+            "disk 0 usb") die "Refusing to use a USB drive as another disk's EFI partition." ;;
+            "disk 0 "*) ;;
+            *) die "A shared EFI partition must be on an internal disk." ;;
+        esac
+        protect_install_sources "$parent"
+    fi
+    check_target_idle "$parent" "$ESP_PART_ARG"
+    size="$(lsblk -dnbo SIZE "$ESP_PART_ARG")" || die "cannot read the EFI partition size"
+    [[ "$size" =~ ^[1-9][0-9]*$ ]] || die "unknown EFI partition size"
+    if [ "$ESP_ACTION" = format-esp ]; then
+        signatures="$(wipefs --no-act --noheadings --output TYPE "$ESP_PART_ARG")" ||
+            die "cannot inspect existing EFI signatures"
+        [ -z "$signatures" ] && cmp -s -n "$size" "$ESP_PART_ARG" /dev/zero ||
+            die "Refusing to format a nonblank or unreadable EFI partition."
+    else
+        [ "$(blkid -p -s TYPE -o value "$ESP_PART_ARG")" = vfat ] ||
+            die "A shared EFI partition must contain a readable FAT filesystem."
+        if [ "$ESP_ACTION" = share-boot ] && [ "$size" -lt 314572800 ]; then
+            die "Use --esp-action share-boot-efi for an EFI partition smaller than 300 MiB."
+        fi
+    fi
+}
+
+check_data_partition() {
+    local selected="$1" metadata type
+    [ -n "$selected" ] || return 0
+    metadata="$(lsblk -dnro PARTTYPE,PARTLABEL,LABEL "$selected" | tr '[:upper:]' '[:lower:]')" ||
+        die "cannot identify the target partition type"
+    type="${metadata%% *}"
+    case "$type" in
+        "") die "cannot identify the target partition type" ;;
+        c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef|ef|21686148-6449-6e6f-744e-656564454649|\
+        0x5|0x05|5|0xf|0x0f|f|0x85|85)
+            die "Cannot use a boot partition or extended container as a root or resize target." ;;
+    esac
+    case " $metadata " in
+        *" finnos_recovery "*) die "Cannot use the recovery partition as a root or resize target." ;;
+    esac
+}
+
+check_storage() {
+    protect_install_sources "$DISK"
+    check_target_idle "$DISK" "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
+    check_data_partition "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
+    check_existing_esp
+}
+
+check_storage
 
 if [ "$ASSUME_YES" != 1 ]; then
     echo
     echo "Mode: $INSTALL_MODE  Target: $DISK  Firmware: $FIRMWARE_ARG"
     lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT "$DISK" || true
+    if [ -n "$ESP_PART_ARG" ]; then
+        echo "EFI partition: $ESP_PART_ARG  Action: $ESP_ACTION"
+    fi
     printf 'Type the device path (%s) to confirm, anything else aborts: ' "$DISK"
     confirm=""
     read -r confirm || true
@@ -889,8 +963,7 @@ if [ "$ASSUME_YES" != 1 ]; then
         die "not confirmed; nothing was written"
     fi
     # A disk can be mounted while the confirmation prompt is open.
-    protect_install_sources
-    check_target_idle
+    check_storage
 fi
 
 # Helpers for safe, overlap-free GPT & MBR partition creation.
@@ -1029,6 +1102,21 @@ resolve_esp_mount_policy() {
     fi
 }
 
+format_blank_esp() {
+    # A filesystem resize may have taken a long time since the initial probe.
+    check_existing_esp
+    [ "$ESP" -ef "$ESP_PART_ARG" ] || die "the selected EFI partition changed"
+    mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+}
+
+mount_esp() {
+    local dest="${MNT}${ESP_MOUNT_REL}"
+    mkdir -p "$dest"
+    # genfstab persists this mask, keeping the boot loader random seed private.
+    mount -o umask=0077 "$ESP" "$dest" || die "could not mount $ESP at $dest"
+    [ "$(findmnt -no SOURCE -T "$dest")" -ef "$ESP" ] || die "$ESP is not mounted at $dest"
+}
+
 # ── Mode: Bootloader Repair ──────────────────────────────────────────────────
 if [ "$INSTALL_MODE" = "repair-boot" ]; then
     is_dev_node "$ROOT_PART_ARG" || die "--root-part is required for repair-boot"
@@ -1048,8 +1136,7 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
                 fi
             fi
         elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-            echo "auto-remediation: formatting uninitialized ESP $ESP as FAT32"
-            mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+            format_blank_esp
         fi
     fi
 
@@ -1067,8 +1154,7 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         is_dev_node "$ESP" || die "ESP partition $ESP is not a block device"
-        mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        mount "$ESP" "${MNT}${ESP_MOUNT_REL}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
+        mount_esp
     fi
     ROOTUUID="$(findmnt -no UUID "$MNT" 2>/dev/null || blkid -s UUID -o value "$ROOT_PART_ARG" 2>/dev/null || true)"
     [ -n "$ROOTUUID" ] || die "root partition has no UUID"
@@ -1141,7 +1227,7 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
         CURSOR_MB=$((CURSOR_MB + ESP_MIB))
     elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-        mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+        format_blank_esp
     fi
 
     if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = "gpt" ]; then
@@ -1166,8 +1252,7 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
     mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
-        mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        mount "$ESP" "${MNT}${ESP_MOUNT_REL}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
+        mount_esp
     fi
     findmnt -o TARGET,SOURCE,FSTYPE "$MNT"
     [ -n "$ESP" ] && findmnt -o TARGET,SOURCE,FSTYPE "${MNT}${ESP_MOUNT_REL}"
@@ -1175,9 +1260,6 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
 elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     is_dev_node "$RESIZE_PART_ARG" || die "--resize-part is required for dualboot-resize"
     [ -n "$RESIZE_MB_ARG" ] || die "--resize-mb is required for dualboot-resize"
-    if [ -n "$ESP_PART_ARG" ]; then
-        is_dev_node "$ESP_PART_ARG" || die "ESP partition $ESP_PART_ARG is not a block device"
-    fi
     PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
     PART_NUM="$(lsblk -no PARTN "$RESIZE_PART_ARG" 2>/dev/null | tr -d '[:space:]')"
     [ -n "$PART_NUM" ] || die "could not determine partition number for $RESIZE_PART_ARG"
@@ -1244,7 +1326,7 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on auto-created ESP $ESP"
         CURSOR_MB=$((CURSOR_MB + ESP_MIB))
     elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-        mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+        format_blank_esp
     fi
 
     # Auto-create 1 MiB BIOS Boot partition on GPT under Legacy BIOS if missing.
@@ -1268,17 +1350,13 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
-        mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        mount "$ESP" "${MNT}${ESP_MOUNT_REL}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
+        mount_esp
         findmnt -o TARGET,SOURCE,FSTYPE "${MNT}${ESP_MOUNT_REL}"
     fi
     findmnt -o TARGET,SOURCE,FSTYPE "$MNT"
 
 elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; then
     is_dev_node "$ROOT_PART_ARG" || die "--root-part is required for $INSTALL_MODE"
-    if [ -n "$ESP_PART_ARG" ]; then
-        is_dev_node "$ESP_PART_ARG" || die "ESP partition $ESP_PART_ARG is not a block device"
-    fi
     PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
     ROOT="$ROOT_PART_ARG"
     ESP="$ESP_PART_ARG"
@@ -1320,8 +1398,7 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
                 ROOT="$CREATED_PART"
             fi
         elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-            echo "auto-remediation: formatting uninitialized ESP $ESP as FAT32"
-            mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+            format_blank_esp
         fi
 
         if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = "gpt" ]; then
@@ -1350,7 +1427,7 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
         mkfs.ext4 -F -L finnos "$ROOT" || die "mkfs.ext4 failed on $ROOT"
     else
         if [ "$FIRMWARE_ARG" = "uefi" ] && [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-            mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+            format_blank_esp
         elif [ "$FIRMWARE_ARG" = "uefi" ] && [ -z "$ESP" ] && [ "$ESP_ACTION" = "create-esp" ]; then
             find_free_gap_mb "$ESP_MIB"
             if [ -n "$GAP_START_MB" ]; then
@@ -1368,8 +1445,7 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
     mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
-        mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        mount "$ESP" "${MNT}${ESP_MOUNT_REL}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
+        mount_esp
         findmnt -o TARGET,SOURCE,FSTYPE "${MNT}${ESP_MOUNT_REL}"
     fi
     findmnt -o TARGET,SOURCE,FSTYPE "$MNT"
@@ -1506,15 +1582,7 @@ elif [ "$INSTALL_MODE" = clean ]; then
     mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
-        mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        # genfstab carries these options into the installed system. Only
-        # root should have access to the boot loader's random seed.
-        esp_args=("$ESP" "${MNT}${ESP_MOUNT_REL}")
-        if [ -n "$SECURE_ROOT_UUID" ]; then
-            esp_args=(-o umask=0077 "${esp_args[@]}")
-        fi
-        mount "${esp_args[@]}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
-        [ "$(findmnt -no SOURCE -T "${MNT}${ESP_MOUNT_REL}")" = "$ESP" ] || die "$ESP is not mounted at ${MNT}${ESP_MOUNT_REL}"
+        mount_esp
     fi
     [ "$(findmnt -no SOURCE -T "$MNT")" = "$ROOT" ] || die "$ROOT is not what is mounted at $MNT"
     if [ "$AB_SLOTS" = 1 ]; then

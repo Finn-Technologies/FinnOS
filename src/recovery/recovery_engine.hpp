@@ -113,6 +113,7 @@ struct PartitionInfo {
     std::string partuuid;
     std::string parttype;    // GPT type GUID or MBR hex type (lowercase)
     std::string mountpoint;
+    bool read_only = false;
     bool is_esp = false;
     bool is_bios_boot = false;
     bool is_extended = false;

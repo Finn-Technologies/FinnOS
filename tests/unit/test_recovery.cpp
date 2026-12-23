@@ -499,7 +499,7 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
               "size": 536870912,
               "type": "part",
               "fstype": "vfat",
-              "parttype": "0xc"
+              "parttype": "0xef"
             },
             {
               "name": "sda2",
@@ -733,6 +733,76 @@ void test_low_storage_tier() {
     assert(!is_low_storage_tier(live[0]));
 }
 
+void test_esp_selection_requires_a_safe_partition() {
+    const auto data = parse_lsblk_json(R"json({"blockdevices":[
+      {"type":"disk","name":"sda","pttype":"dos","children":[
+        {"type":"part","name":"sda1","size":104857600,"parttype":"0xc","fstype":"vfat","label":"EFI"}
+      ]}]})json");
+    assert(!data[0].partitions[0].is_esp && data[0].esp_partition_path.empty());
+
+    HostEnvironment env;
+    env.firmware = FirmwareMode::UEFI;
+    InstallRequest req;
+    req.confirmed = true;
+    req.target_partition = "/dev/nvme0n1p4";
+    req.mode = InstallMode::RepairBootloader;
+    auto disks = parse_lsblk_json(kFixtureLsblk);
+    auto& disk = disks.at(1);
+    auto& esp = disk.partitions.front();
+    for (const auto* path : {"/dev/missing", "/dev/nvme0n1p2", "/dev/nvme0n1p4"}) {
+        req.esp_partition = path;
+        assert(!plan_install(req, disks, env).valid);
+    }
+    req.esp_partition.clear();
+    for (const auto* fs : {"ntfs", "apfs", "ext4", "crypto_LUKS", "exfat"}) {
+        esp.fstype = fs;
+        assert(!plan_install(req, disks, env).valid);
+    }
+    esp.fstype.clear();
+    const auto format = plan_install(req, disks, env);
+    assert(format.valid && format.esp_action == EspAction::FormatExistingEsp);
+    esp.fstype = "vfat";
+    esp.read_only = true;
+    assert(!plan_install(req, disks, env).valid);
+    esp.read_only = false;
+    esp.mountpoint = "/media/efi";
+    assert(!plan_install(req, disks, env).valid);
+    esp.mountpoint.clear();
+
+    // Another internal disk can supply a FAT ESP. Never format it or select live media.
+    auto& other = disks.at(0);
+    other.is_live_medium = false;
+    other.read_only = false;
+    other.removable = false;
+    other.transport = "sata";
+    other.partitions = {esp};
+    other.partitions[0].name = "sdb1";
+    other.partitions[0].path = other.esp_partition_path = "/dev/sdb1";
+    other.partitions[0].parent_disk = other.path;
+    disk.esp_partition_path.clear();
+    disk.partitions.erase(disk.partitions.begin());
+    for (auto mode : {InstallMode::RepairBootloader, InstallMode::ReinstallPreserveData}) {
+        req.mode = mode;
+        req.esp_partition.clear();
+        assert(plan_install(req, disks, env).esp_action == EspAction::UseExistingAtBoot);
+        other.is_live_medium = true;
+        assert(!plan_install(req, disks, env).valid);
+        req.esp_partition = other.esp_partition_path;
+        assert(!plan_install(req, disks, env).valid);
+        other.is_live_medium = false;
+        other.removable = true;
+        assert(!plan_install(req, disks, env).valid);
+        other.removable = false;
+        other.read_only = true;
+        assert(!plan_install(req, disks, env).valid);
+        other.read_only = false;
+        other.partitions[0].fstype.clear();
+        assert(!plan_install(req, disks, env).valid);
+        other.partitions[0].fstype = "vfat";
+        assert(plan_install(req, disks, env).valid);
+    }
+}
+
 void test_reinstall_and_bootloader_repair() {
     const auto disks = parse_lsblk_json(kFixtureLsblk);
     HostEnvironment uefi_env;
@@ -775,6 +845,7 @@ int main() {
     test_mbr_esp_four_primary_limit_and_disk_ops();
     test_windows_bios_mbr_3_primary_dualboot_and_bls();
     test_low_storage_tier();
+    test_esp_selection_requires_a_safe_partition();
     test_reinstall_and_bootloader_repair();
     std::puts("test_recovery: ok");
     return 0;

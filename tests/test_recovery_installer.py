@@ -41,6 +41,11 @@ class _InstallerHarness:
                  create_live_image=True, tamper_sfs=False, use_sfs_only=False):
         tmp_dir = os.path.realpath(tmp_dir)
         self.tmp = tmp_dir
+        # The installer archives its payload. A concurrent unit build must not
+        # change the archive mid-test or copy local files into a simulated root.
+        self.source = Path(tmp_dir) / "source"
+        (self.source / "vm").mkdir(parents=True, exist_ok=True)
+        (self.source / "vm/finn-chroot.sh").write_bytes((Path(ROOT) / "vm/finn-chroot.sh").read_bytes())
         self.bin_dir = os.path.join(tmp_dir, "bin")
         self.dev_dir = os.path.join(tmp_dir, "dev")
         self.mnt_dir = os.path.join(tmp_dir, "mnt")
@@ -72,7 +77,10 @@ class _InstallerHarness:
                 pnode = os.path.join(self.dev_dir, p["name"])
                 with open(pnode, "wb") as f:
                     f.write(b"PART")
-                pf.write(f"{pnode}|{p['name']}|{p.get('fstype','')}|{p.get('size',0)}|{p.get('partn',1)}\n")
+                parttype = p.get("parttype", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+                                 if p.get("fstype") == "vfat" else "0fc63daf-8483-4772-8e79-3d69d8477de4")
+                pf.write(f"{pnode}|{p['name']}|{p.get('fstype','')}|{p.get('size',0)}|"
+                         f"{p.get('partn',1)}|{parttype}\n")
 
         with open(self.parted_print_file, "w", encoding="utf-8") as f:
             f.write(parted_print)
@@ -164,7 +172,17 @@ if [[ "$args" == *"-bno SIZE -d"* ]]; then
     echo "{disk_bytes}"
     exit 0
 fi
-if [[ "$args" == *"-bno SIZE"* ]]; then
+if [[ "$args" == *"-nrdpo PKNAME,PARTTYPE"* ]]; then
+    target="${{@: -1}}"
+    awk -F'|' -v p="$target" '$1==p{{print "{disk}",$6; exit}}' "{st}/parts.txt"
+    exit 0
+fi
+if [[ "$args" == *"-dnro PARTTYPE,PARTLABEL,LABEL"* ]]; then
+    target="${{@: -1}}"
+    awk -F'|' -v p="$target" '$1==p{{print $6,$7,$8; exit}}' "{st}/parts.txt"
+    exit 0
+fi
+if [[ "$args" == *"-bno SIZE"* || "$args" == *"-dnbo SIZE"* ]]; then
     target="${{@: -1}}"
     sz=$(awk -F'|' -v p="$target" '$1==p{{print $4; exit}}' "{st}/parts.txt" 2>/dev/null || true)
     echo "${{sz:-{esp_size_bytes}}}"
@@ -408,7 +426,7 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
         env["FINN_LIVE_BOOTMNT"] = self.bootmnt
         env["FINN_RECOVERY_MNT"] = self.recovery_mnt
         env["FINN_SYS_EFI"] = self.sys_efi if uefi else os.path.join(self.tmp, "no_efi")
-        env["FINN_SRC_DIR"] = ROOT
+        env["FINN_SRC_DIR"] = str(self.source)
         env["FINN_INSTALL_LOG"] = self.log_file
         env["FINN_ALLOW_FILE_DISK"] = "1"
         env["FINN_SKIP_PKG_VERIFY"] = "1"
@@ -844,7 +862,7 @@ exec /usr/bin/install "$@"
             self.assertIn("mkpart FinnOS ext4 150105MiB 225381MiB", calls)
             self.assertNotIn("100%", calls)
             # Small 100 MiB Windows ESP MUST be mounted at /boot/efi, NEVER /boot!
-            self.assertIn(f"mount {os.path.join(h.dev_dir, 'nvme0n1p1')} {h.mnt_dir}/boot/efi", calls)
+            self.assertIn(f"mount -o umask=0077 {h.disk}p1 {h.mnt_dir}/boot/efi", calls)
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", calls)
 
     def test_dualboot_windows10_mbr_3_primaries_bios(self):
@@ -980,14 +998,58 @@ exec /usr/bin/install "$@"
             self.assertTrue(os.path.isfile(os.path.join(h.mnt_dir, "var", "lib", "finn", "oobe_complete")))
             self.assertFalse((Path(h.mnt_dir) / "usr/lib/systemd/system-preset/50-finnos-network.preset").exists())
 
-    def test_bootloader_repair_auto_formats_broken_esp(self):
+    def test_root_and_resize_reject_reserved_partitions(self):
+        for kind in ("0x05", "0xef", "21686148-6449-6e6f-744e-656564454649", "0x83|FINNOS_RECOVERY"):
+            for mode in ("partition", "dualboot-resize"):
+                with self.subTest(kind=kind, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                    h = _InstallerHarness(tmp, existing_parts=[
+                        {"name": "nvme0n1p1", "partn": 1, "parttype": kind, "fstype": "ext4"},
+                    ])
+                    target = (["--resize-part", h.disk + "p1", "--resize-mb", "20000"] if mode == "dualboot-resize"
+                              else ["--root-part", h.disk + "p1"])
+                    result = h.run(["--disk", h.disk, "--mode", mode, *target, "--firmware", "bios",
+                                    "--offline-only", "--yes"])
+                    self.assert_no_disk_writes(h, result, "root or resize target")
+
+    def test_esp_type_content_and_aliases_checked_before_writes(self):
+        for mode, part, action, message in (
+            ("partition", "p1", "share-boot", "not an EFI System Partition"),
+            ("partition", "p2", "share-boot", "distinct"),
+            ("partition", "p3", "auto", "readable FAT"),
+            ("partition", "p3", "format-esp", "nonblank"),
+            ("partition", "p4", "format-esp", "nonblank"),
+            ("partition", "p4", "share-boot", "smaller than 300 MiB"),
+            ("partition", "p4", "none", "conflicts"),
+            ("dualboot-resize", "p2", "format-esp", "distinct"),
+            ("dualboot-resize", "p4", "format-esp", "nonblank"),
+        ):
+            with self.subTest(mode=mode, part=part, action=action), tempfile.TemporaryDirectory() as tmp:
+                guid = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "vfat", "parttype": "0xc"},
+                    {"name": "nvme0n1p2", "partn": 2, "fstype": "ext4", "size": 60 * 1024**3},
+                    {"name": "nvme0n1p3", "partn": 3, "fstype": "ntfs", "parttype": guid, "size": 512 * 1024**2},
+                    {"name": "nvme0n1p4", "partn": 4, "fstype": "vfat", "size": 100 * 1024**2},
+                ])
+                alias = Path(h.dev_dir) / "by-label-efi"
+                alias.symlink_to(h.disk + part)
+                target = (["--resize-part", h.disk + "p2", "--resize-mb", "22000"] if mode == "dualboot-resize"
+                          else ["--root-part", h.disk + "p2"])
+                result = h.run(["--disk", h.disk, "--mode", mode, *target, "--firmware", "uefi",
+                                "--esp-part", str(alias), "--esp-action", action, "--offline-only", "--yes"])
+                self.assert_no_disk_writes(h, result, message)
+
+    def test_bootloader_repair_formats_only_verified_blank_esp(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
-                {"name": "nvme0n1p1", "fstype": "", "size": 512 * 1024**2, "partn": 1},
+                {"name": "nvme0n1p1", "fstype": "", "size": 64 * 1024**2, "partn": 1,
+                 "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
                 {"name": "nvme0n1p2", "fstype": "ext4", "size": 60 * 1024**3, "partn": 2},
             ]
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts)
             os.makedirs(os.path.join(h.mnt_dir, "root"), exist_ok=True)
+            with open(h.disk + "p1", "wb") as blank:
+                blank.truncate(parts[0]["size"])
             res = h.run([
                 "--disk", h.disk, "--mode", "repair-boot",
                 "--root-part", os.path.join(h.dev_dir, "nvme0n1p2"),
