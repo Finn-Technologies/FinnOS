@@ -133,6 +133,10 @@ package() {
         "\$pkgdir/usr/lib/sysusers.d/finn.conf"
     install -Dm644 base/airootfs/usr/lib/tmpfiles.d/finn.conf \\
         "\$pkgdir/usr/lib/tmpfiles.d/finn.conf"
+    install -Dm644 base/airootfs/usr/lib/systemd/system/seatd.service.d/finn-runtime.conf \\
+        "\$pkgdir/usr/lib/systemd/system/seatd.service.d/finn-runtime.conf"
+    install -Dm644 base/airootfs/usr/lib/tmpfiles.d/finn-seatd.conf \\
+        "\$pkgdir/usr/lib/tmpfiles.d/finn-seatd.conf"
     install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules \\
         "\$pkgdir/etc/polkit-1/rules.d/50-finn-network.rules"
     install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules \\

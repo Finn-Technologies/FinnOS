@@ -387,6 +387,10 @@ EOF
       problem "$dst has drifted from $src; the first is the source"
   done
 
+  local rule
+  for rule in systemd/system/seatd.service.d/finn-runtime.conf tmpfiles.d/finn-seatd.conf; do
+    [ -s "$HERE/airootfs/usr/lib/$rule" ] || problem "missing seatd runtime rule $rule"
+  done
   local sysusers="$HERE/airootfs/usr/lib/sysusers.d/finn.conf"
   [ -f "$sysusers" ] || problem "missing live sysusers rule for group finn"
   grep -qE '^g[[:space:]]+finn([[:space:]]|$)' "$sysusers" 2>/dev/null ||

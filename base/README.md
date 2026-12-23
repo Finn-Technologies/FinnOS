@@ -19,7 +19,13 @@ It produces a separate raw USB image for a clean UEFI installation.
 
 ---
 
-## 2. Rules & Checks
+## 2. Seat management
+
+The packaged `seatd` service uses a private runtime directory. Its view of `/run` maps to `/run/seatd` on the host. This lets the daemon create its socket with `ProtectSystem=strict` enabled. The `finn-seatd.conf` tmpfiles rule links the standard client path `/run/seatd.sock` to that socket. Keep the service drop-in and the tmpfiles rule together when building an image or a runtime package.
+
+After an upgrade, reboot and check `systemctl is-active seatd` and `test -S /run/seatd.sock`. The greeter can appear even if the daemon failed. Check `journalctl -b -u seatd` for socket errors.
+
+## 3. Rules & Checks
 
 On x86_64, the live and installed profiles include Intel and AMD updates in
 the early uncompressed part of the initramfs. The microcode hook precedes

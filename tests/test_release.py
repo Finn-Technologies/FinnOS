@@ -47,6 +47,8 @@ class RuntimeReleaseTest(unittest.TestCase):
             "usr/lib/systemd/system/finn-wallpaper.service",
             "usr/lib/sysusers.d/finn.conf",
             "usr/lib/tmpfiles.d/finn.conf",
+            "usr/lib/systemd/system/seatd.service.d/finn-runtime.conf",
+            "usr/lib/tmpfiles.d/finn-seatd.conf",
         ):
             with self.subTest(path=path):
                 self.assertIn(path, body)

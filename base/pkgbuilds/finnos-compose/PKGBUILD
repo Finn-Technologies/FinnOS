@@ -15,7 +15,7 @@
 
 pkgname=finnos-compose
 pkgver=0.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc='The FinnOS compositor, app runtime, session and shell'
 arch=('x86_64' 'aarch64')
 url='https://finnos.org'
@@ -46,6 +46,10 @@ package() {
     "$pkgdir/usr/lib/systemd/system/finn-failure.service"
   install -Dm644 "$_src/base/finn-tmpfiles.conf" \
     "$pkgdir/usr/lib/tmpfiles.d/finn.conf"
+  local rule
+  for rule in systemd/system/seatd.service.d/finn-runtime.conf tmpfiles.d/finn-seatd.conf; do
+    install -Dm644 "$_src/base/airootfs/usr/lib/$rule" "$pkgdir/usr/lib/$rule"
+  done
   install -Dm644 "$_src/base/airootfs/usr/lib/sysusers.d/finn.conf" \
     "$pkgdir/usr/lib/sysusers.d/finn.conf"
 }

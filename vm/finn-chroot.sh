@@ -383,6 +383,10 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         fi
     fi
     get /usr/lib/tmpfiles.d/finn.conf base/finn-tmpfiles.conf
+    install -d /usr/lib/systemd/system/seatd.service.d
+    for rule in systemd/system/seatd.service.d/finn-runtime.conf tmpfiles.d/finn-seatd.conf; do
+        get "/usr/lib/$rule" "base/airootfs/usr/lib/$rule"
+    done
     systemctl daemon-reload 2>/dev/null || true
 
     step "the sources & session binaries"

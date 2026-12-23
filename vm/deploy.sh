@@ -175,6 +175,8 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-greeter.service /etc/systemd/system/finn-greeter.service && \
              $SUDO install -Dm644 base/airootfs/etc/pam.d/finn-login-auth /etc/pam.d/finn-login-auth && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
+             $SUDO install -Dm644 base/airootfs/usr/lib/systemd/system/seatd.service.d/finn-runtime.conf /usr/lib/systemd/system/seatd.service.d/finn-runtime.conf && \
+             $SUDO install -Dm644 base/airootfs/usr/lib/tmpfiles.d/finn-seatd.conf /usr/lib/tmpfiles.d/finn-seatd.conf && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules /etc/polkit-1/rules.d/50-finn-network.rules && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
              $SUDO udevadm control --reload-rules && \
@@ -190,7 +192,7 @@ rsh "$HOST" "cd $REMOTE && \
              else \
                  $SUDO rm -f /etc/systemd/system/finn-comp.service.d/renderer.conf; \
              fi && \
-             $SUDO systemd-tmpfiles --create /usr/lib/tmpfiles.d/finn.conf && \
+             $SUDO systemd-tmpfiles --create /usr/lib/tmpfiles.d/finn.conf /usr/lib/tmpfiles.d/finn-seatd.conf && \
              ( $SUDO getent group greeter >/dev/null 2>&1 || $SUDO groupadd -r greeter ) && \
              ( $SUDO id greeter >/dev/null 2>&1 || $SUDO useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter ) && \
              $SUDO systemctl daemon-reload && \

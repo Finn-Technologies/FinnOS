@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import shlex
 import stat
 import struct
@@ -15,6 +16,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class BaseImageTest(unittest.TestCase):
+
+    def test_seatd_binds_inside_its_own_runtime_directory(self):
+        root = Path(ROOT)
+        overlay = root / "base/airootfs/usr/lib"
+        service = "systemd/system/seatd.service.d/finn-runtime.conf"
+        clients = "tmpfiles.d/finn-seatd.conf"
+        rules = (overlay / service).read_text().splitlines()
+        self.assertIn("RuntimeDirectory=seatd", rules)
+        self.assertIn("BindPaths=/run/seatd:/run:norbind", rules)
+        self.assertFalse(any(line.startswith(("ProtectSystem=", "ReadWritePaths=")) for line in rules))
+        self.assertIn("L /run/seatd.sock - - - - seatd/seatd.sock", (overlay / clients).read_text().splitlines())
+        for builder in ("base/mkfinniso", "base/setup.sh", "vm/deploy.sh", "vm/finn-chroot.sh",
+                        "base/pkgbuilds/finnos-compose/PKGBUILD", "scripts/build-runtime-pkg.sh"):
+            with self.subTest(builder=builder):
+                source = (root / builder).read_text()
+                self.assertIn(service, source)
+                self.assertIn(clients, source)
+
+    @unittest.skipUnless(shutil.which("systemd-tmpfiles"), "requires systemd-tmpfiles")
+    def test_seatd_tmpfiles_link_is_idempotent(self):
+        rule = "usr/lib/tmpfiles.d/finn-seatd.conf"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "run").mkdir()
+            (root / rule).parent.mkdir(parents=True)
+            shutil.copyfile(Path(ROOT) / "base/airootfs" / rule, root / rule)
+            for _ in range(2):
+                subprocess.run(["systemd-tmpfiles", "--create", "--root=" + tmp,
+                                "finn-seatd.conf"], check=True)
+                self.assertEqual(os.readlink(root / "run/seatd.sock"), "seatd/seatd.sock")
 
     def test_signed_in_desktop_media_support(self):
         root = Path(ROOT)

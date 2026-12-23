@@ -246,6 +246,9 @@ install -Dm644 "$HERE/finn-login-auth.service" /etc/systemd/system/finn-login-au
 install -Dm644 "$HERE/finn-greeter.service" /etc/systemd/system/finn-greeter.service
 install -Dm644 "$HERE/airootfs/etc/pam.d/finn-login-auth" /etc/pam.d/finn-login-auth
 install -Dm644 "$HERE/finn-tmpfiles.conf"   /usr/lib/tmpfiles.d/finn.conf
+for rule in systemd/system/seatd.service.d/finn-runtime.conf tmpfiles.d/finn-seatd.conf; do
+    install -Dm644 "$HERE/airootfs/usr/lib/$rule" "/usr/lib/$rule"
+done
 install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-network.rules" \
     /etc/polkit-1/rules.d/50-finn-network.rules
 install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-media.rules" \
