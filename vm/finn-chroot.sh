@@ -677,20 +677,28 @@ EOF
 fi
 
 efi=0
-PT_TYPE="$(blkid -s PTTYPE -o value "$FINN_DISK" 2>/dev/null || true)"
-EFI_TARGET=x86_64-efi
-[ "$(uname -m)" = 'aarch64' ] && EFI_TARGET=arm64-efi
+grub_efi=0
+bios=0
+firmware="${FINN_FIRMWARE:?missing target firmware}"
+PT_TYPE="$(blkid -p -s PTTYPE -o value "$FINN_DISK")"
+case "$(uname -m)" in
+    x86_64) EFI_TARGET=x86_64-efi; suffix=x64; fallback=BOOTX64.EFI ;;
+    aarch64) EFI_TARGET=arm64-efi; suffix=aa64; fallback=BOOTAA64.EFI ;;
+    *) echo "error: unsupported boot architecture" >&2; exit 1 ;;
+esac
+case "$firmware" in
+    bios|uefi) ;;
+    *) echo "error: unknown firmware mode" >&2; exit 1 ;;
+esac
 
-if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" != "dos" ] &&
+if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" = gpt ] &&
    command -v bootctl >/dev/null 2>&1 &&
    { bootctl --esp-path=/boot install 2>&1 | tail -5 ||
      bootctl --esp-path=/boot --no-variables install 2>&1 | tail -5; }; then
-    if [ -f /usr/share/finn/boot/finn-bootx64.efi ]; then
-        install -Dm644 /usr/share/finn/boot/finn-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI
-        install -Dm644 /usr/share/finn/boot/finn-bootx64.efi /boot/EFI/systemd/systemd-bootx64.efi
-    elif [ -f /usr/share/finn/boot/finn-bootaa64.efi ]; then
-        install -Dm644 /usr/share/finn/boot/finn-bootaa64.efi /boot/EFI/BOOT/BOOTAA64.EFI
-        install -Dm644 /usr/share/finn/boot/finn-bootaa64.efi /boot/EFI/systemd/systemd-bootaa64.efi
+    loader="/usr/share/finn/boot/finn-boot$suffix.efi"
+    if [ -s "$loader" ]; then
+        install -Dm644 "$loader" "/boot/EFI/BOOT/$fallback"
+        install -Dm644 "$loader" "/boot/EFI/systemd/systemd-boot$suffix.efi"
     fi
     mkdir -p /boot/loader/entries
     if [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
@@ -704,47 +712,58 @@ if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" != "dos" ] &&
     fi
     printf 'title Recovery\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
         "$ROOTUUID" "$serial_args$t2_args" > /boot/loader/entries/finnos-recovery.conf
+    if [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
+        grep -Fq 'root=PARTLABEL=FINNOS_A' /boot/loader/entries/finnos-a.conf
+    else
+        grep -Fq "root=UUID=$ROOTUUID" /boot/loader/entries/finnos.conf
+    fi
     efi=1
     echo "BOOTLOADER=systemd-boot"
 elif [ -n "$ESP_MOUNT" ] && command -v grub-install >/dev/null 2>&1; then
-    # Works cleanly for BOTH 100 MiB Windows ESPs (/boot/efi) and MBR UEFI disks!
-    # Try registering NVRAM entry first; fall back to --removable if firmware NVRAM is read-only.
+    # Use the removable path only when it is free. A different OS may
+    # already depend on that file when firmware variables are unavailable.
     if grub-install --target="$EFI_TARGET" --efi-directory="$ESP_MOUNT" \
             --bootloader-id=FinnOS 2>&1 | tail -5 ||
-       grub-install --target="$EFI_TARGET" --efi-directory="$ESP_MOUNT" \
-            --bootloader-id=FinnOS --removable 2>&1 | tail -5; then
-        mkdir -p /boot/grub
-        grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 ||
-            { echo "error: grub-mkconfig failed" >&2; exit 1; }
+       { [ ! -e "$ESP_MOUNT/EFI/BOOT/$fallback" ] &&
+         grub-install --target="$EFI_TARGET" --efi-directory="$ESP_MOUNT" \
+            --bootloader-id=FinnOS --removable 2>&1 | tail -5; }; then
         efi=1
+        grub_efi=1
         echo "BOOTLOADER=grub-efi"
     fi
 fi
 
-# Legacy BIOS bootloader (MBR gap on dos disks, or 1 MiB BIOS Boot ef02 on GPT disks).
-bios=0
-if [ -z "$t2_args" ] && [ "$(uname -m)" = 'x86_64' ] && command -v grub-install >/dev/null 2>&1 &&
-   grub-install --target=i386-pc --recheck "$FINN_DISK" 2>&1 | tail -5; then
-    mkdir -p /boot/grub
-    grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 || true
-    bios=1
-    echo "BOOTLOADER=grub-bios"
-else
-    echo "WARN: no BIOS boot code on $FINN_DISK; this machine boots via UEFI"
+# Clean GPT installs provide both paths on x86. An existing system's MBR
+# must remain untouched during a UEFI-only installation or repair.
+if [ "$firmware" = bios ] ||
+   { [ "${FINN_INSTALL_MODE:-}" = clean ] && [ "$PT_TYPE" = gpt ] && [ -z "$t2_args" ]; }; then
+    if [ "$EFI_TARGET" = x86_64-efi ] && command -v grub-install >/dev/null 2>&1 &&
+       grub-install --target=i386-pc --recheck "$FINN_DISK" 2>&1 | tail -5; then
+        bios=1
+        echo "BOOTLOADER=grub-bios"
+    fi
 fi
 
-[ "$efi" = 1 ] || [ "$bios" = 1 ] ||
-    { echo "error: no bootloader was installed" >&2; exit 1; }
-
-if [ -f /boot/grub/grub.cfg ] &&
-   { grep -q "root=UUID=$ROOTUUID" /boot/grub/grub.cfg || grep -q "root=PARTLABEL=FINNOS_A" /boot/grub/grub.cfg; }; then
-    :
-elif compgen -G '/boot/loader/entries/*.conf' >/dev/null &&
-     { grep -q "root=UUID=$ROOTUUID" /boot/loader/entries/*.conf || grep -q "root=PARTLABEL=FINNOS_A" /boot/loader/entries/*.conf; }; then
-    :
-else
-    echo "error: no boot menu names root=UUID=$ROOTUUID or root=PARTLABEL=FINNOS_A" >&2
+if [ "$firmware" = uefi ] && [ "$efi" != 1 ]; then
+    echo "error: could not install the requested UEFI bootloader" >&2
     exit 1
+fi
+if [ "$firmware" = bios ] && [ "$bios" != 1 ]; then
+    echo "error: could not install the requested BIOS bootloader" >&2
+    exit 1
+fi
+
+if [ "$bios" = 1 ] || [ "$grub_efi" = 1 ]; then
+    mkdir -p /boot/grub
+    grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 ||
+        { echo "error: grub-mkconfig failed" >&2; exit 1; }
+    if [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
+        grep -Fq 'root=PARTLABEL=FINNOS_A' /boot/grub/grub.cfg ||
+            { echo "error: GRUB does not name slot A" >&2; exit 1; }
+    else
+        grep -Fq "root=UUID=$ROOTUUID" /boot/grub/grub.cfg ||
+            { echo "error: GRUB does not name the selected root" >&2; exit 1; }
+    fi
 fi
 
 finish_install

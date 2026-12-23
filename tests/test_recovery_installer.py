@@ -421,13 +421,19 @@ for u in finn-comp.service finn-session.service finn-shell.service finn-wallpape
     touch "$root/etc/systemd/system/graphical.target.wants/$u"
 done
 echo "linux /vmlinuz-linux root=UUID=${{ROOTUUID}} rw quiet splash" > "$root/boot/grub/grub.cfg"
-if [ "${{FINN_ESP_MOUNT:-}}" = "/boot" ]; then
+case "$(uname -m)" in
+    arm64|aarch64) fallback=BOOTAA64.EFI; grub=grubaa64.efi ;;
+    *) fallback=BOOTX64.EFI; grub=grubx64.efi ;;
+esac
+if [ -n "${{FINN_SECURE_ROOT_UUID:-}}" ]; then
+    :
+elif [ "${{FINN_ESP_MOUNT:-}}" = "/boot" ]; then
     mkdir -p "$root/boot/EFI/BOOT"
-    touch "$root/boot/EFI/BOOT/BOOTX64.EFI"
+    echo loader > "$root/boot/EFI/BOOT/$fallback"
     printf 'title FinnOS\\noptions root=UUID=%s rw\\n' "${{ROOTUUID}}" > "$root/boot/loader/entries/finnos.conf"
 elif [ "${{FINN_ESP_MOUNT:-}}" = "/boot/efi" ]; then
     mkdir -p "$root/boot/efi/EFI/FinnOS"
-    touch "$root/boot/efi/EFI/FinnOS/grubx64.efi"
+    echo loader > "$root/boot/efi/EFI/FinnOS/$grub"
 fi
 echo "FINN_CHROOT_COMPLETE"
 """)
@@ -1330,6 +1336,76 @@ exec /usr/bin/install "$@"
             with self.subTest(entry=entry):
                 self.assertIn("finn.install", (base / entry).read_text().split())
         self.assertIn("finn.secure=live finn.install", (base / "mkfinnsecure").read_text())
+
+    def test_uefi_install_requires_a_nonempty_loader_for_the_host(self):
+        for failure in ("absent", "empty", "other"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                script = Path(h.bin_dir) / "arch-chroot"
+                replace = {
+                    "absent": 'rm -r "$root/boot/EFI"',
+                    "empty": 'touch "$root/boot/EFI/BOOT/$fallback"',
+                    "other": 'echo other > "$root/boot/EFI/BOOT/BOOTIA32.EFI"',
+                }
+                script.write_text(script.read_text().replace('echo loader > "$root/boot/EFI/BOOT/$fallback"',
+                                                              replace[failure]))
+                result = h.run(["--disk", h.disk, "--firmware", "uefi", "--offline-only", "--yes"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no EFI loader", result.stderr + result.stdout)
+                self.assertNotIn("FINN_INSTALL_COMPLETE", result.stdout)
+
+    def test_chroot_installs_the_requested_firmware_and_checks_its_menu(self):
+        script = (Path(ROOT) / "vm/finn-chroot.sh").read_text()
+        script = script[script.index("\nefi=0\n"):script.rindex("\nfinish_install")]
+        script = re.sub(r"(?<![a-zA-Z0-9_/])/(boot|usr)\b", r"./\1", script)
+        for firmware, mode, esp, failure, success in (
+            ("uefi", "repair-boot", "./boot", "", True),
+            ("uefi", "partition", "./boot/efi", "", True),
+            ("uefi", "clean", "./boot", "efi", False),
+            ("uefi", "dualboot-free", "./boot/efi", "efi", False),
+            ("uefi", "reinstall", "./boot/efi", "menu", False),
+            ("uefi", "partition", "./boot/efi", "nvram", True),
+            ("uefi", "partition", "./boot/efi", "occupied", False),
+            ("bios", "clean", "./boot", "bios", False),
+            ("bios", "repair-boot", "", "menu", False),
+            ("bios", "repair-boot", "", "", True),
+        ):
+            with self.subTest(firmware=firmware, mode=mode, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                boot = Path(h.tmp) / "boot"
+                (boot / "loader/entries").mkdir(parents=True)
+                (boot / "loader/entries/stale.conf").write_text("root=UUID=test-root\n")
+                if failure == "occupied":
+                    (boot / "efi/EFI/BOOT").mkdir(parents=True)
+                    (boot / "efi/EFI/BOOT/BOOTX64.EFI").write_text("existing")
+                h._write_tool("uname", "echo x86_64")
+                h._write_tool("bootctl", '[ "$FAILURE" != efi ]')
+                h._write_tool("grub-install", f'''
+echo "grub-install $*" >> "{h.calls_log}"
+case "$1" in
+    --target=i386-pc) [ "$FAILURE" != bios ] ;;
+    --target=x86_64-efi)
+        [ "$FAILURE" != efi ] || exit 1
+        if [ "$FAILURE" = nvram ] || [ "$FAILURE" = occupied ]; then
+            [[ "$*" = *"--removable"* ]]
+        fi ;;
+    *) exit 99 ;;
+esac''')
+                h._write_tool("grub-mkconfig", '''
+if [ "$FAILURE" = menu ]; then echo "root=UUID=wrong" > "$2"
+else echo "root=UUID=$ROOTUUID" > "$2"; fi''')
+                env = dict(os.environ, PATH=h.bin_dir + os.pathsep + os.environ["PATH"], ROOTUUID="test-root",
+                           FINN_DISK=h.disk, FINN_FIRMWARE=firmware, FINN_INSTALL_MODE=mode,
+                           FINN_AB_SLOTS="0", ESP_MOUNT=esp, serial_args="", t2_args="", FAILURE=failure)
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=h.tmp,
+                                        capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                if firmware == "uefi" and mode != "clean":
+                    self.assertNotIn("--target=i386-pc", h.calls())
+                if failure == "occupied":
+                    self.assertNotIn("--removable", h.calls())
+                if failure == "nvram":
+                    self.assertIn("--removable", h.calls())
 
     def test_chroot_offline_dualboot_and_reinstall_contracts(self):
         chroot = os.path.join(ROOT, "vm", "finn-chroot.sh")

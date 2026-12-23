@@ -1307,6 +1307,19 @@ prepare_installed_boot() {
     fi
 }
 
+verify_efi_loader() {
+    [ "$FIRMWARE_ARG" = uefi ] || return 0
+    local dir="${MNT}${ESP_MOUNT_REL}/EFI" fallback suffix
+    [ -n "$ESP" ] && [ -n "$ESP_MOUNT_REL" ] || die "the EFI system partition is missing"
+    case "$(uname -m)" in
+        x86_64) suffix=x64; fallback=BOOTX64.EFI ;;
+        aarch64|arm64) suffix=aa64; fallback=BOOTAA64.EFI ;;
+        *) die "unknown EFI architecture" ;;
+    esac
+    [ -s "$dir/BOOT/$fallback" ] || [ -s "$dir/systemd/systemd-boot$suffix.efi" ] ||
+        [ -s "$dir/FinnOS/grub$suffix.efi" ] || die "no EFI loader for this architecture on $ESP"
+}
+
 # ── Mode: Bootloader Repair ──────────────────────────────────────────────────
 if [ "$INSTALL_MODE" = "repair-boot" ]; then
     ESP="$ESP_PART_ARG"
@@ -1324,6 +1337,7 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
     export ROOTUUID
     export FINN_DISK="$DISK"
     export FINN_FIRMWARE="$FIRMWARE_ARG"
+    export FINN_INSTALL_MODE="$INSTALL_MODE"
     export FINN_ESP_MOUNT="$ESP_MOUNT_REL"
     export FINN_REPAIR_ONLY=1
     export FINN_OFFLINE=1
@@ -1333,30 +1347,36 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
         chmod +x "$MNT/root/finn-chroot.sh"
         arch-chroot "$MNT" /root/finn-chroot.sh || die "bootloader repair failed"
     else
-        arch-chroot "$MNT" /bin/bash -c "
-            set -euo pipefail
-            mkinitcpio -P 2>&1 | tail -5
-            efi_ok=0
-            if [ '$ESP_MOUNT_REL' = '/boot' ] && [ '$FIRMWARE_ARG' = 'uefi' ] && [ '$PT_TYPE' != 'dos' ] &&
-               command -v bootctl >/dev/null 2>&1 && bootctl --esp-path=/boot install 2>&1 | tail -5; then
-                mkdir -p /boot/loader/entries
-                printf 'default finnos.conf\ntimeout 3\nconsole-mode max\neditor no\nauto-entries yes\nauto-firmware yes\n' > /boot/loader/loader.conf
-                printf 'title FinnOS\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3\n' '$ROOTUUID' > /boot/loader/entries/finnos.conf
-                efi_ok=1
-            elif [ -n '$ESP_MOUNT_REL' ] && [ '$FIRMWARE_ARG' = 'uefi' ] && command -v grub-install >/dev/null 2>&1; then
-                EFI_TARGET=x86_64-efi
-                [ \"\$(uname -m)\" = 'aarch64' ] && EFI_TARGET=arm64-efi
-                grub-install --target=\"\$EFI_TARGET\" --efi-directory='$ESP_MOUNT_REL' --bootloader-id=FinnOS --removable 2>&1 | tail -5 &&
-                    grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 && efi_ok=1
-            fi
-            bios_ok=0
-            if [ \"\$(uname -m)\" = 'x86_64' ] && command -v grub-install >/dev/null 2>&1; then
-                grub-install --target=i386-pc --recheck '$DISK' 2>&1 | tail -5 &&
-                    grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 && bios_ok=1
-            fi
-            [ \"\$efi_ok\" = 1 ] || [ \"\$bios_ok\" = 1 ] || { echo 'error: bootloader repair failed' >&2; exit 1; }
-        "
+        arch-chroot "$MNT" /bin/bash -s <<'REPAIR'
+set -euo pipefail
+mkinitcpio -P 2>&1 | tail -5
+if [ "$FINN_FIRMWARE" = bios ]; then
+    [ "$(uname -m)" = x86_64 ]
+    grub-install --target=i386-pc --recheck "$FINN_DISK" 2>&1 | tail -5
+elif [ "$FINN_ESP_MOUNT" = /boot ] && command -v bootctl >/dev/null 2>&1 &&
+     { bootctl --esp-path=/boot install 2>&1 | tail -5 ||
+       bootctl --esp-path=/boot --no-variables install 2>&1 | tail -5; }; then
+    mkdir -p /boot/loader/entries
+    printf 'default finnos.conf\ntimeout 3\nconsole-mode max\neditor no\nauto-entries yes\nauto-firmware yes\n' > /boot/loader/loader.conf
+    printf 'title FinnOS\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3\n' "$ROOTUUID" > /boot/loader/entries/finnos.conf
+    exit 0
+else
+    [ -n "$FINN_ESP_MOUNT" ]
+    EFI_TARGET=x86_64-efi
+    fallback=BOOTX64.EFI
+    if [ "$(uname -m)" = aarch64 ]; then EFI_TARGET=arm64-efi; fallback=BOOTAA64.EFI; fi
+    args=(--target="$EFI_TARGET" --efi-directory="$FINN_ESP_MOUNT" --bootloader-id=FinnOS)
+    if ! grub-install "${args[@]}" 2>&1 | tail -5; then
+        [ ! -e "$FINN_ESP_MOUNT/EFI/BOOT/$fallback" ]
+        grub-install "${args[@]}" --removable 2>&1 | tail -5
     fi
+fi
+mkdir -p /boot/grub
+grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5
+grep -Fq "root=UUID=$ROOTUUID" /boot/grub/grub.cfg
+REPAIR
+    fi
+    verify_efi_loader
     umount -R "$MNT"
     step "[4/4] REPAIR COMPLETE"
     echo "FINN_BOOT_REPAIR_COMPLETE"
@@ -2010,6 +2030,7 @@ chmod +x "$MNT/root/finn-chroot.sh"
 export ROOTUUID
 export FINN_DISK="$DISK"
 export FINN_FIRMWARE="$FIRMWARE_ARG"
+export FINN_INSTALL_MODE="$INSTALL_MODE"
 export FINN_ESP_MOUNT="$ESP_MOUNT_REL"
 export FINN_OFFLINE="$([ -n "$OFFLINE_IMAGE_KIND" ] || [ "$OFFLINE_ONLY" = 1 ] && echo 1 || echo 0)"
 export FINN_REINSTALL="$([ "$INSTALL_MODE" = "reinstall" ] && echo 1 || echo 0)"
@@ -2102,13 +2123,7 @@ elif compgen -G "$MNT/boot/loader/entries/*.conf" >/dev/null &&
 fi
 [ -n "$bootentry" ] || die "no boot entry on $DISK names root=UUID=$ROOTUUID or root=PARTLABEL=FINNOS_A"
 
-# Verify UEFI loader binary exists on whichever ESP mount point was used (/boot or /boot/efi).
-if [ -n "$ESP" ] && [ -n "$ESP_MOUNT_REL" ] && [ -d "${MNT}${ESP_MOUNT_REL}/EFI" ]; then
-    compgen -G "${MNT}${ESP_MOUNT_REL}/EFI/BOOT/BOOT*.EFI" >/dev/null ||
-        compgen -G "${MNT}${ESP_MOUNT_REL}/EFI/systemd/systemd-boot*" >/dev/null ||
-        compgen -G "${MNT}${ESP_MOUNT_REL}/EFI/FinnOS/grub*.efi" >/dev/null ||
-        die "the EFI system partition on $DISK has no EFI loader"
-fi
+if [ -z "$SECURE_ROOT_UUID" ]; then verify_efi_loader; fi
 
 sync
 umount -R "$MNT" || echo "WARN: $MNT is still mounted; unmount it before rebooting"
