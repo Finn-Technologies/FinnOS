@@ -893,6 +893,8 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
         self.assertIn(gate, broker)
         self.assertIn(gate, health)
         self.assertIn("After=finn-comp.service finn-session.service", health)
+        self.assertIn("PartOf=finn-session.service", health)
+        self.assertIn("SuccessExitStatus=SIGTERM", health)
         self.assertIn("RemainAfterExit=yes", health)
         self.assertIn("ExecStart=/usr/local/bin/finn-update health-check --wait 60 --commit --json", health)
         self.assertEqual([line for line in health if line.startswith("WantedBy=")],

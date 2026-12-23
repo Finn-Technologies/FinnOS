@@ -115,7 +115,9 @@ For [shared workstations](shared-workstations.md), run
 from an administrative SSH session on a disposable VM showing the greeter.
 The test creates two temporary accounts, signs in immediately after logout,
 alternates accounts, checks the desktop services and removes both accounts.
-It requires the login binary and the matching runtime unit from this revision.
+At each return to the greeter, it checks that the previous session's boot
+health check has stopped. Install the login binary, runtime unit and boot
+health unit from this revision together.
 
 For Turkish Q, select Turkish again during setup if the region suggests a
 different layout. Confirm `kb_layout=tr` in `/var/lib/finn/settings` and

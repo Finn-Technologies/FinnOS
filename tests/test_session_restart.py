@@ -88,6 +88,11 @@ class SharedLoginTest(unittest.TestCase):
                 while MARKER.exists() or runtime.exists() or not active("finn-greeter"):
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.05)
+                # A slow check from the last login must not outlive its desktop.
+                health = subprocess.check_output([
+                    "systemctl", "show", "-p", "ActiveState", "--value", "finn-boot-health.service"
+                ], text=True)
+                self.assertEqual(health.strip(), "inactive")
 
 
 if __name__ == "__main__":
