@@ -215,6 +215,24 @@ class InstalledStateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicts"):
             slot.transfer_settings(self.live, self.target, self.new)
 
+    def test_added_accounts_stay_separate_from_unterminated_local_records(self):
+        entries = {
+            "passwd": ("finn:x:1000:1000::/home/finn:/bin/sh", "print:x:976:976::/:/bin/false"),
+            "group": ("finn:x:1000:student", "print:x:976:"),
+            "shadow": ("finn:!:0:0:::::", "print:!:0:0:::::"),
+            "gshadow": ("finn:!::student", "print:!::"),
+        }
+        for name, (local, added) in entries.items():
+            for root, text in ((self.live, local), (self.target, added + "\n")):
+                path = root / "etc" / name
+                path.chmod(0o600)
+                path.write_text(text)
+        slot.transfer_settings(self.live, self.target, self.new)
+        for name, (local, added) in entries.items():
+            with self.subTest(name=name):
+                self.assertEqual((self.target / "etc" / name).read_text(), local + "\n" + added + "\n")
+                self.assertEqual((self.live / "etc" / name).read_text(), local)
+
     def test_live_hooks_and_failed_initramfs_are_rejected(self):
         self.put(self.target, "usr/lib/modules/release-two/modules.dep", "kernel")
         self.put(self.target, "boot/vmlinuz-linux", "kernel")

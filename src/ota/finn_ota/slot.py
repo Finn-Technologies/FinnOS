@@ -135,7 +135,8 @@ def _copy(source: Path, root: Path, relative: str) -> None:
 def _accounts(source: Path, root: Path) -> None:
     for name in ("passwd", "group", "shadow", "gshadow"):
         relative = f"etc/{name}"
-        current = _required(source, relative).read_bytes().splitlines()
+        installed = _required(source, relative).read_bytes()
+        current = installed.splitlines()
         shipped = _required(root, relative).read_bytes().splitlines()
         width = {"passwd": 7, "shadow": 9, "group": 4, "gshadow": 4}[name]
         if any(len(row.split(b":")) != width for row in current + shipped):
@@ -156,6 +157,8 @@ def _accounts(source: Path, root: Path) -> None:
         _copy(source, root, relative)
         if extra:
             with (root / relative).open("ab") as db:
+                if not installed.endswith(b"\n"):
+                    db.write(b"\n")
                 db.write(b"\n".join(extra) + b"\n")
         _remove(root / (relative + "-"))
 

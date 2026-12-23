@@ -54,8 +54,9 @@ can still find it. After preflight and before changing the partition,
 the client retires the previous UEFI entry or GRUB version record so a
 partial write cannot be selected for rollback.
 The client keeps the other entries in `/etc/fstab`, local account IDs, machine identity,
-system settings, enabled services and network profiles. An ID conflict or
-a mismatch between the image version and the signed release stops staging.
+system settings, enabled services and network profiles. New service accounts
+and groups get separate records even if the local file lacks a final newline.
+Staging stops if IDs conflict or the image version differs from the signed release.
 The client regenerates locales and the initramfs in the new root and
 publishes its own kernel and initramfs under `/boot/finnos/<slot>/`.
 File and loop-device simulations use a private boot tree with a seed kernel.
