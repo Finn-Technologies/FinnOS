@@ -42,6 +42,14 @@ std::string build_modeline(const DisplayMode& mode) {
     return out.str();
 }
 
+std::string kms_mode(const DisplayModeProbe& probe, const DisplayMode& requested) {
+    for (const auto& mode : probe.modes) {
+        if (mode.verified_virtual && mode.width == requested.width && mode.height == requested.height)
+            return build_modeline(mode);
+    }
+    return finn::sys::format_mode(requested);
+}
+
 bool active_caller() {
     const char* uid = std::getenv("SUDO_UID");
     if (!uid || ::geteuid() != 0) return false;
@@ -121,7 +129,7 @@ int commit_reported() {
         return 2;
     }
     if (!active_caller()) return 77;
-    return save_config(probe, text) ? 0 : 3;
+    return save_config(probe, kms_mode(probe, mode)) ? 0 : 3;
 }
 
 bool request_mode(const std::string& mode) {
@@ -174,7 +182,7 @@ int list_modes() {
     }
     for (const auto& mode : probe.modes) {
         std::cout << "mode\t" << finn::sys::format_mode(mode) << '\t'
-                  << (mode.refresh_mhz > 0 ? "reported" : "auto") << '\n';
+                  << (mode.verified_virtual ? "verified-virtual" : mode.refresh_mhz > 0 ? "reported" : "auto") << '\n';
     }
     return 0;
 }
@@ -207,7 +215,7 @@ int set_mode(const std::string& requested, bool custom) {
 
     const auto mode = finn::sys::format_mode(wanted);
     const bool saved = ::geteuid() == 0
-        ? save_config(probe, supported ? mode : build_modeline(wanted))
+        ? save_config(probe, supported ? kms_mode(probe, wanted) : build_modeline(wanted))
         : request_mode(mode);
     if (!saved) {
         std::cerr << "Could not save the display configuration.\n";
@@ -216,8 +224,10 @@ int set_mode(const std::string& requested, bool custom) {
     if (::geteuid() != 0 && !persist_settings(wanted)) {
         std::cerr << "Mode saved for startup. Could not update the user settings copy.\n";
     }
-    // Qt reads the KMS configuration when it opens the output. Restarting
-    // the compositor here would disconnect the user's running applications.
+    if (probe.connector.starts_with("Virtual-")) {
+        std::cout << "Requested " << mode << " on " << probe.connector << ".\n";
+        return 0;
+    }
     std::cout << "Saved " << mode << " on " << probe.connector << ". Restart FinnOS to apply it.\n";
     return 0;
 }

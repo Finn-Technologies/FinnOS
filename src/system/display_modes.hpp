@@ -20,6 +20,7 @@ struct DisplayMode {
     int refresh_mhz = 0;  // 0: let Qt choose the preferred rate for this resolution
     bool native = false;       // EDID detailed timing with the display's native aspect
     bool edid_reported = false;
+    bool verified_virtual = false;
 };
 
 struct DisplayModeProbe {
@@ -29,6 +30,9 @@ struct DisplayModeProbe {
     bool hardware_detected = false;
     bool edid_present = false;
     bool apple_display = false;
+    DisplayMode aspect_reference;
+
+    std::vector<DisplayMode> matching_aspect_modes() const;
 };
 
 std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size);

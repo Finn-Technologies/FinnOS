@@ -666,6 +666,7 @@ SettingsController::SettingsController(QObject* parent)
                     QString::fromUtf8(display_process_.readAllStandardError()).trimmed();
                 display_switching_ = false;
                 probeDisplayModes();
+                QTimer::singleShot(1000, this, &SettingsController::probeDisplayModes);
                 if (status != QProcess::NormalExit || exit_code != 0) {
                     emit toastRequested(
                         QCoreApplication::translate("FinnOS", "Could not save the display mode. %1")
@@ -3260,7 +3261,6 @@ void SettingsController::probeDisplayModes() {
     available_resolutions_.clear();
     resolution_refresh_rates_.clear();
     native_resolution_.clear();
-    display_modes_available_ = probe.hardware_detected && !probe.modes.empty();
 
     int live_hz = 0;
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
@@ -3268,51 +3268,18 @@ void SettingsController::probeDisplayModes() {
         if (rate >= 24 && rate <= 480) live_hz = rate;
     }
 
-    // Determine the display's native aspect ratio so Settings only surfaces
-    // resolutions native to the panel and GPU (no ultrawide/cinema pillarbox).
-    double native_aspect = 0.0;
-    for (const auto& mode : probe.modes) {
-        if (mode.native && mode.width > 0 && mode.height > 0) {
-            native_aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
-            native_resolution_ = QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
-            break;
+    const bool physical = !probe.connector.starts_with("Virtual-");
+    for (const auto& mode : probe.matching_aspect_modes()) {
+        const QString res = QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
+        if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
+        if (mode.refresh_mhz > 0) {
+            QList<int>& rates = resolution_refresh_rates_[res];
+            if (!rates.contains(mode.refresh_mhz)) rates.append(mode.refresh_mhz);
+            std::sort(rates.begin(), rates.end());
         }
+        if (mode.native && native_resolution_.isEmpty()) native_resolution_ = res;
     }
-    if (native_aspect <= 0.0 && !probe.modes.empty()) {
-        const auto& first = probe.modes.front();
-        if (first.width > 0 && first.height > 0) {
-            native_aspect = static_cast<double>(first.width) / static_cast<double>(first.height);
-        }
-    }
-
-    auto collectModes = [&](bool require_edid, bool require_native_aspect) {
-        for (const auto& mode : probe.modes) {
-            if (require_edid && probe.edid_present && !mode.edid_reported) continue;
-            if (require_native_aspect && native_aspect > 0.0 && mode.width > 0 && mode.height > 0) {
-                const double aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
-                if (std::abs(aspect - native_aspect) / native_aspect > 0.035) continue;
-            }
-            const QString res =
-                QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
-            if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
-            if (mode.refresh_mhz > 0) {
-                QList<int>& rates = resolution_refresh_rates_[res];
-                if (!rates.contains(mode.refresh_mhz)) rates.append(mode.refresh_mhz);
-                std::sort(rates.begin(), rates.end());
-            }
-            if (mode.native && native_resolution_.isEmpty()) native_resolution_ = res;
-        }
-    };
-
-    collectModes(true, true);
-    // On virtual GPUs whose EDID lists only a single detailed timing, fall back
-    // to kernel-advertised DRM modes so the resolution picker is not stuck on one choice.
-    if (available_resolutions_.size() <= 1 && probe.modes.size() > 1) {
-        collectModes(false, true);
-    }
-    if (available_resolutions_.size() <= 1 && probe.modes.size() > 1) {
-        collectModes(false, false);
-    }
+    display_modes_available_ = !available_resolutions_.isEmpty();
 
     current_resolution_.clear();
     QFile wf(QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/windows.tsv"));
@@ -3333,19 +3300,10 @@ void SettingsController::probeDisplayModes() {
             }
         }
     }
-    // Let a user cancel a pending switch by choosing the current mode again,
-    // including when the EDID omitted a kernel-advertised resolution.
-    if (!current_resolution_.isEmpty() && !available_resolutions_.contains(current_resolution_)) {
-        finn::sys::DisplayMode live;
-        if (finn::sys::parse_mode_string(current_resolution_.toStdString(), live) &&
-            finn::sys::supports_mode(probe, live)) {
-            available_resolutions_.prepend(current_resolution_);
-        }
-    }
-    // The running Wayland output stays authoritative until the next boot.
+    // A saved request can differ from the active Wayland mode.
     display_mode_notice_.clear();
     QFile config(QString::fromLatin1(finn::kDisplayConfigPath));
-    if (config.open(QIODevice::ReadOnly)) {
+    if (physical && config.open(QIODevice::ReadOnly)) {
         const auto kms = QJsonDocument::fromJson(config.readAll()).object();
         const auto connector = QString::fromStdString(finn::sys::qt_connector_name(probe.connector));
         for (const auto& entry : kms.value("outputs").toArray()) {
@@ -3375,6 +3333,7 @@ void SettingsController::probeDisplayModes() {
 
 QVariantList SettingsController::availableRefreshRates() const {
     QVariantList out;
+    if (!available_resolutions_.contains(current_resolution_)) return out;
     const QList<int> rates = resolution_refresh_rates_.value(current_resolution_);
     for (int hz : rates) out.append(hz);
     if (display_modes_available_ && !rates.contains(0)) out.append(0);

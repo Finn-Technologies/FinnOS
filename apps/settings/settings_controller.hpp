@@ -617,7 +617,7 @@ private:
                                   const QString& adminPassword);
     void startNetworkDetailsCommand();
     void handleNetworkDetailsFinished(bool ok, const QString& out, const QString& err);
-    void probeDisplayModes();
+    Q_INVOKABLE void probeDisplayModes();
     bool watching_wallpapers_ = false;
     void probeWallpapers();
     void probeCompatRuntimes();

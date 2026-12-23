@@ -1818,6 +1818,13 @@ FinnApplicationWindow {
             // ================================================================
             Column {
                 id: displaysCol
+                onVisibleChanged: if (visible) SettingsCtrl.probeDisplayModes()
+                Connections {
+                    target: win.screen
+                    enabled: displaysCol.visible
+                    function onWidthChanged() { SettingsCtrl.probeDisplayModes() }
+                    function onHeightChanged() { SettingsCtrl.probeDisplayModes() }
+                }
                 visible: win.activeNavId === "displays"
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
@@ -2058,7 +2065,7 @@ FinnApplicationWindow {
                             wrapMode: Text.Wrap
                             text: SettingsCtrl.displayModeNotice ||
                                   (SettingsCtrl.displayModesAvailable
-                                      ? qsTranslate("FinnOS", "Resolution and refresh rate changes take effect after a restart.")
+                                      ? SettingsCtrl.displaySummary
                                       : qsTranslate("FinnOS", "This graphics device reports no switchable modes."))
                             color: SettingsCtrl.displayModeNotice ? FinnTheme.ink : FinnTheme.mute
                             font.family: FinnTheme.fontFamily

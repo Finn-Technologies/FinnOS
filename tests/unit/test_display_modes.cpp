@@ -173,6 +173,8 @@ bool test_probe_and_intersection() {
     const auto probe = finn::sys::probe_display_modes(dir.path().string());
     CHECK(probe.hardware_detected);
     CHECK(probe.edid_present);
+    CHECK(!has_mode(probe.matching_aspect_modes(), 800, 600, 0));
+    CHECK(has_mode(probe.matching_aspect_modes(), 1280, 720, 120));
     CHECK(probe.connector == "HDMI-A-1");
     CHECK(probe.device == "/dev/dri/card0");
     CHECK(finn::sys::supports_mode(probe, {1920, 1080, 60}));
@@ -209,6 +211,24 @@ bool test_probe_and_intersection() {
     CHECK(finn::sys::probe_display_modes(dir.path().string()).connector == "DP-1");
     std::ofstream(external / "modes") << "";
     CHECK(!finn::sys::probe_display_modes(dir.path().string()).apple_display);
+    return true;
+}
+
+bool test_virtual_aspect() {
+    TempDir dir;
+    const auto connector = dir.path() / "card0-Virtual-1";
+    fs::create_directories(connector);
+    std::ofstream(connector / "status") << "connected\n";
+    std::ofstream(connector / "modes") << "1280x800\n3840x2160\n1920x1200\n1280x1024\n";
+    const auto probe = finn::sys::probe_display_modes(dir.path().string());
+    const auto choices = probe.matching_aspect_modes();
+    CHECK(choices.size() == 2);
+    CHECK(has_mode(choices, 1280, 800, 0));
+    CHECK(has_mode(choices, 1920, 1200, 0));
+    std::ofstream(connector / "modes") << "1366x768\n1920x1080\n1280x800\n";
+    CHECK(finn::sys::probe_display_modes(dir.path().string()).matching_aspect_modes().size() == 2);
+    std::ofstream(connector / "modes") << "1280x800\n1920x1080\n";
+    CHECK(finn::sys::probe_display_modes(dir.path().string()).matching_aspect_modes().size() == 1);
     return true;
 }
 
@@ -249,6 +269,7 @@ int main() {
     if (!test_edid_parsing()) return 1;
     if (!test_cta_modes_and_integrity()) return 1;
     if (!test_probe_and_intersection()) return 1;
+    if (!test_virtual_aspect()) return 1;
     if (!test_honest_fallbacks()) return 1;
     std::puts("display modes: all tests passed");
     return 0;

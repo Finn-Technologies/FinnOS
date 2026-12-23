@@ -8,6 +8,7 @@
 #include <iterator>
 #include <string_view>
 #include <system_error>
+#include <sys/stat.h>
 #include <utility>
 
 namespace finn::sys {
@@ -300,15 +301,55 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
         const auto raw_edid = read_bytes(connector_dir / "edid");
         std::vector<std::uint8_t> edid(raw_edid.begin(), raw_edid.end());
         const auto edid_modes = parse_edid(edid.data(), edid.size());
+        // Preserve the connector's ordering before sorting by area. The EDID
+        // preferred timing can describe the panel even if the GPU cannot drive it.
+        const auto preferred = std::find_if(edid_modes.begin(), edid_modes.end(),
+                                            [](const DisplayMode& m) { return m.native; });
+        if (preferred != edid_modes.end()) probe.aspect_reference = *preferred;
+        else parse_drm_mode(drm_modes.front(), probe.aspect_reference);
         probe.edid_present = !edid_modes.empty();
         probe.modes = intersect_modes(drm_modes, edid_modes);
         probe.connector = name.substr(dash + 1);
         probe.device = "/dev/dri/" + name.substr(0, dash);
+        // A local administrator may record tested timings absent from virtual EDID.
+        struct stat st {};
+        if (probe.connector.starts_with("Virtual-") &&
+            read_text(fs::path(drm_root) / name.substr(0, dash) / "device/uevent")
+                .find("PCI_ID=1AF4:1050\n") != std::string::npos &&
+            ::lstat(finn::kVirtualModesPath, &st) == 0 && S_ISREG(st.st_mode) &&
+            st.st_uid == 0 && !(st.st_mode & 0022) && st.st_size <= 4096) {
+            for (const auto& line : split_lines(read_text(finn::kVirtualModesPath))) {
+                const auto prefix = name + " ";
+                DisplayMode mode;
+                if (!line.starts_with(prefix) || !parse_mode_string(line.substr(prefix.size()), mode) ||
+                    mode.refresh_mhz != 60 || mode.width > 3840 || mode.height > 2400 ||
+                    mode.width < 640 || mode.height < 480 ||
+                    mode.width * probe.aspect_reference.height !=
+                        mode.height * probe.aspect_reference.width) continue;
+                if (std::any_of(probe.modes.begin(), probe.modes.end(), [&](const auto& existing) {
+                    return existing.width == mode.width && existing.height == mode.height;
+                })) continue;
+                mode.verified_virtual = true;
+                probe.modes.push_back(mode);
+            }
+        }
         probe.hardware_detected = true;
         probe.apple_display = entry.apple;
         break;  // finn-comp currently composites a single output
     }
     return probe;
+}
+
+std::vector<DisplayMode> DisplayModeProbe::matching_aspect_modes() const {
+    std::vector<DisplayMode> result;
+    if (aspect_reference.width <= 0 || aspect_reference.height <= 0) return result;
+    for (const auto& mode : modes) {
+        // Allow pixel rounding such as 1366x768 on a 16:9 panel.
+        const double a = double(mode.width) * aspect_reference.height;
+        const double b = double(mode.height) * aspect_reference.width;
+        if (b > 0 && std::abs(a - b) <= 0.005 * b) result.push_back(mode);
+    }
+    return result;
 }
 
 bool supports_mode(const DisplayModeProbe& probe, const DisplayMode& requested) {

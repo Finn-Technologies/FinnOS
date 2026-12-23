@@ -5,8 +5,10 @@
 #include "ui/qml/finn_qml_app.hpp"
 
 #include <QCursor>
+#include <QScreen>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,6 +17,7 @@
 #include <QQuickWindow>
 #include <QString>
 #include <QUrl>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 
@@ -48,7 +51,33 @@ int main(int argc, char** argv) {
     // Keep the startup copy alive until the application shuts down.
     QTemporaryFile startup_config;
     QFile persisted(QString::fromLatin1(finn::kDisplayConfigPath));
-    if (persisted.exists()) {
+    const auto connector = finn::sys::probe_display_modes().connector;
+    const bool virtual_output = connector.starts_with("Virtual-") &&
+        qEnvironmentVariable("QT_QPA_PLATFORM") == QStringLiteral("eglfs");
+    std::function<void()> sync_virtual_mode;
+    if (virtual_output && startup_config.open()) {
+        // Qt watches the inode. Mirror atomic saves into one stable private file.
+        auto sync_mode = [&persisted, &startup_config]() {
+            if (!persisted.open(QIODevice::ReadOnly)) return;
+            const auto bytes = persisted.readAll();
+            persisted.close();
+            if (!QJsonDocument::fromJson(bytes).isObject()) return;
+            startup_config.seek(0);
+            if (startup_config.readAll() == bytes) return;
+            startup_config.seek(0);
+            if (startup_config.write(bytes) == bytes.size()) {
+                startup_config.resize(bytes.size());
+                startup_config.flush();
+            }
+        };
+        startup_config.write("{}");
+        startup_config.flush();
+        sync_mode();
+        sync_virtual_mode = sync_mode;
+        qputenv("QT_QPA_EGLFS_KMS_CONFIG", QFile::encodeName(startup_config.fileName()));
+        qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");
+        qputenv("QT_QPA_EGLFS_HOTPLUG_ENABLED", "1");
+    } else if (persisted.exists()) {
         QByteArray path;
         if (persisted.open(QIODevice::ReadOnly)) {
             const auto contents = persisted.readAll();
@@ -103,6 +132,12 @@ int main(int argc, char** argv) {
                                   QStringLiteral("finn-comp"),
                                   QStringLiteral("FinnOS Compositor"),
                                   QStringLiteral("1.0.0"));
+    QFileSystemWatcher mode_watcher;
+    if (sync_virtual_mode) {
+        mode_watcher.addPath(QFileInfo(persisted).absolutePath());
+        QObject::connect(&mode_watcher, &QFileSystemWatcher::directoryChanged, sync_virtual_mode);
+        sync_virtual_mode();
+    }
     QGuiApplication::setOverrideCursor(Qt::BlankCursor);
 
     auto* server = new finn::comp::CompositorServer(&app.engine());
@@ -121,6 +156,18 @@ int main(int argc, char** argv) {
 
     if (!app.engine().rootObjects().isEmpty()) {
         if (auto* win = qobject_cast<QQuickWindow*>(app.engine().rootObjects().first())) {
+            if (sync_virtual_mode && win->screen()) {
+                // GBM buffers retain their allocation size across a logical Qt resize.
+                // Recreate only the native output surface, keeping Wayland clients alive.
+                QObject::connect(win->screen(), &QScreen::geometryChanged, win,
+                    [win](const QRect& geometry) {
+                        if (!geometry.isValid()) return;
+                        win->destroy();
+                        win->resize(geometry.size());
+                        win->showFullScreen();
+                        win->requestUpdate();
+                    }, Qt::QueuedConnection);
+            }
             server->attachOutputWindow(win);
         }
     }

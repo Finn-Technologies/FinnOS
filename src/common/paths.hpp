@@ -13,6 +13,7 @@ namespace finn {
 
 inline constexpr const char* kDrmClassPath = "/sys/class/drm";
 inline constexpr const char* kDeviceTreeCompatible = "/proc/device-tree/compatible";
+inline constexpr const char* kVirtualModesPath = "/etc/finn/verified-virtual-modes";
 inline constexpr const char* kDisplayConfigPath = "/etc/finn/kms.json";
 inline constexpr const char* kBacklightClassPath = "/sys/class/backlight";
 inline constexpr const char* kLedClassPath = "/sys/class/leds";

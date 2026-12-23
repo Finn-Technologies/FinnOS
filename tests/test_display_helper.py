@@ -108,6 +108,20 @@ class DisplayHelper(unittest.TestCase):
             self.assertEqual(json.loads(mode.read_text())["outputs"],
                              [{"name": "Virtual1", "mode": "1280x800"}])
 
+            gpu = work / "drm/card0/device"
+            gpu.mkdir(parents=True)
+            verified = config / "verified-virtual-modes"
+            verified.write_text("card0-Virtual-1 2560x1600@60\ncard0-Virtual-1 2560x1440@60\n")
+            self.assertEqual(request("2560x1600@60\n").returncode, 2)
+            (gpu / "uevent").write_text("PCI_ID=1AF4:1050\n")
+            self.assertEqual(request("2560x1440@60\n").returncode, 2)
+            self.assertEqual(request("2560x1600@75\n").returncode, 2)
+            self.assertEqual(request("2560x1600@60\n").returncode, 0)
+            timing = json.loads(mode.read_text())["outputs"][0]["mode"]
+            self.assertEqual(timing, "264.384 2560 2608 2640 2720 1600 1603 1608 1620 +hsync -vsync")
+            verified.chmod(0o666)
+            self.assertEqual(request("2560x1600@60\n").returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
