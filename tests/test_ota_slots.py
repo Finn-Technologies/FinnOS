@@ -118,6 +118,130 @@ class SlotImageTest(unittest.TestCase):
         self.assertFalse(list(self.work.glob(".finn-slot.*")))
 
 
+class InstalledStateTest(unittest.TestCase):
+    old = "19dd2046-a502-4ddc-b4f1-01e37816cdf9"
+    new = "b051d4ab-894f-42c6-881a-a5569fa98a75"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.live = self.work / "live"
+        self.target = self.work / "target"
+        self.table = (f"# /dev/vda3\nUUID={self.old}\t/ ext4 rw,lazytime 0 1\n"
+                      "UUID=esp /boot vfat rw,fmask=0077 0 2\nUUID=data /data ext4 rw 0 2\n"
+                      "//server/News /mnt/News cifs noauto,seal 0 0\n")
+        self.put(self.live, "etc/fstab", self.table).chmod(0o600)
+        self.put(self.live, "etc/machine-id", "unique")
+        for root in (self.live, self.target):
+            self.put(root, "etc/passwd", "root:x:0:0:root:/root:/bin/sh\n")
+            self.put(root, "etc/group", "root:x:0:\n")
+            self.put(root, "etc/shadow", "root:!:0:0:::::\n").chmod(0o400)
+            self.put(root, "etc/gshadow", "root:!::\n").chmod(0o400)
+        self.put(self.live, "etc/passwd", "root:x:0:0:root:/root:/bin/sh\nfinn:x:1000:1000::/home/finn:/bin/sh\n")
+
+    def put(self, root, relative, value):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value)
+        return path
+
+    def test_transfer_preserves_identity_mounts_and_enabled_units_without_old_software_or_cache(self):
+        self.put(self.live, "etc/finn/smb/News.credentials", "private").chmod(0o600)
+        self.put(self.live, "var/lib/finn/oobe_complete", "yes")
+        self.put(self.live, "var/lib/finn/ota/downloads/cache", "old")
+        service = "etc/systemd/system/finn-boot-health.service"
+        self.put(self.live, service, "old")
+        self.put(self.target, service, "new")
+        link = "etc/systemd/system/finn-session.service.wants/finn-boot-health.service"
+        (self.live / link).parent.mkdir()
+        (self.live / link).symlink_to("../finn-boot-health.service")
+        self.put(self.target, "etc/group", "root:x:0:\nnew-service:x:777:\n")
+        self.assertFalse(slot.transfer_settings(self.live, self.target, self.new))
+        self.assertEqual((self.target / "etc/fstab").read_text(), self.table.replace(self.old, self.new))
+        self.assertEqual((self.target / "etc/fstab").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.target / "etc/finn/smb/News.credentials").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.target / "mnt/News").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.target / "etc/machine-id").read_text(), "unique")
+        self.assertIn("finn:x:1000:", (self.target / "etc/passwd").read_text())
+        self.assertIn("new-service:x:777:", (self.target / "etc/group").read_text())
+        self.assertEqual((self.target / link).read_text(), "new")
+        self.assertTrue((self.target / "var/lib/finn/oobe_complete").is_file())
+        self.assertFalse((self.target / "var/lib/finn/ota").exists())
+        self.assertEqual((self.live / "etc/fstab").read_text(), self.table)
+
+    def test_shared_home_mount_survives_the_slot_change(self):
+        home = "/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0\n"
+        table, shared = slot.installed_fstab(self.table + home, self.new)
+        self.assertTrue(shared)
+        self.assertEqual(table, self.table.replace(self.old, self.new) + home)
+        for broken in (self.table * 2, self.table.replace("/data", "/other"), self.table + home * 2):
+            with self.assertRaises(ValueError):
+                slot.installed_fstab(broken, self.new)
+
+    def test_no_new_service_may_take_a_local_uid(self):
+        self.put(self.target, "etc/passwd", "other:x:1000:1000::/var/lib/other:/bin/false\n")
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            slot.transfer_settings(self.live, self.target, self.new)
+
+    def test_live_hooks_and_failed_initramfs_are_rejected(self):
+        self.put(self.target, "usr/lib/modules/release-two/modules.dep", "kernel")
+        self.put(self.target, "boot/vmlinuz-linux", "kernel")
+        old = self.put(self.target, "boot/initramfs-linux.img", "live image")
+        config = self.put(self.target, "etc/mkinitcpio.conf", "HOOKS=(base archiso block)")
+        with patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "live installer"):
+                slot.rebuild_initramfs(self.target)
+            run.assert_not_called()
+            config.write_text("# no archiso\nHOOKS=(base block)")
+            run.side_effect = [Mock(returncode=0), Mock(returncode=0), Mock(returncode=1)]
+            with self.assertRaisesRegex(ValueError, "mkinitcpio"):
+                slot.rebuild_initramfs(self.target)
+            self.assertIn("release-two", run.call_args.args[0])
+            self.assertFalse(old.exists())
+
+    def test_legacy_home_is_published_only_after_complete_offline_copy(self):
+        self.put(self.live, "home/finn/notes.txt", "last edit").chmod(0o640)
+        data = self.live / "data"
+        data.mkdir()
+        self.put(self.target, "usr/local/bin/finn_ota/slot.py", "migration helper")
+        slot.transfer_settings(self.live, self.target, self.new)
+        slot._prepare_home(self.live.resolve(), self.target.resolve(), "a", self.old, False)
+        self.assertFalse((data / "home").exists())
+        self.assertIn("/data/home /home", (self.target / "etc/fstab").read_text())
+        self.assertNotIn("/data/home", (self.live / "etc/fstab").read_text())
+        fallback = self.live / "etc/systemd/system/local-fs.target.wants/home.mount"
+        self.assertIn("ConditionPathExists=/data/home/.finn-home-ready", fallback.read_text())
+        with patch.object(subprocess, "run", side_effect=OSError("full")), self.assertRaises(OSError):
+            slot._copy_home(self.live, data, self.old)
+        self.assertEqual(list(data.iterdir()), [])
+        with patch.object(os, "sync"):
+            slot._copy_home(self.live, data, self.old)
+        shared = data / "home/finn/notes.txt"
+        self.assertEqual(shared.read_text(), "last edit")
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o640)
+        self.assertEqual((data / "home/.finn-home-ready").read_text().strip(), self.old)
+        shared.write_text("later edit")
+        with self.assertRaisesRegex(ValueError, "refusing to merge"):
+            slot._copy_home(self.live, data, self.old)
+        self.assertEqual(shared.read_text(), "later edit")
+        self.assertEqual((self.live / "home/finn/notes.txt").read_text(), "last edit")
+
+    def test_slot_kernel_pair_comes_from_new_root_and_requires_both_files(self):
+        esp = self.work.resolve() / "esp"
+        self.put(esp, "finnos/a/vmlinuz", "old")
+        self.put(esp, "finnos/b/vmlinuz", "earlier")
+        self.put(self.target, "boot/vmlinuz-linux", "new")
+        with self.assertRaisesRegex(ValueError, "initramfs"):
+            slot._publish_kernel(self.target.resolve(), esp, "b")
+        self.assertEqual((esp / "finnos/b/vmlinuz").read_text(), "earlier")
+        self.put(self.target, "boot/initramfs-linux.img", "new initrd")
+        slot._publish_kernel(self.target.resolve(), esp, "b")
+        self.assertEqual((esp / "finnos/a/vmlinuz").read_text(), "old")
+        self.assertEqual((esp / "finnos/b/vmlinuz").read_text(), "new")
+        self.assertEqual((esp / "finnos/b/initramfs.img").read_text(), "new initrd")
+
+
 class SlotFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -265,6 +389,118 @@ class UpdateTargetTest(SlotFixture):
         self.assertIsNone(self.efi.get_status().pending_slot)
         self.efi.stage_image("b", str(self.image), "0.4.0")
         self.assertEqual(self.b.read_bytes(), b"update")
+
+
+class TrialEntryTest(SlotFixture):
+    def setUp(self):
+        super().setUp()
+        self.loader = self.boot / "loader/loader.conf"
+        self.loader.write_text("default finnos-a.conf\ntimeout 3\neditor no\n")
+        self.efi.stage_image("b", str(self.image), "0.3.0")
+        self.pending = self.entries / "finnos-b+3.conf"
+
+    def test_private_esp_uses_loader_records_and_shared_trial_state(self):
+        for product in ("finn-boot 1.0", "systemd-boot 262"):
+            with patch.object(backend, "_loader_value", return_value=product):
+                self.assertIsInstance(backend.select_backend("auto", str(self.state)), backend.SystemdBootBackend)
+        with patch.object(backend, "_boot_id", return_value="before-reboot"):
+            self.efi.mark_bootable_once("b")
+            with patch.object(self.efi, "_scan_entries", return_value={}):
+                status = self.efi.get_status()
+                self.assertEqual((status.pending_slot, status.tries_left), ("b", 3))
+        self.cmdline.write_text("finn.slot=b")
+        firmware = {"LoaderBootCountPath": r"\loader\entries\finnos-b+1-2.conf"}
+        with (
+            patch.object(backend, "_loader_value", side_effect=lambda name: firmware.get(name, "")),
+            patch.object(self.efi, "_scan_entries", return_value={}),
+        ):
+            status = self.efi.get_status()
+            self.assertEqual((status.pending_slot, status.tries_left), ("b", 1))
+            self.assertFalse(status.slot_committed)
+            firmware.clear()
+            self.assertIsNone(self.efi.get_status().tries_left)
+            firmware["LoaderEntrySelected"] = "finnos-b+0-3.conf"
+            self.assertEqual(self.efi.get_status().tries_left, 0)
+            self.cmdline.write_text("finn.slot=a")
+            self.assertIsNone(self.efi.get_status().pending_slot)
+        self.cmdline.write_text("finn.slot=b")
+        self.efi.commit_booted_slot()
+        with (
+            patch.object(self.efi, "_scan_entries", return_value={}),
+            patch.object(backend, "_loader_value", return_value="finnos-b+0-3.conf"),
+        ):
+            status = self.efi.get_status()
+            self.assertTrue(status.slot_committed)
+            self.assertEqual(status.active_slot, "b")
+            self.assertIsNone(status.pending_slot)
+
+    def test_duplicate_slot_entries_refuse_to_guess_which_counter_is_current(self):
+        self.pending.write_text("title active trial")
+        (self.entries / "finnos-b.conf").write_text("title stale")
+        with self.assertRaisesRegex(backend.BackendError, "multiple boot entries"):
+            self.efi.get_status()
+
+    def test_trials_keep_console_and_do_not_bless_at_the_greeter(self):
+        with patch.object(self.efi, "_is_finn_boot", return_value=False):
+            self.efi.mark_bootable_once("b", version="0.3.0")
+        self.assertEqual(self.loader.read_text(), "default finnos-?.conf\ntimeout 3\neditor no\n")
+        text = self.pending.read_text()
+        self.assertIn("root=PARTLABEL=FINNOS_B rw finn.slot=b console=tty0", text)
+        self.assertIn("systemd.mask=systemd-bless-boot.service", text)
+        self.assertNotIn("FINNOS_A", text)
+        self.assertIn("sort-key finnos-0", text)
+        with self.assertRaisesRegex(backend.BackendError, "boot the trial"):
+            self.efi.commit_booted_slot()
+        self.pending.rename(self.entries / "finnos-b+0-3.conf")
+        self.cmdline.write_text("rw finn.slot=b")
+        self.efi.commit_booted_slot()
+        text = (self.entries / "finnos-b.conf").read_text()
+        self.assertNotIn("systemd.mask=", text)
+        self.assertNotIn("sort-key finnos-0", text)
+        self.assertIn("default finnos-b.conf", self.loader.read_text())
+        self.assertEqual(self.efi.get_status().slot_versions, {"a": "0.2.0", "b": "0.3.0"})
+
+    def test_failed_selection_restores_loader_configuration(self):
+        before = self.loader.read_bytes()
+        with patch.object(self.efi, "_run_bootctl", side_effect=[None, backend.BackendError("EFI full")]), \
+                self.assertRaisesRegex(backend.BackendError, "EFI full"):
+            self.efi.mark_bootable_once("b")
+        self.assertEqual(self.loader.read_bytes(), before)
+        self.assertEqual(list(self.entries.iterdir()), [self.entry_a])
+
+    def test_rollback_cancels_oneshot_without_promoting_untried_images(self):
+        with self.assertRaisesRegex(backend.BackendError, "no confirmed"):
+            self.efi.rollback()
+        self.efi.mark_bootable_once("b")
+        with patch.object(self.efi, "_run_bootctl") as run:
+            self.assertEqual(self.efi.rollback(), "a")
+        self.assertEqual([c.args for c in run.call_args_list],
+                         [("set-oneshot", ""), ("set-default", "finnos-a.conf")])
+        self.assertEqual(list(self.entries.iterdir()), [self.entry_a])
+        self.assertIsNone(self.efi.get_status().pending_slot)
+
+    def test_inconsistent_live_layout_is_refused_before_writing(self):
+        self.efi.boot_dir = "/boot"
+        with (
+            patch.object(backend, "check_layout", side_effect=ValueError("wrong disk")),
+            patch.object(backend, "_write_slot_image") as write,
+            self.assertRaisesRegex(backend.BackendError, "wrong disk"),
+        ):
+            self.efi.stage_image("b", str(self.image), "0.4.0")
+        write.assert_not_called()
+
+    def test_preflight_keeps_rollback_but_failed_preparation_after_write_retires_it(self):
+        old = self.entries / "finnos-b.conf"
+        old.write_text("title previous version")
+        with self.assertRaises(backend.BackendError):
+            self.efi.stage_image("b", str(self.work / "absent"), "0.4.0")
+        self.assertTrue(old.exists())
+        with patch.object(backend, "seed_slot_boot_files", return_value=False), self.assertRaises(backend.BackendError):
+            self.efi.stage_image("b", str(self.image), "0.4.0")
+        self.assertFalse(old.exists())
+        with self.assertRaisesRegex(backend.BackendError, "no confirmed"):
+            self.efi.rollback()
+        self.assertTrue(self.entry_a.exists())
 
 
 class SlotWriterTest(SlotFixture):

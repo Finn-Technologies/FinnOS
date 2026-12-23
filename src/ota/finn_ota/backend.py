@@ -16,11 +16,15 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import BinaryIO, Dict, Optional
 
 from .bootmenu import boot_files_dir, install_menu, seed_slot_boot_files
+from .config import DEFAULT_STATE_DIR
+from .slot import check_layout, filesystem_id, prepare_slot, shared_data
 
 DEFAULT_SLOT_A = "/dev/disk/by-partlabel/FINNOS_A"
 DEFAULT_SLOT_B = "/dev/disk/by-partlabel/FINNOS_B"
@@ -41,7 +45,7 @@ class SlotStatus:
     booted_slot: Optional[str]
     inactive_slot: Optional[str]
     pending_slot: Optional[str]
-    tries_left: int
+    tries_left: int | None
     slot_committed: bool
     slot_versions: Dict[str, Optional[str]] = field(default_factory=lambda: {"a": None, "b": None})
     slot_devices: Dict[str, Optional[str]] = field(default_factory=lambda: {"a": None, "b": None})
@@ -109,6 +113,23 @@ def _read_version_file(version_path: str) -> Optional[str]:
         return None
 
 
+def _loader_value(name: str) -> str:
+    # The ESP is private to root. These read-only firmware records also
+    # describe the boot in a signed-in Settings session.
+    var = Path("/sys/firmware/efi/efivars") / f"{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+    try:
+        return var.read_bytes()[4:].decode("utf-16-le").rstrip("\0")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def _check_slot_filesystem(path: str, operation: str, *, readonly: bool = False) -> None:
     if operation == "e2fsck":
         flags = ["-fn" if readonly else "-fp"]
@@ -144,7 +165,9 @@ def _copy_image(image: str, dst: BinaryIO, size: int) -> None:
     os.fsync(dst.fileno())
 
 
-def _write_block_image(target: str, device_id: int, image: str, size: int) -> None:
+def _write_block_image(
+    target: str, device_id: int, image: str, size: int, before_write: Callable[[], None] | None = None,
+) -> None:
     if os.stat("/").st_dev == device_id:
         raise BackendError(f"refusing to overwrite the running root on {target}")
     for tool in ("e2fsck", "resize2fs"):
@@ -163,6 +186,8 @@ def _write_block_image(target: str, device_id: int, image: str, size: int) -> No
             raise BackendError(f"image requires {size} bytes but {target} holds only {capacity}")
         _check_slot_filesystem(image, "e2fsck", readonly=True)
         dst.seek(0)
+        if before_write:
+            before_write()
         _copy_image(image, dst, size)
 
     for tool in ("e2fsck", "resize2fs"):
@@ -171,7 +196,9 @@ def _write_block_image(target: str, device_id: int, image: str, size: int) -> No
         _check_slot_filesystem(target, tool)
 
 
-def _write_slot_image(target_dev: str, image_path: str) -> None:
+def _write_slot_image(
+    target_dev: str, image_path: str, before_write: Callable[[], None] | None = None,
+) -> None:
     """Require an existing slot and a complete, nonempty source image."""
     try:
         target = os.path.realpath(target_dev)
@@ -182,7 +209,7 @@ def _write_slot_image(target_dev: str, image_path: str) -> None:
         if os.path.samestat(dest, source):
             raise BackendError("the image and target slot must be different files")
         if stat.S_ISBLK(dest.st_mode):
-            _write_block_image(target, dest.st_rdev, image, source.st_size)
+            _write_block_image(target, dest.st_rdev, image, source.st_size, before_write)
             return
         if not stat.S_ISREG(dest.st_mode):
             raise BackendError(f"expected a block device or slot file: {target}")
@@ -193,12 +220,56 @@ def _write_slot_image(target_dev: str, image_path: str) -> None:
         try:
             with os.fdopen(fd, "wb") as dst:
                 _copy_image(image, dst, source.st_size)
+            if before_write:
+                before_write()
             os.replace(tmp, target)
         finally:
             with suppress(FileNotFoundError):
                 os.unlink(tmp)
     except OSError as exc:
         raise BackendError(f"cannot stage {image_path} on {target_dev}: {exc}") from exc
+
+
+def _stage_system(
+    status: SlotStatus, slot: str, image: str, version: str, boot_dir: str,
+    before_write: Callable[[], None] | None = None,
+) -> bool:
+    target = os.path.realpath(update_target(status, slot))
+    source = os.path.realpath(status.slot_devices[status.booted_slot])
+    boot = Path(boot_dir).resolve()
+    # File-backed tests and disposable loop devices use private boot trees.
+    # Every installed partition must match the running disk before the write.
+    simulation = boot != Path("/boot") and all(
+        os.path.isfile(path) or re.fullmatch(r"/dev/loop[0-9]+", path) for path in (source, target)
+    )
+    try:
+        if not simulation:
+            check_layout(source, target, slot, boot)
+            target_uuid = filesystem_id(Path(target), allow_blank=True)
+            if target_uuid == filesystem_id(Path(source)):
+                raise ValueError("duplicate slot filesystem IDs")
+        _write_slot_image(target, image, before_write)
+        if not simulation:
+            prepare_slot(source, target, slot, version, boot, target_uuid)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        raise BackendError(f"cannot prepare slot {slot}: {exc}") from exc
+    return not simulation
+
+
+def _replace_text(path: Path, text: str, *, public: bool = False) -> None:
+    path.parent.mkdir(exist_ok=True, parents=True)
+    if path.is_symlink():
+        raise BackendError(f"unexpected link at {path.name}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as out:
+        try:
+            out.write(text)
+            if public:
+                os.fchmod(out.fileno(), 0o644)
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(out.name, path)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
 
 
 class BootBackend(abc.ABC):
@@ -401,7 +472,7 @@ class SystemdBootBackend(BootBackend):
         slot_a: str = DEFAULT_SLOT_A,
         slot_b: str = DEFAULT_SLOT_B,
         bootctl_bin: str = "bootctl",
-        state_dir: str = "/var/lib/finn/ota",
+        state_dir: str = DEFAULT_STATE_DIR,
     ) -> None:
         self.boot_dir = boot_dir
         self.entries_dir = os.path.join(boot_dir, "loader", "entries")
@@ -426,11 +497,17 @@ class SystemdBootBackend(BootBackend):
         found: Dict[str, dict] = {}
         if not os.path.isdir(self.entries_dir):
             return found
-        for fname in sorted(os.listdir(self.entries_dir)):
+        try:
+            names = sorted(os.listdir(self.entries_dir))
+        except PermissionError:
+            return found
+        for fname in names:
             m = _BLS_TRIES_RE.match(fname)
             if not m:
                 continue
             slot = m.group(1)
+            if slot in found:
+                raise BackendError(f"multiple boot entries for slot {slot}")
             tries = int(m.group(2)) if m.group(2) is not None else None
             done = int(m.group(3)) if m.group(3) is not None else 0
             found[slot] = {
@@ -441,26 +518,50 @@ class SystemdBootBackend(BootBackend):
             }
         return found
 
+    def _metadata(self) -> Path:
+        # The next boot has its own /var. Keep the version record visible
+        # from either slot, while respecting private test state directories.
+        if self.state_dir == DEFAULT_STATE_DIR and self.boot_dir == "/boot":
+            data = shared_data()
+            if data:
+                return data / ".finn-slots.json"
+        return Path(self.state_dir) / "slots_meta.json"
+
     def _load_meta(self) -> dict:
-        p = os.path.join(self.state_dir, "slots_meta.json")
-        if os.path.isfile(p):
+        for p in (self._metadata(), Path(self.state_dir) / "slots_meta.json"):
+            if p.is_symlink():
+                raise BackendError("unexpected link at slot metadata")
             try:
-                with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except (OSError, json.JSONDecodeError):
-                pass
+                meta = json.loads(p.read_text(encoding="utf-8"))
+            except (FileNotFoundError, PermissionError):
+                continue
+            if (not isinstance(meta, dict) or meta.get("active_slot") not in (None, "a", "b")
+                    or not all(isinstance(meta.get(key, {}), dict) for key in ("slot_versions", "staged_versions", "trial"))):
+                raise BackendError("invalid slot metadata")
+            return meta
         return {"slot_versions": {"a": None, "b": None}, "active_slot": None}
 
     def _save_meta(self, meta: dict) -> None:
-        os.makedirs(self.state_dir, exist_ok=True)
-        p = os.path.join(self.state_dir, "slots_meta.json")
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=2, sort_keys=True)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, p)
+        _replace_text(self._metadata(), json.dumps(meta, indent=2, sort_keys=True) + "\n", public=True)
+
+    @staticmethod
+    def _read_trial(meta: dict, booted: str) -> tuple[str | None, int | None]:
+        trial = meta.get("trial", {})
+        target = trial.get("slot")
+        if target not in ("a", "b"):
+            return None, 0
+        if booted != target:
+            # An exhausted trial leaves metadata behind on the next boot
+            # of the confirmed slot. Only the original boot is pre-restart.
+            if trial.get("boot_id") and trial["boot_id"] == _boot_id():
+                return target, trial.get("tries")
+            return None, 0
+        for name in ("LoaderBootCountPath", "LoaderEntrySelected"):
+            entry = _loader_value(name).replace("\\", "/").rsplit("/", 1)[-1]
+            match = _BLS_TRIES_RE.fullmatch(entry)
+            if match and match[1] == booted and match[2] is not None:
+                return target, int(match[2])
+        return target, None
 
     def get_status(self) -> SlotStatus:
         ab = self._has_ab_layout()
@@ -498,6 +599,10 @@ class SystemdBootBackend(BootBackend):
             if info["tries"] is not None and (info["tries"] > 0 or s == booted):
                 pending_slot = s
                 tries_left = info["tries"]
+        if not entries:
+            pending_slot, tries_left = self._read_trial(meta, booted)
+        if pending_slot and pending_slot != booted:
+            versions[pending_slot] = meta.get("staged_versions", {}).get(pending_slot)
 
         active = meta.get("active_slot")
         if active is None:
@@ -530,26 +635,31 @@ class SystemdBootBackend(BootBackend):
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
-        dev = update_target(st, slot)
-        _write_slot_image(dev, image_path)
-        if not seed_slot_boot_files(self.boot_dir, slot, st.booted_slot):
+
+        def retire_entry() -> None:
+            # A previous installation in this slot ceases to be a safe
+            # rollback destination as soon as its first block is replaced.
+            entry = self._scan_entries().get(slot)
+            if entry:
+                Path(entry["path"]).unlink()
+
+        prepared = _stage_system(st, slot, image_path, version, self.boot_dir, retire_entry)
+        if not prepared and not seed_slot_boot_files(self.boot_dir, slot, st.booted_slot):
             raise BackendError(
                 f"cannot stage slot {slot}: no complete vmlinuz/initramfs.img pair "
                 f"on the running slot or at {self.boot_dir}"
             )
         meta = self._load_meta()
+        meta["active_slot"] = st.active_slot
+        meta.pop("trial", None)
+        meta["slot_versions"] = st.slot_versions.copy()
+        meta["slot_versions"][slot] = None
         meta.setdefault("staged_versions", {})[slot] = version
         self._save_meta(meta)
 
     @staticmethod
     def _is_finn_boot() -> bool:
-        info = "/sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
-        try:
-            with open(info, "rb") as f:
-                # efivarfs prefixes the UTF-16 value with four attribute bytes.
-                return "finn-boot" in f.read()[4:].decode("utf-16-le")
-        except (OSError, UnicodeError):
-            return False
+        return _loader_value("LoaderInfo").startswith("finn-boot ")
 
     def _run_bootctl(self, *args: str) -> None:
         if not (shutil.which(self.bootctl_bin) or (os.path.isabs(self.bootctl_bin) and os.path.isfile(self.bootctl_bin))):
@@ -558,98 +668,139 @@ class SystemdBootBackend(BootBackend):
             [self.bootctl_bin, f"--esp-path={self.boot_dir}", *args],
             capture_output=True,
             text=True,
+            check=False,
         )
         if proc.returncode != 0:
             raise BackendError(
                 f"bootctl {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}"
             )
 
+    _TRIAL_MASK = "systemd.mask=systemd-bless-boot.service"
+
+    def _require_boot_files(self, slot: str) -> None:
+        for name in ("vmlinuz", "initramfs.img"):
+            path = Path(boot_files_dir(self.boot_dir, slot)) / name
+            if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
+
+    def _entry(self, slot: str, running: dict | None, *, trial: bool) -> str:
+        options = "quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles"
+        if running:
+            for line in Path(running["path"]).read_text().splitlines():
+                parts = line.split(None, 1)
+                if len(parts) == 2 and parts[0] == "options":
+                    options = parts[1]
+                    break
+        # Keep the installed console, storage and graphics options. A trial
+        # must wait for FinnOS health checks, even at an unattended greeter.
+        args = [token for token in options.split() if token not in ("ro", "rw", self._TRIAL_MASK)
+                and not token.startswith(("root=", "finn.slot=", "initrd="))]
+        prefix = [f"root=PARTLABEL=FINNOS_{slot.upper()}", "rw", f"finn.slot={slot}"]
+        if trial:
+            args.append(self._TRIAL_MASK)
+        key = "sort-key finnos-0\n" if trial else ""
+        return (
+            f"title FinnOS ({slot.upper()})\n{key}"
+            f"linux /finnos/{slot}/vmlinuz\n"
+            f"initrd /finnos/{slot}/initramfs.img\n"
+            f"options {' '.join(prefix + args)}\n"
+        )
+
+    def _loader_default(self, pattern: str) -> None:
+        path = Path(self.boot_dir) / "loader/loader.conf"
+        previous = path.read_text().splitlines() if path.exists() else []
+        lines = [line for line in previous if line.split()[:1] != ["default"]]
+        _replace_text(path, "\n".join([f"default {pattern}", *lines]) + "\n")
+
     def mark_bootable_once(self, slot: str, tries: int = 3, version: Optional[str] = None) -> None:
         st = self.get_status()
         if st.layout != "ab":
             raise BackendError("cannot arm A/B boot on single-slot installation")
-        if slot not in ("a", "b") or slot == st.booted_slot:
+        if slot not in ("a", "b") or slot == st.booted_slot or not st.slot_committed:
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
         validate_boot_tries(self.name, tries)
-
-        for name in ("vmlinuz", "initramfs.img"):
-            path = os.path.join(boot_files_dir(self.boot_dir, slot), name)
-            if not os.path.isfile(path) or not os.path.getsize(path):
-                raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
-
-        os.makedirs(self.entries_dir, exist_ok=True)
+        self._require_boot_files(slot)
         entries = self._scan_entries()
-        target_name = f"finnos-{slot}+{tries}.conf"
-        target_path = os.path.join(self.entries_dir, target_name)
-
-        if slot in entries:
-            if entries[slot]["path"] != target_path:
-                os.replace(entries[slot]["path"], target_path)
-        else:
-            partlabel = f"FINNOS_{slot.upper()}"
-            with open(target_path, "w", encoding="utf-8") as f:
-                f.write(
-                    f"title FinnOS ({slot.upper()})\n"
-                    f"linux /finnos/{slot}/vmlinuz\n"
-                    f"initrd /finnos/{slot}/initramfs.img\n"
-                    f"options root=PARTLABEL={partlabel} rw finn.slot={slot} "
-                    f"quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles\n"
-                )
-        # systemd-boot strips boot counters from entry IDs. finn-boot
-        # matches LoaderEntryOneShot against the literal filename.
-        entry_id = target_name if self._is_finn_boot() else f"finnos-{slot}.conf"
-        self._run_bootctl("set-oneshot", entry_id)
+        target = Path(self.entries_dir) / f"finnos-{slot}+{tries}.conf"
+        contents = self._entry(slot, entries.get(st.booted_slot), trial=True)
+        loader = Path(self.boot_dir) / "loader/loader.conf"
+        previous = loader.read_text() if loader.exists() else None
+        finn_boot = self._is_finn_boot()
         meta = self._load_meta()
         if version:
             meta.setdefault("staged_versions", {})[slot] = version
-        self._save_meta(meta)
+        if slot in entries:
+            Path(entries[slot]["path"]).unlink()
+        _replace_text(target, contents)
+        try:
+            # An exact systemd-boot default overrides even +0. Let its sorted
+            # list choose between the two slots, skipping exhausted entries.
+            # Finn's picker checks counters when matching a stable slot ID.
+            stable = f"finnos-{slot}.conf"
+            self._loader_default(f"finnos-{st.booted_slot}.conf" if finn_boot else "finnos-?.conf")
+            self._run_bootctl("set-default", stable if finn_boot else "")
+            self._run_bootctl("set-oneshot", target.name if finn_boot else stable)
+            meta["trial"] = {"slot": slot, "tries": tries, "boot_id": _boot_id()}
+            self._save_meta(meta)
+        except (BackendError, OSError):
+            target.unlink(missing_ok=True)
+            if previous is None:
+                loader.unlink(missing_ok=True)
+            else:
+                _replace_text(loader, previous)
+            raise
 
     def commit_booted_slot(self) -> str:
         st = self.get_status()
         if st.layout != "ab" or not st.booted_slot:
             raise BackendError("cannot commit slot on non-A/B layout")
         slot = st.booted_slot
-        entries = self._scan_entries()
-        blessed_name = f"finnos-{slot}.conf"
-        blessed_path = os.path.join(self.entries_dir, blessed_name)
-        if slot in entries and entries[slot]["path"] != blessed_path:
-            os.replace(entries[slot]["path"], blessed_path)
-        if os.path.exists(blessed_path):
-            self._run_bootctl("set-default", blessed_name)
-
+        entry = self._scan_entries().get(slot)
+        if not entry or st.pending_slot not in (None, slot):
+            raise BackendError("boot the trial slot before committing it")
+        self._require_boot_files(slot)
+        name = f"finnos-{slot}.conf"
+        path = Path(entry["path"])
+        confirmed = path.with_name(name)
+        self._run_bootctl("set-oneshot", "")
+        if path != confirmed:
+            _replace_text(confirmed, self._entry(slot, entry, trial=False))
+        try:
+            self._run_bootctl("set-default", name)
+        except BackendError:
+            if path != confirmed:
+                confirmed.unlink(missing_ok=True)
+            raise
+        if path != confirmed:
+            path.unlink()
+        self._loader_default(name)
         meta = self._load_meta()
         meta["active_slot"] = slot
+        meta.pop("trial", None)
         staged = meta.get("staged_versions", {}).pop(slot, None)
-        if staged:
-            meta.setdefault("slot_versions", {})[slot] = staged
-        elif not meta.get("slot_versions", {}).get(slot):
-            meta.setdefault("slot_versions", {})[slot] = _read_version_file(self.version_path)
+        meta.setdefault("slot_versions", {})[slot] = staged or _read_version_file(self.version_path)
         self._save_meta(meta)
         return slot
 
     def rollback(self, reason: str = "") -> str:
         st = self.get_status()
-        if st.layout != "ab":
+        if st.layout != "ab" or not st.booted_slot:
             raise BackendError("cannot rollback on single-slot layout")
         entries = self._scan_entries()
-        if st.pending_slot and st.pending_slot in entries:
-            # Disarm pending trial boot and revert default to active slot
-            pending = st.pending_slot
-            clean_pending = os.path.join(self.entries_dir, f"finnos-{pending}.conf")
-            if entries[pending]["path"] != clean_pending:
-                os.replace(entries[pending]["path"], clean_pending)
-            target = st.active_slot or other_slot(pending)
-        else:
-            target = other_slot(st.booted_slot or st.active_slot or "a")
-
-        target_name = f"finnos-{target}.conf"
-        if target in entries and entries[target]["path"] != os.path.join(self.entries_dir, target_name):
-            os.replace(entries[target]["path"], os.path.join(self.entries_dir, target_name))
-        if os.path.exists(os.path.join(self.entries_dir, target_name)):
-            self._run_bootctl("set-default", target_name)
-
+        target = st.active_slot if st.pending_slot else other_slot(st.booted_slot)
+        if not target or target not in entries or entries[target]["tries"] is not None:
+            raise BackendError("no confirmed boot entry for rollback")
+        self._require_boot_files(target)
+        name = f"finnos-{target}.conf"
+        self._run_bootctl("set-oneshot", "")
+        self._run_bootctl("set-default", name)
+        self._loader_default(name)
         meta = self._load_meta()
+        if st.pending_slot:
+            Path(entries[st.pending_slot]["path"]).unlink()
+            meta.get("staged_versions", {}).pop(st.pending_slot, None)
         meta["active_slot"] = target
+        meta.pop("trial", None)
         self._save_meta(meta)
         return target
 
@@ -779,9 +930,8 @@ class GrubBootBackend(BootBackend):
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
-        dev = update_target(st, slot)
-        _write_slot_image(dev, image_path)
-        self._stage_slot_boot_files(slot)
+        if not _stage_system(st, slot, image_path, version, self.boot_dir):
+            self._stage_slot_boot_files(slot)
         self._write_grubenv_vars({f"finn_staged_version_{slot}": version})
 
     def _stage_slot_boot_files(self, slot: str) -> None:
@@ -891,13 +1041,11 @@ def select_backend(
     if backend_name == "grub":
         return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)
     if backend_name == "auto":
-        if os.path.isdir(os.path.join(boot_dir, "loader", "entries")) and (
-            os.path.isdir("/sys/firmware/efi/efivars")
-            or any(
-                f.startswith("finnos-")
-                for f in os.listdir(os.path.join(boot_dir, "loader", "entries"))
-            )
-        ):
+        entries = Path(boot_dir) / "loader/entries"
+        uefi = boot_dir == "/boot" and _loader_value("LoaderInfo").startswith(("finn-boot ", "systemd-boot "))
+        if uefi or (entries.is_dir() and (
+            os.path.isdir("/sys/firmware/efi/efivars") or any(entries.glob("finnos-*.conf"))
+        )):
             return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir,
                                       slot_a=slot_a, slot_b=slot_b)
         return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)

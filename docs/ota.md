@@ -12,7 +12,7 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
   - The update service creates `/var/lib/finn/ota` before applying its read-only system mount policy. On a fresh installation, the first check can write state there without an earlier manual check.
   - Public trust key: `/etc/finn/ota/pubkey.pem` (staged from `ota/finnos-ota-pubkey.pem` by `make install`, `base/setup.sh`, `base/mkfinniso`, and `vm/finn-chroot.sh`; `finn-ota-trust-key` installs/rotates it).
 - **Boot Backends:**
-  - **UEFI (`SystemdBootBackend`)** uses BLS `+tries` counters. Staging copies a nonempty `vmlinuz` and `initramfs.img` pair from the running slot (or the ESP root on older installations) to `/boot/finnos/<target>/`. The updater checks both files before arming a trial. A saved ID such as `finnos-b.conf` follows the trial as `finnos-b+2.conf` becomes `finnos-b+1-1.conf`. At zero attempts the stable ID no longer selects that trial. The FinnOS picker also accepts a literal filename for one-shot choices made by earlier updaters.
+  - **UEFI (`SystemdBootBackend`)** uses BLS `+tries` counters. On systemd-boot the installer’s console options carry over and a sorted `finnos-?.conf` default keeps both slots eligible. A trial sorts first until its counter reaches zero. An exact EFI default could otherwise override an exhausted counter. During the trial, `systemd-bless-boot.service` is masked on the kernel command line so only the FinnOS health check or an explicit commit can confirm it. The FinnOS picker follows a stable ID such as `finnos-b.conf` as `finnos-b+2.conf` becomes `finnos-b+1-1.conf`. It also accepts literal filenames for one-shot choices made by earlier updaters.
   - **BIOS / GRUB (`GrubBootBackend`):** Uses `grubenv` with `ota/grub-ab.cfg` (installed to `/usr/share/finn/ota/grub-ab.cfg`).
 - **Systemd Units:**
   - `finn-update-check.timer` / `.service`: checks for updates 5 minutes after boot and every 6 hours (gated on `/etc/finn/ota/pubkey.pem`).
@@ -38,6 +38,36 @@ The block writer requests exclusive access, checks the image against the
 partition capacity and verifies the ext4 image before copying. It then
 flushes the device and checks the filesystem and resize results before
 arming the trial. A failed write leaves the confirmed slot selected.
+
+### Preparing an installed slot
+
+Before writing a partition the updater checks that both slot labels, the
+mounted root, the boot partition and the data partition belong to the same
+disk. The new root keeps the slot’s original filesystem UUID so Recovery
+can still find it. On UEFI systems a previous boot entry is retired
+after preflight and before changing the contents of its partition.
+The client keeps
+the other entries in `/etc/fstab`, local account IDs, machine identity,
+system settings, enabled services and network profiles. An ID conflict or
+a mismatch between the image version and the signed release stops staging.
+The client regenerates locales and the initramfs in the new root and
+publishes its own kernel and initramfs under `/boot/finnos/<slot>/`.
+File and loop-device simulations use a private boot tree with a seed kernel.
+
+The EFI client records slot versions and the current trial in
+`/data/.finn-slots.json`. A signed-in user can check the bootloader and
+remaining attempts using that record and the firmware boot counters while
+the EFI partition stays private. A missing counter during a trial is
+reported as `null`.
+
+New installations mount `/data/home` at `/home`. On older installations
+with home directories on the root filesystem, leave enough room on
+`FINNOS_DATA` for a copy. During the first trial boot, before login, the
+new system mounts the previous slot read-only, copies its home directories
+and publishes the shared directory after the copy succeeds. The original
+directories remain on the old root. A conditional `home.mount` unit on that
+root uses the completed shared copy during rollback. An unrelated existing
+`/data/home` stops migration. Back up user files before applying an update.
 
 ## 2. CLI Reference (`finn-update`)
 

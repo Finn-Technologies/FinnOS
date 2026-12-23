@@ -781,7 +781,8 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
                 self.assertFalse(list(Path(entries).iterdir()))
                 sb.stage_image("b", img_new, "0.3.0")
                 sb.mark_bootable_once("b", tries=3, version="0.3.0")
-                bootctl_call.assert_called_once_with("set-oneshot", "finnos-b.conf")
+                self.assertEqual([c.args for c in bootctl_call.call_args_list],
+                                 [("set-default", ""), ("set-oneshot", "finnos-b.conf")])
                 finn_boot.return_value = True
                 sb.mark_bootable_once("b")
                 bootctl_call.assert_called_with("set-oneshot", "finnos-b+3.conf")
