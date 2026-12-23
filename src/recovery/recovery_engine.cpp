@@ -340,6 +340,14 @@ struct JsonParser {
     }
 };
 
+bool is_ab_volume(const PartitionInfo& p) {
+    const auto reserved = [](const std::string& name) {
+        const auto value = to_lower(name);
+        return value == "finnos_a" || value == "finnos_b" || value == "finnos_data";
+    };
+    return reserved(p.partlabel) || reserved(p.label);
+}
+
 void classify_partition(PartitionInfo& p, PartitionTableKind parent_table) {
     const std::string fs_l = to_lower(p.fstype);
     const std::string pt_l = to_lower(p.parttype);
@@ -389,6 +397,9 @@ void classify_partition(PartitionInfo& p, PartitionTableKind parent_table) {
     } else if (p.is_recovery_part) {
         p.can_shrink = false;
         p.shrink_reason = "FinnOS Recovery partition holds the offline OS image";
+    } else if (is_ab_volume(p)) {
+        p.can_shrink = false;
+        p.shrink_reason = "A/B system slots and data volumes must keep their layout";
     } else if (fs_l == "ext4" || fs_l == "ext3" || fs_l == "ext2") {
         p.can_shrink = p.size_bytes >= (20ULL * kGiB);
         p.min_size_bytes = 8ULL * kGiB;
@@ -1262,7 +1273,7 @@ InstallPlan plan_install(const InstallRequest& req,
         const auto& path = req.esp_partition.empty() ? disk.esp_partition_path : req.esp_partition;
         auto usable = [&](const DiskInfo& owner, const PartitionInfo& part) {
             const bool local = owner.path == disk.path;
-            return part.is_esp && !part.is_recovery_part && !part.is_bios_boot &&
+            return part.is_esp && !part.is_recovery_part && !part.is_bios_boot && !is_ab_volume(part) &&
                    !part.read_only && part.mountpoint.empty() && !owner.read_only &&
                    !owner.is_live_medium &&
                    (local || (!owner.removable && owner.transport != "usb")) &&
@@ -1752,7 +1763,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
             if (part->read_only || !part->mountpoint.empty() || part->is_esp ||
-                part->is_bios_boot || part->is_extended || part->is_recovery_part) {
+                part->is_bios_boot || part->is_extended || part->is_recovery_part || is_ab_volume(*part)) {
                 plan.error = "Select a writable, unmounted data partition for the FinnOS root.";
                 return plan;
             }
@@ -1891,7 +1902,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
             if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
-                part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended) {
+                part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended || is_ab_volume(*part)) {
                 plan.error = "Select an unmounted, writable FinnOS root partition.";
                 return plan;
             }

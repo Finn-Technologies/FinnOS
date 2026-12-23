@@ -425,6 +425,7 @@ echo "TARGET SOURCE FSTYPE"
 echo "genfstab $*" >> "{st}/calls.log"
 echo "UUID=11111111-2222-3333-4444-555555555555 / ext4 rw,relatime 0 1"
 """)
+        self._write_tool("df", "echo Filesystem; echo 'esp 524288 0 524288 0% /boot'")
 
         self._write_tool("arch-chroot", f"""
 echo "arch-chroot $*" >> "{st}/calls.log"
@@ -436,14 +437,15 @@ for u in finn-comp.service finn-session.service finn-shell.service finn-wallpape
 done
 echo "linux /vmlinuz-linux root=UUID=${{ROOTUUID}} rw quiet splash" > "$root/boot/grub/grub.cfg"
 case "$(uname -m)" in
-    arm64|aarch64) fallback=BOOTAA64.EFI; grub=grubaa64.efi ;;
-    *) fallback=BOOTX64.EFI; grub=grubx64.efi ;;
+    arm64|aarch64) fallback=BOOTAA64.EFI; grub=grubaa64.efi; suffix=aa64 ;;
+    *) fallback=BOOTX64.EFI; grub=grubx64.efi; suffix=x64 ;;
 esac
 if [ -n "${{FINN_SECURE_ROOT_UUID:-}}" ]; then
     :
 elif [ "${{FINN_ESP_MOUNT:-}}" = "/boot" ]; then
-    mkdir -p "$root/boot/EFI/BOOT"
+    mkdir -p "$root/boot/EFI/BOOT" "$root/boot/EFI/systemd"
     echo loader > "$root/boot/EFI/BOOT/$fallback"
+    echo loader > "$root/boot/EFI/systemd/systemd-boot$suffix.efi"
     printf 'title FinnOS\\noptions root=UUID=%s rw\\n' "${{ROOTUUID}}" > "$root/boot/loader/entries/finnos.conf"
 elif [ "${{FINN_ESP_MOUNT:-}}" = "/boot/efi" ]; then
     mkdir -p "$root/boot/efi/EFI/FinnOS"
@@ -1308,7 +1310,8 @@ exec /usr/bin/install "$@"
             self.assertFalse((Path(h.mnt_dir) / "usr/lib/systemd/system-preset/50-finnos-network.preset").exists())
 
     def test_root_and_resize_reject_reserved_partitions(self):
-        for kind in ("0x05", "0xef", "21686148-6449-6e6f-744e-656564454649", "0x83|FINNOS_RECOVERY"):
+        for kind in ("0x05", "0xef", "21686148-6449-6e6f-744e-656564454649", "0x83|FINNOS_RECOVERY",
+                     "0x83|FINNOS_A", "0x83|FINNOS_B", "0x83|FINNOS_DATA"):
             for mode in ("partition", "dualboot-resize"):
                 with self.subTest(kind=kind, mode=mode), tempfile.TemporaryDirectory() as tmp:
                     h = _InstallerHarness(tmp, existing_parts=[
@@ -1319,6 +1322,54 @@ exec /usr/bin/install "$@"
                     result = h.run(["--disk", h.disk, "--mode", mode, *target, "--firmware", "bios",
                                     "--offline-only", "--yes"])
                     self.assert_no_disk_writes(h, result, "root or resize target")
+
+    def test_shared_efi_boot_tree_is_inspected_before_install(self):
+        for case in ("foreign", "kernel", "ab", "full", "unrelated", "self", "different-loader", "empty", "stale"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "vfat", "size": 512 * MIB},
+                    {"name": "nvme0n1p2", "partn": 2, "fstype": "ext4", "size": 60 * 1024**3},
+                ])
+                mnt = Path(h.mnt_dir)
+                (mnt / "etc").mkdir()
+                (mnt / "etc/os-release").write_text("ID=finnos\n")
+                (mnt / "boot").mkdir()
+                (mnt / "boot/vmlinuz-linux").write_bytes(b"boot")
+                if case in ("self", "unrelated", "different-loader", "ab"):
+                    entries = mnt / "loader/entries"
+                    entries.mkdir(parents=True)
+                    uuid = "other" if case == "unrelated" else "11111111-2222-3333-4444-555555555555"
+                    name = "finnos-a.conf" if case == "ab" else "finnos.conf"
+                    (entries / name).write_text(f"options root=UUID={uuid} rw\n")
+                if case in ("foreign", "self", "different-loader", "stale"):
+                    (mnt / "EFI/BOOT").mkdir(parents=True)
+                    (mnt / "EFI/systemd").mkdir()
+                    for arch in ("aa64", "x64"):
+                        (mnt / f"EFI/BOOT/BOOT{arch.upper()}.EFI").write_bytes(b"fallback")
+                        (mnt / f"EFI/systemd/systemd-boot{arch}.efi").write_bytes(
+                            b"other" if case == "different-loader" else b"fallback")
+                if case == "kernel":
+                    (mnt / "vmlinuz-linux").write_bytes(b"foreign OS")
+                if case == "full":
+                    h._write_tool("df", "echo Filesystem; echo 'esp 524288 524288 0 100% /boot'")
+                if case == "stale":
+                    h._write_tool("arch-chroot", 'mkdir -p "$1/boot/efi"; cp -R "$1/EFI" "$1/boot/efi/"')
+                result = h.run(["--disk", h.disk, "--mode", "repair-boot", "--root-part", h.disk + "p2",
+                                "--esp-part", h.disk + "p1", "--esp-action", "share-boot", "--firmware", "uefi",
+                                "--offline-only", "--yes"])
+                errors = {"full": "8 MiB", "unrelated": "another", "ab": "A/B", "different-loader": "fallback"}
+                self.assertIn("mount -t vfat -o ro,nosuid,nodev,noexec", h.calls())
+                self.assertFalse(Path(h.mounts_file).read_text())
+                if case in errors:
+                    self.assert_no_disk_writes(h, result, errors[case])
+                    continue
+                if case == "stale":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("no EFI loader", result.stdout + result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                dest = "boot/efi" if case in ("foreign", "kernel") else "boot"
+                self.assertIn(f"mount -t vfat -o umask=0077 {h.disk}p1 {mnt}/{dest}\n", h.calls())
 
     def test_esp_type_content_and_aliases_checked_before_writes(self):
         for mode, part, action, message in (
@@ -1502,8 +1553,9 @@ exec /usr/bin/install "$@"
                     "empty": 'touch "$root/boot/EFI/BOOT/$fallback"',
                     "other": 'echo other > "$root/boot/EFI/BOOT/BOOTIA32.EFI"',
                 }
-                script.write_text(script.read_text().replace('echo loader > "$root/boot/EFI/BOOT/$fallback"',
-                                                              replace[failure]))
+                script.write_text(script.read_text().replace(
+                    'echo loader > "$root/boot/EFI/BOOT/$fallback"\n'
+                    '    echo loader > "$root/boot/EFI/systemd/systemd-boot$suffix.efi"', replace[failure]))
                 result = h.run(["--disk", h.disk, "--firmware", "uefi", "--offline-only", "--yes"])
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("no EFI loader", result.stderr + result.stdout)

@@ -94,8 +94,8 @@ constexpr const char* kFixtureLsblk = R"json({
           "size": 100000000000,
           "type": "part",
           "fstype": "ext4",
-          "label": "FINNOS_A",
-          "partlabel": "FINNOS_A"
+          "label": "finnos",
+          "partlabel": "FINNOS"
         }
       ]
     }
@@ -116,6 +116,12 @@ void test_lsblk_parsing_and_os_detection() {
     assert(disks[1].partitions[1].can_shrink);  // NTFS 256GB
     assert(!disks[1].partitions[2].can_shrink); // APFS cannot shrink offline
     assert(disks[1].partitions[3].can_shrink);  // ext4 100GB
+    auto immutable = std::string(kFixtureLsblk);
+    const std::string ordinary = "\"partlabel\": \"FINNOS\"";
+    immutable.replace(immutable.find(ordinary), ordinary.size(), "\"partlabel\": \"FINNOS_A\"");
+    const auto ab = parse_lsblk_json(immutable);
+    assert(!ab[1].partitions[3].can_shrink);
+    assert(ab[1].partitions[3].os_kind == OsKind::FinnOS);
 
     const auto oses = detect_oses(disks);
     assert(oses.size() == 3);
@@ -867,6 +873,15 @@ void test_reinstall_and_bootloader_repair() {
     assert(bp.valid);
     assert(has_arg(bp.finn_install_args, "repair-boot"));
     assert(bp.esp_action == EspAction::UseExistingAtBoot);
+    for (const auto* label : {"FINNOS_A", "finnos_b", "FINNOS_DATA"}) {
+        auto ab = disks;
+        ab[1].partitions[3].partlabel = label;
+        assert(!plan_install(br, ab, uefi_env).valid);
+        assert(!plan_install(rein, ab, uefi_env).valid);
+        auto target = rein;
+        target.mode = InstallMode::TargetPartition;
+        assert(!plan_install(target, ab, uefi_env).valid);
+    }
     br.target_partition = "/dev/nvme0n1p2";
     assert(!plan_install(br, disks, uefi_env).valid);
     br.target_partition = "/dev/nvme0n1p1";

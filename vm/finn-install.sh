@@ -918,6 +918,63 @@ check_target_idle() {
     fi
 }
 
+# bootctl writes shared names such as loader.conf and the removable loader.
+# On a populated ESP, use a separate GRUB directory unless that boot tree
+# belongs to the selected FinnOS installation.
+inspect_shared_esp() {
+    local available entry uuid="" owns_boot=0 fallback systemd
+    EXISTING_EFI_FALLBACK=0
+    mkdir -p "$MNT"
+    mount -t vfat -o ro,nosuid,nodev,noexec,umask=0077 "$ESP_PART_ARG" "$MNT" ||
+        die "Cannot inspect the shared EFI partition read-only."
+    PROBE_MOUNTED=1
+    [ "$(findmnt -no SOURCE -T "$MNT")" -ef "$ESP_PART_ARG" ] || die "Unexpected EFI probe mount."
+    available="$(df -Pk "$MNT" | awk 'NR == 2 {print $4}')" || die "Cannot check EFI free space."
+    [[ "$available" =~ ^[0-9]+$ ]] && [ "$available" -ge 8192 ] ||
+        die "The shared EFI partition needs at least 8 MiB free for the bootloader."
+
+    if [ "$INSTALL_MODE" = repair-boot ] || [ "$INSTALL_MODE" = reinstall ]; then
+        uuid="$(blkid -p -s UUID -o value "$ROOT_PART_ARG")" || die "Cannot identify the selected root."
+    fi
+    if [ -d "$MNT/finnos/a" ] || [ -d "$MNT/finnos/b" ] ||
+       compgen -G "$MNT/loader/entries/finnos-[ab]*.conf" >/dev/null; then
+        die "This EFI partition contains A/B system slots. Single-system recovery cannot rebuild both slots."
+    fi
+    for entry in "$MNT/loader/entries/finnos.conf" "$MNT/loader/entries/finnos-recovery.conf"; do
+        [ -e "$entry" ] || continue
+        [ -n "$uuid" ] && [ -f "$entry" ] &&
+            awk -v id="root=UUID=$uuid" '$1=="options" {
+                for (i=2;i<=NF;i++) if ($i==id) found=1
+            } END {exit !found}' "$entry" ||
+            die "The EFI partition already contains boot entries for another or unidentified FinnOS installation."
+        owns_boot=1
+    done
+    case "$ARCH_NOW" in
+        x86_64) fallback=BOOTX64.EFI; systemd=systemd-bootx64.efi ;;
+        aarch64|arm64) fallback=BOOTAA64.EFI; systemd=systemd-bootaa64.efi ;;
+        *) die "Unknown EFI architecture." ;;
+    esac
+    if [ -e "$MNT/EFI/BOOT/$fallback" ]; then
+        EXISTING_EFI_FALLBACK=1
+        if [ "$owns_boot" = 1 ] && ! cmp -s "$MNT/EFI/BOOT/$fallback" "$MNT/EFI/systemd/$systemd"; then
+            die "The EFI fallback differs from the FinnOS loader. Inspect it before repairing this boot partition."
+        fi
+    fi
+    if [ "$owns_boot" = 0 ] && { [ "$available" -lt 262144 ] || [ -e "$MNT/EFI" ] ||
+       [ -e "$MNT/loader" ] || [ -e "$MNT/vmlinuz-linux" ] || [ -e "$MNT/initramfs-linux.img" ] ||
+       [ -e "$MNT/Image" ] || [ -e "$MNT/grub" ]; }; then
+        if [ -z "$uuid" ] && [ -e "$MNT/EFI/FinnOS" ]; then
+            die "A FinnOS bootloader already exists on this EFI partition. Choose a different ESP."
+        fi
+        ESP_ACTION=share-boot-efi
+        echo "Using /boot/efi to keep existing boot files and the FinnOS kernel separate."
+    fi
+    umount "$MNT" || die "Cannot release the EFI probe mount."
+    PROBE_MOUNTED=0
+}
+
+EXISTING_EFI_FALLBACK=0
+
 # An ESP may be shared with another internal drive. Never infer that a small
 # FAT partition or an unknown filesystem is safe to overwrite.
 check_existing_esp() {
@@ -959,6 +1016,7 @@ check_existing_esp() {
         if [ "$ESP_ACTION" = share-boot ] && [ "$size" -lt 314572800 ]; then
             die "Use --esp-action share-boot-efi for an EFI partition smaller than 300 MiB."
         fi
+        inspect_shared_esp
     fi
 }
 
@@ -976,6 +1034,8 @@ check_data_partition() {
     esac
     case " $metadata " in
         *" finnos_recovery "*) die "Cannot use the recovery partition as a root or resize target." ;;
+        *" finnos_a "*|*" finnos_b "*|*" finnos_data "*)
+            die "Cannot use an A/B system slot or its data volume as a single-system root or resize target." ;;
     esac
 }
 
@@ -1485,7 +1545,8 @@ verify_efi_loader() {
         aarch64|arm64) suffix=aa64; fallback=BOOTAA64.EFI ;;
         *) die "unknown EFI architecture" ;;
     esac
-    [ -s "$dir/BOOT/$fallback" ] || [ -s "$dir/systemd/systemd-boot$suffix.efi" ] ||
+    { [ "$EXISTING_EFI_FALLBACK" = 0 ] && [ -s "$dir/BOOT/$fallback" ]; } ||
+        { [ "$ESP_MOUNT_REL" = /boot ] && [ -s "$dir/systemd/systemd-boot$suffix.efi" ]; } ||
         [ -s "$dir/FinnOS/grub$suffix.efi" ] || die "no EFI loader for this architecture on $ESP"
 }
 
