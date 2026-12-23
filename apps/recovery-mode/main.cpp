@@ -210,38 +210,23 @@ protected:
         const QRectF circle_r = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
         const bool en = isEnabled();
 
-        QColor fill = Qt::transparent;
-        if (filled_default_) {
-            fill = t.tile;
-            if (press_t_ > 0.02) {
-                const QColor down_c = t.surface_pressed;
-                fill = QColor(
-                    qRound(fill.red() + (down_c.red() - fill.red()) * press_t_),
-                    qRound(fill.green() + (down_c.green() - fill.green()) * press_t_),
-                    qRound(fill.blue() + (down_c.blue() - fill.blue()) * press_t_));
-            } else if (hover_t_ > 0.02) {
-                const QColor hov_c = t.surface_hover;
-                fill = QColor(
-                    qRound(fill.red() + (hov_c.red() - fill.red()) * hover_t_),
-                    qRound(fill.green() + (hov_c.green() - fill.green()) * hover_t_),
-                    qRound(fill.blue() + (hov_c.blue() - fill.blue()) * hover_t_));
-            }
-        } else if (en) {
-            const qreal a = hover_t_ * (t.dark ? 22.0 : 195.0) + press_t_ * (t.dark ? 16.0 : 40.0);
-            if (a > 0.5) {
-                fill = QColor(t.fill.red(), t.fill.green(), t.fill.blue(),
-                              std::min(255, qRound(a)));
-            }
+        if (filled_default_ || en) {
+            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : QPen(t.hair, 1.0));
+            p.setBrush(filled_default_ ? QBrush(t.tile) : QBrush(Qt::NoBrush));
+            p.drawEllipse(circle_r);
         }
-
-        if (fill.alpha() > 0) {
-            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : QPen(t.hair, 1.0));
-            p.setBrush(fill);
-            p.drawEllipse(circle_r);
-        } else if (en) {
-            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : QPen(t.hair, 1.0));
-            p.setBrush(Qt::NoBrush);
-            p.drawEllipse(circle_r);
+        if (en) {
+            // These tokens are translucent overlays. Opaque RGB interpolation
+            // would make the arrow disappear on both light and dark surfaces.
+            p.setPen(Qt::NoPen);
+            auto overlay = [&](QColor color, qreal strength) {
+                if (strength <= 0.0) return;
+                color.setAlphaF(color.alphaF() * strength);
+                p.setBrush(color);
+                p.drawEllipse(circle_r);
+            };
+            overlay(t.surface_hover, hover_t_ * (1.0 - press_t_));
+            overlay(t.surface_pressed, press_t_);
         }
         if (hasFocus()) {
             p.setPen(QPen(t.accent, 2.0));

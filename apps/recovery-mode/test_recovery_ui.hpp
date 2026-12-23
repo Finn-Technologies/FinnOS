@@ -3,6 +3,31 @@
 #include <QTemporaryDir>
 #include <cstdio>
 
+static bool checkNextContrast() {
+    OobeCircleNavButton next(false, true);
+    next.show();
+    auto arrowVisible = [&]() {
+        const QImage image = next.grab().toImage();
+        const auto sample = [&](int x, int y) {
+            return qGray(image.pixel(qRound(x * image.devicePixelRatio()), qRound(y * image.devicePixelRatio())));
+        };
+        const int background = sample(14, 28);
+        for (int y = 18; y < 39; ++y)
+            for (int x = 21; x < 36; ++x)
+                if (std::abs(sample(x, y) - background) >= 90) return true;
+        return false;
+    };
+    QEnterEvent entered({28, 28}, {28, 28}, {28, 28});
+    QCoreApplication::sendEvent(&next, &entered);
+    QTest::qWait(350);
+    if (!arrowVisible()) return false;
+    QTest::mousePress(&next, Qt::LeftButton);
+    QTest::qWait(300);
+    const bool visible = arrowVisible();
+    QTest::mouseRelease(&next, Qt::LeftButton);
+    return visible;
+}
+
 // Only synthetic disks and stub tools are visible to this window. Never run a disk helper on the host.
 static int checkDiskChoices() {
     QTemporaryDir bin;
@@ -235,6 +260,7 @@ int main(int argc, char** argv) {
         signed_install_cmdline("finn.secure=live-old") ||
         !signed_install_cmdline("quiet finn.secure=live finn.install")) return 40;
     if (int error = checkDiskChoices()) return error;
+    if (!checkNextContrast()) return 84;
     {
         RecoveryWindow signed_window(true);
         signed_window.resize(1366, 768);

@@ -63,7 +63,7 @@ For UEFI, select an EFI System Partition (GPT EFI type or MBR `0xef`). A label s
 
 Before sharing an existing ESP the installer checks its contents read-only. When the boot files belong to another OS or there is less than 256 MiB free, it uses a separate GRUB directory and keeps the FinnOS kernel on the root filesystem. The ESP needs at least 8 MiB of free space. A boot tree belonging to the selected FinnOS root can stay at `/boot`. Conflicting FinnOS entries and A/B system volumes require separate recovery.
 
-In Recovery, **Repair startup** offers a read-only scan for recognized volumes and a separate firmware status view. To change startup files, choose **Reinstall FinnOS bootloader**, select a root partition and confirm the review. No repair target is preselected. An unsuccessful scan or invalid plan leaves the live system's EFI partition alone.
+In Recovery, select **Repair Startup** and use the right arrow to continue. A checkmark identifies the selected row. The scan for recognized volumes and the firmware status view are read-only. To change startup files, choose **Reinstall FinnOS bootloader**, select a root partition and confirm the review. No repair target is preselected. An unsuccessful scan or invalid plan leaves the live system's EFI partition alone.
 
 If the installer cannot start or stops with an error, Recovery opens the log. Use Back or Escape to return to the main menu and check the disk layout before retrying. An interrupted installation may already have changed the disk. Navigation stays locked while the installer runs.
 
