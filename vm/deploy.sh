@@ -19,59 +19,78 @@ HOST="${FINN_HOST:-finn@10.211.55.6}"
 rsh() { ssh ${FINN_SSH_OPTS:-} "$@"; }
 REMOTE="${FINN_REMOTE:-~/finnos}"
 RESTART=1
-[ "${1:-}" = "--no-restart" ] && RESTART=0
+if [ "$#" -eq 1 ] && [ "$1" = "--no-restart" ]; then
+    RESTART=0
+elif [ "$#" -ne 0 ]; then
+    echo "usage: vm/deploy.sh [--no-restart]" >&2
+    exit 2
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 if rsh "$HOST" 'test "$(id -u)" -eq 0' 2>/dev/null; then
     SUDO=""
 elif rsh "$HOST" 'sudo -n true' 2>/dev/null; then
-    SUDO="sudo"
+    SUDO="sudo -n"
 else
     echo "error: $HOST is not reachable, is not root, or has no passwordless sudo" >&2
     exit 1
 fi
 
+if ! rsh "$HOST" 'test ! -e /var/lib/pacman/db.lck'; then
+    echo "error: cannot confirm /var/lib/pacman/db.lck is free on $HOST, check the package manager before retrying" >&2
+    exit 1
+fi
+
 echo "==> syncing $ROOT -> $HOST:$REMOTE"
-tar --no-mac-metadata -C "$ROOT" -cf - \
-    --exclude='.git' --exclude='./rust/target' --exclude='./rust/*/target' \
-    --exclude='.commandcode' \
-    --exclude='*.o' \
-    --exclude='*.a' \
-    --exclude='src/comp/finn-comp' \
-    --exclude='src/comp/build' \
-    --exclude='src/session/finn-session' \
-    --exclude='src/darwin/finn-darwin' \
-    --exclude='src/ohos/finn-ohos' \
-    --exclude='src/shell/finn-shell' \
-    --exclude='apps/*/finn-*' \
-    --exclude='build' \
-    --exclude='tests/unit/test_app_registry' \
-    --exclude='tests/unit/test_animation' \
-    --exclude='tests/unit/test_spring' \
-    --exclude='tests/unit/test_compositor' \
-    --exclude='tests/unit/test_display_modes' \
-    --exclude='tests/unit/test_session_client' \
-    --exclude='tests/unit/test_search' \
-    --exclude='tests/unit/test_compat' \
-    --exclude='tests/unit/test_windows_modules' \
-    --exclude='tests/unit/test_darwin' \
-    --exclude='tests/unit/test_ohos' \
-    --exclude='tests/unit/test_android' \
-    --exclude='tests/unit/test_sys_files' \
-    --exclude='tests/unit/test_oobe' \
-    --exclude='tests/unit/test_recovery' \
-    --exclude='tests/unit/test_bootloader' \
-    --exclude='tests/unit/test_store' \
-    --exclude='tests/unit/test_shell_dock' \
-    --exclude='tests/unit/test_catalog_watch' \
-    --exclude='tests/unit/*.dSYM' \
-    . | rsh "$HOST" "mkdir -p $REMOTE && tar -C $REMOTE -xf -"
+# Expand a leading ~/ on the guest. The rest is one literal shell argument
+# wherever the source directory appears in the remote commands.
+# shellcheck disable=SC2088
+case "$REMOTE" in
+    '~/'*) printf -v REMOTE '~/%q' "${REMOTE#\~/}" ;;
+    *) printf -v REMOTE '%q' "$REMOTE" ;;
+esac
+
+# Include new sources while honoring local Git excludes for bulky captures
+# and build products. A tracked file might already be deleted on disk.
+source_paths() {
+    if [ -e .git ]; then
+        git ls-files --cached --others --exclude-standard -z \
+            --exclude='/*.md' --exclude='.env*' --exclude='.captures/' \
+            --exclude='*.qcow2' --exclude='*.dSYM/' --exclude='*.iso' \
+            --exclude='*.obj' --exclude='*.efi' --exclude='rust/target/' |
+            while IFS= read -r -d '' path; do
+                if [ -f "$path" ] || [ -L "$path" ]; then
+                    printf '%s\0' "$path"
+                fi
+            done
+        return
+    fi
+
+    find . \( -name .git -o -name .commandcode -o -name .DS_Store \
+        -o -name .captures -o -name .ruff_cache -o -name '.env*' \
+        -o -name 'firmware*.tar*' -o -name 'apple-firmware-*.pkg.tar.*' \
+        -o -name build -o -name dist -o -name __pycache__ -o -name .venv \
+        -o -name '*.dSYM' -o -name '*.iso' -o -name '*.qcow2' \
+        -o -name '*.o' -o -name '*.a' -o -name '*.so' -o -name '*.moc' \
+        -o -path './src/boot/*.obj' -o -path './src/boot/*.efi' \
+        -o -path './rust/target' -o -path './rust/*/target' \
+        -o -path './src/comp/finn-comp' -o -path './src/session/finn-session' \
+        -o -path './src/darwin/finn-darwin' -o -path './src/ohos/finn-ohos' \
+        -o -path './src/shell/finn-shell' -o -path './apps/recovery-mode/recovery-mode' \
+        -o \( -path './apps/*/finn-*' ! -name '*.*' \) \
+        -o \( -path './tests/unit/test_*' ! -name '*.*' \) \
+    \) -prune -o \( -type f -o -type l \) -print0
+}
+
+(
+    cd "$ROOT"
+    source_paths | COPYFILE_DISABLE=1 tar -cf - --no-recursion --null -T -
+) | rsh "$HOST" "mkdir -p -- $REMOTE && tar -C $REMOTE -xf -"
 
 echo "==> preparing the build environment"
 rsh "$HOST" "
     set -e
-    $SUDO rm -f /var/lib/pacman/db.lck
     if [ -z \"\$($SUDO pacman-key --list-keys 2>/dev/null)\" ]; then
         $SUDO pacman-key --init
         $SUDO pacman-key --populate

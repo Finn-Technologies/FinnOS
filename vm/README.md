@@ -36,6 +36,13 @@ Creates a BIOS x86_64 VM (`4 GB` RAM, `2` vCPUs, `32 GB` VMDK, SVGA3D enabled un
 ### Deploying, Restarting & Capturing
 Default target is `FINN_HOST=finn@10.211.55.6` (`FINN_REMOTE=~/finnos`):
 - `vm/deploy.sh [--no-restart]` — tar-streams the repo, installs build dependencies, runs `make` and `sudo make install`, builds `libfinn_wl_clamp.so`, installs units/branding, and restarts the active session/greeter.
+  The source transfer supports BSD and GNU tar. In a checkout it honors Git
+  excludes, includes new local sources and skips untracked top-level Markdown
+  files. It leaves existing guest files in place when a source disappears.
+  Quote a remote home path, for example
+  `FINN_REMOTE='~/FinnOS dev' vm/deploy.sh --no-restart`. If the guest package
+  database is locked, deployment stops before syncing. Wait for its package
+  operation to finish and retry.
 - `vm/restart-compositor.sh` — restarts `finn-comp` on the VM.
 - `vm/shot.sh [out.png]` — captures the desktop via `grim` (fallback: `/run/finn/state/capture-request`).
 - `vm/test-boot.sh [finnos.iso] [seconds]` — boots an `x86_64` ISO under QEMU and waits for systemd on `ttyS0`.
