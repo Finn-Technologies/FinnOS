@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -709,7 +711,10 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                 p.path = ch.str("path").empty() ? ("/dev/" + p.name) : ch.str("path");
                 p.parent_disk = d.path;
                 p.part_number = trailing_part_number(p.path);
-                p.start_bytes = ch.u64("start") * 512ULL;
+                const auto sectors = ch.u64("start");
+                if (sectors <= std::numeric_limits<std::uint64_t>::max() / 512) {
+                    p.start_bytes = sectors * 512ULL;
+                }
                 p.size_bytes = ch.u64("size");
                 p.fs_avail_bytes = ch.u64("fsavail");
                 p.fstype = ch.str("fstype");
@@ -751,7 +756,11 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
         if (d.free_regions.empty() && d.size_bytes > 2ULL * kMiB) {
             bool has_starts = !d.partitions.empty();
             for (const auto& p : d.partitions) {
-                if (p.start_bytes == 0) { has_starts = false; break; }
+                if (p.start_bytes == 0 || p.size_bytes == 0 || p.start_bytes > d.size_bytes ||
+                    p.size_bytes > d.size_bytes - p.start_bytes) {
+                    has_starts = false;
+                    break;
+                }
             }
             if (has_starts) {
                 std::vector<std::pair<std::uint64_t, std::uint64_t>> spans;
@@ -762,14 +771,14 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                 std::sort(spans.begin(), spans.end());
                 std::uint64_t cursor = kMiB;
                 for (const auto& sp : spans) {
-                    if (sp.first > cursor + 4ULL * kMiB) {
+                    if (sp.first > cursor && sp.first - cursor > 4ULL * kMiB) {
                         d.free_regions.push_back(FreeRegion{
                             cursor, sp.first, sp.first - cursor, false});
                     }
                     cursor = std::max(cursor, sp.second);
                 }
                 const std::uint64_t usable_end = (d.size_bytes > kMiB) ? (d.size_bytes - kMiB) : d.size_bytes;
-                if (usable_end > cursor + 4ULL * kMiB) {
+                if (usable_end > cursor && usable_end - cursor > 4ULL * kMiB) {
                     d.free_regions.push_back(FreeRegion{
                         cursor, usable_end, usable_end - cursor, false});
                 }
@@ -783,12 +792,12 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
 
 std::vector<FreeRegion> parse_parted_free_regions(std::string_view parted_machine_output) {
     std::vector<FreeRegion> regions;
-    auto parse_bytes_token = [](std::string_view tok) -> std::uint64_t {
-        while (!tok.empty() && (tok.back() == 'B' || tok.back() == 'b' || tok.back() == ';')) {
-            tok.remove_suffix(1);
-        }
-        if (tok.empty()) return 0;
-        return std::strtoull(std::string(tok).c_str(), nullptr, 10);
+    auto parse_bytes_token = [](std::string_view tok, std::uint64_t& value) {
+        if (!tok.ends_with('B')) return false;
+        tok.remove_suffix(1);
+        const char* end = tok.data() + tok.size();
+        const auto result = std::from_chars(tok.data(), end, value);
+        return result.ec == std::errc{} && result.ptr == end;
     };
 
     std::size_t pos = 0;
@@ -811,15 +820,18 @@ std::vector<FreeRegion> parse_parted_free_regions(std::string_view parted_machin
             cols.push_back(line.substr(cstart, colon - cstart));
             cstart = colon + 1;
         }
-        if (cols.size() >= 5) {
+        if (cols.size() == 5) {
             std::string_view kind = cols[4];
             if (!kind.empty() && kind.back() == ';') kind.remove_suffix(1);
             if (kind == "free") {
-                const std::uint64_t start_b = parse_bytes_token(cols[1]);
-                const std::uint64_t end_b = parse_bytes_token(cols[2]);
-                const std::uint64_t size_b = parse_bytes_token(cols[3]);
-                if (size_b >= 4ULL * kMiB) {
-                    regions.push_back(FreeRegion{start_b, end_b, size_b, false});
+                // parted reports the last byte *in* the gap, unlike the exclusive
+                // end used by the rest of Recovery and by MiB partition commands.
+                std::uint64_t start, last, size;
+                if (parse_bytes_token(cols[1], start) && parse_bytes_token(cols[2], last) &&
+                    parse_bytes_token(cols[3], size) && last >= start &&
+                    last < std::numeric_limits<std::uint64_t>::max() &&
+                    last + 1 - start == size && size >= 4ULL * kMiB) {
+                    regions.push_back(FreeRegion{start, last + 1, size, false});
                 }
             }
         }
@@ -1433,23 +1445,40 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
 
-            std::uint64_t start_mb = req.free_start_mb;
-            std::uint64_t size_mb = req.free_size_mb;
-            std::uint64_t region_bytes = size_mb * kMiB;
-            bool inside_ext = false;
-            if (size_mb == 0) {
-                const FreeRegion* best = find_best_free_region(*disk, minimum_install_bytes(*disk));
-                if (!best) {
-                    plan.error = is_low_storage_tier(*disk)
-                        ? "No unallocated free space of at least 8 GB found on " + disk->path + "."
-                        : "No unallocated free space of at least 12 GiB found on " + disk->path + ".";
-                    return plan;
-                }
-                start_mb = (best->start_bytes + kMiB - 1) / kMiB;
-                size_mb = best->size_bytes / kMiB;
-                region_bytes = best->size_bytes;
-                inside_ext = best->inside_extended;
+            if ((req.free_start_mb == 0) != (req.free_size_mb == 0)) {
+                plan.error = "Provide both a start and a size for the requested free region.";
+                return plan;
             }
+            std::uint64_t start_mb = 0;
+            std::uint64_t size_mb = 0;
+            bool inside_ext = false;
+            for (const auto& region : disk->free_regions) {
+                if (region.end_bytes <= region.start_bytes ||
+                    region.end_bytes - region.start_bytes != region.size_bytes ||
+                    (disk->size_bytes && region.end_bytes > disk->size_bytes) ||
+                    region.end_bytes > std::numeric_limits<std::int64_t>::max()) continue;
+                const auto first = std::max<std::uint64_t>(1, region.start_bytes / kMiB +
+                                                              (region.start_bytes % kMiB != 0));
+                const auto limit = region.end_bytes / kMiB;
+                if (limit <= first) continue;
+                if (req.free_size_mb) {
+                    if (req.free_start_mb < first || req.free_start_mb >= limit ||
+                        req.free_size_mb > limit - req.free_start_mb) continue;
+                    start_mb = req.free_start_mb;
+                    size_mb = req.free_size_mb;
+                } else if (limit - first > size_mb) {
+                    start_mb = first;
+                    size_mb = limit - first;
+                } else {
+                    continue;
+                }
+                inside_ext = region.inside_extended;
+            }
+            if (!size_mb) {
+                plan.error = "No matching unallocated region on " + disk->path + ". Refresh the disk list.";
+                return plan;
+            }
+            const auto region_bytes = size_mb * kMiB;
 
             const PartitionTableKind table =
                 (disk->table_kind == PartitionTableKind::None)

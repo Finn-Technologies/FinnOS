@@ -435,14 +435,20 @@ void test_dualboot_free_space_and_parted_free_parser() {
         "BYT;\n"
         "/dev/nvme0n1:512110190592B:nvme:512:512:gpt:Mac SSD:;\n"
         "1:20480B:314593279B:314572800B:fat32:EFI System Partition:boot, esp;\n"
-        "2:314593280B:350000000000B:349685406720B:apfs:macOS:;\n"
-        "1:350000000000B:512100000000B:162100000000B:free;\n";
+        "2:314593280B:349999999999B:349685406720B:apfs:macOS:;\n"
+        "1:350000000000B:512099999999B:162100000000B:free;\n";
     const auto regs = parse_parted_free_regions(parted_out);
     assert(regs.size() == 1);
     assert(regs[0].size_bytes == 162100000000ULL);
+    assert(regs[0].end_bytes == 512100000000ULL);
+    assert(parse_parted_free_regions(
+        "1:1048576B:10485759B:9437183B:free;\n"
+        "1:0B:18446744073709551615B:99999999999B:free;\n"
+        "1:0B:10485759MiB:10485760B:free;\n").empty());
 
     // Simulate macOS APFS disk with 150 GiB unallocated free space + 300 MiB ESP.
     auto disks = parse_lsblk_json(kFixtureLsblk);
+    disks[1].size_bytes = 512110190592ULL;
     disks[1].free_regions = regs;
     HostEnvironment uefi_env;
     uefi_env.firmware = FirmwareMode::UEFI;
@@ -456,6 +462,23 @@ void test_dualboot_free_space_and_parted_free_parser() {
     assert(has_arg(free_plan.finn_install_args, "dualboot-free"));
     assert(has_arg(free_plan.finn_install_args, "--free-start-mb"));
     assert(has_arg(free_plan.finn_install_args, "/dev/nvme0n1p1"));
+
+    constexpr std::uint64_t mib = 1024 * 1024;
+    disks[1].free_regions = {{50 * mib + 512, 20050 * mib + 512, 20000 * mib, false}};
+    const auto aligned = plan_install(free_req, disks, uefi_env);
+    assert(aligned.valid && has_arg(aligned.finn_install_args, "51"));
+    assert(has_arg(aligned.finn_install_args, "20050"));
+    assert(!has_arg(aligned.finn_install_args, "20051"));
+    free_req.free_start_mb = 51;
+    assert(!plan_install(free_req, disks, uefi_env).valid);
+    free_req.free_size_mb = 19999;
+    assert(plan_install(free_req, disks, uefi_env).valid);
+    free_req.free_start_mb = 50;
+    assert(!plan_install(free_req, disks, uefi_env).valid);
+    free_req.free_start_mb = 52;
+    assert(!plan_install(free_req, disks, uefi_env).valid);
+    free_req.free_size_mb = UINT64_MAX;
+    assert(!plan_install(free_req, disks, uefi_env).valid);
 }
 
 void test_mbr_esp_four_primary_limit_and_disk_ops() {

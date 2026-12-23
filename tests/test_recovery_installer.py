@@ -30,6 +30,11 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INSTALLER = os.path.join(ROOT, "vm", "finn-install.sh")
+MIB = 1024**2
+
+
+def _free_range(first, limit):
+    return f"1:{first}B:{limit - 1}B:{limit - first}B:free;\n"
 
 
 class _InstallerHarness:
@@ -534,7 +539,7 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             with self.subTest(new=new, removed=removed), tempfile.TemporaryDirectory() as tmp:
                 h = _InstallerHarness(tmp, existing_parts=[
                     {"name": "nvme0n1p1", "partn": 1, "fstype": "ntfs", "size": 10 * 1024**3},
-                ], parted_free="BYT;\n1:12000MiB:40000MiB:28000MiB:free;\n")
+                ], parted_free="BYT;\n" + _free_range(12000 * MIB, 40000 * MIB))
                 changes = [f': > "{h.parts_file}"'] if removed else []
                 for n in range(2, 2 + new):
                     changes += [f'touch "{h.disk}p{n}"',
@@ -556,7 +561,7 @@ esac
 
     def test_failed_esp_flag_stops_before_formatting(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = _InstallerHarness(tmp, parted_free="BYT;\n1:1MiB:40000MiB:39999MiB:free;\n")
+            h = _InstallerHarness(tmp, parted_free="BYT;\n" + _free_range(MIB, 40000 * MIB))
             (Path(h.state_dir) / "reject-flags").touch()
             result = h.run(["--disk", h.disk, "--mode", "dualboot-free", "--firmware", "uefi",
                             "--free-start-mb", "1", "--free-end-mb", "40000",
@@ -889,12 +894,44 @@ exec /usr/bin/install "$@"
             self.assertIn("mkpart logical ext4 150106MiB 225381MiB", calls)
             self.assertIn("FINN_INSTALL_COMPLETE", res.stdout)
 
+    def test_unallocated_range_must_fit_one_whole_gap_before_writes(self):
+        for layout, message in (
+            ("", "No matching"),
+            (_free_range(MIB + 512, 20002 * MIB), "No matching"),
+            (_free_range(MIB, 20001 * MIB - 512), "No matching"),
+            (_free_range(MIB, 13000 * MIB) + _free_range(14000 * MIB, 21000 * MIB), "No matching"),
+            ("1:1048576B:20972568575B:500B:free;\n", "Invalid free-space"),
+            ("1:1MiB:20001MiB:20000MiB:free;\n", "Invalid free-space"),
+        ):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, parted_free="BYT;\n" + layout)
+                result = h.run(["--disk", h.disk, "--mode", "dualboot-free", "--firmware", "uefi",
+                                "--free-start-mb", "1", "--free-end-mb", "20001",
+                                "--esp-action", "create-esp", "--offline-only", "--yes"])
+                self.assert_no_disk_writes(h, result, message)
+
+    def test_gap_rounds_inward_and_reserves_the_esp_before_partitioning(self):
+        for count in (12800, 12801):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                gap = _free_range(MIB + 512, (1 + count) * MIB + 512)
+                h = _InstallerHarness(tmp, parted_free="BYT;\n" + gap)
+                result = h.run(["--disk", h.disk, "--mode", "dualboot-free", "--firmware", "uefi",
+                                "--esp-action", "create-esp", "--offline-only", "--yes"])
+                self.assertIn("unit B print free", h.calls())
+                if count == 12800:
+                    self.assert_no_disk_writes(h, result, "at least 12800 MiB")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("mkpart FINNOS_EFI fat32 2MiB 514MiB", h.calls())
+                    self.assertIn("mkpart FinnOS ext4 514MiB 12802MiB", h.calls())
+
     def test_dualboot_free_space_macos_apfs_auto_creates_esp(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
                 {"name": "nvme0n1p1", "fstype": "apfs", "size": 200 * 1024**3, "partn": 1},
             ]
-            h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts)
+            h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts, disk_bytes=260000 * MIB,
+                                  parted_free="BYT;\n" + _free_range(204801 * MIB, 259999 * MIB))
             res = h.run([
                 "--disk", h.disk, "--mode", "dualboot-free",
                 "--free-start-mb", "205000", "--free-end-mb", "256000",

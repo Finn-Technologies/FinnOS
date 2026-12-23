@@ -975,6 +975,14 @@ if [ "$ASSUME_YES" != 1 ]; then
     check_storage
 fi
 
+if [ "$INSTALL_MODE" != clean ]; then
+    PT_TYPE="$(blkid -p -s PTTYPE -o value "$DISK")" || die "cannot determine partition table on $DISK"
+    case "$PT_TYPE" in
+        gpt|dos) ;;
+        *) die "Unsupported partition table on $DISK. Choose a GPT or MBR disk." ;;
+    esac
+fi
+
 # Helpers for safe, overlap-free GPT & MBR partition creation.
 refresh_disk_nodes() {
     sync
@@ -997,7 +1005,7 @@ unique_new_part() {
     printf '%s\n' "$added"
 }
 
-# Create a partition strictly inside [start_mb, end_mb] on GPT or MBR.
+# Create a partition strictly inside [start_mb, end_mb) on GPT or MBR.
 # On MBR, automatically uses an extended + logical container when 3 primary
 # partitions already exist so we never fail on the 4-primary limit.
 # Usage: create_part_in_range <pt_type> <name> <fs_hint> <start_mb> <end_mb> <role:esp|bios_boot|linux>
@@ -1005,6 +1013,8 @@ CREATED_PART=""
 create_part_in_range() {
     local pt_type="$1" name="$2" fs_hint="$3" s_mb="$4" e_mb="$5" role="$6"
     local before after newp pnum
+    valid_mib "$s_mb" && valid_mib "$e_mb" && [ "$e_mb" -gt "$s_mb" ] ||
+        die "Invalid partition boundaries on $DISK."
     before="$(snapshot_parts)" || die "cannot list partitions on $DISK"
 
     if [ "$pt_type" = "dos" ] || [ "$pt_type" = "mbr" ] || [ "$pt_type" = "msdos" ]; then
@@ -1055,24 +1065,52 @@ create_part_in_range() {
     CREATED_PART="$newp"
 }
 
-# Find largest unallocated gap on DISK >= min_mb MiB. Sets GAP_START_MB and GAP_END_MB.
-GAP_START_MB=""
-GAP_END_MB=""
+# parted prints rounded decimal MiB and *inclusive* byte ends. Keep only
+# whole MiB inside the region. Reject truncated or contradictory probes.
+aligned_region() {
+    local first="${1%B}" last="${2%B}" size="${3%B}" n
+    [[ "$1" = *B && "$2" = *B && "$3" = *B ]] || return 1
+    for n in "$first" "$last" "$size"; do
+        [[ "$n" =~ ^(0|[1-9][0-9]{0,18})$ ]] && [ "$n" -ge 0 ] || return 1
+    done
+    [ "$last" -ge "$first" ] && [ "$size" -gt 0 ] && [ $((last - first)) -eq $((size - 1)) ] ||
+        return 1
+    REGION_START=$((first / 1048576 + (first % 1048576 != 0)))
+    REGION_END=$((last / 1048576 + (last % 1048576 == 1048575)))
+}
+
 find_free_gap_mb() {
-    local min_mb="$1"
+    local min_mb="$1" requested_start="${2:-}" requested_end="${3:-}"
+    local layout num first last size kind rest best=0 available
     GAP_START_MB=""
     GAP_END_MB=""
-    local line
-    line="$(parted -ms "$DISK" unit MiB print free 2>/dev/null | awk -F: -v min="$min_mb" '
-        $5 == "free;" || $5 == "free" {
-            gsub(/MiB/, "", $2); gsub(/MiB/, "", $3); gsub(/MiB/, "", $4);
-            s = int($2) + 1; e = int($3); sz = e - s;
-            if (sz >= min && sz > best) { best = sz; bs = s; be = e; }
-        }
-        END { if (best >= min) printf "%d %d\n", bs, be; }
-    ')"
-    if [ -n "$line" ]; then
-        read -r GAP_START_MB GAP_END_MB <<< "$line"
+    layout="$(parted -ms "$DISK" unit B print free)" || die "Cannot inspect unallocated space on $DISK."
+    while IFS=: read -r num first last size kind rest; do
+        [ "$kind" = 'free;' ] && [ -z "$rest" ] && [[ "$num" =~ ^[0-9]+$ ]] || continue
+        aligned_region "$first" "$last" "$size" || die "Invalid free-space boundaries on $DISK."
+        if [ "$REGION_START" -eq 0 ]; then REGION_START=1; fi
+        if [ -n "$requested_start" ]; then
+            [ "$requested_start" -ge "$REGION_START" ] && [ "$requested_end" -le "$REGION_END" ] || continue
+            REGION_START="$requested_start"
+            REGION_END="$requested_end"
+        fi
+        available=$((REGION_END - REGION_START))
+        if [ "$available" -ge "$min_mb" ] && [ "$available" -gt "$best" ]; then
+            best="$available"
+            GAP_START_MB="$REGION_START"
+            GAP_END_MB="$REGION_END"
+        fi
+    done <<< "$layout"
+}
+
+required_gap_mb() {
+    REQUIRED_MIB=12288
+    if [ "$COMPACT" = 1 ]; then REQUIRED_MIB=7630; fi
+    if [ "$FIRMWARE_ARG" = uefi ] && [ -z "$ESP_PART_ARG" ]; then
+        REQUIRED_MIB=$((REQUIRED_MIB + ESP_MIB))
+    fi
+    if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = gpt ]; then
+        REQUIRED_MIB=$((REQUIRED_MIB + 2))
     fi
 }
 
@@ -1203,7 +1241,6 @@ prepare_installed_boot() {
 
 # ── Mode: Bootloader Repair ──────────────────────────────────────────────────
 if [ "$INSTALL_MODE" = "repair-boot" ]; then
-    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK")" || die "cannot determine partition table on $DISK"
     ESP="$ESP_PART_ARG"
     prepare_installed_boot
     resolve_esp_mount_policy "$ESP" "$PT_TYPE"
@@ -1260,18 +1297,12 @@ fi
 
 # ── Partitioning & Formatting by Mode ────────────────────────────────────────
 if [ "$INSTALL_MODE" = "dualboot-free" ]; then
-    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
-    if [ -z "$FREE_START_MB" ] || [ -z "$FREE_END_MB" ]; then
-        if [ "$COMPACT" = 1 ]; then
-            find_free_gap_mb 7630
-            [ -n "$GAP_START_MB" ] || die "no unallocated free space >= 8 GB found on $DISK"
-        else
-            find_free_gap_mb 12288
-            [ -n "$GAP_START_MB" ] || die "no unallocated free space >= 12 GiB found on $DISK"
-        fi
-        FREE_START_MB="$GAP_START_MB"
-        FREE_END_MB="$GAP_END_MB"
-    fi
+    required_gap_mb
+    find_free_gap_mb "$REQUIRED_MIB" "$FREE_START_MB" "$FREE_END_MB"
+    [ -n "$GAP_START_MB" ] ||
+        die "No matching unallocated region of at least $REQUIRED_MIB MiB on $DISK. Refresh the disk layout."
+    FREE_START_MB="$GAP_START_MB"
+    FREE_END_MB="$GAP_END_MB"
     CURSOR_MB="$FREE_START_MB"
     ESP="$ESP_PART_ARG"
 
@@ -1293,9 +1324,6 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
         CURSOR_MB=$((CURSOR_MB + 2))
     fi
 
-    ROOT_LEFT_MIB=10240
-    [ "$COMPACT" = 1 ] && ROOT_LEFT_MIB=7372
-    [ $((FREE_END_MB - CURSOR_MB)) -ge "$ROOT_LEFT_MIB" ] || die "not enough unallocated space left for FinnOS root"
     create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$CURSOR_MB" "$FREE_END_MB" "linux"
     ROOT="$CREATED_PART"
 
@@ -1315,7 +1343,6 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
 elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     is_dev_node "$RESIZE_PART_ARG" || die "--resize-part is required for dualboot-resize"
     [ -n "$RESIZE_MB_ARG" ] || die "--resize-mb is required for dualboot-resize"
-    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
     PART_NUM="$(lsblk -no PARTN "$RESIZE_PART_ARG" 2>/dev/null | tr -d '[:space:]')"
     [ -n "$PART_NUM" ] || die "could not determine partition number for $RESIZE_PART_ARG"
 
@@ -1411,7 +1438,6 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
 
 elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; then
     is_dev_node "$ROOT_PART_ARG" || die "--root-part is required for $INSTALL_MODE"
-    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
     ROOT="$ROOT_PART_ARG"
     ESP="$ESP_PART_ARG"
 

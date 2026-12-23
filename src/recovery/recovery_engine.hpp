@@ -93,7 +93,7 @@ struct OfflineImageInfo {
 
 struct FreeRegion {
     std::uint64_t start_bytes = 0;
-    std::uint64_t end_bytes = 0;
+    std::uint64_t end_bytes = 0; // exclusive, including for ranges reported by parted
     std::uint64_t size_bytes = 0;
     bool inside_extended = false;
 };

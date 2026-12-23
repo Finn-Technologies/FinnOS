@@ -51,6 +51,8 @@ Installs FinnOS from the live squashfs or `FINNOS_RECOVERY` partition without re
 
 **Omitting `--mode` selects `clean` and erases the chosen disk.** Specify the mode explicitly in scripts. The installer rejects duplicate storage fields, unknown modes, mismatched partition options and incomplete free-space ranges. Provide sizes and offsets in whole positive decimal MiB. Use `--ab-slots` only with a clean GPT installation. Recovery and the command-line installer both require a known disk capacity before erasure.
 
+For `dualboot-free`, `--free-start-mb` is inclusive and `--free-end-mb` is exclusive. Both values must fit inside one current free region. Omit both to select the largest suitable gap. Recovery rounds the start up and the end down to whole MiB. The installer checks byte boundaries again with `parted` and reserves space for any required boot partitions before writing.
+
 For each partition added to an existing table, the installer waits for device discovery and requires exactly one new partition with the previous entries still present. If discovery is ambiguous, it stops before formatting. The partition table may already have changed. Inspect `lsblk` and the partition boundaries before retrying.
 
 Run from separate media. Unmount all filesystems on the target disk, close active mappings, and disable swap on it before starting. Keep the installation mount point (normally `/mnt`) and its subdirectories free of mounts. The installer checks these conditions with or without `--yes` and leaves existing mounts and swap alone. Both `--root-part` and `--resize-part` must identify a partition on the selected disk.
