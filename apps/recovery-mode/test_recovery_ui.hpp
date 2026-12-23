@@ -53,6 +53,9 @@ static int checkDiskChoices() {
          "children":[{"name":"testc1","type":"part","fstype":"ext4"}]}]}'
 )";
     if (!tool("lsblk", layout)) return 52;
+    if (!tool("parted", R"([ "$1" = -ms ] || exit 1
+printf '%s\n' '1:5368709120B:9126805503B:3758096384B:free;' '1:16106127360B:17179869183B:1073741824B:free;'
+)")) return 52;
     const auto path = qgetenv("PATH");
     qputenv("PATH", bin.path().toUtf8());
     RecoveryWindow window(false, bin.filePath("fake-installer"));
@@ -72,6 +75,13 @@ static int checkDiskChoices() {
             auto* create = findAction("New");
             if (!create) return 54;
             create->click();
+            auto* size = pages->currentWidget()->findChild<QSlider*>();
+            if (!size || size->maximum() != 4 || size->value() != 4) return 85;
+            size->setValue(3);
+            auto* fs = findAction("FS: ext4");
+            if (!fs) return 86;
+            fs->click();
+            if (size->value() != 3) return 87;
         }
         auto* button = findAction(QString::fromLatin1(action));
         if (!button || !button->isEnabled() || !button->isVisible()) return 54;
@@ -81,6 +91,8 @@ static int checkDiskChoices() {
                 for (auto* label : dialog->findChildren<QLabel*>())
                     prompted |= label->text().contains(QStringLiteral("/dev/testa"));
                 prompted &= dialog->defaultButton() == dialog->button(QMessageBox::Cancel);
+                if (QString::fromLatin1(action) == "Create & Format")
+                    prompted &= dialog->text().contains("3072 MiB btrfs");
                 if (QString::fromLatin1(action) == "Delete") dialog->button(QMessageBox::Cancel)->click();
                 else QTest::keyClick(dialog, Qt::Key_Escape);
             }

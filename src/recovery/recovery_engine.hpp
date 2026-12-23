@@ -234,12 +234,11 @@ struct DiskOpPlan {
     std::string program;
     std::vector<std::string> args;
     std::string summary;
+    std::uint64_t new_partition_bytes = 0;
 };
 
 // Detect active firmware mode (/sys/firmware/efi -> UEFI, else LegacyBios).
 FirmwareMode detect_firmware_mode(std::string_view sys_efi_path = "/sys/firmware/efi") noexcept;
-
-// Parse `lsblk -J -b -o NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,PTUUID,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START`.
 
 // eMMC, SD, and non-rotational USB under 64 GiB. USB hard disks stay standard.
 bool is_low_storage_tier(const DiskInfo& disk) noexcept;
@@ -249,6 +248,7 @@ std::uint64_t minimum_install_bytes(const DiskInfo& disk) noexcept;
 
 // 256 MiB EFI on a lower-tier drive, 512 MiB otherwise. A/B still uses 1024 MiB.
 std::uint64_t install_esp_bytes(const DiskInfo& disk) noexcept;
+// The drive tree includes mapped volumes and all mount points from lsblk.
 std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                                        std::string_view live_backing_disk = {},
                                        std::string_view live_iso_label = {});

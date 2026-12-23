@@ -2438,7 +2438,8 @@ case "$fs" in efi|fat32) expected=vfat ;; esac
 [ "$(blkid -p -s TYPE -o value "$target")" = "$expected" ] ||
     fail "Could not verify the new filesystem."
 )disk";
-    plan.args.insert(plan.args.end(), {std::to_string(first * kMiB), std::to_string(needed * kMiB), fs});
+    plan.new_partition_bytes = needed * kMiB;
+    plan.args.insert(plan.args.end(), {std::to_string(first * kMiB), std::to_string(plan.new_partition_bytes), fs});
     plan.valid = true;
     plan.summary = "Created a " + std::to_string(needed) + " MiB " + fs + " partition on " + disk.path + ".";
     return plan;
@@ -2446,14 +2447,14 @@ case "$fs" in efi|fat32) expected=vfat ;; esac
 
 std::string format_bytes(std::uint64_t bytes) {
     char buf[64];
-    if (bytes >= 1000ULL * kGiB) {
-        std::snprintf(buf, sizeof(buf), "%.2f TB",
+    if (bytes >= 1024ULL * kGiB) {
+        std::snprintf(buf, sizeof(buf), "%.2f TiB",
                       static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0 * 1024.0));
     } else if (bytes >= kGiB) {
-        std::snprintf(buf, sizeof(buf), "%.1f GB",
+        std::snprintf(buf, sizeof(buf), "%.1f GiB",
                       static_cast<double>(bytes) / static_cast<double>(kGiB));
     } else if (bytes >= kMiB) {
-        std::snprintf(buf, sizeof(buf), "%.0f MB",
+        std::snprintf(buf, sizeof(buf), "%.0f MiB",
                       static_cast<double>(bytes) / static_cast<double>(kMiB));
     } else {
         std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));

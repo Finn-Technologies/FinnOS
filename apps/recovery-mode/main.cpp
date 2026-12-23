@@ -51,6 +51,7 @@
 #include <cmath>
 #include <csignal>
 #include <functional>
+#include <limits>
 
 namespace {
 
@@ -2394,18 +2395,12 @@ private:
         cp->setContentsMargins(0, 4, 0, 4);
         cp->setSpacing(6);
 
-        du_new_size_lbl_ = new QLabel(QStringLiteral("New partition: 32 GiB (ext4)"), du_create_panel_);
+        du_new_size_lbl_ = new QLabel(du_create_panel_);
+        du_new_size_lbl_->setTextFormat(Qt::PlainText);
+        du_new_size_lbl_->setWordWrap(true);
         du_new_size_lbl_->setFont(oobe_font(13, QFont::Normal));
         du_new_size_slider_ = new QSlider(Qt::Horizontal, du_create_panel_);
-        du_new_size_slider_->setRange(1, 512);
-        du_new_size_slider_->setValue(32);
-        connect(du_new_size_slider_, &QSlider::valueChanged, this, [this](int gb) {
-            du_new_size_gib_ = gb;
-            const bool is_max = (gb >= du_new_size_slider_->maximum());
-            du_new_size_lbl_->setText(is_max
-                ? QStringLiteral("New partition: All remaining space (%1)").arg(du_new_fs_)
-                : QStringLiteral("New partition: %1 GiB (%2)").arg(gb).arg(du_new_fs_));
-        });
+        connect(du_new_size_slider_, &QSlider::valueChanged, this, &RecoveryWindow::updatePartitionSizeLabel);
 
         auto* cp_row = new QHBoxLayout();
         cp_row->setSpacing(8);
@@ -2415,12 +2410,10 @@ private:
                        : (du_new_fs_ == QLatin1String("btrfs")) ? QStringLiteral("fat32")
                        : QStringLiteral("ext4");
             b_fs->setLabelText(QStringLiteral("FS: %1").arg(du_new_fs_));
-            const bool is_max = (du_new_size_gib_ >= du_new_size_slider_->maximum());
-            du_new_size_lbl_->setText(is_max
-                ? QStringLiteral("New partition: All remaining space (%1)").arg(du_new_fs_)
-                : QStringLiteral("New partition: %1 GiB (%2)").arg(du_new_size_gib_).arg(du_new_fs_));
+            updateNewPartitionSliderBounds(false);
         });
         auto* b_efi = new QuietLink(QStringLiteral("+512M EFI"), false, du_create_panel_);
+        du_create_efi_ = b_efi;
         connect(b_efi, &QAbstractButton::clicked, this, [this]() {
             if (!writableDiskAt(du_selected_disk_)) return;
             const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
@@ -2434,6 +2427,7 @@ private:
             runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
         });
         auto* b_apply = new QuietLink(QStringLiteral("Create & Format"), false, du_create_panel_);
+        du_create_apply_ = b_apply;
         connect(b_apply, &QAbstractButton::clicked, this, &RecoveryWindow::createNewPartition);
         cp_row->addWidget(b_fs);
         cp_row->addWidget(b_efi);
@@ -2447,6 +2441,7 @@ private:
         col->addWidget(du_create_panel_);
 
         du_status_ = new QLabel(host);
+        du_status_->setTextFormat(Qt::PlainText);
         du_status_->setFont(oobe_font(12, QFont::Normal));
         du_status_->setWordWrap(true);
         col->addWidget(du_status_);
@@ -2459,18 +2454,32 @@ private:
                                       host);
     }
 
-    void updateNewPartitionSliderBounds() {
+    void updatePartitionSizeLabel() {
+        const int gib = du_new_size_slider_->value();
+        du_new_size_lbl_->setText(gib == du_new_size_slider_->maximum()
+            ? QStringLiteral("Largest free region · %1 MiB (%2)").arg(du_max_mib_).arg(du_new_fs_)
+            : QStringLiteral("New partition · %1 GiB (%2)").arg(gib).arg(du_new_fs_));
+    }
+
+    void updateNewPartitionSliderBounds(bool reset = true) {
         if (!writableDiskAt(du_selected_disk_) || !du_new_size_slider_) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        std::uint64_t used = 0;
-        for (const auto& p : d.partitions) if (!p.is_extended) used += p.size_bytes;
-        const std::uint64_t free_bytes = (d.size_bytes > used) ? (d.size_bytes - used) : 0;
-        const int free_gib = std::max(1, static_cast<int>(free_bytes / (1024ULL * 1024ULL * 1024ULL)));
-        du_new_size_slider_->setRange(1, free_gib);
-        du_new_size_slider_->setValue(free_gib);
-        du_new_size_gib_ = free_gib;
-        du_new_size_lbl_->setText(
-            QStringLiteral("New partition: All remaining (~%1 GiB, %2)").arg(free_gib).arg(du_new_fs_));
+        const auto plan = plan_disk_create_partition(d, 0, true, du_new_fs_.toStdString());
+        du_create_efi_->setEnabled(plan_disk_create_partition(d, 0, false, "efi").valid);
+        du_create_apply_->setEnabled(plan.valid);
+        du_new_size_slider_->setVisible(plan.valid);
+        if (!plan.valid) {
+            du_new_size_lbl_->setText(QString::fromStdString(plan.error));
+            return;
+        }
+        // The last stop fills the largest aligned gap, including a fractional GiB.
+        du_max_mib_ = plan.new_partition_bytes / (1024 * 1024);
+        const auto max = static_cast<int>(std::min<std::uint64_t>((du_max_mib_ + 1023) / 1024,
+                                                                  std::numeric_limits<int>::max()));
+        du_new_size_slider_->setRange(1, max);
+        du_new_size_slider_->setEnabled(max > 1);
+        if (reset) du_new_size_slider_->setValue(max);
+        updatePartitionSizeLabel();
     }
 
     void refreshDiskUtility() {
@@ -2603,13 +2612,15 @@ private:
     void createNewPartition() {
         if (!writableDiskAt(du_selected_disk_)) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        const bool use_all = (du_new_size_gib_ >= du_new_size_slider_->maximum());
+        const int size_gib = du_new_size_slider_->value();
+        const bool use_all = size_gib == du_new_size_slider_->maximum();
         const auto plan = plan_disk_create_partition(
-            d, static_cast<std::uint64_t>(std::max(1, du_new_size_gib_)),
+            d, static_cast<std::uint64_t>(size_gib),
             use_all, du_new_fs_.toStdString());
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
-        if (!confirmDiskChange(QStringLiteral("Create and format a new %1 partition on %2?")
-                                   .arg(du_new_fs_, drive_label(d)), QStringLiteral("Create partition"))) return;
+        if (!confirmDiskChange(QStringLiteral("Create and format a %1 MiB %2 partition on %3?")
+                                   .arg(plan.new_partition_bytes / (1024 * 1024)).arg(du_new_fs_, drive_label(d)),
+                               QStringLiteral("Create partition"))) return;
         du_create_panel_->setVisible(false);
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
@@ -3167,7 +3178,9 @@ private:
     bool du_busy_ = false;
     int du_selected_disk_ = 0;
     int du_selected_part_ = 0;
-    int du_new_size_gib_ = 32;
+    std::uint64_t du_max_mib_ = 0;
+    QuietLink* du_create_efi_ = nullptr;
+    QuietLink* du_create_apply_ = nullptr;
     QString du_new_fs_ = QStringLiteral("ext4");
     QWidget* du_disk_host_ = nullptr;
     QVBoxLayout* du_disk_lay_ = nullptr;

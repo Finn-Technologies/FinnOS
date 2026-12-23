@@ -704,6 +704,10 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
     assert(gpt_create.args[1].find("head -n1") == std::string::npos);
     const auto data = plan_disk_create_partition(gpt, 0, true, "fat32");
     assert(data.valid && data.args.back() == "fat32");
+    assert(data.new_partition_bytes == 512 * mib);
+    assert(format_bytes(data.new_partition_bytes) == "512 MiB");
+    assert(format_bytes(1024 * mib) == "1.0 GiB");
+    assert(format_bytes(1024 * 1024 * mib) == "1.00 TiB");
     gpt.partitions[0].start_bytes = 3 * mib;
     assert(!plan_disk_create_partition(gpt, 0, true, "fat32").valid);
     gpt.partitions[0].start_bytes = 0;
