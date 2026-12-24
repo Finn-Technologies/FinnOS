@@ -14,7 +14,8 @@ Item {
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * 10 }
-    scale: 0.975 + 0.025 * openSpring.value
+    property real presentationScale: 1
+    scale: presentationScale * (0.975 + 0.025 * openSpring.value)
 
     FinnSpring {
         id: openSpring
@@ -67,7 +68,9 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
-        outerShadow: true
+        fillColor: FinnTheme.notifGlass
+        borderWidth: FinnTheme.highContrast ? 1 : 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }

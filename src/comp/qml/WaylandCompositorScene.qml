@@ -579,7 +579,8 @@ Window {
                     spacing: Math.round(10 * outputWindow.uiScale)
 
                     Repeater {
-                        model: FinnCompWindows
+                        // A hidden WaylandQuickItem still attaches to every subsurface.
+                        model: FinnComp.snapAssistActive ? FinnCompWindows : null
                         delegate: Item {
                             id: assistTile
                             visible: FinnComp.snapAssistActive
@@ -640,7 +641,7 @@ Window {
                                         y: (thumbArea.height - thumbArea.natH * thumbArea.coverScale) / 2
                                         width: thumbArea.natW > 0 ? thumbArea.natW : thumbArea.width
                                         height: thumbArea.natH > 0 ? thumbArea.natH : thumbArea.height
-                                        surface: surfaceObject
+                                        surface: assistTile.visible ? surfaceObject : null
                                         inputEventsEnabled: false
                                         touchEventsEnabled: false
                                         transform: Scale {

@@ -15,13 +15,14 @@ Column {
     readonly property bool hasQuery: queryText.trim().length > 0
     readonly property color hoverClear: FinnTheme.withAlpha(FinnTheme.surfaceHover, 0.0)
 
-    spacing: 14
+    spacing: 15
     width: 350
     enabled: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * -8 }
-    scale: 0.978 + 0.022 * openSpring.value
+    property real presentationScale: 1
+    scale: presentationScale * (0.978 + 0.022 * openSpring.value)
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTranslate("FinnOS", "Search")
@@ -223,9 +224,10 @@ Column {
         anchors.horizontalCenter: parent.horizontalCenter
         width: 300
         height: 44
-        fontSize: 15
+        fontSize: 16
+        floating: true
         backdropBlur: !ShellCorona.waylandSession
-        placeholderText: qsTranslate("FinnOS", "Search")
+        placeholderText: qsTranslate("FinnOS", "Search or ask anything")
         Accessible.role: Accessible.EditableText
         Accessible.name: qsTranslate("FinnOS", "Search apps, settings, and calculations")
         Keys.onTabPressed: function(event) {
@@ -269,7 +271,9 @@ Column {
         height: 228
         radius: FinnTheme.radiusLg
         shadow: false
-        outerShadow: true
+        fillColor: FinnTheme.notifGlass
+        borderWidth: FinnTheme.highContrast ? 1 : 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }

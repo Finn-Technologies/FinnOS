@@ -57,8 +57,10 @@ inline int dock_apps_pill_width(int item_count, bool has_separator) {
 // Anchors the right-hand pills (Search/Home/Overview, Hardware, Date/Time) at their
 // resting centered X position so opening new apps expands the dock strictly to the left.
 inline int dock_anchor_right_edge(int screen_width, int right_group_w) {
-    const int base_total_w = kDockAppsBaseWidthPx + kDockGapPx + right_group_w;
-    return (screen_width + base_total_w) / 2;
+    // Home stays on the display centreline even when a battery adds a percentage.
+    constexpr int nav_width = 130;
+    return std::min(screen_width - kDockEdgeMarginPx,
+                    (screen_width - nav_width) / 2 + right_group_w);
 }
 
 inline int dock_layout_x(int screen_width, int apps_pill_w, int right_group_w) {

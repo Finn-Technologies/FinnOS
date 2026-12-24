@@ -233,12 +233,15 @@ bool test_left_only_dock_expansion() {
     const int screen_w = 1472;
     const int right_group_w = 130 + kDockGapPx + 130 + kDockGapPx + 154;  // 444
 
-    // Resting 6 pinned apps = 254px, centered on screen.
+    // Resting 6 pinned apps = 254px, Home centered on screen.
     const int base_apps_w = dock_apps_pill_width(6, false);
     CHECK(base_apps_w == kDockAppsBaseWidthPx);
     const int base_dock_x = dock_layout_x(screen_w, base_apps_w, right_group_w);
     const int base_nav_x = base_dock_x + base_apps_w + kDockGapPx;
-    CHECK(base_dock_x == (screen_w - (base_apps_w + kDockGapPx + right_group_w)) / 2);
+    CHECK(base_nav_x + 65 == screen_w / 2);
+    CHECK(dock_layout_x(1280, base_apps_w, right_group_w) == 306);
+    CHECK(dock_layout_x(1280, base_apps_w, right_group_w + 34) == 306);
+    CHECK(dock_layout_x(740, base_apps_w, right_group_w) == 15);
 
     // Opening 1, 2, or 4 unpinned apps expands appsPill strictly to the left:
     // navPill, hwPill, and timePill keep the exact same X coordinate.

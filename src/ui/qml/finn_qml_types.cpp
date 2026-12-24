@@ -1,3 +1,5 @@
+#include <QElapsedTimer>
+#include <QTimer>
 #include "ui/qml/finn_qml_types.hpp"
 
 #include "common/liquid_glass.hpp"
@@ -598,20 +600,9 @@ void FinnThemeBridge::setRuntimeDarkOverride(bool enabled, bool dark) {
 
 // ---- FinnSpringValue ----
 
-FinnSpringValue::FinnSpringValue(QObject* parent) : QObject(parent) {
-    // Match the primary display's refresh rate with a precise timer so
-    // animations run smoothly without Qt CoarseTimer 5% jitter.
-    int interval_ms = 16;
-    if (QScreen* screen = QGuiApplication::primaryScreen()) {
-        const qreal hz = screen->refreshRate();
-        if (hz >= 30.0 && hz <= 240.0) {
-            interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
-        }
-    }
-    timer_.setTimerType(Qt::PreciseTimer);
-    timer_.setInterval(interval_ms);
-    connect(&timer_, &QTimer::timeout, this, &FinnSpringValue::tick);
-}
+// The Qt Quick animation driver advances all springs together before
+// afterAnimating publishes this frame's transformed glass and input bounds.
+FinnSpringValue::FinnSpringValue(QObject* parent) : QAbstractAnimation(parent) {}
 
 SpringParams FinnSpringValue::paramsForPreset(const QString& name) {
     const QString p = name.trimmed().toLower();
@@ -640,16 +631,16 @@ void FinnSpringValue::setTarget(double target) {
     emit targetChanged();
 
     if (finn::ui::reduced_motion() || spring_.settled()) {
-        const bool was_running = timer_.isActive();
-        timer_.stop();
+        const bool was_running = running();
+        stop();
         spring_.set(target, 0.0);
         emit valueChanged();
         if (was_running) emit runningChanged();
         emit settled();
         return;
     }
-    if (!timer_.isActive()) {
-        clock_.restart();
+    if (!running()) {
+        last_frame_ms_ = 0;
         // Advance a small initial step immediately so the first frame responds
         // with zero input-to-photon dead frame.
         spring_.step(0.004);
@@ -658,15 +649,15 @@ void FinnSpringValue::setTarget(double target) {
             emit settled();
             return;
         }
-        timer_.start();
+        start();
         emit runningChanged();
     }
 }
 
 void FinnSpringValue::snap(double value) {
     if (!std::isfinite(value)) return;
-    const bool was_running = timer_.isActive();
-    timer_.stop();
+    const bool was_running = running();
+    stop();
     spring_.set(value, 0.0);
     emit targetChanged();
     emit valueChanged();
@@ -683,8 +674,8 @@ void FinnSpringValue::impulse(double velocityDelta, double newTarget) {
         emit settled();
         return;
     }
-    if (!timer_.isActive()) {
-        clock_.restart();
+    if (!running()) {
+        last_frame_ms_ = 0;
         // Advance a small initial step immediately so the first frame responds
         // with zero input-to-photon dead frame.
         spring_.step(0.004);
@@ -693,19 +684,24 @@ void FinnSpringValue::impulse(double velocityDelta, double newTarget) {
             emit settled();
             return;
         }
-        timer_.start();
+        start();
         emit runningChanged();
     }
 }
 
-void FinnSpringValue::tick() {
-    const qint64 ns = clock_.nsecsElapsed();
-    clock_.restart();
-    const double dt = std::clamp(static_cast<double>(ns) * 1e-9, 0.001, 0.05);
-    spring_.step(dt);
+void FinnSpringValue::updateCurrentTime(int elapsed) {
+    const int delta = elapsed - last_frame_ms_;
+    last_frame_ms_ = elapsed;
+    if (delta <= 0) return;
+    if (finn::ui::reduced_motion()) {
+        snap(spring_.target());
+        emit settled();
+        return;
+    }
+    spring_.step(std::min(delta, 50) * 0.001);
     emit valueChanged();
     if (spring_.settled()) {
-        timer_.stop();
+        stop();
         emit runningChanged();
         emit settled();
     }

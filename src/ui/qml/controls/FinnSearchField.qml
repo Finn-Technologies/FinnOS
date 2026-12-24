@@ -9,6 +9,7 @@ Item {
     property string placeholderText: qsTranslate("FinnOS", "Search")
     property int fontSize: 13
     property bool glassStyle: true
+    property bool floating: false
     property bool backdropBlur: false
     property bool showClear: true
 
@@ -34,6 +35,7 @@ Item {
         backdropBlur: root.backdropBlur
         specularRim: false
         color: {
+            if (root.floating) return FinnTheme.notifGlass
             if (!root.glassStyle) return FinnTheme.surfaceInput
             if (FinnTheme.dark) {
                 return FinnTheme.withAlpha("#FFFFFF", input.activeFocus ? 0.11 : (searchHover.hovered ? 0.09 : 0.07))
@@ -43,7 +45,7 @@ Item {
         borderColor: input.activeFocus
             ? FinnTheme.accent
             : (searchHover.hovered ? FinnTheme.hair : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : FinnTheme.hairSoft))
-        borderWidth: input.activeFocus ? 1.0 : 0.5
+        borderWidth: root.floating && !FinnTheme.highContrast ? 0 : (input.activeFocus ? 1.0 : 0.5)
 
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
@@ -56,7 +58,7 @@ Item {
     }
 
     FinnFocusRing {
-        shown: input.activeFocus
+        shown: input.activeFocus && (!root.floating || FinnTheme.highContrast)
         radiusValue: root.fieldRadius
     }
 
@@ -71,14 +73,14 @@ Item {
 
     Row {
         anchors.fill: parent
-        anchors.leftMargin: root.height >= 40 ? Math.round(root.height * 0.30) : 10
+        anchors.leftMargin: root.floating ? 8 : root.height >= 40 ? Math.round(root.height * 0.30) : 10
         anchors.rightMargin: root.height >= 40 ? Math.round(root.height * 0.25) : 8
         spacing: 7
 
         FinnIcon {
             id: searchIcon
             name: "search-01"
-            size: Math.min(18, Math.max(13, Math.round(root.height * 0.46)))
+            size: root.floating ? 28 : Math.min(18, Math.max(13, Math.round(root.height * 0.46)))
             tint: input.activeFocus ? FinnTheme.ink : FinnTheme.mute
             anchors.verticalCenter: parent.verticalCenter
         }

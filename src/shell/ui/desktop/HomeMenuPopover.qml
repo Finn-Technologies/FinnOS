@@ -12,7 +12,7 @@ FocusScope {
     readonly property var apps: {
         ShellApps.catalogVersion
         Qt.uiLanguage
-        if (!shown) return []
+        if (!shown && !visible) return []
         const query = search.text.trim().toLowerCase()
         const order = ["phone","viewer","messages","notes","calendar","calculator","settings","store","files","terminal"]
         const rank = a => order.includes(a.appId) ? order.indexOf(a.appId) : order.length
@@ -30,12 +30,12 @@ FocusScope {
     opacity: shown ? 1 : 0
     Behavior on opacity {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: root.shown ? 210 : 150; easing.type: Easing.OutCubic }
     }
     onShownChanged: {
         powerRequest = ""
         context.close()
-        search.clear()
+        if (shown) search.clear()
         if (shown) Qt.callLater(() => { if (root.shown) search.forceActiveFocus() })
     }
     Keys.onEscapePressed: event => {
@@ -45,7 +45,7 @@ FocusScope {
     }
     Rectangle {
         anchors.fill: parent
-        color: "#66000000"
+        color: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.highContrast ? 1 : (FinnTheme.dark ? 0.60 : 0.28))
         id: backdrop
         Component.onCompleted: ShellCorona.registerPopoverBlur(root, backdrop, 0)
         MouseArea { anchors.fill: parent; onClicked: ShellCorona.closePanels() }
@@ -54,22 +54,23 @@ FocusScope {
         width: root.width / root.unit
         height: root.height / root.unit
         scale: root.unit
+        transform: Translate { y: FinnTheme.reducedMotion ? 0 : (1 - root.opacity) * 12 }
         transformOrigin: Item.TopLeft
         Rectangle {
             id: field
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.min(100, parent.height * 100 / 832)
+            y: Math.min(128, parent.height * 128 / 832)
             width: 300; height: 44; radius: 22
-            color: "#59686868"
-            Image {
-                x: 8; y: 8; width: 28; height: 28
-                source: "qrc:/launcher/start-search-01.svg"
+            color: FinnTheme.notifGlass
+            FinnIcon {
+                x: 8; y: 8; size: 28
+                name: "search-01"; tint: FinnTheme.ink
             }
             TextInput {
                 id: search
                 x: 46; width: 242; height: 44
                 verticalAlignment: TextInput.AlignVCenter
-                color: "white"; clip: true
+                color: FinnTheme.ink; clip: true
                 font.family: FinnTheme.fontFamily; font.pixelSize: 16
                 Accessible.name: qsTranslate("FinnOS", "Search installed apps")
                 onTextChanged: grid.currentIndex = 0
@@ -79,36 +80,43 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: search.text.length === 0
                     text: qsTranslate("FinnOS", "Search installed apps")
-                    font: search.font; color: "#B3FFFFFF"
+                    font: search.font; color: FinnTheme.mute
                 }
             }
         }
         Rectangle {
-            anchors.right: field.left; anchors.rightMargin: 25
+            anchors.right: field.left; anchors.rightMargin: 15
             y: field.y; height: 44; radius: 22
-            width: Math.min(field.x - 41, Math.max(92, Math.ceil(profileName.implicitWidth) + 59))
+            width: Math.min(field.x - 31, Math.max(92, Math.ceil(profileName.implicitWidth) + 59))
             color: field.color
             FinnAvatar { x: 7; y: 7; width: 30; height: 30 }
             Text {
                 id: profileName
                 x: 47; width: parent.width - 57; height: 44; verticalAlignment: Text.AlignVCenter
-                text: ShellCorona.currentDisplayName; color: "white"
+                text: ShellCorona.currentDisplayName; color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily; font.pixelSize: 16
                 elide: Text.ElideRight
             }
         }
         Rectangle {
-            anchors.left: field.right; anchors.leftMargin: 25
+            anchors.left: field.right; anchors.leftMargin: 15
             y: field.y; width: 118; height: 44; radius: 22; color: field.color
             Row {
                 anchors.centerIn: parent; spacing: 15
                 Repeater {
                     model: ["moon-02","restart","power"]
-                    delegate: Image {
+                    delegate: FinnIcon {
                         required property string modelData
                         required property int index
-                        width: 22; height: 22
-                        source: "qrc:/launcher/start-" + modelData + ".svg"
+                        size: 22
+                        name: modelData === "moon-02" ? "moon" : modelData
+                        tint: FinnTheme.ink
+                        HoverHandler { id: powerHover }
+                        scale: powerHover.hovered && !FinnTheme.reducedMotion ? 1.10 : 1
+                        Behavior on scale {
+                            enabled: !FinnTheme.reducedMotion
+                            NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                        }
                         Accessible.role: Accessible.Button
                         Accessible.name: [qsTranslate("FinnOS","Sleep"),qsTranslate("FinnOS","Restart"),qsTranslate("FinnOS","Shut down")][index]
                         Accessible.onPressAction: root.powerRequest = modelData
@@ -120,7 +128,7 @@ FocusScope {
         GridView {
             id: grid
             anchors.horizontalCenter: parent.horizontalCenter
-            y: field.y + 102
+            y: field.y + field.height + 30
             width: Math.min(9, Math.max(1, Math.floor(parent.width / 99))) * 99
             height: Math.max(0, root.dockTop / root.unit - y - 16)
             cellWidth: 99; cellHeight: 100; clip: true
@@ -136,22 +144,33 @@ FocusScope {
                 id: tile
                 required property var modelData
                 width: 99; height: 94; radius: 14
-                color: hover.hovered || (grid.activeFocus && GridView.isCurrentItem) ? "#22FFFFFF" : "transparent"
+                color: hover.hovered || (grid.activeFocus && GridView.isCurrentItem) ? FinnTheme.notifGlass : "transparent"
+                border.width: grid.activeFocus && GridView.isCurrentItem ? 2 : 0
+                border.color: FinnTheme.accent
+                Behavior on color {
+                    enabled: !FinnTheme.reducedMotion
+                    ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                }
                 Accessible.name: modelData.name
                 Accessible.role: Accessible.Button
                 Accessible.onPressAction: root.launch(modelData.appId)
                 FinnIcon {
                     name: tile.modelData.icon; size: 64; monochrome: false
+                    scale: FinnTheme.reducedMotion ? 1 : (tap.pressed ? 0.93 : (hover.hovered ? 1.07 : 1))
+                    Behavior on scale {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
                 Text {
                     y: 69; height: 22; width: parent.width
                     horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                     text: tile.modelData.name; elide: Text.ElideRight
-                    font.family: FinnTheme.fontFamily; font.pixelSize: 16; color: "white"
+                    font.family: FinnTheme.fontFamily; font.pixelSize: 16; color: FinnTheme.ink
                 }
                 HoverHandler { id: hover }
-                TapHandler { onTapped: root.launch(tile.modelData.appId) }
+                TapHandler { id: tap; onTapped: root.launch(tile.modelData.appId) }
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: {
@@ -169,7 +188,7 @@ FocusScope {
         Text {
             anchors.centerIn: grid; visible: grid.count === 0
             text: qsTranslate("FinnOS","No matching installed apps")
-            font.family: FinnTheme.fontFamily; font.pixelSize: 16; color: "white"
+            font.family: FinnTheme.fontFamily; font.pixelSize: 16; color: FinnTheme.ink
         }
     }
     FinnContextMenu {

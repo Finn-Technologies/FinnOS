@@ -1,11 +1,11 @@
 import QtQuick
 import FinnUI 1.0
 
-// Exact Figma Control Center (11:19 / 11:216: 444x256, r=12):
+// Exact Figma Control Center (11:19 / 11:216: 444x300, r=12):
 // - Top-left: Network (Wi-Fi/Ethernet, 211x42 or 211x94) & Bluetooth (211x42) toggle tiles
 // - Top-right: Media Control card (211x94, 82x82 art well, clamped progress bar, transport buttons)
 // - Middle: Full-width Brightness (432x38) & Volume (432x38) pill sliders with live readouts
-// - Bottom: 50px frosted footer bar at y=206 with Battery/Power status, Dark/Light toggle,
+// - Bottom: 50px frosted footer bar at y=250 with Battery/Power status, Dark/Light toggle,
 //   Appearance settings, and System Settings (settings-03).
 Item {
     id: root
@@ -21,13 +21,14 @@ Item {
     readonly property real clampedMediaProgress: Math.max(0.0, Math.min(1.0, ShellCorona.mediaProgress))
 
     width: 444
-    height: 256
+    height: 300
     enabled: shown
     focus: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * 10 }
-    scale: 0.975 + 0.025 * openSpring.value
+    property real presentationScale: 1
+    scale: presentationScale * (0.975 + 0.025 * openSpring.value)
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTranslate("FinnOS", "Quick Settings")
@@ -110,7 +111,9 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
-        outerShadow: true
+        fillColor: FinnTheme.notifGlass
+        borderWidth: FinnTheme.highContrast ? 1 : 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }
@@ -137,8 +140,8 @@ Item {
                         ? FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.90 : 0.92)
                         : FinnTheme.withAlpha(FinnTheme.tile, 0.76))
                 borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.06)
-                borderWidth: 0.75
-                specularRim: true
+                borderWidth: FinnTheme.highContrast ? 1 : 0
+                specularRim: false
 
                 Behavior on color {
                     enabled: !FinnTheme.reducedMotion
@@ -338,8 +341,8 @@ Item {
                 radius: FinnTheme.radiusSm
                 color: FinnTheme.withAlpha(FinnTheme.tile, 0.76)
                 borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.06)
-                borderWidth: 0.75
-                specularRim: true
+                borderWidth: FinnTheme.highContrast ? 1 : 0
+                specularRim: false
 
                 Accessible.role: Accessible.Grouping
                 Accessible.name: qsTranslate("FinnOS", "Media playback")
@@ -632,10 +635,10 @@ Item {
             }
         }
 
-        // Exact 50px Bottom Bar at y=206 with rounded bottom corners matching panel
+        // Exact 50px Bottom Bar at y=250 with rounded bottom corners matching panel
         FinnSquircle {
             x: 0
-            y: 206
+            anchors.bottom: parent.bottom
             width: 444
             height: 50
             topLeftRadius: 0

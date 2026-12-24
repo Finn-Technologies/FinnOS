@@ -7,14 +7,13 @@
 #define FINN_UI_QML_FINN_QML_TYPES_HPP
 
 #include <QColor>
-#include <QElapsedTimer>
+#include <QAbstractAnimation>
 #include <QImage>
 #include <QObject>
 #include <QQuickImageProvider>
 #include <QQuickPaintedItem>
 #include <QSizeF>
 #include <QString>
-#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -252,7 +251,7 @@ private:
 };
 
 // Analytic 120Hz spring physics object exposed to QML.
-class FinnSpringValue : public QObject {
+class FinnSpringValue : public QAbstractAnimation {
     Q_OBJECT
     Q_PROPERTY(double value READ value NOTIFY valueChanged)
     Q_PROPERTY(double target READ target WRITE setTarget NOTIFY targetChanged)
@@ -269,7 +268,8 @@ public:
     double velocity() const { return spring_.velocity(); }
     QString preset() const { return preset_; }
     void setPreset(const QString& name);
-    bool running() const { return timer_.isActive(); }
+    bool running() const { return state() == Running; }
+    int duration() const override { return -1; }
 
     Q_INVOKABLE void snap(double value);
     Q_INVOKABLE void impulse(double velocityDelta, double newTarget);
@@ -282,13 +282,12 @@ signals:
     void settled();
 
 private:
-    void tick();
+    void updateCurrentTime(int elapsed) override;
     static SpringParams paramsForPreset(const QString& name);
 
     SpringAnimator spring_{springs::kSmooth, 0.0};
     QString preset_ = QStringLiteral("smooth");
-    QTimer timer_;
-    QElapsedTimer clock_;
+    int last_frame_ms_ = 0;
 };
 
 // Custom QQuickPaintedItem drawing Figma cornerSmoothing=0.6 superellipses

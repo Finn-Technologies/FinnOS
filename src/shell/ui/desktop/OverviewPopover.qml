@@ -17,7 +17,8 @@ Item {
     }
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * 8 }
-    scale: 0.985 + 0.015 * openSpring.value
+    property real presentationScale: 1
+    scale: presentationScale * (0.985 + 0.015 * openSpring.value)
 
     FinnSpring { id: openSpring; preset: "snappy" }
     Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)
@@ -29,6 +30,9 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
+        fillColor: FinnTheme.notifGlass
+        borderWidth: FinnTheme.highContrast ? 1 : 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }

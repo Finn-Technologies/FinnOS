@@ -345,7 +345,7 @@ SettingsData parse_settings(std::string_view text) {
         }
     }
     if (d.dock_pins.empty()) {
-        d.dock_pins = {"files", "terminal", "notes", "store", "settings"};
+        d.dock_pins = {"files", "terminal", "notes", "store", "settings", "calculator"};
     }
     return d;
 }

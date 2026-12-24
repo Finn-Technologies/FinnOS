@@ -79,7 +79,7 @@ Row {
     readonly property real fuseBlend: smoothstep(0.32, 0.42, dockProgress)
     readonly property real halfGapGrow: 7.5 * mergeT
 
-    readonly property color pillFill: FinnTheme.dark ? "#8C111622" : "#8CFFFFFF"
+    readonly property color pillFill: FinnTheme.notifGlass
     readonly property color pillBorder: FinnTheme.dark
         ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1C000000"
     readonly property real pillGlassOpacity: 1.0 - fuseBlend
@@ -118,7 +118,8 @@ Row {
             shadow: false
             fillColor: root.pillFill
             borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: FinnTheme.highContrast ? 1 : 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -703,7 +704,7 @@ Row {
                             x: Math.round((parent.width - width) / 2) + tileWrap.dragOffsetX
                             y: tileWrap.dragging && !FinnTheme.reducedMotion ? -17 : Math.round((parent.height - height) / 2)
                             z: tileWrap.dragging ? 20 : 1
-                            scale: tileWrap.dragging ? 1 : (iconMa.containsPress ? 0.94 : 1.0)
+                            scale: tileWrap.dragging || FinnTheme.reducedMotion ? 1 : (iconMa.containsPress ? 0.94 : (iconMa.containsMouse ? 1.10 : 1))
                             Behavior on scale {
                                 enabled: !FinnTheme.reducedMotion
                                 NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
@@ -861,7 +862,8 @@ Row {
             shadow: false
             fillColor: root.pillFill
             borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: FinnTheme.highContrast ? 1 : 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -904,7 +906,12 @@ Row {
                 FinnIcon {
                     anchors.centerIn: parent
                     name: "search-01"
-                    size: 24
+                    size: 28
+                    scale: FinnTheme.reducedMotion ? 1 : (searchMa.containsPress ? 0.90 : (searchMa.containsMouse ? 1.08 : 1))
+                    Behavior on scale {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
                     tint: FinnTheme.ink
                 }
 
@@ -942,7 +949,12 @@ Row {
                 FinnIcon {
                     anchors.centerIn: parent
                     name: "home-filled"
-                    size: 24
+                    size: 28
+                    scale: FinnTheme.reducedMotion ? 1 : (homeMa.containsPress ? 0.90 : (homeMa.containsMouse ? 1.08 : 1))
+                    Behavior on scale {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
                     tint: FinnTheme.ink
                 }
 
@@ -983,7 +995,12 @@ Row {
                 FinnIcon {
                     anchors.centerIn: parent
                     name: "view-open-windows"
-                    size: 24
+                    size: 28
+                    scale: FinnTheme.reducedMotion ? 1 : (overviewMa.containsPress ? 0.90 : (overviewMa.containsMouse ? 1.08 : 1))
+                    Behavior on scale {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
                     tint: FinnTheme.ink
                 }
 
@@ -1026,7 +1043,8 @@ Row {
             shadow: false
             fillColor: root.pillFill
             borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: FinnTheme.highContrast ? 1 : 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -1051,7 +1069,7 @@ Row {
 
             FinnIcon {
                 name: ShellCorona.volumeIcon
-                size: 24
+                size: 28
                 tint: FinnTheme.ink
                 opacity: (!ShellCorona.audioAvailable || ShellCorona.audioMuted) ? 0.50 : 1.0
                 anchors.verticalCenter: parent.verticalCenter
@@ -1059,7 +1077,7 @@ Row {
 
             FinnIcon {
                 name: ShellCorona.networkIcon
-                size: 24
+                size: 28
                 tint: FinnTheme.ink
                 opacity: ShellCorona.networkActive ? 1.0 : 0.50
                 anchors.verticalCenter: parent.verticalCenter
@@ -1071,7 +1089,7 @@ Row {
 
                 FinnIcon {
                     name: ShellCorona.batteryIcon
-                    size: 24
+                    size: 28
                     tint: (ShellCorona.batteryAvailable && !ShellCorona.batteryCharging && ShellCorona.batteryPercent <= 15)
                         ? FinnTheme.danger
                         : FinnTheme.ink
@@ -1117,7 +1135,8 @@ Row {
             shadow: false
             fillColor: root.pillFill
             borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: FinnTheme.highContrast ? 1 : 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -1142,6 +1161,7 @@ Row {
 
             Text {
                 text: ShellCorona.dockDateText
+                opacity: FinnTheme.highContrast ? 1 : 0.7
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 16

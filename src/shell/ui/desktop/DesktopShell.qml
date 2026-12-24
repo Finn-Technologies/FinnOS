@@ -5,7 +5,7 @@ import FinnShell 1.0
 // Desktop Form-Factor Containment (Plasma-style + 1:1 Figma FinnOS - Abhi):
 // - Centered 4-pill frosted glass bottom dock (713x44, y=height-59)
 // - Full-screen Home, Spotlight Search (300x44 + 350x228),
-//   Control Center (444x256), and Window Overview popovers.
+//   Control Center (444x300), and Window Overview popovers.
 Item {
     id: root
     anchors.fill: parent
@@ -39,7 +39,7 @@ Item {
     readonly property real popoverGap: Math.round(15 * root.uiScale)
     readonly property int dockRightGroupW: 130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154
     readonly property int dockBaseTotalW: 254 + 15 + dockRightGroupW
-    readonly property real dockRightEdge: Math.min(width - dockMargin, Math.round((width + dockBaseTotalW * uiScale) / 2))
+    readonly property real dockRightEdge: Math.min(width - dockMargin, Math.round(width / 2 + (dockRightGroupW - 65) * uiScale))
 
     // Click outside open popover to dismiss cleanly
     MouseArea {
@@ -116,21 +116,21 @@ Item {
         id: spotlight
         anchors.horizontalCenter: parent.horizontalCenter
         readonly property int topClearance: ShellCorona.hasNotch ? Math.max(24, ShellCorona.notchHeight + 8) : 24
-        y: Math.max(topClearance, Math.min(Math.round(parent.height * 0.28),
+        y: Math.max(topClearance, Math.min(Math.round(parent.height * 0.30),
             Math.max(topClearance, unifiedTaskbar.y - root.popoverGap - height * root.popoverScale)))
-        scale: root.popoverScale
+        presentationScale: root.popoverScale
         transformOrigin: Item.Top
         shown: ShellCorona.activePanel === "search"
         z: 20
     }
 
-    // Control Center Popover (Figma 11:19 / 11:216: 444x256 aligned right of dock, scaled)
+    // Control Center Popover (Figma 11:19 / 11:216: 444x300 aligned right of dock, scaled)
     ControlCenterPopover {
         id: controlCenter
-        x: Math.min(parent.width - width - 16, Math.max(16, unifiedTaskbar.restRight - width))
+        x: Math.min(parent.width - 16, Math.max(16 + width * root.popoverScale, unifiedTaskbar.restRight)) - width
         anchors.bottom: unifiedTaskbar.top
         anchors.bottomMargin: root.popoverGap
-        scale: root.popoverScale
+        presentationScale: root.popoverScale
         transformOrigin: Item.BottomRight
         shown: ShellCorona.activePanel === "control"
         z: 20
@@ -139,10 +139,10 @@ Item {
     // Notification Center Popover (380x440 aligned right of dock, scaled)
     NotificationCenterPopover {
         id: notificationCenter
-        x: Math.min(parent.width - width - 16, Math.max(16, unifiedTaskbar.restRight - width))
+        x: Math.min(parent.width - 16, Math.max(16 + width * root.popoverScale, unifiedTaskbar.restRight)) - width
         anchors.bottom: unifiedTaskbar.top
         anchors.bottomMargin: root.popoverGap
-        scale: root.popoverScale
+        presentationScale: root.popoverScale
         transformOrigin: Item.BottomRight
         shown: ShellCorona.activePanel === "notifications"
         z: 20
@@ -154,7 +154,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: unifiedTaskbar.top
         anchors.bottomMargin: Math.round(12 * root.uiScale)
-        scale: root.popoverScale
+        presentationScale: root.popoverScale
         transformOrigin: Item.Bottom
         shown: ShellCorona.activePanel === "windows"
         z: 20
@@ -169,7 +169,7 @@ Item {
         readonly property real scaledW: dock.width * root.uiScale
         readonly property real restLeft: dock.x + (dock.width - scaledW) / 2.0
         readonly property real restRight: restLeft + scaledW
-        readonly property real floatMargin: Math.round(20 * root.uiScale)
+        readonly property real floatMargin: Math.round(15 * root.uiScale)
         readonly property real dockedBarHeight: ShellCorona.dockedBarHeight
         readonly property real floatingBarHeight: 44 * root.uiScale
         readonly property real barHeight: floatingBarHeight + (dockedBarHeight - floatingBarHeight) * dock.expandT
@@ -181,7 +181,9 @@ Item {
         y: Math.max(0, barBottom - barHeight)
         radius: FinnTheme.radiusLg * root.uiScale * (1.0 - dock.expandT)
         shadow: false
-        borderWidth: 0.75 - 0.25 * dock.expandT
+        fillColor: dock.pillFill
+        borderWidth: FinnTheme.highContrast ? 1 : 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
         z: 29
         visible: opacity > 0.01
