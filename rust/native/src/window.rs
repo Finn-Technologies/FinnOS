@@ -173,6 +173,17 @@ impl<C: Client> App<C> {
             .with_decorations(false)
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(360, 480));
+        #[cfg(target_os = "linux")]
+        let attrs = {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            // Keep the executable identity separate from the localized window title.
+            let exe = std::env::current_exe()?;
+            let id = exe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("Missing application identity")?;
+            attrs.with_name(id, id)
+        };
         let win = Rc::new(events.create_window(attrs)?);
         let ctx = Context::new(win.clone())?;
         self.surface = Some(Surface::new(&ctx, win.clone())?);
