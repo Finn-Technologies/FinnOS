@@ -481,9 +481,15 @@ class T2FirmwareTest(unittest.TestCase):
                 (self.dest / (BT[:-4] + ".ptb.xz")).write_bytes(b"test")
             with contextlib.redirect_stdout(io.StringIO()) as stream:
                 self.api["installed_status"](self.profile, self.dest)
-            lines = stream.getvalue().splitlines()
-            self.assertEqual([line.rsplit(": ", 1)[-1] for line in lines], [str(expected)] * 2)
-            self.assertNotIn("formosa", stream.getvalue())
+            text = stream.getvalue()
+            lines = text.splitlines()
+            self.assertEqual(lines[0], f"Apple Wi-Fi firmware binaries for this family: {expected}")
+            self.assertEqual(lines[1], f"BCM4377 Bluetooth .bin and .ptb pairs for the same variant: {expected}")
+            if expected:
+                self.assertIn("formosa", text)
+                self.assertIn("missing", text)
+            else:
+                self.assertNotIn("(complete)", text)
 
     def test_expected_names_need_no_archive_and_follow_the_model(self):
         for model in (AIR, "MacBookPro16,3", "MacBookAir8,2"):
@@ -551,6 +557,43 @@ class T2FirmwareTest(unittest.TestCase):
         (self.dest / WIFI).symlink_to(self.dest / BT)
         with self.assertRaises(ValueError):
             self.api["install"]({WIFI: b"keep"}, self.dest)
+
+    def test_status_reports_variant_completeness(self):
+        self.dest.mkdir()
+        for name, data in (
+            ("brcmfmac4377b3-pcie.apple,fiji.bin", b"bin"),
+            ("brcmfmac4377b3-pcie.apple,fiji.txt", b"txt"),
+            ("brcmfmac4377b3-pcie.apple,fiji.clm_blob", b"clm"),
+            ("brcmbt4377b3-apple,formosa.bin", b"bt"),
+        ):
+            (self.dest / name).write_bytes(data)
+        with contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.api["installed_status"](self.profile, self.dest)
+        text = stream.getvalue()
+        self.assertIn("  fiji: bin, clm_blob, txt (missing txcap_blob)", text)
+        self.assertIn("  formosa: bin (missing ptb)", text)
+
+    def test_archive_accepts_brcm_prefix_and_ignores_unrelated_files(self):
+        self.pack([
+            ("brcm/" + WIFI, b"wifi"),
+            ("brcm/brcmfmac4377b3-pcie.apple,fiji.txt", b"txt"),
+            ("brcm/README.txt", b"not firmware"),
+            ("unrelated.bin", b"junk"),
+            (BT, b"bt"),
+            ("brcm/" + BT[:-4] + ".ptb", b"ptb"),
+        ])
+        selected = self.api["select_files"](self.archive, self.profile)
+        self.assertEqual(set(selected), {WIFI, WIFI[:-4] + ".txt", BT, BT[:-4] + ".ptb"})
+        self.assertEqual(selected[WIFI], b"wifi")
+        self.assertEqual(selected[WIFI[:-4] + ".txt"], b"txt")
+
+    def test_preview_shows_variants_and_missing_calibration(self):
+        self.pack([(WIFI, b"wifi"), (BT, b"bt"), (BT[:-4] + ".ptb", b"ptb")])
+        output = subprocess.check_output([FIRMWARE, self.archive, "--model", AIR], text=True)
+        self.assertIn("Apple Wi-Fi variants:", output)
+        self.assertIn("fiji: bin (missing txt, clm_blob, txcap_blob)", output)
+        self.assertIn("formosa: bin, ptb (complete)", output)
+        self.assertIn("Preview only", output)
 
     def test_reject_wrong_radio_paths_duplicates_and_links(self):
         for entries in ([("brcmfmac4364b2-pcie.apple,test.bin", b"x")],

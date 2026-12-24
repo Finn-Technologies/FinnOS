@@ -84,7 +84,7 @@ finn-t2-firmware ~/Downloads/firmware.tar
 sudo finn-t2-firmware ~/Downloads/firmware.tar --install --accept-license
 ```
 
-The helper reads a local archive, checks the detected MacBook and selects files for its radio family. It refuses conflicting files and never reloads active drivers. Restart, then test Wi-Fi association and Bluetooth pairing. Changes made only in a live session disappear at reboot. Use 5 GHz Wi-Fi if Bluetooth audio breaks up on 2.4 GHz.
+The helper reads a local archive, checks the detected MacBook and selects files for its radio family. It accepts the flat archive from the official script as well as files stored under a leading `brcm/` prefix, ignores unrelated entries, and refuses duplicate radio files, path traversal, links to missing entries and conflicting installed files. The preview and `--status` show each radio variant separately and name missing `.txt`, `.clm_blob`, `.txcap_blob` or Bluetooth `.ptb` files. It never reloads active drivers. Restart, then test Wi-Fi association and Bluetooth pairing. Changes made only in a live session disappear at reboot. Use 5 GHz Wi-Fi if Bluetooth audio breaks up on 2.4 GHz.
 
 ## Capture a hardware report
 

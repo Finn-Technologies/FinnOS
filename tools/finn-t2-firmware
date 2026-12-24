@@ -13,8 +13,11 @@ import tempfile
 
 
 WIFI = re.compile(r"brcmfmac(4355c1|4364b[23]|4377b3)-pcie\.apple(?:,[A-Za-z0-9_-]+)?\.(bin|txt|clm_blob|txcap_blob)")
-BLUETOOTH = re.compile(r"brcmbt43[0-9]{2}[a-z][0-9]-apple,[a-z0-9_-]+\.(bin|ptb)")
+BLUETOOTH = re.compile(r"brcmbt43[0-9]{2}[a-z][0-9]-apple,([a-z0-9_-]+)\.(bin|ptb)")
 MAX_BYTES = 128 << 20
+MAX_ENTRIES = 4096
+WIFI_EXTS = ("bin", "txt", "clm_blob", "txcap_blob")
+BLUETOOTH_EXTS = ("bin", "ptb")
 
 
 def radio_prefixes(profile):
@@ -40,6 +43,49 @@ def bluetooth_pairs(names):
                if name.startswith("brcmbt") and name.endswith(".bin"))
 
 
+def group_variants(names):
+    wifi = {}
+    bluetooth = {}
+    for name in names:
+        match = WIFI.fullmatch(name)
+        if match:
+            variant = match.group(0).split("-pcie.apple", 1)[1]
+            variant = variant[1:].split(".", 1)[0] if variant.startswith(",") else "(default)"
+            wifi.setdefault(variant, set()).add(match.group(2))
+            continue
+        match = BLUETOOTH.fullmatch(name)
+        if match:
+            variant = name.split("-apple,", 1)[1].rsplit(".", 1)[0]
+            bluetooth.setdefault(variant, set()).add(match.group(2))
+    return wifi, bluetooth
+
+
+def describe_variants(label, variants, expected):
+    if not variants:
+        return
+    print(f"{label}:")
+    for variant in sorted(variants):
+        present = sorted(variants[variant])
+        missing = [ext for ext in expected if ext not in variants[variant]]
+        if missing:
+            print(f"  {variant}: {', '.join(present)} (missing {', '.join(missing)})")
+        else:
+            print(f"  {variant}: {', '.join(present)} (complete)")
+
+
+def describe_selection(files, profile):
+    wifi, bluetooth = group_variants(files)
+    describe_variants("Apple Wi-Fi variants", wifi, WIFI_EXTS)
+    if profile["bluetooth_driver"] == "hci_bcm4377":
+        describe_variants("BCM4377 Bluetooth variants", bluetooth, BLUETOOTH_EXTS)
+        if not bluetooth_pairs(files):
+            found = ", ".join(
+                f"{variant} ({', '.join(sorted(exts))})" for variant, exts in sorted(bluetooth.items())
+            ) or "none"
+            print("BCM4377 Bluetooth needs both .bin and .ptb for the same variant. "
+                  f"Found: {found}. Export from macOS Monterey or later.")
+
+
 def installed_status(profile, directory):
     prefixes = radio_prefixes(profile)
     names = set()
@@ -57,6 +103,20 @@ def installed_status(profile, directory):
     print(f"Apple Wi-Fi firmware binaries for this family: {wifi}")
     if profile["bluetooth_driver"] == "hci_bcm4377":
         print(f"BCM4377 Bluetooth .bin and .ptb pairs for the same variant: {bluetooth_pairs(names)}")
+    wifi_groups, bluetooth_groups = group_variants(names)
+    describe_variants("Apple Wi-Fi variants", wifi_groups, WIFI_EXTS)
+    if profile["bluetooth_driver"] == "hci_bcm4377":
+        describe_variants("BCM4377 Bluetooth variants", bluetooth_groups, BLUETOOTH_EXTS)
+
+
+def archive_member_name(name):
+    if name.startswith("./"):
+        name = name[2:]
+    if name.startswith("brcm/"):
+        name = name[5:]
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        raise ValueError(f"Unexpected firmware path {name!r}")
+    return name
 
 
 def select_files(archive, profile):
@@ -65,15 +125,23 @@ def select_files(archive, profile):
         raise ValueError("Expected a local, uncompressed firmware.tar up to 128 MiB")
     data = {}
     total = 0
+    entries = 0
     with tarfile.open(archive, "r:") as tar:
         for member in tar:
-            name = member.name
-            if (len(data) >= 4096 or len(name) > 200 or name in data
-                    or not (WIFI.fullmatch(name) or BLUETOOTH.fullmatch(name))):
-                raise ValueError(f"Unexpected or duplicate firmware entry {name!r}")
-            if member.islnk() and member.linkname in data and not member.size:
+            entries += 1
+            if entries > MAX_ENTRIES:
+                raise ValueError("Archive has too many entries")
+            name = archive_member_name(member.name)
+            if not (WIFI.fullmatch(name) or BLUETOOTH.fullmatch(name)):
+                continue
+            if name in data:
+                raise ValueError(f"Duplicate firmware entry {name!r}")
+            if member.islnk() and not member.size:
+                linkname = archive_member_name(member.linkname)
+                if linkname not in data:
+                    raise ValueError(f"Invalid firmware link {name!r}")
                 # Method 2 represents identical payloads as earlier tar members.
-                payload = data[member.linkname]
+                payload = data[linkname]
             elif member.isfile() and not member.issparse() and 0 < member.size <= 16 << 20:
                 payload = tar.extractfile(member).read()
             else:
@@ -160,10 +228,7 @@ def main():
         if not args.install:
             for name in sorted(files):
                 print(f"  {name}")
-        if profile["bluetooth_driver"] == "hci_bcm4377":
-            if not bluetooth_pairs(files):
-                print("BCM4377 Bluetooth needs both .bin and .ptb for the same variant. "
-                      "Export from macOS Monterey or later.")
+        describe_selection(files, profile)
         if args.install:
             count = install(files, Path("/usr/lib/firmware/brcm"))
             print(f"Installed {count} new files. Restart before testing Wi-Fi and Bluetooth.")
