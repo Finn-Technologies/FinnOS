@@ -44,3 +44,6 @@ path = "src/bin/finn-login-auth.rs"
 [[bin]]
 name = "finn-update"
 path = "src/bin/finn-update.rs"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["webp"] }

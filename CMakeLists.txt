@@ -63,6 +63,9 @@ if(FINN_BUILD_BENCHMARKS)
     add_subdirectory(bench)
 endif()
 
+install(FILES assets/wallpaper/default.webp assets/wallpaper/dark.webp assets/wallpaper/dunes.webp
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/finn/wallpaper"
+)
 install(FILES assets/apps.registry
     DESTINATION "${CMAKE_INSTALL_DATADIR}/finn"
 )

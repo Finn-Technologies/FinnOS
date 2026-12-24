@@ -205,3 +205,12 @@ keep toolkit zoom at 1, including Flatpak and D-Bus activation. For example,
 an 800 × 540 window takes 1400 × 945 pixels at 175% when space permits.
 The cursor size preference also uses logical units. The shell accounts for
 its fullscreen surface scale before fitting lock controls to the output.
+
+## Desktop wallpaper
+
+The desktop uses the light Figma crop in `assets/wallpaper/default.webp` when
+there is no explicit wallpaper selection. The dark crop and previous desert
+photo are installed as `dark.webp` and `dunes.webp`. To regenerate the two
+Figma crops from the original fills on Linux, run
+`cargo run --locked --manifest-path rust/Cargo.toml -p finn-tools-rs --example desktop_wallpaper`.
+The packaged WebP files avoid a full-size rotation during login.

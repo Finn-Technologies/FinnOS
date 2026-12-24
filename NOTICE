@@ -151,7 +151,8 @@ warranty.
 
 | Asset path | Notes from inspection | License status |
 |---|---|---|
-| `assets/wallpaper/default.webp` | No embedded EXIF/XMP/copyright metadata; git history notes export from Figma bundle (`8612b8e8`) | `UNVERIFIED` |
+| `assets/wallpaper/default.webp`, `dark.webp` | Rendered from the FinnOS Figma fills in `rust/desktop/` by the `desktop_wallpaper` example | `UNVERIFIED` |
+| `assets/wallpaper/dunes.webp` | No embedded EXIF/XMP/copyright metadata; git history notes export from Figma bundle (`8612b8e8`) | `UNVERIFIED` |
 | `assets/wallpaper/setup.webp` | No embedded EXIF/XMP/copyright metadata; git history notes export from Figma bundle (`39efb2b3`) | `UNVERIFIED` |
 | `assets/models/finn_lamp_lit.glb`, `finn_lamp_unlit.glb` | glTF 2.0 (`Khronos glTF Blender I/O v5.3.43`); no embedded copyright/license field in glTF JSON | `UNVERIFIED` |
 | `assets/icons/shell/*` (excluding `display.svg`, `moon.svg`) | No per-file headers; `LICENSE-hugeicons.md` states FinnOS-authored, but HugeIcons-style filenames exist | `UNVERIFIED` |
