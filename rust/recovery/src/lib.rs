@@ -194,11 +194,15 @@ pub struct PartitionInfo {
     pub partuuid: String,
     pub parttype: String,
     pub mountpoint: String,
+    #[serde(default)]
+    pub read_only: bool,
     pub is_esp: bool,
     pub is_bios_boot: bool,
     pub is_extended: bool,
     pub is_logical: bool,
     pub is_recovery_part: bool,
+    #[serde(default)]
+    pub is_ab_partition: bool,
     pub can_shrink: bool,
     pub shrink_reason: String,
     pub min_size_bytes: u64,
@@ -219,6 +223,8 @@ pub struct DiskInfo {
     pub removable: bool,
     pub read_only: bool,
     pub is_live_medium: bool,
+    #[serde(default)]
+    pub mountpoint: String,
     pub esp_partition_path: String,
     pub esp_size_bytes: u64,
     pub esp_free_bytes: u64,
@@ -556,6 +562,117 @@ fn is_bios_boot_parttype(parttype: &str) -> bool {
     parttype.eq_ignore_ascii_case("21686148-6449-6e6f-744e-656564454649")
 }
 
+fn is_fat_esp_fs(fstype: &str) -> bool {
+    matches!(
+        fstype.trim().to_ascii_lowercase().as_str(),
+        "vfat" | "fat32" | "fat16"
+    )
+}
+
+fn is_linux_root_fs(fstype: &str) -> bool {
+    matches!(fstype.trim().to_ascii_lowercase().as_str(), "ext4" | "btrfs")
+}
+
+fn is_ab_volume_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "finnos_a" | "finnos_b" | "finnos_data"
+    )
+}
+
+pub fn is_ab_partition(part: &PartitionInfo) -> bool {
+    part.is_ab_partition
+        || is_ab_volume_name(&part.label)
+        || is_ab_volume_name(&part.partlabel)
+}
+
+fn is_system_mount(m: &str) -> bool {
+    matches!(
+        m,
+        "/" | "/boot" | "/boot/efi" | "/run/finn/recovery" | "/run/archiso"
+    ) || m.starts_with("/run/archiso/")
+}
+
+fn direct_mountpoint(v: &Value) -> String {
+    let mp = json_str(v, "mountpoint");
+    if !mp.is_empty() {
+        return mp;
+    }
+    if let Some(arr) = v.get("mountpoints").and_then(|x| x.as_array()) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if !s.is_empty() {
+                    return s.to_owned();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn recursive_mountpoint(v: &Value) -> String {
+    let mp = direct_mountpoint(v);
+    if !mp.is_empty() {
+        return mp;
+    }
+    if let Some(children) = v.get("children").and_then(|x| x.as_array()) {
+        for child in children {
+            let nested = recursive_mountpoint(child);
+            if !nested.is_empty() {
+                return nested;
+            }
+        }
+    }
+    String::new()
+}
+
+fn recursive_read_only(v: &Value) -> bool {
+    if json_bool(v, "ro").unwrap_or(false) {
+        return true;
+    }
+    if let Some(children) = v.get("children").and_then(|x| x.as_array()) {
+        for child in children {
+            if recursive_read_only(child) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn node_backs_running_system(v: &Value, live_backing_disk: &str) -> bool {
+    if !live_backing_disk.is_empty() {
+        let name = json_str(v, "name");
+        let path = json_str(v, "path");
+        if (!name.is_empty() && (name == live_backing_disk || format!("/dev/{name}") == live_backing_disk))
+            || (!path.is_empty() && path == live_backing_disk)
+        {
+            return true;
+        }
+    }
+    if is_system_mount(&json_str(v, "mountpoint")) {
+        return true;
+    }
+    if let Some(arr) = v.get("mountpoints").and_then(|x| x.as_array()) {
+        if arr
+            .iter()
+            .filter_map(|x| x.as_str())
+            .any(is_system_mount)
+        {
+            return true;
+        }
+    }
+    if let Some(children) = v.get("children").and_then(|x| x.as_array()) {
+        if children
+            .iter()
+            .any(|c| node_backs_running_system(c, live_backing_disk))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn classify_partition_os(p: &PartitionInfo) -> (OsKind, String) {
     let lbl = p.label.to_ascii_lowercase();
     let plbl = p.partlabel.to_ascii_lowercase();
@@ -594,9 +711,12 @@ fn parse_partition(v: &Value, parent_path: &str) -> PartitionInfo {
     let is_extended = matches!(parttype.as_str(), "0x05" | "0x0f" | "0x5" | "0xf");
     let is_recovery_part = label.eq_ignore_ascii_case("FINNOS_RECOVERY")
         || partlabel.eq_ignore_ascii_case("FINNOS_RECOVERY");
+    let is_ab_part = is_ab_volume_name(&label) || is_ab_volume_name(&partlabel);
     let size_bytes = json_u64(v, "size");
     let fs_avail_bytes = json_u64(v, "fsavail");
     let part_number = parse_part_number(&name);
+    let mountpoint = recursive_mountpoint(v);
+    let read_only = recursive_read_only(v);
 
     let mut p = PartitionInfo {
         name,
@@ -612,12 +732,14 @@ fn parse_partition(v: &Value, parent_path: &str) -> PartitionInfo {
         uuid: json_str(v, "uuid"),
         partuuid: json_str(v, "partuuid"),
         parttype,
-        mountpoint: json_str(v, "mountpoint"),
+        mountpoint,
+        read_only,
         is_esp,
         is_bios_boot,
         is_extended,
         is_logical: part_number >= 5,
         is_recovery_part,
+        is_ab_partition: is_ab_part,
         can_shrink: false,
         shrink_reason: String::new(),
         min_size_bytes: 0,
@@ -629,7 +751,15 @@ fn parse_partition(v: &Value, parent_path: &str) -> PartitionInfo {
     p.os_kind = kind;
     p.os_name = os_name;
 
-    if matches!(fstype.as_str(), "ntfs" | "ext4" | "btrfs") && !is_esp && size_bytes >= 24 * GIB {
+    if is_esp {
+        p.shrink_reason = "EFI System Partition cannot be shrunk".into();
+    } else if is_recovery_part {
+        p.shrink_reason = "FinnOS Recovery partition holds the offline OS image".into();
+    } else if is_ab_part {
+        p.shrink_reason = "A/B system slots and data volumes must keep their layout".into();
+    } else if fstype == "apfs" {
+        p.shrink_reason = "APFS resize is not supported offline".into();
+    } else if matches!(fstype.as_str(), "ntfs" | "ext4" | "btrfs") && size_bytes >= 24 * GIB {
         let used = size_bytes.saturating_sub(fs_avail_bytes);
         let floor = if fs_avail_bytes > 0 {
             used.saturating_add(4 * GIB)
@@ -642,10 +772,6 @@ fn parse_partition(v: &Value, parent_path: &str) -> PartitionInfo {
         } else {
             p.shrink_reason = "Insufficient free space inside partition to shrink safely".into();
         }
-    } else if is_esp {
-        p.shrink_reason = "EFI System Partition cannot be shrunk".into();
-    } else if fstype == "apfs" {
-        p.shrink_reason = "APFS resize is not supported offline".into();
     }
     p
 }
@@ -687,8 +813,8 @@ pub fn parse_lsblk_json(json: &str, live_backing_disk: &str) -> Result<Vec<DiskI
             table_kind: parse_table_kind(&json_str(d, "pttype")),
             removable: json_bool(d, "rm").unwrap_or(false),
             read_only: json_bool(d, "ro").unwrap_or(false),
-            is_live_medium: !live_backing_disk.is_empty()
-                && (path == live_backing_disk || name == live_backing_disk),
+            is_live_medium: node_backs_running_system(d, live_backing_disk),
+            mountpoint: direct_mountpoint(d),
             ..Default::default()
         };
 
@@ -699,7 +825,7 @@ pub fn parse_lsblk_json(json: &str, live_backing_disk: &str) -> Result<Vec<DiskI
                     disk.esp_partition_path = p.path.clone();
                     disk.esp_size_bytes = p.size_bytes;
                     disk.esp_free_bytes = p.fs_avail_bytes;
-                    disk.esp_formatted = p.fstype == "vfat";
+                    disk.esp_formatted = is_fat_esp_fs(&p.fstype);
                 }
                 if p.is_bios_boot {
                     disk.has_bios_boot = true;
@@ -720,7 +846,7 @@ pub fn parse_lsblk_json(json: &str, live_backing_disk: &str) -> Result<Vec<DiskI
 }
 
 fn parse_bytes_field(s: &str) -> Option<u64> {
-    s.trim().strip_suffix('B').or(Some(s.trim()))?.parse::<u64>().ok()
+    s.trim().strip_suffix('B')?.parse::<u64>().ok()
 }
 
 /// Parse `parted -ms <disk> unit B print free` output into unallocated regions.
@@ -729,17 +855,20 @@ pub fn parse_parted_free_regions(output: &str) -> Vec<FreeRegion> {
     for line in output.lines() {
         let line = line.trim().trim_end_matches(';');
         let cols: Vec<&str> = line.split(':').collect();
-        if cols.len() >= 5 && cols[4].eq_ignore_ascii_case("free") {
+        if cols.len() == 5 && cols[4].eq_ignore_ascii_case("free") {
             let Some(start) = parse_bytes_field(cols[1]) else {
                 continue;
             };
-            let Some(end) = parse_bytes_field(cols[2]) else {
+            let Some(last) = parse_bytes_field(cols[2]) else {
                 continue;
             };
             let Some(size) = parse_bytes_field(cols[3]) else {
                 continue;
             };
-            if end > start && size > 0 {
+            let Some(end) = last.checked_add(1) else {
+                continue;
+            };
+            if last >= start && end - start == size && size >= 4 * MIB {
                 regions.push(FreeRegion {
                     start_bytes: start,
                     end_bytes: end,
@@ -762,7 +891,17 @@ pub fn find_best_free_region(disk: &DiskInfo, min_bytes: u64) -> Option<&FreeReg
 pub fn find_best_shrinkable_partition(disk: &DiskInfo) -> Option<&PartitionInfo> {
     disk.partitions
         .iter()
-        .filter(|p| p.can_shrink && !p.is_esp && p.size_bytes >= 24 * GIB)
+        .filter(|p| {
+            p.can_shrink
+                && !p.is_esp
+                && !p.is_recovery_part
+                && !p.is_bios_boot
+                && !p.is_extended
+                && !is_ab_partition(p)
+                && !p.read_only
+                && p.mountpoint.is_empty()
+                && p.size_bytes >= 24 * GIB
+        })
         .max_by_key(|p| p.size_bytes.saturating_sub(p.min_size_bytes))
 }
 
@@ -798,6 +937,84 @@ fn find_disk<'a>(disks: &'a [DiskInfo], path: &str) -> Option<&'a DiskInfo> {
     disks.iter().find(|d| d.path == path || d.name == path)
 }
 
+fn find_partition_owner<'a>(
+    disks: &'a [DiskInfo],
+    part_path: &str,
+) -> Option<(&'a DiskInfo, &'a PartitionInfo)> {
+    for d in disks {
+        if let Some(p) = d.partitions.iter().find(|p| p.path == part_path) {
+            return Some((d, p));
+        }
+    }
+    None
+}
+
+fn disk_busy_reason(disk: &DiskInfo) -> Option<String> {
+    if !disk.mountpoint.is_empty() {
+        return Some(format!(
+            "Unmount {} before modifying {}",
+            disk.mountpoint, disk.path
+        ));
+    }
+    for p in &disk.partitions {
+        if !p.mountpoint.is_empty() {
+            return Some(format!(
+                "Unmount {} ({}) before modifying {}",
+                p.path, p.mountpoint, disk.path
+            ));
+        }
+        if p.read_only {
+            return Some(format!(
+                "Partition {} on {} is read-only",
+                p.path, disk.path
+            ));
+        }
+    }
+    None
+}
+
+fn has_aligned_free_gap_mib(disk: &DiskInfo, required_mib: u64) -> bool {
+    disk.free_regions.iter().any(|r| {
+        if r.inside_extended
+            || r.end_bytes <= r.start_bytes
+            || r.end_bytes.saturating_sub(r.start_bytes) != r.size_bytes
+            || (disk.size_bytes > 0 && r.end_bytes > disk.size_bytes)
+        {
+            return false;
+        }
+        let first = (r.start_bytes / MIB)
+            .saturating_add(u64::from(r.start_bytes % MIB != 0))
+            .max(1);
+        let limit = r.end_bytes / MIB;
+        match first.checked_add(required_mib) {
+            Some(needed_end) => limit >= needed_end,
+            None => false,
+        }
+    })
+}
+
+fn validate_existing_bios_boot(disk: &DiskInfo) -> Result<(), String> {
+    let mut count = 0usize;
+    for p in &disk.partitions {
+        if !p.is_bios_boot && !is_bios_boot_parttype(&p.parttype) {
+            continue;
+        }
+        count += 1;
+        if count > 1
+            || !p.fstype.is_empty()
+            || p.size_bytes < MIB
+            || p.read_only
+            || !p.mountpoint.is_empty()
+        {
+            return Err(
+                "Invalid BIOS Boot partition (requires one blank writable partition >= 1 MiB)"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn reject(mode: InstallMode, fw: FirmwareMode, msg: impl Into<String>) -> InstallPlan {
     InstallPlan {
         valid: false,
@@ -808,14 +1025,106 @@ fn reject(mode: InstallMode, fw: FirmwareMode, msg: impl Into<String>) -> Instal
     }
 }
 
-fn pick_uefi_esp_plan(disk: &DiskInfo, plan: &mut InstallPlan, allow_carve: bool) {
-    if !disk.esp_partition_path.is_empty() {
+fn pick_uefi_esp_plan(
+    req: &InstallRequest,
+    disk: &DiskInfo,
+    disks: &[DiskInfo],
+    plan: &mut InstallPlan,
+    allow_carve: bool,
+) -> Result<(), String> {
+    let explicit_esp = !req.esp_partition.is_empty();
+    let esp_path = if explicit_esp {
+        req.esp_partition.as_str()
+    } else {
+        disk.esp_partition_path.as_str()
+    };
+
+    if !esp_path.is_empty() {
+        if let Some((owner, esp)) = find_partition_owner(disks, esp_path) {
+            let local = owner.path == disk.path;
+            if owner.is_live_medium || owner.read_only {
+                return Err(format!(
+                    "Cannot use EFI partition {} on live or read-only disk {}",
+                    esp.path, owner.path
+                ));
+            }
+            if !local && (owner.removable || owner.transport.eq_ignore_ascii_case("usb")) {
+                return Err(format!(
+                    "Cannot share EFI partition {} from removable disk {}",
+                    esp.path, owner.path
+                ));
+            }
+            if !esp.is_esp
+                || esp.is_recovery_part
+                || esp.is_bios_boot
+                || esp.is_extended
+                || is_ab_partition(esp)
+            {
+                return Err(format!(
+                    "Partition {} is not a valid EFI System Partition",
+                    esp.path
+                ));
+            }
+            if esp.read_only || !esp.mountpoint.is_empty() {
+                return Err(format!(
+                    "EFI partition {} must be unmounted and writable",
+                    esp.path
+                ));
+            }
+            if is_fat_esp_fs(&esp.fstype) {
+                let effective_size = if !explicit_esp && disk.esp_size_bytes > 0 {
+                    if esp.size_bytes > 0 {
+                        disk.esp_size_bytes.min(esp.size_bytes)
+                    } else {
+                        disk.esp_size_bytes
+                    }
+                } else {
+                    esp.size_bytes
+                };
+                if effective_size >= ESP_SPACIOUS_MIN_BYTES
+                    && disk.table_kind == PartitionTableKind::Gpt
+                {
+                    plan.esp_action = EspAction::UseExistingAtBoot;
+                    plan.bootloader = BootloaderStrategy::SystemdBoot;
+                } else {
+                    plan.esp_action = EspAction::UseExistingAtBootEfi;
+                    plan.bootloader = BootloaderStrategy::GrubUefi;
+                    plan.auto_fixes.push(format!(
+                        "Small existing ESP ({} MiB) mounted at /boot/efi using GRUB UEFI to preserve dual-boot",
+                        effective_size / MIB
+                    ));
+                }
+                return Ok(());
+            }
+            if esp.fstype.is_empty() {
+                if !local {
+                    return Err(format!(
+                        "Refusing to format unformatted EFI partition {} on another disk {}",
+                        esp.path, owner.path
+                    ));
+                }
+                plan.esp_action = EspAction::FormatExistingEsp;
+                plan.bootloader = BootloaderStrategy::GrubUefi;
+                plan.auto_fixes.push(format!(
+                    "Format unformatted EFI partition {}",
+                    esp.path
+                ));
+                return Ok(());
+            }
+            return Err(format!(
+                "Refusing to format non-blank EFI partition {} containing '{}'",
+                esp.path, esp.fstype
+            ));
+        }
+        if explicit_esp {
+            return Err(format!("Selected EFI partition {} not found", esp_path));
+        }
         if !disk.esp_formatted {
             plan.esp_action = EspAction::FormatExistingEsp;
             plan.bootloader = BootloaderStrategy::GrubUefi;
             plan.auto_fixes.push(format!(
                 "Format unformatted EFI partition {}",
-                disk.esp_partition_path
+                esp_path
             ));
         } else if disk.esp_size_bytes >= ESP_SPACIOUS_MIN_BYTES
             && disk.table_kind == PartitionTableKind::Gpt
@@ -830,6 +1139,7 @@ fn pick_uefi_esp_plan(disk: &DiskInfo, plan: &mut InstallPlan, allow_carve: bool
                 disk.esp_size_bytes / MIB
             ));
         }
+        Ok(())
     } else if allow_carve {
         plan.esp_action = EspAction::CreateNewEspFromFreeSpace;
         plan.bootloader = BootloaderStrategy::GrubUefi;
@@ -837,6 +1147,7 @@ fn pick_uefi_esp_plan(disk: &DiskInfo, plan: &mut InstallPlan, allow_carve: bool
             "Create a fresh {} MiB FAT32 ESP from free space",
             install_esp_bytes(disk) / MIB
         ));
+        Ok(())
     } else {
         plan.esp_action = EspAction::SplitTargetForEsp;
         plan.bootloader = BootloaderStrategy::GrubUefi;
@@ -844,6 +1155,7 @@ fn pick_uefi_esp_plan(disk: &DiskInfo, plan: &mut InstallPlan, allow_carve: bool
             "Split target partition to allocate a {} MiB FAT32 ESP",
             install_esp_bytes(disk) / MIB
         ));
+        Ok(())
     }
 }
 
@@ -905,6 +1217,9 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
         InstallMode::CleanErase | InstallMode::CleanEraseAB => {
             if !req.confirmed {
                 return reject(req.mode, fw, "Whole-disk erase requires explicit confirmation");
+            }
+            if let Some(reason) = disk_busy_reason(disk) {
+                return reject(req.mode, fw, reason);
             }
             let min_clean = if req.mode == InstallMode::CleanEraseAB {
                 min_bytes.max(20 * GIB)
@@ -979,8 +1294,20 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                     "MBR disk already has 4 primary partitions and no extended partition",
                 );
             }
+            if req.free_start_mb.checked_mul(MIB).is_none()
+                || req
+                    .free_start_mb
+                    .checked_add(req.free_size_mb)
+                    .and_then(|end| end.checked_mul(MIB))
+                    .is_none()
+            {
+                return reject(req.mode, fw, "Free region offset or size overflows byte range");
+            }
             let avail_bytes = if req.free_size_mb > 0 {
-                req.free_size_mb * MIB
+                let Some(bytes) = req.free_size_mb.checked_mul(MIB) else {
+                    return reject(req.mode, fw, "Free region size overflows byte range");
+                };
+                bytes
             } else {
                 find_best_free_region(disk, min_bytes)
                     .map(|r| r.size_bytes)
@@ -998,7 +1325,9 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                 );
             }
             if fw == FirmwareMode::Uefi {
-                pick_uefi_esp_plan(disk, &mut plan, true);
+                if let Err(err) = pick_uefi_esp_plan(req, disk, disks, &mut plan, true) {
+                    return reject(req.mode, fw, err);
+                }
             } else {
                 plan.bootloader = BootloaderStrategy::GrubBios;
                 if disk.table_kind == PartitionTableKind::Gpt && !disk.has_bios_boot {
@@ -1024,6 +1353,31 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
             let Some(part) = part else {
                 return reject(req.mode, fw, "Resize target partition not found on disk");
             };
+            if part.read_only || !part.mountpoint.is_empty() {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Resize target partition must be unmounted and writable",
+                );
+            }
+            if is_ab_partition(part) {
+                return reject(
+                    req.mode,
+                    fw,
+                    "A/B system slots and data volumes cannot be shrunk",
+                );
+            }
+            if part.is_esp || part.is_bios_boot || part.is_extended || part.is_recovery_part {
+                return reject(
+                    req.mode,
+                    fw,
+                    if part.shrink_reason.is_empty() {
+                        "Selected system or recovery partition cannot be shrunk".into()
+                    } else {
+                        part.shrink_reason.clone()
+                    },
+                );
+            }
             if !part.can_shrink {
                 return reject(
                     req.mode,
@@ -1035,7 +1389,9 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                     },
                 );
             }
-            let new_bytes = req.resize_new_size_mb * MIB;
+            let Some(new_bytes) = req.resize_new_size_mb.checked_mul(MIB) else {
+                return reject(req.mode, fw, "Resize target size overflows byte range");
+            };
             if new_bytes == 0 || new_bytes < part.min_size_bytes || new_bytes >= part.size_bytes {
                 return reject(
                     req.mode,
@@ -1061,7 +1417,9 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                 );
             }
             if fw == FirmwareMode::Uefi {
-                pick_uefi_esp_plan(disk, &mut plan, true);
+                if let Err(err) = pick_uefi_esp_plan(req, disk, disks, &mut plan, true) {
+                    return reject(req.mode, fw, err);
+                }
             } else {
                 plan.bootloader = BootloaderStrategy::GrubBios;
             }
@@ -1088,8 +1446,45 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
             let Some(part) = part else {
                 return reject(req.mode, fw, "Target partition not found on disk");
             };
+            if req.mode == InstallMode::ReinstallPreserveData
+                && disk.table_kind == PartitionTableKind::None
+            {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Reinstall requires an existing GPT or MBR partition table",
+                );
+            }
             if part.is_esp {
                 return reject(req.mode, fw, "Cannot install root filesystem onto the EFI partition");
+            }
+            if is_ab_partition(part) {
+                return reject(
+                    req.mode,
+                    fw,
+                    "A/B system slots and data volumes cannot be targeted by single-system operations",
+                );
+            }
+            if part.is_bios_boot || part.is_extended || part.is_recovery_part {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Cannot install root filesystem onto a BIOS Boot, extended, or recovery partition",
+                );
+            }
+            if part.read_only || !part.mountpoint.is_empty() {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Target partition must be unmounted and writable",
+                );
+            }
+            if req.mode == InstallMode::ReinstallPreserveData && !is_linux_root_fs(&part.fstype) {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Reinstall requires an existing ext4 or btrfs FinnOS root partition",
+                );
             }
             if part.size_bytes < min_bytes {
                 return reject(
@@ -1104,9 +1499,42 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                 );
             }
             if fw == FirmwareMode::Uefi {
-                pick_uefi_esp_plan(disk, &mut plan, false);
+                let allow_carve = req.mode == InstallMode::ReinstallPreserveData;
+                if req.mode == InstallMode::ReinstallPreserveData
+                    && req.esp_partition.is_empty()
+                    && disk.esp_partition_path.is_empty()
+                    && !has_aligned_free_gap_mib(disk, install_esp_bytes(disk) / MIB)
+                {
+                    return reject(
+                        req.mode,
+                        fw,
+                        "UEFI reinstall requires an EFI System Partition or enough aligned free space",
+                    );
+                }
+                if let Err(err) = pick_uefi_esp_plan(req, disk, disks, &mut plan, allow_carve) {
+                    return reject(req.mode, fw, err);
+                }
             } else {
                 plan.bootloader = BootloaderStrategy::GrubBios;
+                if req.mode == InstallMode::ReinstallPreserveData
+                    && disk.table_kind == PartitionTableKind::Gpt
+                {
+                    if disk.has_bios_boot {
+                        if let Err(err) = validate_existing_bios_boot(disk) {
+                            return reject(req.mode, fw, err);
+                        }
+                    } else if has_aligned_free_gap_mib(disk, 2) {
+                        plan.need_bios_boot = true;
+                        plan.auto_fixes
+                            .push("Create 2 MiB BIOS Boot partition on GPT".into());
+                    } else {
+                        return reject(
+                            req.mode,
+                            fw,
+                            "GPT Legacy BIOS reinstall requires a BIOS Boot partition or 2 MiB aligned free space",
+                        );
+                    }
+                }
             }
             plan.steps.push(if req.mode == InstallMode::ReinstallPreserveData {
                 format!("Reinstall FinnOS on {} preserving /home", part.path)
@@ -1124,13 +1552,76 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
             plan.summary = format!("Install FinnOS on {}", part.path);
         }
         InstallMode::RepairBootloader => {
+            if disk.table_kind == PartitionTableKind::None {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Bootloader repair requires an existing GPT or MBR partition table",
+                );
+            }
+            let Some(part) = disk
+                .partitions
+                .iter()
+                .find(|p| p.path == req.target_partition)
+            else {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Bootloader repair requires a selected FinnOS root partition",
+                );
+            };
+            if part.is_esp
+                || part.is_bios_boot
+                || part.is_extended
+                || part.is_recovery_part
+                || is_ab_partition(part)
+            {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Select a standard FinnOS root partition for bootloader repair",
+                );
+            }
+            if part.read_only || !part.mountpoint.is_empty() {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Selected FinnOS root partition must be unmounted and writable",
+                );
+            }
+            if !is_linux_root_fs(&part.fstype) {
+                return reject(
+                    req.mode,
+                    fw,
+                    "Bootloader repair requires an existing ext4 or btrfs FinnOS root partition",
+                );
+            }
             if fw == FirmwareMode::Uefi {
-                if disk.esp_partition_path.is_empty() {
+                if req.esp_partition.is_empty() && disk.esp_partition_path.is_empty() {
                     return reject(req.mode, fw, "No EFI System Partition found to repair");
                 }
-                pick_uefi_esp_plan(disk, &mut plan, false);
+                if let Err(err) = pick_uefi_esp_plan(req, disk, disks, &mut plan, false) {
+                    return reject(req.mode, fw, err);
+                }
             } else {
                 plan.bootloader = BootloaderStrategy::GrubBios;
+                if disk.table_kind == PartitionTableKind::Gpt {
+                    if disk.has_bios_boot {
+                        if let Err(err) = validate_existing_bios_boot(disk) {
+                            return reject(req.mode, fw, err);
+                        }
+                    } else if has_aligned_free_gap_mib(disk, 2) {
+                        plan.need_bios_boot = true;
+                        plan.auto_fixes
+                            .push("Create 2 MiB BIOS Boot partition on GPT".into());
+                    } else {
+                        return reject(
+                            req.mode,
+                            fw,
+                            "GPT Legacy BIOS repair requires a BIOS Boot partition or 2 MiB aligned free space",
+                        );
+                    }
+                }
             }
             plan.steps.push(format!("Reinstall bootloader on {}", disk.path));
             plan.finn_install_args = vec![
@@ -1167,17 +1658,31 @@ pub fn plan_disk_op(
     if part.path.is_empty() || !part.path.starts_with("/dev/") {
         return bad_op("Invalid partition device path");
     }
+    if part.is_extended {
+        return bad_op("Cannot run filesystem operation on an extended partition container");
+    }
+    if part.read_only && !matches!(op, DiskOpKind::FirstAidCheck | DiskOpKind::Unmount) {
+        return bad_op("Partition is read-only");
+    }
+    if !part.mountpoint.is_empty() && op != DiskOpKind::Unmount {
+        return bad_op(format!("Unmount {} before this operation", part.path));
+    }
     let (program, args, summary) = match op {
         DiskOpKind::FirstAidCheck => (
             "fsck",
             vec!["-n".into(), part.path.clone()],
             format!("Check filesystem on {}", part.path),
         ),
-        DiskOpKind::FirstAidRepair => (
-            "fsck",
-            vec!["-y".into(), part.path.clone()],
-            format!("Repair filesystem on {}", part.path),
-        ),
+        DiskOpKind::FirstAidRepair => {
+            if part.fstype.eq_ignore_ascii_case("btrfs") {
+                return bad_op("Automatic repair is disabled for btrfs; run a read-only check");
+            }
+            (
+                "fsck",
+                vec!["-y".into(), part.path.clone()],
+                format!("Repair filesystem on {}", part.path),
+            )
+        }
         DiskOpKind::FormatExt4 => {
             let mut a = vec!["-F".into()];
             if !new_label.is_empty() {
@@ -1216,10 +1721,19 @@ pub fn plan_disk_op(
             format!("Unmount {}", part.path),
         ),
         DiskOpKind::Resize => {
+            if is_ab_partition(part) {
+                return bad_op("A/B system slots and data volumes cannot be resized");
+            }
             if !part.can_shrink {
                 return bad_op("Partition cannot be resized safely");
             }
-            if new_size_mb == 0 || new_size_mb * MIB < part.min_size_bytes {
+            let Some(new_bytes) = new_size_mb.checked_mul(MIB) else {
+                return bad_op("Requested resize size overflows byte range");
+            };
+            if new_bytes == 0
+                || new_bytes < part.min_size_bytes
+                || (part.size_bytes > 0 && new_bytes >= part.size_bytes)
+            {
                 return bad_op("Requested size is below safe minimum");
             }
             (
@@ -1253,6 +1767,9 @@ fn check_disk_writable(disk: &DiskInfo) -> Option<DiskOpPlan> {
     }
     if disk.read_only {
         return Some(bad_op("Disk is read-only"));
+    }
+    if let Some(reason) = disk_busy_reason(disk) {
+        return Some(bad_op(reason));
     }
     None
 }
@@ -1290,6 +1807,12 @@ pub fn plan_disk_delete_partition(disk: &DiskInfo, part: &PartitionInfo) -> Disk
     if part.part_number <= 0 {
         return bad_op("Invalid partition number");
     }
+    if part.is_extended || part.read_only || !part.mountpoint.is_empty() {
+        return bad_op("Partition must be unmounted, writable, and not an extended container");
+    }
+    if !part.parent_disk.is_empty() && part.parent_disk != disk.path {
+        return bad_op("Partition does not belong to the selected disk");
+    }
     DiskOpPlan {
         valid: true,
         error: String::new(),
@@ -1321,6 +1844,14 @@ pub fn plan_disk_create_partition(
     }
     if !use_all_remaining && size_gib == 0 {
         return bad_op("Partition size must be positive");
+    }
+    if !use_all_remaining {
+        let Some(size_bytes) = size_gib.checked_mul(GIB) else {
+            return bad_op("Partition size overflows byte range");
+        };
+        if disk.size_bytes > 0 && size_bytes > disk.size_bytes {
+            return bad_op("Requested partition size exceeds disk capacity");
+        }
     }
     let fs = match fstype.to_ascii_lowercase().as_str() {
         "ext4" => "ext4",

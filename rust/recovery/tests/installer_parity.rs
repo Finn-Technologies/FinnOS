@@ -2,7 +2,8 @@
 
 use finn_recovery::{
     detect_firmware_mode, detect_oses, find_best_free_region, find_best_shrinkable_partition,
-    install_esp_bytes, is_low_storage_tier, minimum_install_bytes, parse_lsblk_json,
+    install_esp_bytes, is_ab_partition, is_low_storage_tier, minimum_install_bytes,
+    parse_lsblk_json,
     parse_parted_free_regions, plan_disk_create_partition, plan_disk_delete_partition,
     plan_disk_op, plan_disk_wipe_gpt, plan_disk_wipe_mbr, plan_install, sha512_file_hex,
     sha512_hex, verify_offline_image, BootloaderStrategy, DiskInfo, DiskOpKind, EspAction,
@@ -544,13 +545,82 @@ fn parted_free_region_parsing_and_best_region_selection() {
     let regions = parse_parted_free_regions(output);
     assert_eq!(regions.len(), 2);
     assert_eq!(regions[0].size_bytes, 10 * GIB);
+    assert_eq!(regions[0].end_bytes, 11275337728);
+    assert_eq!(
+        regions[0].end_bytes - regions[0].start_bytes,
+        regions[0].size_bytes
+    );
     assert_eq!(regions[1].size_bytes, 200 * GIB);
+    assert_eq!(regions[1].end_bytes, 333397884928);
+    assert_eq!(
+        regions[1].end_bytes - regions[1].start_bytes,
+        regions[1].size_bytes
+    );
 
     let mut disk = desktop_gpt_disk();
     disk.free_regions = regions;
     let best = find_best_free_region(&disk, 12 * GIB).expect("select largest qualifying gap");
     assert_eq!(best.size_bytes, 200 * GIB);
     assert!(find_best_free_region(&disk, 250 * GIB).is_none());
+}
+
+#[test]
+fn parted_free_regions_round_trip_with_bios_boot_gap_checks() {
+    // Rejects gaps under 4 MiB, mismatched size, missing B suffix, extra cols, and last == u64::MAX.
+    let max = u64::MAX;
+    let start_4m = MIB;
+    let size_4m = 4 * MIB;
+    let last_4m = start_4m + size_4m - 1;
+    let sub_4m_size = 4 * MIB - 1;
+    let sub_4m_last = start_4m + sub_4m_size - 1;
+    let parted = format!(
+        "BYT;\n\
+         /dev/nvme0n1:536870912000B:nvme:512:512:gpt:Test:;\n\
+         1:{start_4m}B:{sub_4m_last}B:{sub_4m_size}B:free;\n\
+         1:{start_4m}B:{last_4m}B:{}B:free;\n\
+         1:{start_4m}:{last_4m}:{size_4m}:free;\n\
+         1:{start_4m}B:{last_4m}B:{size_4m}B:free:extra;\n\
+         1:0B:{max}B:{max}B:free;\n\
+         1:{start_4m}B:{last_4m}B:{size_4m}B:free;\n",
+        size_4m - 1
+    );
+
+    let regions = parse_parted_free_regions(&parted);
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].start_bytes, start_4m);
+    assert_eq!(regions[0].end_bytes, start_4m + size_4m);
+    assert_eq!(regions[0].size_bytes, size_4m);
+
+    // Parsed exclusive end_bytes round-trips cleanly into GPT Legacy BIOS gap verification.
+    let mut disk = desktop_gpt_disk();
+    disk.has_bios_boot = false;
+    disk.free_regions = regions;
+    for mode in [InstallMode::RepairBootloader, InstallMode::ReinstallPreserveData] {
+        let req = InstallRequest {
+            mode,
+            target_disk: disk.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
+            ..Default::default()
+        };
+        let plan = plan_install(&req, std::slice::from_ref(&disk), &bios_env());
+        assert!(
+            plan.valid && plan.need_bios_boot,
+            "expected valid BIOS plan for {mode:?}: {}",
+            plan.error
+        );
+    }
+
+    // Sub-4 MiB parted output yields no parsed regions and blocks missing BIOS Boot plans.
+    let only_small = format!("BYT;\n1:{start_4m}B:{sub_4m_last}B:{sub_4m_size}B:free;\n");
+    disk.free_regions = parse_parted_free_regions(&only_small);
+    assert!(disk.free_regions.is_empty());
+    let repair_req = InstallRequest {
+        mode: InstallMode::RepairBootloader,
+        target_disk: disk.path.clone(),
+        target_partition: "/dev/nvme0n1p3".into(),
+        ..Default::default()
+    };
+    assert!(!plan_install(&repair_req, std::slice::from_ref(&disk), &bios_env()).valid);
 }
 
 #[test]
@@ -906,8 +976,9 @@ fn dual_boot_free_space_esp_and_bios_boot_remediation_matrix() {
     assert_eq!(p_mbr_uefi.esp_action, EspAction::UseExistingAtBootEfi);
     assert_eq!(p_mbr_uefi.bootloader, BootloaderStrategy::GrubUefi);
 
-    // 4. Unformatted existing ESP -> FormatExistingEsp + GrubUefi.
+    // 4. Blank unformatted existing ESP -> FormatExistingEsp + GrubUefi.
     let mut unformatted = desktop_gpt_disk();
+    unformatted.partitions[0].fstype.clear();
     unformatted.esp_formatted = false;
     let p_unfmt = plan_install(&base_req, &[unformatted], &uefi_env());
     assert!(p_unfmt.valid);
@@ -1087,6 +1158,7 @@ fn target_partition_reinstall_and_bootloader_repair_paths() {
         &InstallRequest {
             mode: InstallMode::RepairBootloader,
             target_disk: no_esp.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
             ..Default::default()
         },
         &[no_esp.clone()],
@@ -1099,6 +1171,7 @@ fn target_partition_reinstall_and_bootloader_repair_paths() {
         &InstallRequest {
             mode: InstallMode::RepairBootloader,
             target_disk: no_esp.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
             ..Default::default()
         },
         &[no_esp],
@@ -1112,6 +1185,7 @@ fn target_partition_reinstall_and_bootloader_repair_paths() {
         &InstallRequest {
             mode: InstallMode::RepairBootloader,
             target_disk: disk.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
             ..Default::default()
         },
         &[disk],
@@ -1224,4 +1298,451 @@ fn disk_utility_plans_validate_paths_limits_and_command_arguments() {
                 .args
                 .ends_with(&["linux-swap".into(), "1MiB".into(), "8GiB".into()])
     );
+}
+
+#[test]
+fn recursive_live_mounted_and_readonly_detection_blocks_unsafe_plans() {
+    let json = r#"{
+      "blockdevices": [
+        {
+          "name": "sda",
+          "size": 107374182400,
+          "type": "disk",
+          "pttype": "gpt",
+          "children": [{
+            "name": "sda1",
+            "size": 100000000000,
+            "fstype": "crypto_LUKS",
+            "children": [{
+              "name": "cryptroot",
+              "type": "crypt",
+              "children": [{
+                "name": "vg-root",
+                "type": "lvm",
+                "mountpoints": ["/mnt/sub", "/"]
+              }]
+            }]
+          }]
+        },
+        {
+          "name": "sdb",
+          "size": 32000000000,
+          "type": "disk",
+          "pttype": "dos",
+          "children": [{
+            "name": "sdb1",
+            "size": 30000000000,
+            "fstype": "vfat",
+            "mountpoint": "/run/archiso/bootmnt"
+          }]
+        },
+        {
+          "name": "sdc",
+          "size": 107374182400,
+          "type": "disk",
+          "pttype": "gpt",
+          "children": [{
+            "name": "sdc1",
+            "size": 100000000000,
+            "fstype": "ext4",
+            "fsavail": 60000000000,
+            "children": [{
+              "name": "cryptdata",
+              "type": "crypt",
+              "ro": true,
+              "mountpoints": ["/mnt/data"]
+            }]
+          }]
+        },
+        {
+          "name": "sdd",
+          "size": 64000000000,
+          "type": "disk",
+          "mountpoint": "/media/raw"
+        },
+        {
+          "name": "sde",
+          "size": 64000000000,
+          "type": "disk",
+          "pttype": "gpt",
+          "children": [{
+            "name": "sde1",
+            "size": 60000000000,
+            "fstype": "ext4",
+            "mountpoint": "/boot/efi"
+          }]
+        }
+      ]
+    }"#;
+
+    let disks = parse_lsblk_json(json, "").unwrap();
+    assert_eq!(disks.len(), 5);
+    assert!(disks[0].is_live_medium);
+    assert!(disks[1].is_live_medium);
+    assert!(!disks[2].is_live_medium);
+    assert_eq!(disks[2].partitions[0].mountpoint, "/mnt/data");
+    assert!(disks[2].partitions[0].read_only);
+    assert_eq!(disks[3].mountpoint, "/media/raw");
+    assert!(disks[4].is_live_medium);
+
+    // Passing a child partition as live_backing_disk also protects its parent disk.
+    let by_child = parse_lsblk_json(json, "/dev/sdc1").unwrap();
+    assert!(by_child[2].is_live_medium);
+
+    // Busy/read-only nested child blocks whole-disk erase, partition installs, and disk ops.
+    let busy_disk = &disks[2];
+    let busy_part = &busy_disk.partitions[0];
+    assert!(find_best_shrinkable_partition(busy_disk).is_none());
+
+    let erase_busy = InstallRequest {
+        mode: InstallMode::CleanErase,
+        target_disk: busy_disk.path.clone(),
+        confirmed: true,
+        ..Default::default()
+    };
+    assert!(!plan_install(&erase_busy, &disks, &uefi_env()).valid);
+    assert!(!plan_disk_wipe_gpt(busy_disk).valid);
+    assert!(!plan_disk_wipe_mbr(busy_disk).valid);
+    assert!(!plan_disk_delete_partition(busy_disk, busy_part).valid);
+    assert!(!plan_disk_create_partition(busy_disk, 10, false, "ext4").valid);
+    assert!(!plan_disk_op(DiskOpKind::FormatExt4, busy_part, 0, "").valid);
+    assert!(!plan_disk_op(DiskOpKind::FirstAidCheck, busy_part, 0, "").valid);
+    assert!(!plan_disk_op(DiskOpKind::Resize, busy_part, 40 * 1024, "").valid);
+    assert!(plan_disk_op(DiskOpKind::Unmount, busy_part, 0, "").valid);
+
+    // Unmounted read-only partition permits read-only FirstAidCheck and refuses writes.
+    let mut ro_unmounted = busy_part.clone();
+    ro_unmounted.mountpoint.clear();
+    assert!(plan_disk_op(DiskOpKind::FirstAidCheck, &ro_unmounted, 0, "").valid);
+    assert!(!plan_disk_op(DiskOpKind::FirstAidRepair, &ro_unmounted, 0, "").valid);
+    assert!(!plan_disk_op(DiskOpKind::FormatExt4, &ro_unmounted, 0, "").valid);
+
+    // Unpartitioned mounted disk is refused for erase and table ops.
+    let raw_mounted = &disks[3];
+    let erase_raw = InstallRequest {
+        mode: InstallMode::CleanErase,
+        target_disk: raw_mounted.path.clone(),
+        confirmed: true,
+        ..Default::default()
+    };
+    assert!(!plan_install(&erase_raw, &disks, &uefi_env()).valid);
+    assert!(!plan_disk_wipe_gpt(raw_mounted).valid);
+}
+
+#[test]
+fn ab_volumes_are_protected_across_parsing_planning_and_disk_ops() {
+    let json = r#"{
+      "blockdevices": [{
+        "name": "nvme0n1",
+        "size": 512000000000,
+        "type": "disk",
+        "pttype": "gpt",
+        "children": [
+          {
+            "name": "nvme0n1p1",
+            "size": 1073741824,
+            "fstype": "vfat",
+            "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+          },
+          {
+            "name": "nvme0n1p2",
+            "size": 64424509440,
+            "fstype": "ext4",
+            "fsavail": 42949672960,
+            "partlabel": "FINNOS_A"
+          },
+          {
+            "name": "nvme0n1p3",
+            "size": 64424509440,
+            "fstype": "ext4",
+            "fsavail": 42949672960,
+            "label": "finnos_b"
+          },
+          {
+            "name": "nvme0n1p4",
+            "size": 214748364800,
+            "fstype": "ext4",
+            "fsavail": 161061273600,
+            "partlabel": "FINNOS_DATA"
+          }
+        ]
+      }]
+    }"#;
+    let disks = parse_lsblk_json(json, "").unwrap();
+    let disk = &disks[0];
+
+    for idx in 1..=3 {
+        let p = &disk.partitions[idx];
+        assert!(p.is_ab_partition && is_ab_partition(p));
+        assert!(!p.can_shrink);
+        assert!(p.shrink_reason.contains("A/B"));
+        assert!(!plan_disk_op(DiskOpKind::Resize, p, 30 * 1024, "").valid);
+
+        for mode in [
+            InstallMode::TargetPartition,
+            InstallMode::ReinstallPreserveData,
+            InstallMode::RepairBootloader,
+        ] {
+            let req = InstallRequest {
+                mode,
+                target_disk: disk.path.clone(),
+                target_partition: p.path.clone(),
+                confirmed: true,
+                ..Default::default()
+            };
+            assert!(
+                !plan_install(&req, &disks, &uefi_env()).valid,
+                "{mode:?} must refuse A/B volume {}",
+                p.path
+            );
+        }
+        let resize_req = InstallRequest {
+            mode: InstallMode::DualBootResize,
+            target_disk: disk.path.clone(),
+            resize_partition: p.path.clone(),
+            resize_new_size_mb: 30 * 1024,
+            ..Default::default()
+        };
+        assert!(!plan_install(&resize_req, &disks, &uefi_env()).valid);
+    }
+    assert!(find_best_shrinkable_partition(disk).is_none());
+
+    // Manual PartitionInfo with A/B label is rejected even if can_shrink was set true.
+    let mut manual = desktop_gpt_disk();
+    manual.partitions[2].label = "FINNOS_A".into();
+    manual.partitions[2].can_shrink = true;
+    assert!(!plan_disk_op(DiskOpKind::Resize, &manual.partitions[2], 30 * 1024, "").valid);
+}
+
+#[test]
+fn nonblank_readonly_mounted_and_untrusted_esp_targets_are_rejected() {
+    // Non-blank non-FAT filesystem on an ESP must never be formatted automatically.
+    for fs in ["ext4", "ntfs", "apfs", "exfat", "crypto_LUKS"] {
+        let mut disk = desktop_gpt_disk();
+        disk.partitions[0].fstype = fs.into();
+        disk.esp_formatted = false;
+        let req = InstallRequest {
+            mode: InstallMode::RepairBootloader,
+            target_disk: disk.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
+            ..Default::default()
+        };
+        let plan = plan_install(&req, std::slice::from_ref(&disk), &uefi_env());
+        assert!(!plan.valid, "non-blank ESP ({fs}) must be rejected");
+        assert!(plan.error.contains("non-blank"));
+    }
+
+    // Mounted or read-only ESP is rejected.
+    let mut mounted_esp = desktop_gpt_disk();
+    mounted_esp.partitions[0].mountpoint = "/media/efi".into();
+    let repair_req = InstallRequest {
+        mode: InstallMode::RepairBootloader,
+        target_disk: mounted_esp.path.clone(),
+        target_partition: "/dev/nvme0n1p3".into(),
+        ..Default::default()
+    };
+    assert!(!plan_install(&repair_req, std::slice::from_ref(&mounted_esp), &uefi_env()).valid);
+
+    mounted_esp.partitions[0].mountpoint.clear();
+    mounted_esp.partitions[0].read_only = true;
+    assert!(!plan_install(&repair_req, std::slice::from_ref(&mounted_esp), &uefi_env()).valid);
+
+    // Explicit req.esp_partition rejects missing, non-ESP, removable, and non-local blank ESP.
+    let base = desktop_gpt_disk();
+    for bad_esp in ["/dev/missing", "/dev/nvme0n1p2", "/dev/nvme0n1p3"] {
+        let req = InstallRequest {
+            mode: InstallMode::RepairBootloader,
+            target_disk: base.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
+            esp_partition: bad_esp.into(),
+            ..Default::default()
+        };
+        assert!(!plan_install(&req, std::slice::from_ref(&base), &uefi_env()).valid);
+    }
+
+    let mut other = DiskInfo {
+        name: "sda".into(),
+        path: "/dev/sda".into(),
+        transport: "sata".into(),
+        size_bytes: 256 * GIB,
+        table_kind: PartitionTableKind::Gpt,
+        esp_partition_path: "/dev/sda1".into(),
+        esp_size_bytes: 512 * MIB,
+        esp_formatted: true,
+        partitions: vec![PartitionInfo {
+            name: "sda1".into(),
+            path: "/dev/sda1".into(),
+            parent_disk: "/dev/sda".into(),
+            part_number: 1,
+            size_bytes: 512 * MIB,
+            fstype: "vfat".into(),
+            parttype: "c12a7328-f81f-11d2-ba4b-00a0c93ec93b".into(),
+            is_esp: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut target = desktop_gpt_disk();
+    target.esp_partition_path.clear();
+    target.partitions.remove(0);
+
+    let cross_req = InstallRequest {
+        mode: InstallMode::RepairBootloader,
+        target_disk: target.path.clone(),
+        target_partition: "/dev/nvme0n1p3".into(),
+        esp_partition: "/dev/sda1".into(),
+        ..Default::default()
+    };
+    // Formatted internal disk ESP is allowed.
+    let shared = plan_install(&cross_req, &[target.clone(), other.clone()], &uefi_env());
+    assert!(shared.valid && shared.esp_action == EspAction::UseExistingAtBoot);
+
+    // Blank ESP on another disk must never be formatted.
+    other.partitions[0].fstype.clear();
+    assert!(!plan_install(&cross_req, &[target.clone(), other.clone()], &uefi_env()).valid);
+
+    // Removable or USB disk ESP is rejected for cross-disk sharing.
+    other.partitions[0].fstype = "vfat".into();
+    other.removable = true;
+    assert!(!plan_install(&cross_req, &[target, other], &uefi_env()).valid);
+}
+
+#[test]
+fn repair_and_reinstall_enforce_root_filesystem_and_bios_boot_guards() {
+    let disk = desktop_gpt_disk();
+
+    // RepairBootloader without a selected root partition is refused.
+    let missing_root = InstallRequest {
+        mode: InstallMode::RepairBootloader,
+        target_disk: disk.path.clone(),
+        ..Default::default()
+    };
+    assert!(!plan_install(&missing_root, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+    // Both RepairBootloader and ReinstallPreserveData refuse NTFS, ESP, and no-table disks.
+    for mode in [InstallMode::RepairBootloader, InstallMode::ReinstallPreserveData] {
+        let ntfs_req = InstallRequest {
+            mode,
+            target_disk: disk.path.clone(),
+            target_partition: "/dev/nvme0n1p2".into(),
+            ..Default::default()
+        };
+        assert!(!plan_install(&ntfs_req, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+        let esp_req = InstallRequest {
+            mode,
+            target_disk: disk.path.clone(),
+            target_partition: "/dev/nvme0n1p1".into(),
+            ..Default::default()
+        };
+        assert!(!plan_install(&esp_req, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+        let mut no_table = disk.clone();
+        no_table.table_kind = PartitionTableKind::None;
+        let no_table_req = InstallRequest {
+            mode,
+            target_disk: no_table.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
+            ..Default::default()
+        };
+        assert!(!plan_install(&no_table_req, std::slice::from_ref(&no_table), &uefi_env()).valid);
+
+        // Legacy BIOS on GPT without BIOS Boot requires a verified aligned 2 MiB free gap.
+        let mut tight_gap = disk.clone();
+        tight_gap.free_regions = vec![FreeRegion {
+            start_bytes: MIB + 512,
+            end_bytes: 3 * MIB,
+            size_bytes: 2 * MIB - 512,
+            inside_extended: false,
+        }];
+        let bios_req = InstallRequest {
+            mode,
+            target_disk: tight_gap.path.clone(),
+            target_partition: "/dev/nvme0n1p3".into(),
+            ..Default::default()
+        };
+        assert!(!plan_install(&bios_req, std::slice::from_ref(&tight_gap), &bios_env()).valid);
+
+        tight_gap.free_regions = vec![FreeRegion {
+            start_bytes: MIB + 512,
+            end_bytes: 4 * MIB,
+            size_bytes: 3 * MIB - 512,
+            inside_extended: false,
+        }];
+        let ok_bios = plan_install(&bios_req, std::slice::from_ref(&tight_gap), &bios_env());
+        assert!(ok_bios.valid && ok_bios.need_bios_boot);
+
+        // Existing formatted BIOS Boot partition is rejected.
+        let mut bad_bb = disk.clone();
+        bad_bb.has_bios_boot = true;
+        bad_bb.free_regions.clear();
+        bad_bb.partitions.push(PartitionInfo {
+            name: "nvme0n1p4".into(),
+            path: "/dev/nvme0n1p4".into(),
+            parent_disk: bad_bb.path.clone(),
+            part_number: 4,
+            size_bytes: 2 * MIB,
+            fstype: "ext4".into(),
+            parttype: "21686148-6449-6e6f-744e-656564454649".into(),
+            is_bios_boot: true,
+            ..Default::default()
+        });
+        assert!(!plan_install(&bios_req, std::slice::from_ref(&bad_bb), &bios_env()).valid);
+
+        bad_bb.partitions.last_mut().unwrap().fstype.clear();
+        let good_bb = plan_install(&bios_req, std::slice::from_ref(&bad_bb), &bios_env());
+        assert!(good_bb.valid && !good_bb.need_bios_boot);
+    }
+}
+
+#[test]
+fn integer_overflow_and_extra_disk_op_guards_fail_cleanly() {
+    let disk = desktop_gpt_disk();
+    let huge_mib = u64::MAX / MIB + 1;
+
+    let free_overflow = InstallRequest {
+        mode: InstallMode::DualBootFreeSpace,
+        target_disk: disk.path.clone(),
+        free_size_mb: huge_mib,
+        ..Default::default()
+    };
+    assert!(!plan_install(&free_overflow, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+    let free_sum_overflow = InstallRequest {
+        mode: InstallMode::DualBootFreeSpace,
+        target_disk: disk.path.clone(),
+        free_start_mb: u64::MAX - 10,
+        free_size_mb: 20,
+        ..Default::default()
+    };
+    assert!(!plan_install(&free_sum_overflow, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+    let resize_overflow = InstallRequest {
+        mode: InstallMode::DualBootResize,
+        resize_partition: "/dev/nvme0n1p2".into(),
+        resize_new_size_mb: huge_mib,
+        ..Default::default()
+    };
+    assert!(!plan_install(&resize_overflow, std::slice::from_ref(&disk), &uefi_env()).valid);
+
+    let part = &disk.partitions[2];
+    assert!(!plan_disk_op(DiskOpKind::Resize, part, huge_mib, "").valid);
+    assert!(!plan_disk_op(DiskOpKind::Resize, part, 60 * 1024, "").valid);
+    assert!(!plan_disk_create_partition(&disk, u64::MAX, false, "ext4").valid);
+    assert!(!plan_disk_create_partition(&disk, 600, false, "ext4").valid);
+
+    // Btrfs auto-repair, extended containers, and cross-disk delete are rejected.
+    let mut btrfs_part = part.clone();
+    btrfs_part.fstype = "btrfs".into();
+    assert!(!plan_disk_op(DiskOpKind::FirstAidRepair, &btrfs_part, 0, "").valid);
+    assert!(plan_disk_op(DiskOpKind::FirstAidCheck, &btrfs_part, 0, "").valid);
+
+    let mut ext_part = part.clone();
+    ext_part.is_extended = true;
+    assert!(!plan_disk_op(DiskOpKind::FirstAidCheck, &ext_part, 0, "").valid);
+    assert!(!plan_disk_delete_partition(&disk, &ext_part).valid);
+
+    let mut foreign = part.clone();
+    foreign.parent_disk = "/dev/sda".into();
+    assert!(!plan_disk_delete_partition(&disk, &foreign).valid);
 }
