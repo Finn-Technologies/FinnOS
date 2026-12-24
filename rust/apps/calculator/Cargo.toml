@@ -3,9 +3,7 @@ name = "finn-calculator"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "FinnOS Calculator — glass scientific calculator with spring-animated tactile keys"
+description = "Native Wayland scientific calculator for FinnOS"
 
 [dependencies]
-gtk = "0.18"
-finn-ui = { path = "../../ui" }
-finn-session-client = { path = "../../session" }
+finn-native = { path = "../../native" }

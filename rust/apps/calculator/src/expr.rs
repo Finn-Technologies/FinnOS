@@ -101,9 +101,7 @@ impl<'a> Parser<'a> {
             }
             end = exp_end;
         }
-        let val: f64 = self.rest[..end]
-            .parse()
-            .map_err(|_| "Invalid number")?;
+        let val: f64 = self.rest[..end].parse().map_err(|_| "Invalid number")?;
         if !val.is_finite() {
             return Err("Outside real number range");
         }
@@ -203,10 +201,7 @@ impl<'a> Parser<'a> {
             }
             return Ok(inner);
         }
-        if self
-            .peek_char()
-            .is_some_and(|c| c.is_ascii_alphabetic())
-        {
+        if self.peek_char().is_some_and(|c| c.is_ascii_alphabetic()) {
             let name = self.parse_ident().to_ascii_lowercase();
             match name.as_str() {
                 "pi" => Ok(PI),
@@ -381,11 +376,27 @@ mod tests {
         approx_eq(evaluate("sin(30)", AngleMode::Degrees).unwrap(), 0.5, 1e-10);
         approx_eq(evaluate("cos(60)", AngleMode::Degrees).unwrap(), 0.5, 1e-10);
         approx_eq(evaluate("tan(45)", AngleMode::Degrees).unwrap(), 1.0, 1e-10);
-        approx_eq(evaluate("asin(0.5)", AngleMode::Degrees).unwrap(), 30.0, 1e-10);
-        approx_eq(evaluate("acos(0.5)", AngleMode::Degrees).unwrap(), 60.0, 1e-10);
-        approx_eq(evaluate("atan(1)", AngleMode::Degrees).unwrap(), 45.0, 1e-10);
+        approx_eq(
+            evaluate("asin(0.5)", AngleMode::Degrees).unwrap(),
+            30.0,
+            1e-10,
+        );
+        approx_eq(
+            evaluate("acos(0.5)", AngleMode::Degrees).unwrap(),
+            60.0,
+            1e-10,
+        );
+        approx_eq(
+            evaluate("atan(1)", AngleMode::Degrees).unwrap(),
+            45.0,
+            1e-10,
+        );
         approx_eq(evaluate("sin(pi)", AngleMode::Radians).unwrap(), 0.0, 1e-12);
-        approx_eq(evaluate("atan(1)", AngleMode::Radians).unwrap(), PI / 4.0, 1e-10);
+        approx_eq(
+            evaluate("atan(1)", AngleMode::Radians).unwrap(),
+            PI / 4.0,
+            1e-10,
+        );
     }
 
     #[test]

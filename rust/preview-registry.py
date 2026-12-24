@@ -21,7 +21,9 @@ def main():
         if app == "elaris":
             print(line)
             continue
-        if app == "settings":
+        if app == "calculator":
+            command = str(directory / "finn-calculator")
+        elif app == "settings":
             command = str(directory / "finn-settings-rs")
         else:
             command = f"{directory / 'finn-desktop-rs'} {app}"

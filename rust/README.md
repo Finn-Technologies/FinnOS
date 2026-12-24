@@ -2,7 +2,7 @@
 
 The native Settings and Calculator review clients use `finn-native` and Wayland.
 The Rust compositor currently runs headless. GTK previews remain in `finn-ui`,
-`finn-shell-rs`, `finn-desktop-rs` and the app crates. Follow the
+`finn-shell-rs`, `finn-desktop-rs` and several app crates. Follow the
 [parity checklist](../docs/rust-migration.md) before switching production
 components. The previews below are historical captures.
 
@@ -43,7 +43,7 @@ Additional historical captures in `docs/rust-preview/`: [country.jpg](../docs/ru
 
 ## Standalone System Applications (11)
 
-Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. All 11 render pure-Rust icons/media via `finn_ui::media` (zero `glycin` subprocesses) and subscribe to live dark/light, accent, and reduced-motion changes.
+Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. The standalone Calculator uses `finn-native`. Other standalone apps still use `finn-ui`.
 
 | App | Repo | Preview | Implemented Behavior & Limits |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ Each app is a standalone crate under `rust/apps/<id>` and published as its own r
 | Terminal | `Console` | [terminal.jpg](../docs/rust-preview/terminal.jpg) | `820×520` translucent `GlassWindow`, pure-Rust `libc::openpty` + VT100/ANSI/truecolor renderer (zero `libvte`), tabs, scrollback, zoom, clipboard |
 | Monitor | `Monitor` | [monitor.jpg](../docs/rust-preview/monitor.jpg) | `860×540` `GlassWindow`, 1s `/proc` sampling, smooth Cairo spline/area graphs, sortable/searchable process list, confirmed `SIGTERM` (`PID > 1`) |
 | Notes | `Notes` | [notes.jpg](../docs/rust-preview/notes.jpg) | `860×540` `GlassWindow`, atomic version-checked saves (`FileVersion` + guards), unsaved/conflict prompts, search, export, word/char counter |
-| Calculator | `Calculator` | [calculator.jpg](../docs/rust-preview/calculator.jpg) | `380×540` (expands to `560×540` Scientific), recursive-descent parser, spring-animated tactile keys, history drawer |
+| Calculator | `Calculator` | [calculator.jpg](../docs/rust-preview/calculator.jpg) | `380×540` (expands to `560×540` Scientific), recursive-descent parser, memory, history, Wayland clipboard and shared native controls |
 | Viewer | `Viewer` | [viewer.jpg](../docs/rust-preview/viewer.jpg) | `900×600` `GlassWindow`, pure-Rust image decoding (`finn_ui::media`), spring zoom, drag pan, rotate, sibling nav; PDF remains in the Qt app |
 | Archive | `Archive` | [archive.jpg](../docs/rust-preview/archive.jpg) | `820×520` `GlassWindow`, pure-Rust `flate2`/`tar`/`zip` (deflate only), zip-slip/symlink/overwrite guards |
 | Store | `Store` | [store.jpg](../docs/rust-preview/store.jpg) | `920×580` `GlassWindow`, live `finn-session-client` catalogue/launch, confirmed per-user Flatpak install/uninstall |

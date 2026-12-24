@@ -46,7 +46,7 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 | [Store](https://github.com/Finn-Technologies/Store) | `rust/apps/store` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Viewer](https://github.com/Finn-Technologies/Viewer) | `rust/apps/viewer` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Monitor](https://github.com/Finn-Technologies/Monitor) | `rust/apps/monitor` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
-| [Calculator](https://github.com/Finn-Technologies/Calculator) | `rust/apps/calculator` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Calculator](https://github.com/Finn-Technologies/Calculator) | `rust/apps/calculator` | `finn-native` on the local review branch | `cargo test --locked -p finn-calculator` |
 | [Archive](https://github.com/Finn-Technologies/Archive) | `rust/apps/archive` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Capture](https://github.com/Finn-Technologies/Capture) | `rust/apps/capture` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 

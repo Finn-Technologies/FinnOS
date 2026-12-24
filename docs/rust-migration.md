@@ -35,7 +35,7 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 ### Keyboard and history
 
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
-- [ ] Port clipboard integration and check input method support.
+- [ ] Check input method support and implement selection transfers in the Rust compositor.
 
 ## Firmware verification
 
@@ -46,10 +46,10 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 ## Integration inventory
 
 The local branch is `codex/rust-settings-parity`. No shared pins have moved.
-The review copies in Settings (`23a93c1`) and Calculator (`068b9c8`) use a
-sibling FinnOS-SDK checkout (`40f0bc9`) until a published revision is available.
+The review copies in Settings and Calculator use the sibling FinnOS-SDK
+checkout at `08d0fa4` until a published revision is available.
 They have independent manifests and lockfiles. The monorepo keeps the same
-source in `rust/native-settings` and `rust/native-calculator`.
+source in `rust/native-settings` and `rust/apps/calculator`.
 
 At the initial fetch, 13 of the 14 component heads matched `components.lock`.
 Console had advanced from `cf04461` to `de49596`. Review Console, Notes,
@@ -67,7 +67,7 @@ No ownership changes were posted.
 | Compositor | Rust layer, input, spring and blur tests | Real KMS/seat backend, lock and UID enforcement, focus, masks and workspaces, frame callbacks, committed maximize/restore geometry from 7a19f2f, one scale transform from 2be9c33 |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
 | Settings | About and Sound clients, sidebar handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, appearance, displays, power and updates |
-| Calculator | Existing expression engine, new keyboard and history tests | Clipboard, long input, keyboard layouts, scientific and pointer comparison |
+| Calculator | Existing expression engine, new keyboard and history tests | Editable selection, keyboard layouts, repeated operations, error history, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
 | Notes, Viewer, Capture and Monitor | No production substitution | Document persistence, PDF and print workflow, recording permissions, telemetry and process actions |
@@ -80,9 +80,9 @@ No ownership changes were posted.
 
 `tests/bench-rust-glass.sh 2be9c33` compares identical inputs with 15 interleaved rounds. On the ARM64 development Mac under concurrent VM load, the 1080p scene to 800×600 panel test at 0.9 opacity measured 5.102 ms baseline and 1.269 ms optimized (median, 4.02×). This measures CPU work. Full desktop frame timings, animation latency, leak checks and long-running memory growth are open.
 
-## Pause checkpoint
+## Earlier checkpoint (historical)
 
-**Start with the shell.** The current desktop is the shipping Qt shell.
+The installed desktop at the first checkpoint was the shipping Qt shell.
 Reopen the [Figma file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63)
 in computer use and inspect Desktop, Home, Search and Control Center again.
 Check contributor claims before editing. Compare the wallpaper, four dock
@@ -157,3 +157,20 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   and multibyte expressions. The display keeps the most recent operand in view.
   The corresponding local branches are Settings at `042d410`, Calculator at
   `1946b7a` and SDK at `524ab42`.
+
+
+### Standalone Calculator migration
+
+- [x] Replace the standalone GTK front end and Cairo keys with the tested
+  Rust library. Both executable names use that library. The generated review
+  catalogue uses the standalone binary. Use `cargo test --locked -p finn-calculator`
+  inside `rust/` for the parser and client tests.
+- [x] Run `tests/check-native-calculator.sh rust/target/debug/finn-calculator build/clipboard`
+  from the project root on ARM64. Sway accepted both client widths. An
+  independent wl-paste read 14, 81 and the divide-by-zero error from the
+  private clipboard. The GTK-free client needs a compositor with Wayland
+  data-device support for Copy. No clipboard access is implied by a screenshot.
+- [ ] The older combined desktop preview still provides an editable GTK
+  entry with text selection. The installed Qt client has a separate arithmetic
+  engine with error history and different operation semantics. Cover both
+  paths before removing them. No production registry or component pin changed.

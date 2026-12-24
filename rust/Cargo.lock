@@ -711,16 +711,14 @@ version = "0.0.4-dev"
 name = "finn-calculator"
 version = "0.1.0"
 dependencies = [
- "finn-session-client",
- "finn-ui",
- "gtk",
+ "finn-native",
 ]
 
 [[package]]
 name = "finn-calculator-native"
 version = "0.0.4-dev"
 dependencies = [
- "finn-native",
+ "finn-calculator",
 ]
 
 [[package]]
