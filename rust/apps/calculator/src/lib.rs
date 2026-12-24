@@ -51,7 +51,7 @@ const SCI_KEYS: [[(&str, &str); 3]; 6] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HistoryEntry {
     expr: String,
-    result: String,
+    result: expr::EvalResult<String>,
     mode: AngleMode,
 }
 
@@ -60,6 +60,7 @@ struct Calculator {
     subtitle: String,
     error: Option<&'static str>,
     just_eval: bool,
+    repeat: Option<(f64, expr::Binary)>,
     mode: AngleMode,
     sci: bool,
     hist_open: bool,
@@ -75,6 +76,7 @@ impl Calculator {
             subtitle: String::new(),
             error: None,
             just_eval: false,
+            repeat: None,
             mode: AngleMode::Radians,
             sci: false,
             hist_open: false,
@@ -87,6 +89,7 @@ impl Calculator {
         self.expr.clear();
         self.subtitle.clear();
         self.error = None;
+        self.repeat = None;
         self.just_eval = false;
     }
     fn backspace(&mut self) {
@@ -223,36 +226,63 @@ impl Calculator {
         if raw.is_empty() {
             return;
         }
-        match evaluate(&raw, self.mode) {
-            Ok(val) => {
-                let result = format_result(val);
-                self.subtitle = format!("{raw} =");
-                self.expr = result.clone();
-                self.error = None;
-                self.just_eval = true;
-                self.history.insert(
-                    0,
-                    HistoryEntry {
-                        expr: raw,
-                        result,
-                        mode: self.mode,
-                    },
-                );
-                self.history.truncate(MAX_HISTORY);
-                self.offset = 0;
-            }
-            Err(msg) => {
-                self.subtitle = raw;
-                self.error = Some(msg);
-                self.just_eval = false;
-            }
+        let (raw, outcome) = if self.just_eval {
+            let Some((lhs, operation)) = self.repeat else {
+                return;
+            };
+            let op = match operation.op {
+                '*' => '×',
+                '/' => '÷',
+                '-' => '−',
+                other => other,
+            };
+            let rhs = format_result(operation.rhs);
+            let rhs = if operation.rhs < 0. {
+                format!("({rhs})")
+            } else {
+                rhs
+            };
+            let lhs_label = if lhs < 0. && op == '^' {
+                format!("({raw})")
+            } else {
+                raw
+            };
+            (
+                format!("{lhs_label}{op}{rhs}"),
+                operation.apply(lhs).map(|value| (value, Some(operation))),
+            )
+        } else {
+            let outcome = expr::evaluate_with_repeat(&raw, self.mode);
+            (raw, outcome)
+        };
+        self.repeat = outcome.ok().and_then(|(lhs, op)| op.map(|op| (lhs, op)));
+        self.just_eval = outcome.is_ok();
+        self.error = outcome.as_ref().err().copied();
+        let result = outcome.map(|(value, _)| format_result(value));
+        if let Ok(value) = &result {
+            self.expr.clone_from(value);
+            self.subtitle = format!("{raw} =");
+        } else {
+            self.subtitle.clone_from(&raw);
         }
+        self.history.insert(
+            0,
+            HistoryEntry {
+                expr: raw,
+                result,
+                mode: self.mode,
+            },
+        );
+        self.history.truncate(MAX_HISTORY);
+        self.offset = 0;
     }
     fn recall_history(&mut self, idx: usize) {
         if let Some(entry) = self.history.get(idx) {
-            self.expr = entry.result.clone();
+            let Ok(value) = &entry.result else { return };
+            self.expr.clone_from(value);
             self.subtitle = format!("{} ({})", entry.expr, entry.mode.label());
             self.error = None;
+            self.repeat = None;
             self.just_eval = false;
         }
     }
@@ -357,9 +387,24 @@ impl Calculator {
                 area.2 - 2. * pad - if paging { 68. } else { 0. },
                 row_h,
             );
-            let suffix = format!(" ({}) = {}", e.mode.label(), e.result);
+            let suffix = format!(
+                " ({}) = {}",
+                e.mode.label(),
+                e.result.as_deref().unwrap_or("Error")
+            );
             let expression =
                 Self::display_tail(f, &e.expr, LABEL, row.2 - 10. - f.measure(&suffix, LABEL));
+            if e.result.is_err() {
+                f.label(
+                    &format!("{expression}{suffix}"),
+                    row.0 + 5.,
+                    row.1 + row.3 / 2.,
+                    LABEL,
+                    row.2 - 10.,
+                    DANGER,
+                );
+                continue;
+            }
             i.button(
                 f,
                 row,
@@ -523,6 +568,7 @@ impl Client for Calculator {
                     };
                     if next.chars().count() <= MAX_EXPR_CHARS {
                         self.expr = next;
+                        self.just_eval = false;
                         self.eval();
                     }
                 } else {
@@ -594,11 +640,66 @@ mod tests {
     use finn_native::{Renderer, Theme};
 
     #[test]
+    fn failed_history_entries_are_visible_but_inert() {
+        let mut c = Calculator::new();
+        c.expr = "2+3".into();
+        c.eval();
+        c.append("1÷0", false);
+        c.eval();
+        c.eval();
+        assert_eq!(c.history.len(), 2);
+        assert_eq!(c.history[0].result, Err("Cannot divide by zero"));
+        c.hist_open = true;
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(380, 540, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        c.paint(&mut f, &mut i, 380., 540.);
+        assert_eq!(i.hit(40., 230.), Action::None);
+        assert_eq!(i.hit(40., 280.), Action::Control(ID_HIST_BASE + 1));
+        c.activate(ID_HIST_BASE + 1, &mut i);
+        c.activate(ID_HIST_BASE, &mut i);
+        assert_eq!(c.expr, "5");
+        assert_eq!(c.error, None);
+    }
+
+    #[test]
+    fn equals_repeats_outer_binary_operation_and_resets_on_new_input() {
+        let mut c = Calculator::new();
+        for (text, expected) in [
+            ("2+3×4", "26"),
+            ("8÷2", "2"),
+            ("2^3", "512"),
+            ("9−(1+2)", "3"),
+            ("2×-3", "18"),
+            ("1+25%", "1.5"),
+        ] {
+            c.append(text, false);
+            c.eval();
+            c.eval();
+            assert_eq!(c.expr, expected);
+        }
+        c.append("pow(2,3)", false);
+        c.eval();
+        let count = c.history.len();
+        c.eval();
+        assert_eq!(c.history.len(), count);
+        c.append("1e200×1e100", false);
+        c.eval();
+        c.eval();
+        assert_eq!(c.error, Some("Outside real number range"));
+        c.clear();
+        c.append("5", false);
+        c.eval();
+        c.eval();
+        assert_eq!(c.expr, "5");
+    }
+
+    #[test]
     fn all_fifty_history_entries_are_reachable_and_shortcuts_do_not_type() {
         let mut calc = Calculator::new();
         let mut i = Input::default();
         for n in 1..=53 {
-            calc.expr = n.to_string();
+            calc.append(&n.to_string(), false);
             calc.eval();
         }
         i.shortcut = true;
@@ -681,14 +782,14 @@ mod tests {
         assert_eq!(calc.expr, "14");
         calc.activate(M_SUB, &mut input);
         assert_eq!(calc.memory, -8.);
-        calc.expr = "1/0".into();
+        calc.append("1/0", false);
         calc.eval();
         calc.activate(M_ADD, &mut input);
         calc.activate(MR, &mut input);
         assert_eq!(calc.expr, "-8");
         calc.activate(MC, &mut input);
         assert_eq!(calc.memory, 0.);
-        calc.expr = "1e308".into();
+        calc.append("1e308", false);
         calc.activate(M_ADD, &mut input);
         calc.activate(M_ADD, &mut input);
         assert_eq!(calc.memory, 1e308);

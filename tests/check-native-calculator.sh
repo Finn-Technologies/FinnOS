@@ -71,4 +71,8 @@ wait_for_width 380
 wtype '1/0' -k Return
 expect_copy 'Cannot divide by zero'
 grim "$dest/error.png"
-echo 'Verified arithmetic, copy, scientific resize, recovery to compact and error selection'
+wtype '9-2' -k Return
+expect_copy 7
+wtype -k Return
+expect_copy 5
+echo 'Verified arithmetic, copy, scientific resize, recovery after error and repeated equals'

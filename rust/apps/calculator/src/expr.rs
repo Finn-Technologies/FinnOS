@@ -41,7 +41,32 @@ impl AngleMode {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Binary {
+    pub op: char,
+    pub rhs: f64,
+}
+
+impl Binary {
+    pub fn apply(self, lhs: f64) -> EvalResult<f64> {
+        let value = match self.op {
+            '+' => lhs + self.rhs,
+            '-' => lhs - self.rhs,
+            '*' => lhs * self.rhs,
+            '/' if self.rhs == 0. => return Err("Cannot divide by zero"),
+            '/' => lhs / self.rhs,
+            '^' => lhs.powf(self.rhs),
+            _ => return Err("Unknown operator"),
+        };
+        if !value.is_finite() {
+            return Err("Outside real number range");
+        }
+        Ok(value)
+    }
+}
+
 struct Parser<'a> {
+    repeat: Option<Binary>,
     rest: &'a str,
     mode: AngleMode,
 }
@@ -163,19 +188,12 @@ impl<'a> Parser<'a> {
             self.rest = &self.rest[op.len_utf8()..];
             let next_min = prec + u8::from(op != '^');
             let rhs = self.parse_expr(next_min, depth + 1)?;
-            value = match op {
-                '+' => value + rhs,
-                '-' => value - rhs,
-                '*' => value * rhs,
-                '/' => {
-                    if rhs == 0.0 {
-                        return Err("Cannot divide by zero");
-                    }
-                    value / rhs
-                }
-                '^' => value.powf(rhs),
-                _ => unreachable!(),
-            };
+            let operation = Binary { op, rhs };
+            value = operation.apply(value)?;
+            // Nested function arguments and exponent signs must not become repeat keys.
+            if depth == 0 {
+                self.repeat = Some(operation);
+            }
         }
 
         if !value.is_finite() {
@@ -306,6 +324,10 @@ fn factorial(n: f64) -> EvalResult<f64> {
 
 /// Evaluates an arithmetic or scientific expression safely without `eval`.
 pub fn evaluate(input: &str, mode: AngleMode) -> EvalResult<f64> {
+    evaluate_with_repeat(input, mode).map(|(value, _)| value)
+}
+
+pub fn evaluate_with_repeat(input: &str, mode: AngleMode) -> EvalResult<(f64, Option<Binary>)> {
     if input.trim().is_empty() {
         return Err("Empty expression");
     }
@@ -316,6 +338,7 @@ pub fn evaluate(input: &str, mode: AngleMode) -> EvalResult<f64> {
         .replace('√', "sqrt");
     let mut parser = Parser {
         rest: &normalized,
+        repeat: None,
         mode,
     };
     let val = parser.parse_expr(0, 0)?;
@@ -325,7 +348,7 @@ pub fn evaluate(input: &str, mode: AngleMode) -> EvalResult<f64> {
     }
     // Snap near-zero floating noise like sin(pi) == 1.22e-16 to clean 0.
     let cleaned = if val.abs() < 1e-14 { 0.0 } else { val };
-    Ok(cleaned)
+    Ok((cleaned, parser.repeat))
 }
 
 /// Formats a numeric result cleanly for the large display readout.
