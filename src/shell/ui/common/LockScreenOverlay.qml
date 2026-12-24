@@ -18,10 +18,10 @@ Item {
 
     // Follow the live display scale like the dock and popovers do, clamped
     // so the clock and credential columns never overflow smaller outputs.
-    readonly property real targetLockScale: Math.min(
-        FinnTheme.scale,
-        Math.max(0.5, (height - 64) / 720.0),
-        Math.max(0.5, (width - 32) / 520.0))
+    readonly property real targetLockScale: Math.max(0.1, Math.min(
+        FinnTheme.scale / Math.max(0.5, ShellCorona.outputScaleRatio),
+        height / (clockGroup.implicitHeight + loginGroup.implicitHeight + (isTv ? 220 : 205)),
+        width / Math.max(clockGroup.implicitWidth + 32, loginGroup.implicitWidth + 32)))
     property real lockScale: targetLockScale
     Behavior on lockScale {
         enabled: !FinnTheme.reducedMotion
@@ -90,6 +90,7 @@ Item {
 
     // Top-center Day & Time (Figma 84:585: y=132, Date 24px Regular, Time 64px Regular)
     Column {
+        id: clockGroup
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round((root.isMobile ? 96 : (root.isTv ? 110 : 132)) * root.lockScale)
@@ -118,6 +119,7 @@ Item {
 
     // Bottom-center User + Password Pill + Power Pill (Exact Figma 84:587, 84:593, 84:618)
     Column {
+        id: loginGroup
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round((root.isMobile ? 48 : (root.isTv ? 72 : 39)) * root.lockScale)

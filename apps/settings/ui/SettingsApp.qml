@@ -1830,311 +1830,185 @@ FinnApplicationWindow {
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
 
-                readonly property real currentAspect: {
-                    const parts = SettingsCtrl.currentResolution.split("x")
-                    if (parts.length !== 2) return 1.6
-                    const w = Number(parts[0])
-                    const h = Number(parts[1])
-                    return h > 0 && w > 0 ? w / h : 1.6
-                }
-                readonly property bool isAtNative: SettingsCtrl.nativeResolution.length > 0 &&
-                                                   SettingsCtrl.currentResolution === SettingsCtrl.nativeResolution
+                readonly property var pixels: SettingsCtrl.currentResolution.split("x").map(Number)
+                readonly property bool known: pixels.length === 2 && pixels[0] > 0 && pixels[1] > 0
+                readonly property real zoom: SettingsCtrl.displayScale
+                readonly property bool canSwitch: SettingsCtrl.displayModesAvailable && !SettingsCtrl.displaySwitching
+                property bool showModes: false
 
-                // A feature card: the live monitor preview earns the larger radius.
-                FinnSquircle {
-                    width: parent.width
-                    height: heroRow.implicitHeight + 28
-                    radius: FinnTheme.radiusLg
-                    color: FinnTheme.tile
-                    borderColor: FinnTheme.hair
-                    borderWidth: 1
-                    specularRim: false
+                SettingsSection {
+                    title: qsTranslate("FinnOS", "Size of text and apps")
 
-                    Row {
-                        id: heroRow
+                    Column {
                         x: 14
-                        y: 14
                         width: parent.width - 28
-                        spacing: 18
+                        topPadding: 14
+                        bottomPadding: 14
+                        spacing: 12
 
-                        Column {
-                            width: 124
-                            spacing: 0
-                            anchors.verticalCenter: parent.verticalCenter
+                        Row {
+                            width: parent.width
+                            spacing: 16
+                            visible: displaysCol.known
 
-                            Rectangle {
-                                id: monitorBezel
-                                width: 124
-                                height: Math.max(58, Math.min(82, Math.round(124 / displaysCol.currentAspect)))
-                                radius: FinnTheme.radiusMd
-                                color: "#14161B"
-                                border.color: FinnTheme.dark ? "#3A3F4A" : "#2D313B"
-                                border.width: 2
-                                clip: true
-                                scale: SettingsCtrl.displaySwitching ? 0.94 : 1.0
-                                opacity: SettingsCtrl.displaySwitching ? 0.72 : 1.0
-                                Behavior on height {
-                                    enabled: !FinnTheme.reducedMotion
-                                    NumberAnimation { duration: 340; easing.type: Easing.OutQuint }
-                                }
-                                Behavior on scale {
-                                    enabled: !FinnTheme.reducedMotion
-                                    NumberAnimation { duration: 260; easing.type: Easing.OutQuint }
-                                }
-                                Behavior on opacity {
-                                    enabled: !FinnTheme.reducedMotion
-                                    NumberAnimation { duration: 200; easing.type: Easing.OutQuad }
-                                }
+                            Item {
+                                width: visible ? 112 : 0
+                                height: 76
+                                visible: parent.width >= 320
 
-                                Image {
-                                    anchors.fill: parent
-                                    anchors.margins: 3
-                                    source: FinnTheme.wallpaperUrl
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    smooth: true
-                                }
                                 Rectangle {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    anchors.bottom: parent.bottom
-                                    anchors.bottomMargin: 5
-                                    width: Math.min(parent.width - 20, Math.round(44 * Math.min(1.5, SettingsCtrl.displayScale)))
-                                    height: Math.max(4, Math.round(5 * Math.min(1.5, SettingsCtrl.displayScale)))
-                                    radius: height / 2
-                                    color: FinnTheme.withAlpha("#FFFFFF", 0.72)
-                                    Behavior on width {
-                                        enabled: !FinnTheme.reducedMotion
-                                        NumberAnimation { duration: 220; easing.type: Easing.OutQuint }
+                                    id: screenPreview
+                                    anchors.centerIn: parent
+                                    readonly property real aspect: displaysCol.known ? displaysCol.pixels[0] / displaysCol.pixels[1] : 1
+                                    width: Math.min(parent.width, parent.height * aspect)
+                                    height: width / aspect
+                                    radius: FinnTheme.radiusSm
+                                    color: FinnTheme.withAlpha(FinnTheme.accent, 0.16)
+                                    border.color: FinnTheme.hair
+                                    clip: true
+
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: Math.min(parent.width * 0.84, 800 * displaysCol.zoom * parent.width / displaysCol.pixels[0])
+                                        height: Math.min(parent.height * 0.76, 540 * displaysCol.zoom * parent.height / displaysCol.pixels[1])
+                                        radius: 3
+                                        color: FinnTheme.tile
+                                        border.color: FinnTheme.accent
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Aa"
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: Math.max(1, Math.min(20, parent.height * 0.6, parent.width * 0.5))
+                                        }
                                     }
                                 }
                             }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 24
-                                height: 7
-                                color: FinnTheme.dark ? "#3A3F4A" : "#B8BFC9"
-                            }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 48
-                                height: 3
-                                radius: 1.5
-                                color: FinnTheme.dark ? "#4A505E" : "#A2AAB6"
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - (screenPreview.parent.visible ? 128 : 0)
+                                spacing: 3
+
+                                Text {
+                                    text: Math.round(displaysCol.zoom * 100) + "%"
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 24
+                                    color: FinnTheme.ink
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: qsTranslate("FinnOS", "Workspace  %1 × %2")
+                                        .arg(Math.round(displaysCol.pixels[0] / displaysCol.zoom))
+                                        .arg(Math.round(displaysCol.pixels[1] / displaysCol.zoom))
+                                    wrapMode: Text.Wrap
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    color: FinnTheme.dim
+                                }
                             }
                         }
 
-                        Column {
-                            width: Math.max(120, parent.width - 142)
+                        Grid {
+                            id: scaleGrid
+                            width: parent.width
                             spacing: 6
-                            anchors.verticalCenter: parent.verticalCenter
+                            columns: Math.max(1, Math.min(5, Math.floor((width + spacing) / 70)))
 
-                            Row {
-                                spacing: 8
-                                Text {
-                                    text: qsTranslate("FinnOS", "Display")
-                                    color: FinnTheme.ink
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 16
-                                    font.weight: Font.Normal
-                                    anchors.verticalCenter: parent.verticalCenter
+                            Repeater {
+                                model: 10
+                                delegate: FinnButton {
+                                    required property int index
+                                    readonly property real factor: (index + 3) / 4
+                                    width: Math.floor((scaleGrid.width + scaleGrid.spacing) / scaleGrid.columns) - scaleGrid.spacing
+                                    height: 32
+                                    text: Math.round(factor * 100) + "%"
+                                    checked: Math.abs(displaysCol.zoom - factor) < 0.001
+                                    variant: checked ? "primary" : "secondary"
+                                    enabled: !SettingsCtrl.displaySwitching
+                                    Accessible.name: qsTranslate("FinnOS", "%1 system scale").arg(text)
+                                    Accessible.checked: checked
+                                    onClicked: if (!checked) SettingsCtrl.applyDisplayScale(factor)
                                 }
-
-                                FinnBadge {
-                                    visible: displaysCol.isAtNative
-                                    text: qsTranslate("FinnOS", "Native")
-                                    tone: "accent"
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-
-                            Text {
-                                width: parent.width
-                                elide: Text.ElideRight
-                                text: SettingsCtrl.currentResolution.replace("x", " × ") +
-                                      (SettingsCtrl.currentRefreshRate > 0
-                                           ? "  ·  " + SettingsCtrl.currentRefreshRate + " Hz"
-                                           : "") +
-                                      "  ·  " + Math.round(SettingsCtrl.displayScale * 100) + "%"
-                                color: FinnTheme.dim
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                            }
-
-                            Text {
-                                visible: SettingsCtrl.displaySwitching
-                                text: qsTranslate("FinnOS", "Saving display mode…")
-                                color: FinnTheme.accent
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
                             }
                         }
                     }
                 }
 
                 SettingsSection {
-                    title: qsTranslate("FinnOS", "Display")
+                    title: qsTranslate("FinnOS", "Display mode")
 
-                    Item {
-                        width: parent.width
-                        height: displayBody.implicitHeight + 28
-
-                        Column {
-                            id: displayBody
-                            x: 14
-                            y: 14
-                            width: parent.width - 28
-                            spacing: 8
-
-                        Item {
-                            width: parent.width
-                            height: 22
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTranslate("FinnOS", "Scale")
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 14
-                            }
-                            Text {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Math.round(SettingsCtrl.displayScale * 100) + "%"
-                                color: FinnTheme.accent
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                            }
-                        }
-
-                        Flow {
-                            width: parent.width
-                            spacing: 6
-                            Repeater {
-                                model: [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-                                delegate: FinnButton {
-                                    text: Math.round(modelData * 100) + "%"
-                                    checked: Math.abs(SettingsCtrl.displayScale - modelData) < 0.01
-                                    implicitHeight: 28
-                                    implicitWidth: 58
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: qsTranslate("FinnOS", "%1 system scale").arg(text)
-                                    Accessible.checked: checked
-                                    onClicked: SettingsCtrl.applyDisplayScale(modelData)
-                                }
-                            }
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: 16
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTranslate("FinnOS", "More space")
-                                color: FinnTheme.mute
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 10
-                            }
-                            Text {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTranslate("FinnOS", "Larger text")
-                                color: FinnTheme.mute
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 10
-                            }
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: 1
-                            color: FinnTheme.hair
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Resolution")
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 14
-                        }
-
-                        Text {
-                            width: parent.width
-                            wrapMode: Text.Wrap
-                            text: SettingsCtrl.displayModeNotice ||
-                                  (SettingsCtrl.displayModesAvailable
-                                      ? SettingsCtrl.displaySummary
-                                      : qsTranslate("FinnOS", "This graphics device reports no switchable modes."))
-                            color: SettingsCtrl.displayModeNotice ? FinnTheme.ink : FinnTheme.mute
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 11
-                        }
-
-                        Flow {
-                            width: parent.width
-                            spacing: 6
-
-                            Repeater {
-                                model: SettingsCtrl.availableResolutions
-                                delegate: FinnButton {
-                                    readonly property bool isNative: modelData === SettingsCtrl.nativeResolution
-                                    text: modelData.replace("x", " × ") +
-                                          (isNative ? "  ·  " + qsTranslate("FinnOS", "Native") : "")
-                                    checked: SettingsCtrl.currentResolution === modelData
-                                    enabled: !SettingsCtrl.displaySwitching && SettingsCtrl.displayModesAvailable
-                                    implicitHeight: 28
-                                    Accessible.role: Accessible.Button
-                                    Accessible.name: text
-                                    Accessible.checked: checked
-                                    onClicked: SettingsCtrl.applyResolution(modelData)
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            visible: SettingsCtrl.availableRefreshRates.length > 0
-                            width: parent.width
-                            height: 1
-                            color: FinnTheme.hair
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: 48
-                            visible: SettingsCtrl.availableRefreshRates.length > 0
-
-                            Text {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTranslate("FinnOS", "Refresh rate")
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 14
-                            }
-                            Row {
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
-                                Repeater {
-                                    model: SettingsCtrl.availableRefreshRates
-                                    delegate: FinnButton {
-                                        text: modelData > 0 ? modelData + " Hz" : qsTranslate("FinnOS", "Auto")
-                                        checked: SettingsCtrl.currentRefreshRate === modelData
-                                        enabled: !SettingsCtrl.displaySwitching && SettingsCtrl.displayModesAvailable
-                                        implicitHeight: 26
-                                        implicitWidth: 64
-                                        Accessible.role: Accessible.Button
-                                        Accessible.name: text
-                                        Accessible.checked: checked
-                                        onClicked: SettingsCtrl.applyRefreshRate(modelData)
-                                    }
-                                }
-                            }
-                        }
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Resolution")
+                        subtitle: SettingsCtrl.currentResolution === SettingsCtrl.nativeResolution && displaysCol.known
+                                  ? qsTranslate("FinnOS", "Native") : ""
+                        showDivider: displaysCol.showModes || rateRow.visible
+                        FinnButton {
+                            text: displaysCol.known ? SettingsCtrl.currentResolution.replace("x", " × ") +
+                                  (displaysCol.showModes ? "  −" : "  +") : qsTranslate("FinnOS", "Unavailable")
+                            enabled: displaysCol.canSwitch
+                            Accessible.name: qsTranslate("FinnOS", "Resolution") + " " + text
+                            onClicked: displaysCol.showModes = !displaysCol.showModes
                         }
                     }
+
+                    Flow {
+                        x: 14
+                        width: parent.width - 28
+                        bottomPadding: 12
+                        spacing: 6
+                        visible: displaysCol.showModes
+                        Repeater {
+                            model: SettingsCtrl.availableResolutions
+                            delegate: FinnButton {
+                                text: modelData.replace("x", " × ") + (modelData === SettingsCtrl.nativeResolution
+                                      ? " · " + qsTranslate("FinnOS", "Native") : "")
+                                checked: SettingsCtrl.currentResolution === modelData
+                                enabled: displaysCol.canSwitch
+                                Accessible.checked: checked
+                                onClicked: {
+                                    displaysCol.showModes = false
+                                    if (!checked) SettingsCtrl.applyResolution(modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsRow {
+                        id: rateRow
+                        visible: SettingsCtrl.availableRefreshRates.length > 0 || SettingsCtrl.currentRefreshRate > 0
+                        title: qsTranslate("FinnOS", "Refresh rate")
+                        subtitle: SettingsCtrl.availableRefreshRates.length === 0 && SettingsCtrl.currentRefreshRate > 0 ? SettingsCtrl.currentRefreshRate + " Hz" : ""
+                        showDivider: false
+                        Flow {
+                            width: Math.max(72, rateRow.width * 0.5)
+                            layoutDirection: Qt.RightToLeft
+                            spacing: 6
+                            Repeater {
+                                model: SettingsCtrl.availableRefreshRates
+                                delegate: FinnButton {
+                                    text: modelData > 0 ? modelData + " Hz" : qsTranslate("FinnOS", "Auto")
+                                    checked: modelData > 0 && SettingsCtrl.currentRefreshRate === modelData
+                                    enabled: displaysCol.canSwitch
+                                    Accessible.checked: checked
+                                    onClicked: SettingsCtrl.applyRefreshRate(modelData)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    text: SettingsCtrl.displaySwitching ? qsTranslate("FinnOS", "Saving display mode…")
+                          : SettingsCtrl.displayModeNotice || (SettingsCtrl.displayModesAvailable ? ""
+                          : qsTranslate("FinnOS", "No display modes available"))
+                    visible: text.length > 0
+                    wrapMode: Text.Wrap
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    color: FinnTheme.dim
                 }
 
                 SettingsSection {

@@ -53,7 +53,7 @@ Window {
     readonly property bool isTv: formFactor === "tv"
     // Live UI scale relative to the process's launch QT_SCALE_FACTOR so running
     // FinnUI windows rescale smoothly on the fly without relaunching or double-scaling.
-    readonly property real targetLiveScale: Math.max(0.5, Math.min(3.0, FinnTheme.scale / Math.max(0.5, FinnTheme.launchScale)))
+    readonly property real targetLiveScale: FinnTheme.waylandSession ? 1 : FinnTheme.scale / FinnTheme.launchScale
     property real liveScale: targetLiveScale
     Behavior on liveScale {
         enabled: !FinnTheme.reducedMotion

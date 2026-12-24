@@ -32,6 +32,15 @@ namespace {
 bool test_viewport_geometry() {
     using finn::comp::SurfaceAxis;
     using finn::comp::surface_coordinate;
+    for (int step = 3; step <= 12; ++step) {
+        const double zoom = step / 4.0;
+        for (const SurfaceAxis axis : {SurfaceAxis{820, 820, 820, 1},
+                                       SurfaceAxis{1640, 820, 820, 2},
+                                       SurfaceAxis{1536, 1435, 820, 1}}) {
+            CHECK(axis.output_extent(10, 800, zoom) == 200 * step);
+            CHECK(axis.output_extent(0, 0, zoom) == 205 * step);
+        }
+    }
     // Padded SHM allocation with a fractional viewport, then the same
     // allocation reused for a narrower window without a buffer resize.
     CHECK((SurfaceAxis{978, 978, 978, 1}.window_extent(79, 820) == 820));
@@ -622,7 +631,7 @@ bool test_maximize_restore_drag_unmaximize_and_resize() {
         scaled_ws.set_outputs({{1, "primary", {0, 0, 1920, 1080}, {0, 0, 1920, 1028}, 1.0, 60000, false, true}});
         const auto sw = scaled_ws.add_window("ScaledWindow", 800, 500);
         scaled_ws.set_maximized(sw, true);
-        for (double sc : {1.0, 1.25, 1.5, 1.75, 2.0, 2.5}) {
+        for (double sc : {0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0}) {
             scaled_ws.set_ui_scale(sc);
             const int expected_bar = compute_docked_bar_height(1920, sc);
             const auto* snode = scaled_ws.find_window(sw);

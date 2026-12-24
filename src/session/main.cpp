@@ -351,18 +351,9 @@ bool read_line(int fd, std::string* line) {
     }
 }
 
-double effective_display_scale(const finn::sys::SettingsData& s) {
-    double scale = 1.0;
-    if (const char* qsf = std::getenv("QT_SCALE_FACTOR"); qsf && *qsf) {
-        char* end = nullptr;
-        const double v = std::strtod(qsf, &end);
-        if (end != qsf && v >= 0.5 && v <= 4.0) scale = v;
-    }
-    if (s.scale >= 0.5 && s.scale <= 4.0 && std::abs(s.scale - 1.0) > 0.01) {
-        scale = s.scale;
-    }
-    return scale;
-}
+// Session launches, Flatpaks and D-Bus activation share logical units.
+// A toolkit zoom on top of compositor scaling would magnify clients twice.
+constexpr double kToolkitScale = 1.0;
 
 // Chromium-family apps (Brave/Chrome/Chromium/Edge/Vivaldi) keep their own
 // native frame (browser.custom_chrome_frame=true): their tab strip draws
@@ -492,7 +483,7 @@ void sync_gtk_theme_config(bool dark, double scale) {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return;
 
-    // On Wayland, GTK3/GTK4/Firefox scale via GDK_DPI_SCALE & gtk-xft-dpi.
+    // Keep font DPI in logical units even after upgrading a scaled session.
     const int xft_dpi = static_cast<int>(std::lround(96.0 * 1024.0 * scale));
 
     // Chromium-family apps keep their native frame (see helper).
@@ -1038,7 +1029,7 @@ bool spawn_argv(const std::vector<std::string>& argv,
     }
 
     const auto settings = finn::sys::load_merged_settings();
-    const double display_scale = effective_display_scale(settings);
+    const double display_scale = kToolkitScale;
 
     // Build the child environment through the shared, headless-testable
     // builder: third-party apps get the FinnOS theme and display variables,
@@ -1938,7 +1929,7 @@ int main(int argc, char** argv) {
     {
         ensure_user_directories();
         const auto init_settings = finn::sys::load_merged_settings();
-        const double init_scale = effective_display_scale(init_settings);
+        const double init_scale = kToolkitScale;
         sync_gtk_theme_config(init_settings.dark, init_scale);
         sync_dbus_activation_env(init_scale);
     }
@@ -1949,8 +1940,7 @@ int main(int argc, char** argv) {
             prepare_xwayland();
             checked_login = true;
             activated = !xwayland.display().empty();
-            const auto settings = finn::sys::load_merged_settings();
-            sync_dbus_activation_env(effective_display_scale(settings));
+            sync_dbus_activation_env(kToolkitScale);
         }
         refresh_screen_reader(checked_login);
         // Blocking accept() only reaped children when the next client
@@ -1969,8 +1959,7 @@ int main(int argc, char** argv) {
             activated = false;
             ::unsetenv("DISPLAY");
             ::unsetenv("XAUTHORITY");
-            const auto settings = finn::sys::load_merged_settings();
-            sync_dbus_activation_env(effective_display_scale(settings));
+            sync_dbus_activation_env(kToolkitScale);
         }
         if (!(fds[0].revents & POLLIN)) continue;
         const int client_fd = ::accept(server_fd, nullptr, nullptr);

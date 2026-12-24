@@ -133,6 +133,20 @@ std::vector<std::uint64_t> WorkspaceModel::set_shell_top(int pixels) {
 void WorkspaceModel::set_ui_scale(double scale) {
     const double clamped = std::clamp(scale, 0.5, 3.0);
     if (std::abs(clamped - ui_scale_) < 0.001) return;
+    const double ratio = clamped / ui_scale_;
+    for (auto& w : windows_) {
+        auto rescale = [&](RectI& g) {
+            const int width = std::max(1, int(std::lround(g.width * ratio)));
+            const int height = std::max(1, int(std::lround(g.height * ratio)));
+            g.x += (g.width - width) / 2;
+            g.y += (g.height - height) / 2;
+            g.width = width;
+            g.height = height;
+        };
+        rescale(w.saved_geometry);
+        if (!w.fullscreen && !w.maximized && w.snap == SnapEdge::None)
+            rescale(w.target_geometry);
+    }
     ui_scale_ = clamped;
     recompute_form_factor();
 }
@@ -152,7 +166,7 @@ void WorkspaceModel::recompute_form_factor() {
     // the taskbar to its 52 dp unified bar scaled by ui_scale_, so their
     // bottom edge meets its top border with zero gap and zero overlap even
     // when wl_output.scale stays at 1.
-    const double scale = std::max(out.scale > 0.0 ? out.scale : 1.0, ui_scale_);
+    const double scale = out.scale > 1.0 ? std::max(out.scale, ui_scale_) : ui_scale_;
     const int bottom_px =
         (form_factor_ == finn::ui::AdaptiveFormFactor::Desktop)
             ? compute_docked_bar_height(out.geometry.width, scale)
@@ -160,7 +174,19 @@ void WorkspaceModel::recompute_form_factor() {
     set_exclusive_margins(static_cast<int>(std::lround(m.top_bar_height * scale)),
                           bottom_px, 0, 0);
 
+    const auto area = primary_output().usable_area;
+    auto fit = [&](RectI& g) {
+        g.width = std::min(g.width, area.width);
+        g.height = std::min(g.height, area.height);
+        g.x = std::clamp(g.x, area.x, area.x + area.width - g.width);
+        g.y = std::clamp(g.y, area.y, area.y + area.height - g.height);
+    };
     for (auto& w : windows_) {
+        fit(w.saved_geometry);
+        if (w.snap != SnapEdge::None && !w.fullscreen && !w.maximized)
+            w.target_geometry = snap_rect_for(area, w.snap, w.min_width, w.min_height);
+        else if (!w.fullscreen && !w.maximized)
+            fit(w.target_geometry);
         if (w.desktop_index >= desktop_count_) {
             w.desktop_index = desktop_count_ - 1;
         }

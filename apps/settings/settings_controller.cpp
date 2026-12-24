@@ -244,6 +244,20 @@ SettingsController::SettingsController(QObject* parent)
     probeNetworkDetails();
     probeDisplayModes();
 
+    // Wayland screen signals can precede the compositor's atomic state update.
+    // Reprobe DRM only when the committed output dimensions actually change.
+    const auto stateDir = QString::fromLatin1(finn::kCompositorStateDir);
+    auto* outputs = new QFileSystemWatcher(this);
+    outputs->addPath(stateDir);
+    connect(outputs, &QFileSystemWatcher::directoryChanged, this, [this, stateDir]() {
+        QFile state(stateDir + QStringLiteral("/windows.tsv"));
+        if (!state.open(QIODevice::ReadOnly)) return;
+        const auto header = QString::fromUtf8(state.readLine(128)).trimmed().split(QLatin1Char('\t'));
+        if (header.size() == 3 && header[0] == QLatin1String("#OUT") &&
+            header[1] + QLatin1Char('x') + header[2] != current_resolution_)
+            probeDisplayModes();
+    });
+
     probeCompatRuntimes();
     loadPersistedSettings();
 
@@ -3354,7 +3368,7 @@ void SettingsController::applyDisplayScale(double scale) {
     }
     emit displayChanged();
     emit toastRequested(
-        QCoreApplication::translate("FinnOS", "Display scale set to %1%. FinnUI apps updated now; other apps use it when launched again")
+        QCoreApplication::translate("FinnOS", "Display scale set to %1%")
             .arg(QLocale().toString(displayScale() * 100.0, 'f', 0)),
         QStringLiteral("success"));
 }

@@ -26,6 +26,15 @@ struct SurfaceAxis {
         return std::max(destination > limit / scale ? limit : destination * scale, visible_pixels());
     }
 
+    // A viewport destination and XDG window geometry are logical units.
+    // Backing pixels determine sharpness only, even without fractional-scale.
+    int output_extent(int offset, int span, double zoom) const {
+        const int logical = offset >= 0 && span > 16 && span <= destination &&
+                            offset <= destination - span ? span : destination;
+        return static_cast<int>(std::clamp(std::round(logical * zoom), 1.,
+                                            double(std::numeric_limits<int>::max())));
+    }
+
     int window_extent(int offset, int span) const {
         // XDG excludes client-side shadows. Preserve viewport scaling when
         // converting that logical rectangle to compositor pixels.

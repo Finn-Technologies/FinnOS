@@ -629,10 +629,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     states.append(QWaylandXdgToplevel::ActivatedState);
                     if (start_fullscreen) {
                         states.append(QWaylandXdgToplevel::FullscreenState);
-                        const int out_scale = (wayland_output_ && wayland_output_->scaleFactor() > 1)
-                                                  ? wayland_output_->scaleFactor() : 1;
-                        toplevel->sendConfigure(QSize(out_rect.width / out_scale,
-                                                      out_rect.height / out_scale), states);
+                        toplevel->sendConfigure(QSize(qRound(out_rect.width / ui_scale_),
+                                                      qRound(out_rect.height / ui_scale_)), states);
                     } else {
                         // QSize(0, 0) lets the Wayland client choose its own exact native window size
                         toplevel->sendConfigure(QSize(0, 0), states);
@@ -689,8 +687,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             if (surf->destinationSize().isEmpty()) return;
                             const SurfaceViewport viewport(surf);
                             const QRect rect = xdgPtr->windowGeometry();
-                            const QSize sz(viewport.x.window_extent(rect.x(), rect.width()),
-                                           viewport.y.window_extent(rect.y(), rect.height()));
+                            const QSize sz(viewport.x.output_extent(rect.x(), rect.width(), ui_scale_),
+                                           viewport.y.output_extent(rect.y(), rect.height(), ui_scale_));
                             const auto* w = workspace_.find_window(wid);
                             // An older configure can be acknowledged after a reversal.
                             // Only requests change state. Ignore buffers for the old layout.
@@ -699,6 +697,9 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             if (w->initial_size_committed &&
                                 (!w->spring_w.settled() || !w->spring_h.settled())) return;
                             if (workspace_.commit_surface_size(wid, sz.width(), sz.height())) {
+                                if (sz.width() > w->target_geometry.width ||
+                                    sz.height() > w->target_geometry.height - w->content_inset(ui_scale_))
+                                    sendToplevelConfigure(wid);
                                 window_model_->syncWindowRoles();
                                 writeWindowStateFile();
                                 scheduleBackdropRefresh(wid);
@@ -1090,9 +1091,7 @@ void CompositorServer::setOutputSize(int width, int height) {
     [[maybe_unused]] const RectI prev_usable = workspace_.outputs().empty()
                                   ? RectI{0, 0, 0, 0}
                                   : workspace_.primary_output().usable_area;
-    // Keep wl_output.scale at 1: FinnUI apps and finn-session (QT_SCALE_FACTOR)
-    // apply the user display scale directly, so setting wl_output.scale=2 at
-    // >=175% would double-scale apps to 4x and break live 200%->125% switches.
+    // Fractional preference selects buffer density. Scene geometry owns zoom.
     const int out_scale = 1;
     // Match DesktopShell.qml's dockedBarHeight so maximized and snapped windows
     // kiss the docked taskbar cleanly with zero gap and zero overlap at every scale.
@@ -1126,44 +1125,8 @@ void CompositorServer::setOutputSize(int width, int height) {
                 auto* top = it.value();
                 auto* w = workspace_.find_window(wid);
                 if (!top || !w) continue;
-                if (w->fullscreen) {
-                    w->target_geometry = out.geometry;
-                } else if (w->maximized) {
-                    w->target_geometry = ua;
-                } else {
-                    // Normal windows keep their geometry across a mode
-                    // switch unless it no longer fits: shrink and move
-                    // them fully inside the new output so titlebars stay
-                    // reachable instead of stranded off-screen.
-                    RectI& g = w->target_geometry;
-                    const RectI& area = out.geometry;
-                    bool changed = false;
-                    if (g.width > area.width) {
-                        g.width = area.width;
-                        changed = true;
-                    }
-                    if (g.height > area.height) {
-                        g.height = area.height;
-                        changed = true;
-                    }
-                    if (g.x < area.x) {
-                        g.x = area.x;
-                        changed = true;
-                    }
-                    if (g.y < area.y) {
-                        g.y = area.y;
-                        changed = true;
-                    }
-                    if (g.x + g.width > area.x + area.width) {
-                        g.x = area.x + area.width - g.width;
-                        changed = true;
-                    }
-                    if (g.y + g.height > area.y + area.height) {
-                        g.y = area.y + area.height - g.height;
-                        changed = true;
-                    }
-                    if (!changed) continue;
-                }
+                // set_outputs already fitted floating and snapped geometry.
+                // A smaller mode also needs a fresh logical client size.
                 sendToplevelConfigure(wid);
             }
             ensureFrameTimerRunning();
@@ -1499,7 +1462,7 @@ void CompositorServer::syncSettings() {
         pointer_morph_.set_reduced_motion(s.reduced_motion);
         dirty = true;
     }
-    const int clamped_cursor = std::clamp(s.cursor_size, 16, 96);
+    const int clamped_cursor = qRound(std::clamp(s.cursor_size, 16, 96) * std::clamp(s.scale, 0.75, 3.0));
     if (cursor_size_ != clamped_cursor) {
         cursor_size_ = clamped_cursor;
         ++cursor_version_;
@@ -1515,6 +1478,12 @@ void CompositorServer::syncSettings() {
         dirty = true;
         if (output_window_) {
             setOutputSize(output_window_->width(), output_window_->height());
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+            // Dock height can stay capped across a scale change.
+            for (auto wid : toplevel_map_.keys()) sendToplevelConfigure(wid);
+            ensureFrameTimerRunning();
+            writeWindowStateFile();
+#endif
         }
     }
     auto_lock_minutes_ = s.auto_lock_minutes;
@@ -1942,13 +1911,8 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     auto* xdg = top->xdgSurface();
     auto* surface = xdg ? xdg->surface() : nullptr;
     if (!surface) return;
-    double preferred = 0;
 #ifdef FINN_HAVE_WAYLAND_SERVER
-    auto* resource = live_resource(surface);
-    if (!resource) return;
-#ifdef FINN_HAVE_FRACTIONAL_SCALE
-    if (fractional_scale_) preferred = fractional_scale_->preferredScaleFor(resource);
-#endif
+    if (!live_resource(surface)) return;
 #endif
     QList<QWaylandXdgToplevel::State> st;
     if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
@@ -1957,13 +1921,10 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     const int inset = w->content_inset(ui_scale_);
     const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
                                 : w->target_geometry.height;
-    const SurfaceViewport viewport(surface);
-    const auto sx = viewport.x.configure_scale(viewport.cropped(), preferred);
-    const auto sy = viewport.y.configure_scale(viewport.cropped(), preferred);
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
                                ? QSize(0, 0)
-                               : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / sx))),
-                                       std::max(1, static_cast<int>(std::lround(content_h / sy))));
+                               : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / ui_scale_))),
+                                       std::max(1, static_cast<int>(std::lround(content_h / ui_scale_))));
     // Qt advertises xdg-shell v1. With no tiled states, clients may
     // ignore an ordinary size hint and keep drawing their old frame.
     if (resizing || (w->snap != SnapEdge::None && !top->resizing() &&
@@ -4109,14 +4070,14 @@ double CompositorServer::cursorHotspotX() const {
     const double scale = static_cast<double>(cursor_size_) / kPointerCanonicalSize;
     const double vec_hx = pointer_morph_.evaluate().hot_x * scale;
     const double cb = pointer_morph_.custom_blend();
-    return vec_hx + (custom_hot_x_ - vec_hx) * cb;
+    return vec_hx + (custom_hot_x_ * cursor_size_ - vec_hx) * cb;
 }
 
 double CompositorServer::cursorHotspotY() const {
     const double scale = static_cast<double>(cursor_size_) / kPointerCanonicalSize;
     const double vec_hy = pointer_morph_.evaluate().hot_y * scale;
     const double cb = pointer_morph_.custom_blend();
-    return vec_hy + (custom_hot_y_ - vec_hy) * cb;
+    return vec_hy + (custom_hot_y_ * cursor_size_ - vec_hy) * cb;
 }
 
 QString CompositorServer::cursorShapeName() const {
@@ -4286,8 +4247,8 @@ void CompositorServer::syncWaylandCursorBuffer() {
     } else {
         // Custom third-party cursor surface: cross-morph smoothly to client buffer.
         custom_cursor_image_ = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const double sx = static_cast<double>(cursor_size_) / std::max(1, img.width());
-        const double sy = static_cast<double>(cursor_size_) / std::max(1, img.height());
+        const double sx = 1.0 / std::max(1, cursor_surface_->destinationSize().width());
+        const double sy = 1.0 / std::max(1, cursor_surface_->destinationSize().height());
         custom_hot_x_ = static_cast<double>(cursor_surface_hot_x_) * sx;
         custom_hot_y_ = static_cast<double>(cursor_surface_hot_y_) * sy;
         pointer_morph_.set_custom_active(true);

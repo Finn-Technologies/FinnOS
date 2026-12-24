@@ -189,3 +189,19 @@ scrolling, downloads and relaunch. Guest testing is pending.
 The session broker delegates web links and unhandled file types to GIO.
 Calling the FinnOS xdg-open wrapper from the broker would send the same
 request back to finn-open. Elaris manages its own caption buttons by default.
+
+## Display scaling
+
+Settings → Display shows the output mode and the workspace dimensions in
+logical units. Scale changes in 25 percentage point steps from 75% to 300%.
+The resolution picker lists modes from the display probe. A mode change
+can require a restart on physical outputs.
+
+On FinnOS Wayland, specify window sizes and input regions in logical units.
+The compositor converts XDG geometry into output pixels once and sends the
+inverse size in configure events. Fractional scale selects buffer density.
+Clients that render at 1× still resize and may look softer. Session launches
+keep toolkit zoom at 1, including Flatpak and D-Bus activation. For example,
+an 800 × 540 window takes 1400 × 945 pixels at 175% when space permits.
+The cursor size preference also uses logical units. The shell accounts for
+its fullscreen surface scale before fitting lock controls to the output.

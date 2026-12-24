@@ -20,7 +20,7 @@ Window {
         ? FinnTheme.formFactorSetting
         : "desktop"
     readonly property var metrics: FinnTheme.formFactorMetrics(formFactor, width, height)
-    readonly property real targetNotifScale: Math.min(FinnTheme.scale, Math.max(0.5, (width - 32) / 380.0))
+    readonly property real targetNotifScale: Math.min(FinnTheme.scale / Math.max(0.5, ShellCorona.outputScaleRatio), Math.max(0.5, (width - 32) / 380.0))
     property real notifScale: targetNotifScale
     Behavior on notifScale {
         enabled: !FinnTheme.reducedMotion

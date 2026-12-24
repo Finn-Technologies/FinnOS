@@ -238,6 +238,8 @@ void FinnThemeManager::reload() {
         next_settings.kb_layout == settings_.kb_layout &&
         next_settings.kb_variant == settings_.kb_variant &&
         std::abs(next_settings.scale - settings_.scale) < 1e-3 &&
+        next_settings.resolution == settings_.resolution &&
+        next_settings.refresh_rate_hz == settings_.refresh_rate_hz &&
         next_settings.dock_pins == settings_.dock_pins;
     if (same) return;
 
