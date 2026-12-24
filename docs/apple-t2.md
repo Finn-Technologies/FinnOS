@@ -1,20 +1,20 @@
 # Intel MacBooks with Apple T2
 
-The 2020 Intel MacBook Air (`MacBookAir9,1`) uses the experimental **x86_64 T2** profile. It also covers the other [Intel T2 MacBook profiles](macbook-support.md). Check [Apple's model list](https://support.apple.com/en-us/103265) if unsure. The M1 Air uses the [Apple Silicon image](apple-silicon.md).
+The 2020 Intel MacBook Air (`MacBookAir9,1`) uses the experimental **x86_64 T2** profile. The same profile covers the other [Intel T2 MacBook models](macbook-support.md). Check [Apple's model list](https://support.apple.com/en-us/103265) if the model name is unclear. The M1 Air uses the [Apple Silicon image](apple-silicon.md).
 
-A regular PC image can identify the Air and still lack its built-in keyboard and trackpad. Those devices connect through the T2 chip. The optional image includes the [t2linux kernel](https://wiki.t2linux.org/guides/postinstall/) and loads the virtual USB controller, `hid-apple` keyboard driver and [patched `hid-magicmouse` trackpad driver](https://github.com/t2linux/linux-t2-patches) before the installer needs input. The same drivers and kernel options carry through to the installed system and Recovery.
+A regular PC image can identify the Air and still lack its built-in keyboard and trackpad because those devices connect through the T2 chip. The T2 image includes the [t2linux kernel](https://wiki.t2linux.org/guides/postinstall/) and loads the virtual USB controller, the `hid-apple` keyboard driver and the [patched `hid-magicmouse` trackpad driver](https://github.com/t2linux/linux-t2-patches) before the installer needs input. The installed system and Recovery use the same drivers and kernel options.
 
 **Keep macOS on the Mac.** It supplies the wireless firmware, Disk Utility and a recovery route. Make a verified backup on another disk. Export the [radio firmware](#wi-fi-and-bluetooth) before changing partitions.
 
 ## Prepare a dual boot
 
-1. Review [Apple's Startup Security Utility](https://support.apple.com/en-us/102522) and the [T2 preinstallation guide](https://wiki.t2linux.org/guides/preinstall/). Booting this experimental medium requires **No Security** and **Allow booting from external or removable media** in macOS Recovery. These settings reduce startup protection. Record the original policy and keep any firmware password accessible. The [owner-signed PC image](secure-boot.md) excludes T2 machines.
-2. In macOS Disk Utility, show all devices and select the physical disk. Create a **partition** for FinnOS, keeping the existing APFS container and EFI partition. An extra APFS volume shares container space and cannot serve as the target. Use a disposable exFAT partition with a distinctive label or leave unallocated space. Stop if Disk Utility cannot make room. A separate blank drive is another option.
-3. Hold **Option** at startup and select **EFI Boot**. If it is missing, check the startup policy, image checksum and USB connection. Try a direct connection or another narrow stick that leaves the adjacent port accessible.
-4. In the live shell run `lsblk -o PATH,SIZE,MODEL,FSTYPE,PARTTYPE,LABEL`. Match the target by size and label. Choose **partition** for the prepared exFAT target (its contents will be erased), or **dualboot-free** for unallocated space. The installer cannot shrink APFS. Check that the selected EFI partition belongs to that same disk. Keep it formatted as FAT and select **share-boot-efi** when reusing it.
-5. Confirm that the plan retains macOS. On a new T2 dual boot with an existing ESP, the installer mounts it at `/boot/efi` and keeps the kernel on the FinnOS partition. This also accommodates a Mac ESP smaller than 300 MiB. Boot both systems separately via the startup picker before relying on the installation.
+1. Read [Apple's Startup Security Utility](https://support.apple.com/en-us/102522) and the [T2 preinstallation guide](https://wiki.t2linux.org/guides/preinstall/). Booting this experimental medium needs **No Security** and **Allow booting from external or removable media** in macOS Recovery. Both settings lower startup protection. Record the original policy and keep any firmware password available. The [owner-signed PC image](secure-boot.md) does not support T2 machines.
+2. Open Disk Utility, show all devices and select the physical disk. Create a **partition** for FinnOS and keep the existing APFS container and EFI partition. An extra APFS volume shares container space and cannot serve as the install target. Use a disposable exFAT partition with a clear label, or leave unallocated space. Stop if Disk Utility cannot make room. A separate empty drive also works.
+3. Hold **Option** at startup and select **EFI Boot**. If the entry is missing, check the startup policy, image checksum and USB connection. Try a direct port or a narrow stick that leaves the nearby port free.
+4. In the live shell, run `lsblk -o PATH,SIZE,MODEL,FSTYPE,PARTTYPE,LABEL`. Match the target by size and label. Choose **partition** for the prepared exFAT target. Its contents are erased. Choose **dualboot-free** for unallocated space. The installer cannot shrink APFS. Make sure the selected EFI partition belongs to the same disk. Keep it FAT formatted and select **share-boot-efi** when you reuse it.
+5. Check that the plan keeps macOS. On a new T2 dual boot with an existing ESP, the installer mounts the ESP at `/boot/efi` and keeps the kernel on the FinnOS partition. This fits a Mac ESP smaller than 300 MiB. Boot macOS and FinnOS separately from the startup picker once before you rely on the install.
 
-The installer checks the model and selected payload before writing a partition table. It rejects a generic image on a detected T2 Mac, whole-disk erasure of a detected APFS container, APFS as a system target and reformatting an existing T2 EFI partition. Keep external input available during boot repair and use current T2 media.
+The installer checks the model and the selected payload before it writes a partition table. It rejects a generic image on a T2 Mac, whole-disk erasure of an APFS container, APFS as a system target and reformatting an existing T2 EFI partition. Keep an external keyboard and mouse nearby for boot repair, and use current T2 media.
 
 ## Try the live system first
 
@@ -77,20 +77,22 @@ tar -tf firmware.tar
 
 Copy only `firmware.tar` to the installed system using private storage. Keep it out of the source tree, ISO and diagnostic reports. To see filename patterns before exporting, run `finn-t2-firmware --model MacBookAir9,1 --expect` on FinnOS. The radio selects the board and antenna variant. The archive preview lists the exact matching filenames for its family.
 
-Preview the file first. If the Bluetooth pair is missing, Wi-Fi can still be installed separately. To install, confirm that the applicable terms permit local use on this Mac.
+Preview the archive first. If the Bluetooth pair is missing, the helper can still install Wi-Fi. The install command writes files only after you confirm that the license permits local use on this Mac.
 
 ```sh
 finn-t2-firmware ~/Downloads/firmware.tar
 sudo finn-t2-firmware ~/Downloads/firmware.tar --install --accept-license
 ```
 
-The helper reads a local archive, checks the detected MacBook and selects files for its radio family. It accepts the flat archive from the official script as well as files stored under a leading `brcm/` prefix, ignores unrelated entries, and refuses duplicate radio files, path traversal, links to missing entries and conflicting installed files. The preview and `--status` show each radio variant separately and name missing `.txt`, `.clm_blob`, `.txcap_blob` or Bluetooth `.ptb` files. It never reloads active drivers. Restart, then test Wi-Fi association and Bluetooth pairing. Changes made only in a live session disappear at reboot. Use 5 GHz Wi-Fi if Bluetooth audio breaks up on 2.4 GHz.
+The helper checks the local archive and the detected MacBook, then selects files for the radio family. It accepts the flat archive from the official script and files under a leading `brcm/` prefix. Unrelated entries are ignored. Duplicate radio files, path traversal, links to missing entries and conflicting installed files stop the import.
+
+The preview and `--status` list each radio variant and name missing `.txt`, `.clm_blob`, `.txcap_blob` or Bluetooth `.ptb` files. The helper does not reload active drivers. Restart, then test Wi-Fi association and Bluetooth pairing. Firmware installed in a live session is gone after reboot. Use 5 GHz Wi-Fi if Bluetooth audio breaks up on 2.4 GHz.
 
 ## Capture a hardware report
 
-Run `finn-macbook-setup report --redact` directly on the Mac. The command detects the model, prints to the terminal, and makes no network request. To keep a private copy, redirect the output to a new file in your home directory. Review the contents before sharing. Keep raw kernel messages and the firmware archive private.
+Run `finn-macbook-setup report --redact` on the Mac. The command detects the model, prints to the terminal and makes no network request. Redirect the output to a new file in your home directory if you need a copy. Review the text before you share it. Keep raw kernel messages and the firmware archive private.
 
-The report lists driver states, missing boot options, the numeric kernel version, Apple input IDs and device classes, T2 audio profiles and counts of matching firmware files. A Bluetooth pair needs both files for the same variant. Zero pairs calls for another export. A positive count alone cannot confirm which variant the hardware requests. `finn-t2-firmware --status` prints the radio counts separately.
+The report lists driver states, missing boot options, the numeric kernel version, Apple input IDs and device classes, T2 audio profiles and counts of matching firmware files. Bluetooth needs a `.bin` and a `.ptb` with the same variant. Zero pairs means you need another export. A positive count does not prove which variant the hardware requests. `finn-t2-firmware --status` prints the radio counts and variant details.
 
 The report counts kernel error lines by driver. Access restrictions can hide the kernel log. An unavailable suspend job means that the system has no retained result to report. The job result and kernel counters do not measure how well the display, input and network recovered. Record those observations separately.
 
@@ -130,7 +132,24 @@ sudo FINN_REPO_URL=file:///srv/finn-t2/finnos/os/x86_64 \
     base/mkfinniso --arch=x86_64 --t2 finnos-x86_64-t2.iso
 ```
 
-The T2 profile uses the native builder. Both the media build and the offline installer check the resulting initramfs for the early T2 modules. The build repository URL is local to the builder. Provision the signed repository separately for installed system updates.
+The T2 profile uses the native builder. The media build and the offline installer both check the initramfs for the early T2 modules. The build repository URL works only on the builder. Set up the signed repository separately for updates on the installed Mac.
+
+### Write the image to a USB stick
+
+Put the ISO on a USB stick before you start the Mac. On Linux, check the device name first. `/dev/sdX` must be the USB stick, not an internal disk.
+
+```sh
+lsblk -o NAME,SIZE,MODEL
+sudo dd if=finnos-x86_64-t2.iso of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+On macOS, use the raw device name from `diskutil list`:
+
+```sh
+diskutil list
+diskutil unmountDisk /dev/diskN
+sudo dd if=finnos-x86_64-t2.iso of=/dev/rdiskN bs=4m status=progress
+```
 
 ## Update a single-slot installation
 
