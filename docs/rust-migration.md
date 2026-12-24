@@ -37,3 +37,9 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
 - [ ] Port clipboard integration and check input method support.
+
+## Firmware verification
+
+- [x] Run `vm/uefi-review.sh` to build two 16 MiB FAT images using Clang, the repository COFF converter and mtools. Run `python3 vm/check-uefi-review.py` with QEMU and EDK2 installed. Set `QEMU_SHARE` for firmware outside the default Apple Silicon package prefix. Compare independent builds with `shasum -a 256 build/rust-review/*.img`.
+- [x] Both architectures reached the existing EFI verification payload with the expected loader identity and selected entry. These images only exercise bootloader handoff. They contain no desktop, installer or OS kernel.
+- [ ] Repeat the entire USB installer, first boot and recovery sequence with packaged FinnOS media on both targets.

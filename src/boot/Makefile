@@ -52,3 +52,10 @@ endif
 
 clean:
 	rm -f *.obj *.efi
+
+test-stubaa64.efi: test-stubaa64.obj
+ifneq ($(LLD_LINK),)
+	$(LLD_LINK) /subsystem:efi_application /entry:efi_main /out:$@ $<
+else
+	$(PYTHON) $(COFF2EFI) $< $@ efi_main
+endif
