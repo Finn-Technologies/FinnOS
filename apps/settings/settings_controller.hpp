@@ -514,6 +514,7 @@ public:
     Q_INVOKABLE void applyResolution(const QString& resolution);
     Q_INVOKABLE void applyRefreshRate(int refreshRate);
     Q_INVOKABLE void applyDisplayMode(const QString& resolution, int refreshRate);
+    Q_INVOKABLE void probeDisplayModes();
     Q_INVOKABLE void applyDisplayScale(double scale);
     Q_INVOKABLE void applyCustomDisplayMode(int width, int height, int refreshRate);
     Q_INVOKABLE void previewAlertSound();
@@ -617,7 +618,6 @@ private:
                                   const QString& adminPassword);
     void startNetworkDetailsCommand();
     void handleNetworkDetailsFinished(bool ok, const QString& out, const QString& err);
-    Q_INVOKABLE void probeDisplayModes();
     bool watching_wallpapers_ = false;
     void probeWallpapers();
     void probeCompatRuntimes();

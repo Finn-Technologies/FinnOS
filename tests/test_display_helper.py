@@ -14,6 +14,16 @@ HELPER = ROOT / "build/tools/finn-display"
 
 
 class DisplayHelper(unittest.TestCase):
+    def test_qml_display_probe_is_public(self):
+        controller = (ROOT / "apps/settings/settings_controller.hpp").read_text()
+        qml = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
+        self.assertIn("SettingsCtrl.probeDisplayModes()", qml)
+        # Private invokables appear in the metaobject but QML cannot call them.
+        method = controller.index("Q_INVOKABLE void probeDisplayModes();")
+        self.assertGreater(controller.rfind("public:", 0, method),
+                           controller.rfind("private:", 0, method))
+
+
     def test_installers_limit_the_rule_to_one_helper_invocation(self):
         for path in ("base/setup.sh", "vm/finn-chroot.sh"):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
