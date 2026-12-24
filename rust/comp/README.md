@@ -72,3 +72,13 @@ The default baseline is 2be9c33. It compiles both implementations into one
 optimized test program, asserts identical pixels and alternates execution
 order over 15 rounds. The measurements cover CPU math only. They exclude
 Wayland transport, presentation, input and scheduling delays in a real desktop.
+
+### CPU backdrop cache
+
+Run `tests/bench-backdrop.sh [baseline-revision]` to compare the Rust daemon's
+cache on the same core blur functions. A new scene version forces each miss.
+The script times sampling and blending separately on a 1920×1080 frame, prints
+the median of 64 iterations and compares the resulting pixel files byte for byte.
+The daemon downsamples only the crop and its blur margin, blends directly into
+strided output rows and evicts the least recently used entry at capacity.
+Recycled pixels outside the active cache are bounded to 2 MiB.
