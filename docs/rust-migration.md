@@ -127,3 +127,7 @@ Do not overwrite its diverging implementation with the integration copy.
   motion, reversing transitions, target removal and idle redraw suppression
   with the finn-native tests. The Linux client retains winit's display for
   the lifetime of the two borrowed Wayland handles.
+- [x] Exercise the session broker's rejected-UID path with a silent client.
+  Previously the x86_64 test sometimes wrote after the broker had already
+  denied the peer. The test now requires denial before any request bytes.
+  No authorization checks changed.

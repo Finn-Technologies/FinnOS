@@ -1031,8 +1031,10 @@ mod tests {
                 &|_| panic!("must not run power"),
             );
         });
-        let mut s = UnixStream::connect(&sock).unwrap();
-        s.write_all(b"APP.LIST\n").unwrap();
+        // A rejected peer must receive a denial without sending a single byte.
+        // Writing here races the broker closing the connection after denial.
+        let s = UnixStream::connect(&sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let mut out = String::new();
         BufReader::new(s).read_line(&mut out).unwrap();
         srv.join().unwrap();
