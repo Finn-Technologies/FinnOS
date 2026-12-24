@@ -1,0 +1,64 @@
+#!/bin/bash
+# Keep review binaries out of the system registry and the installed session.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=${1:-build/native-review}
+profile=${2:-release}
+case "$profile" in
+    release) options=(--release) ;;
+    debug) options=() ;;
+    *) echo "Use release or debug" >&2; exit 2 ;;
+esac
+[[ $(uname -s) == Linux ]] || { echo "Build in a Linux guest" >&2; exit 1; }
+dest=$(mkdir -p "$dest" && realpath "$dest")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+arch=$(uname -m)
+name=finn-native-$arch-$profile
+stage="$work/$name"
+mkdir -p "$stage/bin"
+target=${CARGO_TARGET_DIR:-"$PWD/rust/target"}
+cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
+    -p finn-comp-rs -p finn-tools-rs -p finn-settings-native -p finn-calculator-native \
+    --bin finn-comp-rs --bin finn-mcp --bin finn-settings-native --bin finn-calculator-native
+for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
+    install -m755 "$target/$profile/$bin" "$stage/bin/"
+    if [[ "$profile" == debug ]]; then strip --strip-debug "$stage/bin/$bin"; fi
+done
+install -m644 LICENSE NOTICE CREDITS rust/Cargo.lock tests/check-native-{captures,wayland}.py \
+    tests/check-native-calculator.sh "$stage/"
+cat >"$stage/README.md" <<'GUIDE'
+# Native Wayland review
+
+This Linux test bundle runs a private software compositor under a non-root
+account. It includes no operating system, installer, broker or bootloader.
+The host needs Python 3, xkbcli, libwayland-client, libxkbcommon and a
+compatible C library. Pillow is needed for the region checks. Run from the
+extracted directory.
+
+```sh
+sha256sum -c SHA256SUMS
+python3 check-native-wayland.py bin captures/light
+python3 check-native-wayland.py bin captures/dark --dark
+python3 check-native-captures.py captures
+```
+
+Append `--scale 2` to both Wayland commands for a 2560×1664 virtual display.
+On slow emulated CPUs add `--settle 6` to allow for software rendering.
+Both modes normalize the JPEGs to 1280×832. The optional clipboard test
+uses Sway, wtype, grim and wl-paste in a new headless session.
+
+```sh
+bash check-native-calculator.sh bin/finn-calculator-native clipboard
+```
+
+The native compositor has no hardware output or clipboard support.
+Use a disposable session for interactive testing. The Settings client
+can edit user preferences, change the default audio level and ask the
+installed user broker to open other pages.
+GUIDE
+(cd "$stage" && LC_ALL=C sha256sum bin/* *.py *.sh *.md LICENSE NOTICE CREDITS Cargo.lock >SHA256SUMS)
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
+    -C "$work" -cf - "$name" | gzip -n -1 >"$work/$name.tar.gz"
+mv "$work/$name.tar.gz" "$dest/"
+(cd "$dest" && sha256sum "$name.tar.gz")

@@ -172,3 +172,20 @@ The bootloader for the requested firmware must install successfully. A clean x86
 On success or failure, the installer releases its target mounts in reverse order. If a mount was replaced or is busy, inspect the reported location before retrying. The installer leaves unrelated mounts alone.
 
 For unattended clean installs across multiple computers, see [Managed installations](../docs/managed-install.md). A reusable profile sets the locale, keyboard, Wi-Fi, driverless printers, SMB and NFS mounts, browser associations and desktop preferences. Each computer gets a separate administrator password.
+
+## Native Rust client review
+
+In a Linux guest, use `vm/native-review.sh build/native-review release`.
+Use `debug` as the second argument on slower builders. The script builds
+the locked Rust compositor, MCP tool and two native clients. GNU tar
+normalizes the archive metadata. Rebuilding twice from the same binaries
+should give identical checksums. Debug archives omit debug symbols.
+The archive is local review material and contains no installer or kernel.
+
+Extract the archive into a new directory and follow its README as an
+unprivileged user. The Wayland test creates a private runtime and login
+marker for a software compositor. Python 3, xkbcli and the Wayland and XKB
+runtime libraries are required. The visual region checks also need Pillow.
+The separate clipboard check runs under headless Sway. All captures use
+temporary home directories and leave the installed desktop untouched.
+For loader-only images see `vm/uefi-review.sh` and `vm/check-uefi-review.py`.
