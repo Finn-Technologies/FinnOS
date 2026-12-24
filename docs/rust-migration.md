@@ -11,3 +11,8 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Add 12 host regression tests to the original six. Exercise offline digest checks, firmware, capacity floors, target selection, repair and disk operation plans without invoking disk tools.
 - [ ] Keep the shipping installer authoritative. The Rust planner still needs the current installer argument contract, disk identity revalidation, mounted-root and A/B guards, owner-signed media rules and geometry checks. A successful plan alone does not establish that it is safe to execute.
+
+## Printing
+
+- [x] Test CUPS option discovery, default selection arguments, page range validation, title, copies, paper, colour, duplex, orientation and scaling in `finn-printing`. Seven tests pass without submitting a job.
+- [ ] Verify printer discovery, defaults and submissions on real queues. Port the print sheet, PDF preview, page imposition and export before retiring the existing pipeline.
