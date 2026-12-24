@@ -5,14 +5,14 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 ## Session
 
 - [x] Run all 14 Rust session tests on macOS, including kernel peer identity, rejected UIDs, socket ownership, framing, registry and launch validation. Use `cargo test --locked --manifest-path rust/Cargo.toml -p finn-session-client`. The host broker uses getpeereid. Linux retains SO_PEERCRED.
-- [ ] Repeat on Linux for both target architectures. Compare the registry, Store, Android and file-open behavior with the installed broker before switching services.
+- [x] Repeat the session tests on Linux in both disposable builders.
+- [ ] Compare the registry, Store, Android and file-open behavior with the installed broker before switching services.
 
 ## Recovery
 
 - [x] Reject live and nested mapped system volumes, read-only and busy media, unsafe repair targets, inappropriate ESP reuse and A/B shrinking in the Rust planning paths covered by the tests. Validate inclusive free-region bounds and overflow. Disk operations remain unapproved for execution.
 - [x] Add 12 host regression tests to the original six. Exercise offline digest checks, firmware, capacity floors, target selection, repair and disk operation plans without invoking disk tools.
 - [ ] Keep the shipping installer authoritative. The Rust planner still needs the current installer argument contract, disk identity revalidation, owner-signed media rules and filesystem-aware resize procedures. A successful plan alone does not establish that it is safe to execute.
-
 - [x] Validate requested extents against aligned unallocated space, convert sector offsets to bytes and reject overlapping or stale deletion targets. Partition creation plans specify inclusive byte bounds.
 
 ## Printing
@@ -26,7 +26,6 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
 - [ ] About and Sound are native. Six sidebar destinations and the full Sound button request the existing Settings through the user broker with one `--page=KEY` argument. Test this handoff in an authenticated session. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
 - [ ] The CPU surface presents opaque XRGB. The translucent layers in offscreen renders still need compositor backdrop integration, shadows and presentation-timed transitions. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
-
 
 ### Sound
 
@@ -43,3 +42,62 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 - [x] Run `vm/uefi-review.sh` to build two 16 MiB FAT images using Clang, the repository COFF converter and mtools. Run `python3 vm/check-uefi-review.py` with QEMU and EDK2 installed. Set `QEMU_SHARE` for firmware outside the default Apple Silicon package prefix. Compare independent builds with `shasum -a 256 build/rust-review/*.img`.
 - [x] Both architectures reached the existing EFI verification payload with the expected loader identity and selected entry. These images only exercise bootloader handoff. They contain no desktop, installer or OS kernel.
 - [ ] Repeat the entire USB installer, first boot and recovery sequence with packaged FinnOS media on both targets.
+
+## Integration inventory
+
+The local branch is `codex/rust-settings-parity`. No shared pins have moved.
+The review copies in Settings (`23a93c1`) and Calculator (`068b9c8`) use a
+sibling FinnOS-SDK checkout (`40f0bc9`) until a published revision is available.
+They have independent manifests and lockfiles. The monorepo keeps the same
+source in `rust/native-settings` and `rust/native-calculator`.
+
+At the initial fetch, 13 of the 14 component heads matched `components.lock`.
+Console had advanced from `cf04461` to `de49596`. Review Console, Notes,
+DeepSystem, Viewer and Settings source differences before the next component
+export. Keep active work in System UI, shared widgets, system services,
+registry and component pins separate from these review clients.
+The additional repositories checked include Share (`ab3966b`) and
+FinnOS-Packages (`2224e1a`). The coordination board read was advisory.
+No ownership changes were posted.
+
+### Remaining parity gates
+
+| Surface | Evidence or dependency | Still required before changing production |
+| --- | --- | --- |
+| Compositor | Rust layer, input, spring and blur tests | Real KMS/seat backend, lock and UID enforcement, focus, masks and workspaces, frame callbacks, committed maximize/restore geometry from 7a19f2f, one scale transform from 2be9c33 |
+| System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
+| Settings | About and Sound clients, sidebar handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, appearance, displays, power and updates |
+| Calculator | Existing expression engine, new keyboard and history tests | Clipboard, long input, keyboard layouts, scientific and pointer comparison |
+| Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
+| Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
+| Notes, Viewer, Capture and Monitor | No production substitution | Document persistence, PDF and print workflow, recording permissions, telemetry and process actions |
+| Store, Elaris and compatibility | External runtimes remain in place | Packages, alternatives, APK install and launch, Linux handlers, Windows, Darwin and OHOS integration |
+| DeepSystem | Existing on-demand service | Opt-in inference, missing runtime, model lifecycle and offline checks |
+| Installer, recovery and OTA | Planner fixtures and firmware tests | Signed images, offline media, power loss, real A/B rollback, disk identity, encryption, repair and data retention |
+| Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
+
+### Performance
+
+`tests/bench-rust-glass.sh 2be9c33` compares identical inputs with 15 interleaved rounds. On the ARM64 development Mac under concurrent VM load, the 1080p scene to 800×600 panel test at 0.9 opacity measured 5.102 ms baseline and 1.269 ms optimized (median, 4.02×). This measures CPU work. Full desktop frame timings, animation latency, leak checks and long-running memory growth are open.
+
+## Pause checkpoint
+
+**Start with the shell.** The current desktop is the shipping Qt shell.
+Reopen the [Figma file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63)
+in computer use and inspect Desktop, Home, Search and Control Center again.
+Check contributor claims before editing. Compare the wallpaper, four dock
+groups, icon sizes, insets, blur and shadows at 1280×832 before polishing
+more app pages. Preserve the click-through mask and live dock targets.
+The standalone System UI checkout predates the current shell publisher.
+Do not overwrite its diverging implementation with the integration copy.
+
+- [x] Local FinnOS commits through `57f2b26`, SDK through `f05d71d`. The latter extends the SDK revision used in the two standalone app checks. All four branches are local. Current published pins and registry remain intact.
+- [x] Host lint, ISO tree checks and unit suite passed. Host Python run before the last display regression test had 597 passes and 40 skips. The targeted display rerun had two passes and one skip. Ten Rust packages passed 96 host tests. The full host workspace lacks GTK development libraries.
+- [x] ARM builder reached the installed desktop at 1440×900. The setup wizard reached networking and reported NetworkManager unavailable. The installed first-boot helper completed provisioning of the disposable review account. Verify a fully interactive setup separately. The setup wrapper reported a trailing shell parse error after deployment while the file was being edited. The saved script passes bash syntax checking. Repeat from a fresh instance.
+- [x] ARM locked Rust workspace passed 242 tests with one interactive terminal test ignored. The upstream [CI run](https://github.com/Finn-Technologies/FinnOS/actions/runs/51603206408) pertains to the base commit only. No branch CI or release was triggered.
+- [x] The separate Wayland client run at 1280×832 covered hover, press, search focus, missing audio, missing broker, compact layout, dark theme and calculator input. RSS was unchanged over 20 idle seconds at 12,196 KiB for Settings and 8,568 KiB for Calculator. The short sample cannot establish leak freedom.
+- [x] On the FinnOS desktop, MCP observed native About, Sound, maximize, restore, minimize, refocus and the Display handoff. The private probe raised a QML TypeError before `e23f3d5`. After the rebuild, Display opened without that error. After `57f2b26` the signed-in shell successfully replaced the setup account's dock and blur files.
+- [ ] MCP observed all 12 registry applications opening windows. The compositor crashed once near the end of the sweep and restarted. The first run logged a GPU adapter failure. Elaris opened on its own afterward. Investigate the ARM core with `sudo coredumpctl info 23865`. The initial backtrace was inconclusive. MCP Alt+F4 did not reliably close windows. Retest each window individually with its close control. Recheck missing fonts, automount and networking services.
+- [ ] Resume the x86 builder with `limactl start --tty=false finnos-review-x86`, then `limactl shell --workdir / finnos-review-x86 bash -c 'cd ~/final/rust && cargo test --workspace --locked --no-fail-fast'`. The previous run was interrupted during compilation. Zig 0.17.1 is installed. Preserve the Cargo caches.
+- [ ] The ARM instance is `finnos-review-arm`. The disposable account is `review`. Its local credential is stored with mode 0600 under the instance directory, outside Git. Once signed in, run `limactl shell --workdir / finnos-review-arm sudo -Hu review env XDG_RUNTIME_DIR=/run/user/1001 /usr/local/bin/finn-mcp`. The independent native binaries in /usr/local/bin are named finn-settings-native and finn-calculator-native.
+- [ ] Screenshots, logs, benchmark and EFI images are local under `build/rust-review/`. Preserve them before cleaning the build. The JPEGs are MCP captures, setup PNGs are framebuffer captures and other PNGs come from the separate Wayland run. None is a full installer ISO.
