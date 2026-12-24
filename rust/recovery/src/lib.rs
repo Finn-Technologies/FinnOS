@@ -723,7 +723,8 @@ fn parse_partition(v: &Value, parent_path: &str) -> PartitionInfo {
         path,
         parent_disk: parent_path.to_owned(),
         part_number,
-        start_bytes: json_u64(v, "start"),
+        // lsblk START stays in 512-byte sectors even with --bytes.
+        start_bytes: json_u64(v, "start").saturating_mul(512),
         size_bytes,
         fs_avail_bytes,
         fstype: fstype.clone(),
@@ -973,24 +974,30 @@ fn disk_busy_reason(disk: &DiskInfo) -> Option<String> {
     None
 }
 
-fn has_aligned_free_gap_mib(disk: &DiskInfo, required_mib: u64) -> bool {
-    disk.free_regions.iter().any(|r| {
-        if r.inside_extended
-            || r.end_bytes <= r.start_bytes
-            || r.end_bytes.saturating_sub(r.start_bytes) != r.size_bytes
-            || (disk.size_bytes > 0 && r.end_bytes > disk.size_bytes)
+// Use half-open, whole-MiB extents for both the review and the operation.
+fn aligned_gaps(disk: &DiskInfo) -> impl Iterator<Item = (u64, u64)> + '_ {
+    disk.free_regions.iter().filter_map(|gap| {
+        if gap.inside_extended || gap.end_bytes > disk.size_bytes
+            || gap.end_bytes > i64::MAX as u64
+            || gap.end_bytes.checked_sub(gap.start_bytes)? != gap.size_bytes
         {
-            return false;
+            return None;
         }
-        let first = (r.start_bytes / MIB)
-            .saturating_add(u64::from(r.start_bytes % MIB != 0))
-            .max(1);
-        let limit = r.end_bytes / MIB;
-        match first.checked_add(required_mib) {
-            Some(needed_end) => limit >= needed_end,
-            None => false,
+        let first = gap.start_bytes.div_ceil(MIB).max(1);
+        let limit = gap.end_bytes / MIB;
+        if first >= limit || disk.partitions.iter().any(|part| {
+            part.start_bytes == 0 || part.size_bytes == 0 ||
+            (part.start_bytes < limit * MIB &&
+             part.start_bytes.saturating_add(part.size_bytes) > first * MIB)
+        }) {
+            return None;
         }
+        Some((first, limit))
     })
+}
+
+fn has_aligned_free_gap_mib(disk: &DiskInfo, required_mib: u64) -> bool {
+    aligned_gaps(disk).any(|(first, limit)| limit - first >= required_mib)
 }
 
 fn validate_existing_bios_boot(disk: &DiskInfo) -> Result<(), String> {
@@ -1294,24 +1301,16 @@ pub fn plan_install(req: &InstallRequest, disks: &[DiskInfo], env: &HostEnvironm
                     "MBR disk already has 4 primary partitions and no extended partition",
                 );
             }
-            if req.free_start_mb.checked_mul(MIB).is_none()
-                || req
-                    .free_start_mb
-                    .checked_add(req.free_size_mb)
-                    .and_then(|end| end.checked_mul(MIB))
-                    .is_none()
-            {
-                return reject(req.mode, fw, "Free region offset or size overflows byte range");
-            }
-            let avail_bytes = if req.free_size_mb > 0 {
-                let Some(bytes) = req.free_size_mb.checked_mul(MIB) else {
-                    return reject(req.mode, fw, "Free region size overflows byte range");
-                };
-                bytes
-            } else {
-                find_best_free_region(disk, min_bytes)
-                    .map(|r| r.size_bytes)
-                    .unwrap_or(0)
+            let (start, size) = (req.free_start_mb, req.free_size_mb);
+            let available = match (start, size) {
+                (0, 0) => aligned_gaps(disk).map(|(first, limit)| limit - first).max(),
+                (0, _) | (_, 0) => None,
+                _ => aligned_gaps(disk).find_map(|(first, limit)| {
+                    (start >= first && start < limit && size <= limit - start).then_some(size)
+                }),
+            };
+            let Some(avail_bytes) = available.and_then(|mib| mib.checked_mul(MIB)) else {
+                return reject(req.mode, fw, "No matching aligned free region on the selected disk");
             };
             if avail_bytes < min_bytes {
                 return reject(
@@ -1810,7 +1809,10 @@ pub fn plan_disk_delete_partition(disk: &DiskInfo, part: &PartitionInfo) -> Disk
     if part.is_extended || part.read_only || !part.mountpoint.is_empty() {
         return bad_op("Partition must be unmounted, writable, and not an extended container");
     }
-    if !part.parent_disk.is_empty() && part.parent_disk != disk.path {
+    if part.parent_disk != disk.path || !disk.partitions.iter().any(|p| {
+        p.part_number == part.part_number && p.path == part.path && p.partuuid == part.partuuid
+            && p.start_bytes == part.start_bytes && p.size_bytes == part.size_bytes
+    }) {
         return bad_op("Partition does not belong to the selected disk");
     }
     DiskOpPlan {
@@ -1860,11 +1862,16 @@ pub fn plan_disk_create_partition(
         "linux-swap" | "swap" => "linux-swap",
         _ => return bad_op(format!("Unsupported filesystem type: {fstype}")),
     };
-    let end = if use_all_remaining {
-        "100%".into()
-    } else {
-        format!("{}GiB", size_gib)
+    let Some((first, limit)) = aligned_gaps(disk).max_by_key(|(start, end)| end - start) else {
+        return bad_op("No verified unallocated region on the selected disk");
     };
+    let length = if use_all_remaining { limit - first } else { size_gib * 1024 };
+    if length > limit - first || (fs == "fat32" && length < 64) || (fs == "btrfs" && length < 128) {
+        return bad_op("Requested filesystem does not fit an aligned free region");
+    }
+    let start = first * MIB;
+    // parted accepts an inclusive final byte.
+    let last = (first + length) * MIB - 1;
     DiskOpPlan {
         valid: true,
         error: String::new(),
@@ -1875,8 +1882,8 @@ pub fn plan_disk_create_partition(
             "mkpart".into(),
             "primary".into(),
             fs.into(),
-            "1MiB".into(),
-            end,
+            format!("{start}B"),
+            format!("{last}B"),
         ],
         summary: format!("Create {fs} partition on {}", disk.path),
     }

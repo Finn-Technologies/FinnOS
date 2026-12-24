@@ -3,13 +3,12 @@
 use finn_recovery::{
     detect_firmware_mode, detect_oses, find_best_free_region, find_best_shrinkable_partition,
     install_esp_bytes, is_ab_partition, is_low_storage_tier, minimum_install_bytes,
-    parse_lsblk_json,
-    parse_parted_free_regions, plan_disk_create_partition, plan_disk_delete_partition,
-    plan_disk_op, plan_disk_wipe_gpt, plan_disk_wipe_mbr, plan_install, sha512_file_hex,
-    sha512_hex, verify_offline_image, BootloaderStrategy, DiskInfo, DiskOpKind, EspAction,
-    FirmwareMode, FreeRegion, HostEnvironment, InstallMode, InstallRequest, OfflineImageInfo,
-    OfflineImageKind, OsKind, PartitionInfo, PartitionTableKind, ESP_SPACIOUS_MIN_BYTES,
-    GB_DECIMAL, GIB, LOW_STORAGE_THRESHOLD_BYTES, MIB,
+    parse_lsblk_json, parse_parted_free_regions, plan_disk_create_partition,
+    plan_disk_delete_partition, plan_disk_op, plan_disk_wipe_gpt, plan_disk_wipe_mbr, plan_install,
+    sha512_file_hex, sha512_hex, verify_offline_image, BootloaderStrategy, DiskInfo, DiskOpKind,
+    EspAction, FirmwareMode, FreeRegion, HostEnvironment, InstallMode, InstallRequest,
+    OfflineImageInfo, OfflineImageKind, OsKind, PartitionInfo, PartitionTableKind,
+    ESP_SPACIOUS_MIN_BYTES, GB_DECIMAL, GIB, LOW_STORAGE_THRESHOLD_BYTES, MIB,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -568,7 +567,7 @@ fn parted_free_region_parsing_and_best_region_selection() {
 fn parted_free_regions_round_trip_with_bios_boot_gap_checks() {
     // Rejects gaps under 4 MiB, mismatched size, missing B suffix, extra cols, and last == u64::MAX.
     let max = u64::MAX;
-    let start_4m = MIB;
+    let start_4m = 262 * GIB;
     let size_4m = 4 * MIB;
     let last_4m = start_4m + size_4m - 1;
     let sub_4m_size = 4 * MIB - 1;
@@ -595,7 +594,10 @@ fn parted_free_regions_round_trip_with_bios_boot_gap_checks() {
     let mut disk = desktop_gpt_disk();
     disk.has_bios_boot = false;
     disk.free_regions = regions;
-    for mode in [InstallMode::RepairBootloader, InstallMode::ReinstallPreserveData] {
+    for mode in [
+        InstallMode::RepairBootloader,
+        InstallMode::ReinstallPreserveData,
+    ] {
         let req = InstallRequest {
             mode,
             target_disk: disk.path.clone(),
@@ -1286,17 +1288,21 @@ fn disk_utility_plans_validate_paths_limits_and_command_arguments() {
     let vfat_all = plan_disk_create_partition(&disk, 0, true, "vfat");
     assert!(
         vfat_all.valid
-            && vfat_all
-                .args
-                .ends_with(&["fat32".into(), "1MiB".into(), "100%".into()])
+            && vfat_all.args.ends_with(&[
+                "fat32".into(),
+                format!("{}B", 262 * GIB),
+                format!("{}B", 499 * GIB - 1)
+            ])
     );
 
     let swap_sized = plan_disk_create_partition(&disk, 8, false, "swap");
     assert!(
         swap_sized.valid
-            && swap_sized
-                .args
-                .ends_with(&["linux-swap".into(), "1MiB".into(), "8GiB".into()])
+            && swap_sized.args.ends_with(&[
+                "linux-swap".into(),
+                format!("{}B", 262 * GIB),
+                format!("{}B", 270 * GIB - 1)
+            ])
     );
 }
 
@@ -1620,7 +1626,10 @@ fn repair_and_reinstall_enforce_root_filesystem_and_bios_boot_guards() {
     assert!(!plan_install(&missing_root, std::slice::from_ref(&disk), &uefi_env()).valid);
 
     // Both RepairBootloader and ReinstallPreserveData refuse NTFS, ESP, and no-table disks.
-    for mode in [InstallMode::RepairBootloader, InstallMode::ReinstallPreserveData] {
+    for mode in [
+        InstallMode::RepairBootloader,
+        InstallMode::ReinstallPreserveData,
+    ] {
         let ntfs_req = InstallRequest {
             mode,
             target_disk: disk.path.clone(),
@@ -1650,8 +1659,8 @@ fn repair_and_reinstall_enforce_root_filesystem_and_bios_boot_guards() {
         // Legacy BIOS on GPT without BIOS Boot requires a verified aligned 2 MiB free gap.
         let mut tight_gap = disk.clone();
         tight_gap.free_regions = vec![FreeRegion {
-            start_bytes: MIB + 512,
-            end_bytes: 3 * MIB,
+            start_bytes: 262 * GIB + MIB + 512,
+            end_bytes: 262 * GIB + 3 * MIB,
             size_bytes: 2 * MIB - 512,
             inside_extended: false,
         }];
@@ -1664,8 +1673,8 @@ fn repair_and_reinstall_enforce_root_filesystem_and_bios_boot_guards() {
         assert!(!plan_install(&bios_req, std::slice::from_ref(&tight_gap), &bios_env()).valid);
 
         tight_gap.free_regions = vec![FreeRegion {
-            start_bytes: MIB + 512,
-            end_bytes: 4 * MIB,
+            start_bytes: 262 * GIB + MIB + 512,
+            end_bytes: 262 * GIB + 4 * MIB,
             size_bytes: 3 * MIB - 512,
             inside_extended: false,
         }];
@@ -1745,4 +1754,37 @@ fn integer_overflow_and_extra_disk_op_guards_fail_cleanly() {
     let mut foreign = part.clone();
     foreign.parent_disk = "/dev/sda".into();
     assert!(!plan_disk_delete_partition(&disk, &foreign).valid);
+}
+
+#[test]
+fn explicit_space_must_belong_to_an_aligned_unoccupied_gap() {
+    let mut disk = desktop_gpt_disk();
+    let mut req = InstallRequest {
+        mode: InstallMode::DualBootFreeSpace,
+        target_disk: disk.path.clone(),
+        ..Default::default()
+    };
+    for (first, length, valid) in [
+        (0, 20, false),
+        (262, 0, false),
+        (262, 20, true),
+        (261, 20, false),
+        (490, 20, false),
+        (479, 20, true),
+    ] {
+        req.free_start_mb = first * 1024;
+        req.free_size_mb = length * 1024;
+        assert_eq!(
+            plan_install(&req, std::slice::from_ref(&disk), &uefi_env()).valid,
+            valid
+        );
+    }
+    assert!(!plan_disk_create_partition(&disk, 238, false, "ext4").valid);
+    let mut stale = disk.partitions[2].clone();
+    stale.part_number = 1;
+    assert!(!plan_disk_delete_partition(&disk, &stale).valid);
+    disk.free_regions[0].start_bytes = 210 * GIB;
+    disk.free_regions[0].size_bytes = 289 * GIB;
+    assert!(!plan_disk_create_partition(&disk, 1, false, "ext4").valid);
+    assert!(!plan_install(&req, &[disk], &uefi_env()).valid);
 }
