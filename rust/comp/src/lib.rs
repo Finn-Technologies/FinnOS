@@ -39,6 +39,11 @@ impl SceneLayer {
         }
     }
 
+    /// Drawing and pointer dispatch must resolve every tie the same way.
+    pub fn priority(self, focused: bool, index: usize) -> (Self, bool, usize) {
+        (self, focused, index)
+    }
+
     pub fn accepts_input(self, locked: bool) -> bool {
         if locked {
             self == Self::SessionLock
@@ -132,7 +137,7 @@ pub fn hit_test(
         {
             continue;
         }
-        let priority = (s.layer, i + if s.focused { 500 } else { 0 });
+        let priority = s.layer.priority(s.focused, i);
         if best.is_some_and(|p| p >= priority) {
             continue;
         }
@@ -181,6 +186,13 @@ mod tests {
         lock.input_region = Some(&[]);
         assert_eq!(pick(&[lock, app], true), None);
         assert_eq!(pick(&[surface(3, Background)], false), None);
+    }
+    #[test]
+    fn focus_wins_within_arbitrarily_large_layers() {
+        let mut stack = [surface(1, Toplevels); 1600];
+        stack[0] = surface(2, Toplevels);
+        stack[0].focused = true;
+        assert_eq!(pick(&stack, false), Some(2));
     }
     #[test]
     fn focus_cannot_cross_layers() {

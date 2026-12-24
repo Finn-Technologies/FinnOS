@@ -182,3 +182,13 @@ measured 0.7600 to 0.0930 ms for 800×500 packed ARGB and 2.7217 to
 0.4316 ms for 1280×832. Padded XRGB at 800×500 measured 0.2966 to 0.2826 ms.
 These medians cover a cached positional read into a frame. Physical
 presentation latency and sustained frame rate still need measurement.
+
+### Window focus
+
+- [x] Share a single layer, focus and stack ordering between hit testing
+  and drawing. Restore the most recently focused visible client after a
+  workspace switch, minimize or close. Test a 1,600-surface stack and an
+  overlay that passes pointer events through to the active client.
+- [x] Use the Wayland harness to launch Settings over Calculator. Click
+  the exposed percent key and then the exposed Settings search field.
+  Check the active window after each click and after closing Settings.

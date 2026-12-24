@@ -61,9 +61,10 @@ client-area clicks through. A missing mask accepts the whole client area.
 
 Only the compositor may assign a verified session lock surface or set lock
 state. While locked, a miss must discard the event. Remove lock surfaces on
-unlock. Within each layer, focus adds 500 positions as in the original model.
-Priority compares layers first so even a large stack cannot cross a layer
-boundary.
+unlock. Drawing and hit testing compare layer, focus and stack position in
+that order. Focused toplevels move to the front of their layer. Closing,
+minimizing or switching desktops restores the last visible toplevel on
+the destination desktop. Overlay input masks remain independent of focus.
 
 ### Comparing glass performance
 

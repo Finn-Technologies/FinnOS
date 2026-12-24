@@ -276,6 +276,9 @@ impl CompositorState {
         let Some(pos) = self.windows.iter().position(|w| w.id.get() == id) else {
             return false;
         };
+        if !self.windows[pos].mapped || self.windows[pos].layer != SceneLayer::Toplevels {
+            return false;
+        }
         if let Some(d) = self.windows[pos].desktop {
             if d != self.current_desktop {
                 self.switch_desktop(d);
@@ -284,7 +287,9 @@ impl CompositorState {
         for w in &mut self.windows {
             w.focused = false;
         }
-        let target = &mut self.windows[pos];
+        // Preserve the actual focus history when another window takes focus.
+        self.windows[pos..].rotate_left(1);
+        let target = self.windows.last_mut().unwrap();
         target.minimized = false;
         target.focused = true;
         target.motion.opacity.set_target(1.0);
@@ -357,6 +362,10 @@ impl CompositorState {
             return;
         }
         self.current_desktop = clamped;
+        for win in &mut self.windows {
+            win.focused = false;
+        }
+        self.restore_focus();
         let target_x = -(clamped as f64) * self.output_width as f64;
         if self.reduced_motion {
             self.workspace_slide.snap(target_x);
@@ -622,7 +631,6 @@ impl CompositorState {
         blur_cache.ensure_default_wallpaper(self.output_width, self.output_height, self.dark_theme);
         let mut frame = blur_cache.desktop().to_vec();
 
-        // Order surfaces strictly by (effective_layer, stack_index + focus_boost).
         let mut ordered: Vec<(usize, &ManagedWindow)> = self
             .windows
             .iter()
@@ -633,7 +641,7 @@ impl CompositorState {
                     && win.desktop.is_none_or(|d| d == self.current_desktop)
             })
             .collect();
-        ordered.sort_by_key(|(i, win)| (win.effective_layer(), i + if win.focused { 500 } else { 0 }));
+        ordered.sort_by_key(|(i, win)| win.effective_layer().priority(win.focused, *i));
 
         let full = Rect {
             x: 0,
@@ -918,6 +926,43 @@ mod tests {
         st.output_scale = 2;
         st.commit_buffer(id, image(760, 1080), 2);
         assert_eq!(st.find_window(id).unwrap().animated_rect(), Rect { x: 260, y: 0, width: 760, height: 1080 });
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn focus_returns_to_last_visible_client_on_each_desktop() {
+        let dir = test_temp_dir("focus-order");
+        let mut st = mk_state(&dir);
+        st.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 100, height: 100 };
+        let add = |s: &mut CompositorState, layer| {
+            s.add_window(layer, String::new(), String::new(), rect, 100).get()
+        };
+        let active = |s: &CompositorState| {
+            s.windows.iter().filter(|w| w.focused).map(|w| w.id.get()).collect::<Vec<_>>()
+        };
+        let a = add(&mut st, SceneLayer::Toplevels);
+        let b = add(&mut st, SceneLayer::Toplevels);
+        let c = add(&mut st, SceneLayer::Toplevels);
+        assert!(st.focus_window(a));
+        assert!(st.focus_window(b));
+        assert!(st.minimize_window(b));
+        assert_eq!(active(&st), [a]);
+        assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), a);
+        st.switch_desktop(1);
+        assert!(active(&st).is_empty());
+        let d = add(&mut st, SceneLayer::Toplevels);
+        st.switch_desktop(0);
+        assert_eq!(active(&st), [a]);
+        st.close_window(a);
+        assert_eq!(active(&st), [c]);
+        st.switch_desktop(1);
+        assert_eq!(active(&st), [d]);
+        let panel = add(&mut st, SceneLayer::LayerOverlay);
+        assert!(!st.focus_window(panel));
+        assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), panel);
+        st.find_window_mut(panel).unwrap().input_region = Some(Vec::new());
+        assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), d);
         let _ = fs::remove_dir_all(dir);
     }
 

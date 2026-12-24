@@ -1022,11 +1022,10 @@ fn handle_finn_desktop(
             }
         }
         OP_FOCUS => {
-            if x <= 0 || state.find_window(x as u64).is_none_or(|w| !w.mapped || w.fullscreen) {
+            if x <= 0 || state.find_window(x as u64).is_none_or(|w| w.fullscreen) || !state.focus_window(x as u64) {
                 send_done(conn, "Window unavailable", ow, oh, cur_d);
                 return;
             }
-            state.focus_window(x as u64);
             let _ = state.write_windows_tsv();
             send_done(conn, "", ow, oh, state.current_desktop as i32);
         }

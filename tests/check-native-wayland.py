@@ -130,7 +130,8 @@ def review(bin_dir, destination, dark, root):
         about = desktop.capture("about")
         desktop.act(dict(action="pointer", x=320, y=558))
         time.sleep(0.4)
-        desktop.capture("hover")
+        if desktop.capture("hover") == about:
+            raise RuntimeError("Hover made no visible change")
         desktop.act(click(320, 558))
         time.sleep(1.3)
         sound = desktop.capture("sound")
@@ -165,6 +166,27 @@ def review(bin_dir, destination, dark, root):
         desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
         time.sleep(0.8)
         desktop.capture("calculator")
+        calc_id = desktop.windows()[0]["id"]
+        other = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
+
+        def focused(calculator):
+            windows = desktop.windows()
+            return len(windows) == 2 and all(
+                w["focused"] == ((w["id"] == calc_id) == calculator) for w in windows
+            )
+
+        wait_until(lambda: focused(False), "New client did not receive focus")
+        time.sleep(0.8)
+        desktop.act(click(650, 158))
+        wait_until(lambda: focused(True), "Exposed calculator did not regain focus")
+        time.sleep(0.5)
+        desktop.capture("overlap")
+        desktop.act(click(330, 247))
+        wait_until(lambda: focused(False), "Click on exposed search did not raise Settings")
+        desktop.act(click(1020, 186))
+        if other.wait(timeout=30):
+            raise RuntimeError("Second Settings client exited abnormally")
+        desktop.expect(id=calc_id, focused=True)
         desktop.act(click(810, 166))
         if calc.wait(timeout=30):
             raise RuntimeError("Calculator exited abnormally")
