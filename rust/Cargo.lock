@@ -804,7 +804,11 @@ version = "0.0.4-dev"
 dependencies = [
  "resvg 0.45.1",
  "rustybuzz",
+ "smithay-client-toolkit",
  "softbuffer",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "winit",
 ]
 

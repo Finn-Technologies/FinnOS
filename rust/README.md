@@ -1,6 +1,10 @@
 # FinnOS Rust Workspace
 
-This workspace hosts the pure-Rust UI SDK (`finn-ui`), session client (`finn-session-client`), system/recovery crates (`finn-system`, `finn-recovery`), 1:1 Figma glass shell (`finn-shell-rs`), and all 11 standalone redesigned system applications. Each component and app is also published as its own repository under [Finn-Technologies](https://github.com/Finn-Technologies) — see [docs/repositories.md](../docs/repositories.md) for the full 15-repo map and `components.lock` pinning model.
+The native Settings and Calculator review clients use `finn-native` and Wayland.
+The Rust compositor currently runs headless. GTK previews remain in `finn-ui`,
+`finn-shell-rs`, `finn-desktop-rs` and the app crates. Follow the
+[parity checklist](../docs/rust-migration.md) before switching production
+components. The previews below are historical captures.
 
 ![Dark iridescent desktop with 4-pill blurred dock](../docs/rust-preview/desktop.jpg)
 

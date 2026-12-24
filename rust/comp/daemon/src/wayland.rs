@@ -39,6 +39,7 @@ const GLOBAL_OUTPUT: u32 = 4;
 const GLOBAL_XDG_WM_BASE: u32 = 5;
 const GLOBAL_LAYER_SHELL: u32 = 6;
 const GLOBAL_FINN_DESKTOP: u32 = 7;
+const GLOBAL_EFFECTS: u32 = 8;
 
 const GLOBALS: &[(u32, &str, u32)] = &[
     (GLOBAL_COMPOSITOR, "wl_compositor", 5),
@@ -48,6 +49,7 @@ const GLOBALS: &[(u32, &str, u32)] = &[
     (GLOBAL_XDG_WM_BASE, "xdg_wm_base", 2),
     (GLOBAL_LAYER_SHELL, "zwlr_layer_shell_v1", 4),
     (GLOBAL_FINN_DESKTOP, "finn_desktop_v1", 1),
+    (GLOBAL_EFFECTS, "ext_background_effect_manager_v1", 1),
 ];
 
 // finn_desktop_v1 operation enum values (src/protocol/finn-desktop-v1.xml).
@@ -157,7 +159,9 @@ enum ObjKind {
     Registry,
     Compositor,
     Surface { window_id: Option<u64> },
-    Region,
+    Region(crate::state::Region),
+    Effects,
+    Effect(Option<u32>),
     Shm,
     ShmPool(std::sync::Arc<fs::File>, u64),
     Buffer(crate::shm::Buffer),
@@ -175,6 +179,8 @@ enum ObjKind {
 #[derive(Default)]
 struct SurfaceState {
     attachment: Option<u32>,
+    effect: Option<u32>,
+    pending_blur: Option<crate::state::Region>,
     scale: Option<u32>,
     pending_scale: Option<u32>,
     initial_configure: Option<(u32, u32)>,
@@ -496,6 +502,12 @@ fn dispatch_message(
                 (GLOBAL_XDG_WM_BASE, "xdg_wm_base") => ObjKind::XdgWmBase,
                 (GLOBAL_LAYER_SHELL, "zwlr_layer_shell_v1") => ObjKind::LayerShell,
                 (GLOBAL_FINN_DESKTOP, "finn_desktop_v1") => ObjKind::FinnDesktop,
+                (GLOBAL_EFFECTS, "ext_background_effect_manager_v1") => {
+                    let mut capabilities = WireBuf::new(new_id, 0);
+                    capabilities.u32(1);
+                    conn.send(capabilities.finish(), &[]);
+                    ObjKind::Effects
+                }
                 _ => {
                     conn.send_error(obj_id, 0, "unknown global");
                     return;
@@ -513,7 +525,7 @@ fn dispatch_message(
             }
             1 => {
                 if let Some(reg_id) = r.u32() {
-                    conn.objects.insert(reg_id, ObjKind::Region);
+                    conn.objects.insert(reg_id, ObjKind::Region(Vec::new()));
                 }
             }
             _ => {}
@@ -553,7 +565,56 @@ fn dispatch_message(
             }
             _ => {}
         },
-        ObjKind::Buffer(_) | ObjKind::Region if opcode == 0 => {
+        ObjKind::Effects if opcode == 1 => {
+            let (Some(effect), Some(surface)) = (r.u32(), r.u32()) else {
+                return conn.send_error(obj_id, 0, "missing background effect or surface");
+            };
+            let Some(target) = conn.surfaces.get_mut(&surface) else {
+                return conn.send_error(obj_id, 0, "unknown surface");
+            };
+            if target.effect.is_some() {
+                return conn.send_error(obj_id, 0, "background effect already exists");
+            }
+            target.effect = Some(effect);
+            conn.objects.insert(effect, ObjKind::Effect(Some(surface)));
+        }
+        ObjKind::Effect(surface) => {
+            let target = surface.and_then(|id| conn.surfaces.get_mut(&id));
+            if opcode == 0 {
+                if let Some(target) = target {
+                    target.pending_blur = Some(Vec::new());
+                    target.effect = None;
+                }
+                conn.objects.remove(&obj_id);
+                conn.send_delete_id(obj_id);
+            } else if let Some(target) = target {
+                let region = match r.u32() {
+                    Some(0) => Vec::new(),
+                    Some(id) => match conn.objects.get(&id) {
+                        Some(ObjKind::Region(rects)) => rects.clone(),
+                        _ => return conn.send_error(obj_id, 0, "unknown blur region"),
+                    },
+                    _ => return conn.send_error(obj_id, 0, "invalid blur region"),
+                };
+                target.pending_blur = Some(region);
+            } else {
+                conn.send_error(obj_id, 0, "surface destroyed");
+            }
+        }
+        ObjKind::Region(_) if matches!(opcode, 1 | 2) => {
+            let (Some(x), Some(y), Some(width), Some(height)) = (r.i32(), r.i32(), r.i32(), r.i32()) else {
+                return conn.send_error(obj_id, 0, "malformed region");
+            };
+            if width > 0 && height > 0 {
+                if let Some(ObjKind::Region(rects)) = conn.objects.get_mut(&obj_id) {
+                    if rects.len() >= 4096 {
+                        return conn.send_error(obj_id, 0, "region too complex");
+                    }
+                    rects.push((opcode == 1, Rect { x, y, width: width as u32, height: height as u32 }));
+                }
+            }
+        }
+        ObjKind::Buffer(_) | ObjKind::Region(_) | ObjKind::Effects if opcode == 0 => {
             for surface in conn.surfaces.values_mut() {
                 if surface.attachment == Some(obj_id) {
                     surface.attachment = None;
@@ -572,6 +633,9 @@ fn dispatch_message(
             }
             0 => {
                 if let Some(surface) = conn.surfaces.remove(&obj_id) {
+                    if let Some(effect) = surface.effect {
+                        conn.objects.insert(effect, ObjKind::Effect(None));
+                    }
                     for cb in surface.pending_callbacks.into_iter().chain(surface.committed_callbacks) {
                         conn.send_delete_id(cb);
                     }
@@ -603,6 +667,12 @@ fn dispatch_message(
                 surface.scale = surface.pending_scale.take().or(surface.scale);
                 let scale = surface.scale.unwrap_or(1);
                 let attachment = surface.attachment.take();
+                if let (Some(id), Some(region)) = (window_id, surface.pending_blur.take()) {
+                    if let Some(win) = state.find_window_mut(id) {
+                        win.blur = region;
+                        state.bump_backdrop();
+                    }
+                }
                 if let Some((xdg, top)) = surface.initial_configure.take() {
                     // Zero dimensions let the client choose its initial logical size.
                     let mut tc = WireBuf::new(top, 0);

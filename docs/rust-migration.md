@@ -24,8 +24,8 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [ ] About and Sound are native. Six sidebar destinations and the full Sound button request the existing Settings through the user broker with one `--page=KEY` argument. Test this handoff in an authenticated session. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
-- [ ] The CPU surface presents opaque XRGB. The translucent layers in offscreen renders still need compositor backdrop integration, shadows and presentation-timed transitions. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
+- [ ] About and Sound are native. Six sidebar destinations and the full Sound button request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
 ### Sound
 
@@ -116,3 +116,14 @@ Do not overwrite its diverging implementation with the integration copy.
   tick. Tests distinguish callbacks on different surfaces, check callback
   retirement and exercise 1× and 2× buffer sizing. Physical display timing,
   presentation feedback, client shadows and full xdg state remain open.
+- [x] Linux native windows use premultiplied ARGB buffers and the
+  ext-background-effect-v1 blur capability. The SDK keeps opaque interiors
+  with transparent rounded corners on hosts without this extension. On
+  ARM64 the Wayland trace shows Settings requesting the region, releasing
+  the temporary region, attaching an 800×500 ARGB buffer and receiving the
+  committed callback. Both light and dark captures used the Rust compositor.
+  Recheck blur during live resizes, fractional scaling and multi-output moves.
+- [x] Native hover and press use the shared duration tokens. Check reduced
+  motion, reversing transitions, target removal and idle redraw suppression
+  with the finn-native tests. The Linux client retains winit's display for
+  the lifetime of the two borrowed Wayland handles.

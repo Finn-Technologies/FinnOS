@@ -39,6 +39,27 @@ pub struct OverlayBlurRect {
     pub opacity: f64,
 }
 
+// Keep ordered add/subtract operations in surface coordinates. Rasterizing
+// one scanline at a time bounds scratch memory by the visible output width.
+pub type Region = Vec<(bool, Rect)>;
+
+fn region_row(region: &Region, y: i64, left: i64, scale: u32, mask: &mut [bool]) {
+    mask.fill(false);
+    let scale = i64::from(scale);
+    let len = mask.len() as i64;
+    let clip = |x: i64| (x * scale - left).clamp(0, len) as usize;
+    let y = y / scale;
+    for &(add, r) in region {
+        let dy = y - i64::from(r.y);
+        if (0..i64::from(r.height)).contains(&dy) {
+            let x = i64::from(r.x);
+            let start = clip(x);
+            let end = clip(x + i64::from(r.width));
+            mask[start..end].fill(add);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ManagedWindow {
     pub id: NonZeroU64,
@@ -56,6 +77,7 @@ pub struct ManagedWindow {
     pub target_rect: Rect,
     pub motion: WindowMotion,
     pub frame: Option<crate::shm::Frame>,
+    pub blur: Region,
     pub input_region: Option<Vec<Rect>>,
 }
 
@@ -184,6 +206,7 @@ impl CompositorState {
             target_rect: rect,
             motion,
             frame: None,
+            blur: Vec::new(),
             input_region: None,
         });
         self.bump_backdrop();
@@ -603,6 +626,8 @@ impl CompositorState {
             height: self.output_height,
         };
         let wallpaper_only = ordered.iter().all(|(_, win)| win.frame.is_none());
+        let mut background_only = true;
+        let mut mask = Vec::new();
         for (_, win) in ordered {
             let r = if win.fullscreen {
                 full
@@ -615,11 +640,35 @@ impl CompositorState {
             let y0 = r.y.max(0) as usize;
             let x1 = r.x.saturating_add(r.width as i32).clamp(0, w as i32) as usize;
             let y1 = r.y.saturating_add(r.height as i32).clamp(0, h as i32) as usize;
+            if x0 >= x1 || y0 >= y1 { continue; }
+            let blur = if win.blur.is_empty() {
+                None
+            } else {
+                mask.resize(x1 - x0, false);
+                let key = BackdropKey {
+                    version: self.backdrop_version, exclude_id: win.id.get(),
+                    x: x0 as i32, y: y0 as i32, w: (x1 - x0) as u32, h: (y1 - y0) as u32,
+                    dark: self.dark_theme, dim_alpha: 0,
+                };
+                Some(blur_cache.sample_region(key, &frame, w, h, background_only))
+            };
+            background_only = false;
             for py in y0..y1 {
+                if blur.is_some() {
+                    region_row(&win.blur, py as i64 - r.y as i64, x0 as i64 - r.x as i64, self.output_scale, &mut mask);
+                }
                 let sy = (py as i64 - r.y as i64) as usize * image.height / r.height as usize;
                 for px in x0..x1 {
                     let sx = (px as i64 - r.x as i64) as usize * image.width / r.width as usize;
                     let dst = &mut frame[py * w + px];
+                    if let Some(blur) = blur {
+                        if mask[px - x0] {
+                            let bg = blur.pixel(px - x0, py - y0, x1 - x0, y1 - y0);
+                            let full = image.blend(sx, sy, bg, 255);
+                            *dst = crate::shm::blend(full, *dst, opacity);
+                            continue;
+                        }
+                    }
                     *dst = image.blend(sx, sy, *dst, opacity);
                 }
             }
@@ -814,6 +863,17 @@ mod tests {
         assert_eq!(cache.cache_misses, 1);
         assert_eq!(cache.cache_hits, 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clipped_blur_region_preserves_subtraction_order_at_double_scale() {
+        let rect = |x, width| Rect { x, y: 1, width, height: 1 };
+        let region = vec![(true, rect(-2, 8)), (false, rect(1, 2)), (true, rect(2, 1))];
+        let mut row = [false; 6];
+        region_row(&region, 2, 1, 2, &mut row);
+        assert_eq!(row, [true, false, false, true, true, true]);
+        region_row(&region, 4, 1, 2, &mut row);
+        assert_eq!(row, [false; 6]);
     }
 
     #[test]

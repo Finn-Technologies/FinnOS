@@ -1,5 +1,7 @@
-//! One redraw per invalidation. Logical sizes and pointer coordinates share the window scale.
+//! Event-driven redraws with smooth hover/press transitions and idle suppression.
 use super::{tokens::*, Area, Frame, Renderer, Theme};
+use resvg::tiny_skia::Pixmap;
+#[cfg(not(target_os = "linux"))]
 use softbuffer::{Context, Surface};
 use std::{
     error::Error,
@@ -15,7 +17,96 @@ use winit::{
     window::{ResizeDirection, Window, WindowId},
 };
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+const FRAME_STEP: Duration = Duration::from_millis(16);
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Transition {
+    from: f32,
+    value: f32,
+    target: f32,
+    elapsed: f32,
+    duration: f32,
+}
+impl Transition {
+    fn is_active(&self) -> bool {
+        self.duration > 0.0 && self.elapsed < self.duration
+    }
+    fn snap(&mut self, value: f32) {
+        self.from = value;
+        self.value = value;
+        self.target = value;
+        self.elapsed = 0.0;
+        self.duration = 0.0;
+    }
+    fn retarget(&mut self, target: f32, full_duration: Duration, reduced: bool) {
+        if reduced || full_duration.is_zero() {
+            self.snap(target);
+            return;
+        }
+        if (self.target - target).abs() <= f32::EPSILON {
+            return;
+        }
+        let delta = (target - self.value).abs();
+        if delta <= 1e-4 {
+            self.snap(target);
+            return;
+        }
+        self.from = self.value;
+        self.target = target;
+        self.elapsed = 0.0;
+        // Scale duration by remaining travel so interrupted transitions settle proportionally.
+        self.duration = (full_duration.as_secs_f32() * delta).max(0.001);
+    }
+    fn advance(&mut self, dt: f32, reduced: bool) {
+        if reduced {
+            self.snap(self.target);
+            return;
+        }
+        if !self.is_active() {
+            return;
+        }
+        self.elapsed += dt.max(0.0);
+        if self.elapsed >= self.duration {
+            self.snap(self.target);
+        } else {
+            let t = self.elapsed / self.duration;
+            self.value = self.from + (self.target - self.from) * ease_out_cubic(t);
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct ControlMotion {
+    hover: Transition,
+    press: Transition,
+}
+impl ControlMotion {
+    fn is_active(&self) -> bool {
+        self.hover.is_active() || self.press.is_active()
+    }
+    fn is_idle(&self) -> bool {
+        !self.is_active() && self.hover.value <= 1e-4 && self.press.value <= 1e-4
+    }
+    fn highlight(&self, dark: bool) -> Option<Pair> {
+        if self.hover.value <= 1e-4 && self.press.value <= 1e-4 {
+            return None;
+        }
+        let base = SURFACE_HOVER.scale_alpha(self.hover.value);
+        let pair = base.lerp(SURFACE_PRESSED, self.press.value);
+        ((pair.channel(dark) >> 24) != 0).then_some(pair)
+    }
+    fn visible_argb(&self, dark: bool) -> Option<u32> {
+        self.highlight(dark).map(|pair| pair.channel(dark))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     #[default]
     None,
@@ -25,6 +116,11 @@ pub enum Action {
     Close,
     Control(usize),
 }
+impl Action {
+    fn is_interactive(self) -> bool {
+        !matches!(self, Self::None | Self::Drag)
+    }
+}
 #[derive(Default, Debug)]
 pub struct Input {
     pub hover: Action,
@@ -32,6 +128,11 @@ pub struct Input {
     pub focus: Action,
     pub shortcut: bool,
     targets: Vec<(Area, Action)>,
+    motions: Vec<(Action, ControlMotion)>,
+    tracked_hover: Action,
+    tracked_pressed: Action,
+    dark: bool,
+    last_step: Option<Instant>,
 }
 impl Input {
     pub fn hit(&self, x: f32, y: f32) -> Action {
@@ -45,12 +146,117 @@ impl Input {
         self.targets.push((area, action))
     }
     pub fn highlight(&self, action: Action) -> Option<Pair> {
-        if self.hover == action && self.pressed == action {
-            Some(SURFACE_PRESSED)
-        } else if self.hover == action {
-            Some(SURFACE_HOVER)
-        } else {
-            None
+        if !action.is_interactive() {
+            return None;
+        }
+        // Direct field edits outside the transition loop fall back to immediate highlights.
+        if self.tracked_hover != self.hover || self.tracked_pressed != self.pressed {
+            return if self.hover == action && self.pressed == action {
+                Some(SURFACE_PRESSED)
+            } else if self.hover == action {
+                Some(SURFACE_HOVER)
+            } else {
+                None
+            };
+        }
+        self.motions
+            .iter()
+            .find(|(a, _)| *a == action)
+            .and_then(|(_, motion)| motion.highlight(self.dark))
+    }
+    pub fn has_active_transitions(&self) -> bool {
+        self.motions.iter().any(|(_, m)| m.is_active())
+    }
+    /// Updates hover/press transition targets from self.hover and self.pressed.
+    /// Returns true when any control highlight changes immediately.
+    pub fn sync_transitions(&mut self, now: Instant, theme: Theme) -> bool {
+        let mut visual_changed = self.step_transitions(now, theme);
+        self.dark = theme.dark;
+        let active_hover = self.hover.is_interactive().then_some(self.hover);
+        let active_press =
+            (self.hover.is_interactive() && self.pressed == self.hover).then_some(self.pressed);
+
+        if let Some(action) = active_hover {
+            if !self.motions.iter().any(|(a, _)| *a == action) {
+                self.motions.push((action, ControlMotion::default()));
+            }
+        }
+        if let Some(action) = active_press {
+            if !self.motions.iter().any(|(a, _)| *a == action) {
+                self.motions.push((action, ControlMotion::default()));
+            }
+        }
+
+        for (action, motion) in &mut self.motions {
+            let before = motion.visible_argb(theme.dark);
+            let hover_target = if active_hover == Some(*action) {
+                1.0
+            } else {
+                0.0
+            };
+            let hover_dur = if hover_target > 0.5 {
+                MOTION_HOVER_IN
+            } else {
+                MOTION_HOVER_OUT
+            };
+            motion
+                .hover
+                .retarget(hover_target, hover_dur, theme.reduced);
+
+            let press_target = if active_press == Some(*action) {
+                1.0
+            } else {
+                0.0
+            };
+            let press_dur = if press_target > 0.5 {
+                MOTION_PRESS_IN
+            } else {
+                MOTION_PRESS_OUT
+            };
+            motion
+                .press
+                .retarget(press_target, press_dur, theme.reduced);
+
+            if motion.visible_argb(theme.dark) != before {
+                visual_changed = true;
+            }
+        }
+
+        self.motions.retain(|(_, m)| !m.is_idle());
+        self.tracked_hover = self.hover;
+        self.tracked_pressed = self.pressed;
+        self.last_step = self.has_active_transitions().then_some(now);
+        visual_changed
+    }
+    /// Advances in-flight hover/press transitions to now.
+    /// Returns true when any control highlight changes.
+    pub fn step_transitions(&mut self, now: Instant, theme: Theme) -> bool {
+        self.dark = theme.dark;
+        if !self.has_active_transitions() {
+            self.last_step = None;
+            return false;
+        }
+        let dt = self.last_step.map_or(0.0, |prev| {
+            now.saturating_duration_since(prev).as_secs_f32()
+        });
+        let mut visual_changed = false;
+        for (_, motion) in &mut self.motions {
+            let before = motion.visible_argb(theme.dark);
+            motion.hover.advance(dt, theme.reduced);
+            motion.press.advance(dt, theme.reduced);
+            if motion.visible_argb(theme.dark) != before {
+                visual_changed = true;
+            }
+        }
+        self.motions.retain(|(_, m)| !m.is_idle());
+        self.last_step = self.has_active_transitions().then_some(now);
+        visual_changed
+    }
+    fn prune_missing_targets(&mut self) {
+        self.motions
+            .retain(|(action, _)| self.targets.iter().any(|(_, target)| target == action));
+        if !self.has_active_transitions() {
+            self.last_step = None;
         }
     }
     pub fn traverse(&mut self, back: bool) {
@@ -134,21 +340,76 @@ pub trait Client {
         false
     }
 }
+#[derive(Debug)]
+struct FrameScheduler {
+    next_check: Instant,
+    next_frame: Option<Instant>,
+    redraw_pending: bool,
+}
+impl FrameScheduler {
+    fn new(now: Instant) -> Self {
+        Self {
+            next_check: now,
+            next_frame: None,
+            redraw_pending: false,
+        }
+    }
+    fn request_redraw(&mut self) -> bool {
+        if self.redraw_pending {
+            return false;
+        }
+        self.redraw_pending = true;
+        true
+    }
+    fn schedule_frame(&mut self, now: Instant) {
+        if self.redraw_pending {
+            return;
+        }
+        let target = now + FRAME_STEP;
+        self.next_frame = Some(self.next_frame.map_or(target, |cur| cur.min(target)));
+    }
+    fn begin_paint(&mut self) {
+        self.redraw_pending = false;
+        self.next_frame = None;
+    }
+    fn finish_paint(&mut self, now: Instant, animating: bool) {
+        if animating && !self.redraw_pending {
+            self.schedule_frame(now);
+        }
+    }
+    fn clear_frame(&mut self) {
+        self.next_frame = None;
+    }
+    fn next_wakeup(&self) -> Instant {
+        match self.next_frame {
+            Some(frame_at) => self.next_check.min(frame_at),
+            None => self.next_check,
+        }
+    }
+}
+
 struct App<C> {
     client: C,
     renderer: Renderer,
     input: Input,
     title: &'static str,
     window: Option<Rc<Window>>,
+    #[cfg(target_os = "linux")]
+    surface: Option<super::wayland::Presenter>,
+    #[cfg(not(target_os = "linux"))]
     surface: Option<Surface<Rc<Window>, Rc<Window>>>,
+    #[cfg(not(target_os = "linux"))]
+    surface_size: (u32, u32),
+    pixels: Option<Pixmap>,
     cursor: (f32, f32),
     shift: bool,
     theme: Theme,
-    next_check: Instant,
+    scheduler: FrameScheduler,
     error: Option<Box<dyn Error>>,
 }
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub fn run(title: &'static str, client: impl Client) -> Result<()> {
+    let now = Instant::now();
     let mut app = App {
         client,
         renderer: Renderer::new()?,
@@ -156,21 +417,30 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         title,
         window: None,
         surface: None,
+        #[cfg(not(target_os = "linux"))]
+        surface_size: (0, 0),
+        pixels: None,
         cursor: (-1., -1.),
         shift: false,
         theme: Theme::load(),
-        next_check: Instant::now(),
+        scheduler: FrameScheduler::new(now),
         error: None,
     };
     EventLoop::new()?.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
 }
 impl<C: Client> App<C> {
+    fn request_redraw(&mut self, win: &Window) {
+        if self.scheduler.request_redraw() {
+            win.request_redraw();
+        }
+    }
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
         let (width, height) = self.client.initial_size();
         let attrs = Window::default_attributes()
             .with_title(self.title)
             .with_decorations(false)
+            .with_transparent(cfg!(target_os = "linux"))
             .with_inner_size(LogicalSize::new(width, height))
             .with_min_inner_size(LogicalSize::new(360, 480));
         #[cfg(target_os = "linux")]
@@ -185,16 +455,25 @@ impl<C: Client> App<C> {
             attrs.with_name(id, id)
         };
         let win = Rc::new(events.create_window(attrs)?);
-        let ctx = Context::new(win.clone())?;
-        self.surface = Some(Surface::new(&ctx, win.clone())?);
-        win.request_redraw();
+        #[cfg(target_os = "linux")]
+        {
+            self.surface = Some(super::wayland::Presenter::new(win.clone())?);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let ctx = Context::new(win.clone())?;
+            self.surface = Some(Surface::new(&ctx, win.clone())?);
+            self.surface_size = (0, 0);
+        }
+        self.request_redraw(&win);
         self.window = Some(win);
         Ok(())
     }
     fn paint(&mut self, win: &Window) -> Result<()> {
-        let Some(surface) = self.surface.as_mut() else {
+        self.scheduler.begin_paint();
+        if self.surface.is_none() {
             return Ok(());
-        };
+        }
         let size = win.inner_size();
         let (Some(w), Some(h)) = (
             std::num::NonZeroU32::new(size.width),
@@ -202,12 +481,31 @@ impl<C: Client> App<C> {
         ) else {
             return Ok(());
         };
+        let now = Instant::now();
+        let _ = self.input.step_transitions(now, self.theme);
         let scale = win.scale_factor() as f32;
+        let pixmap = match self.pixels.take() {
+            Some(px) if px.width() == w.get() && px.height() == h.get() => px,
+            _ => Pixmap::new(w.get(), h.get()).ok_or("Cannot allocate frame")?,
+        };
         let mut f = self
             .renderer
-            .frame(w.get(), h.get(), scale, self.theme)
+            .frame_with(pixmap, scale, self.theme)
             .ok_or("Cannot allocate frame")?;
-        // XRGB presentation needs an opaque backing until the alpha backend is available.
+        // An unblurred desktop under small text makes the content unreadable.
+        #[cfg(target_os = "linux")]
+        if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
+            f.pixels.data_mut().fill(0);
+        } else {
+            f.pixels.data_mut().fill(0);
+            f.rect(
+                Area(0., 0., w.get() as f32 / scale, h.get() as f32 / scale),
+                R_LG,
+                SURFACE_CANVAS,
+                None,
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
         self.client.paint(
             &mut f,
@@ -215,22 +513,40 @@ impl<C: Client> App<C> {
             w.get() as f32 / scale,
             h.get() as f32 / scale,
         );
+        let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
         let hover = self.input.hit(self.cursor.0, self.cursor.1);
         if self.input.hover != hover {
             self.input.hover = hover;
-            win.request_redraw();
+            if self.input.sync_transitions(now, self.theme) {
+                self.request_redraw(win);
+            }
         }
+        self.input.prune_missing_targets();
         if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
             self.input.focus = Action::None;
         }
-        surface.resize(w, h)?;
-        let mut buf = surface.buffer_mut()?;
-        for (dst, src) in buf.iter_mut().zip(f.pixels.pixels()) {
-            *dst = u32::from_be_bytes([0, src.red(), src.green(), src.blue()]);
+        self.scheduler
+            .finish_paint(now, self.input.has_active_transitions());
+        let Some(surface) = self.surface.as_mut() else {
+            return Ok(());
+        };
+        #[cfg(target_os = "linux")]
+        surface.present(&pixels, scale)?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            if self.surface_size != (w.get(), h.get()) {
+                surface.resize(w, h)?;
+                self.surface_size = (w.get(), h.get());
+            }
+            let mut buf = surface.buffer_mut()?;
+            for (dst, src) in buf.iter_mut().zip(pixels.pixels()) {
+                *dst = u32::from_be_bytes([0, src.red(), src.green(), src.blue()]);
+            }
+            win.pre_present_notify();
+            buf.present()?;
         }
-        win.pre_present_notify();
-        buf.present()?;
+        self.pixels = Some(pixels);
         Ok(())
     }
 }
@@ -244,25 +560,54 @@ impl<C: Client> ApplicationHandler for App<C> {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        if Instant::now() >= self.next_check {
-            self.next_check = Instant::now() + Duration::from_secs(1);
+        let now = Instant::now();
+        if now >= self.scheduler.next_check {
+            self.scheduler.next_check = now + POLL_INTERVAL;
             let theme = Theme::load();
-            if self.client.poll() || theme != self.theme {
+            let polled = self.client.poll();
+            let theme_changed = theme != self.theme;
+            if theme_changed {
                 self.theme = theme;
-                if let Some(w) = &self.window {
-                    w.request_redraw()
+                let _ = self.input.sync_transitions(now, self.theme);
+                if !self.input.has_active_transitions() {
+                    self.scheduler.clear_frame();
+                }
+            }
+            if polled || theme_changed {
+                if let Some(w) = self.window.clone() {
+                    self.request_redraw(&w);
                 }
             }
         }
-        events.set_control_flow(ControlFlow::WaitUntil(self.next_check))
+        if let Some(frame_at) = self.scheduler.next_frame {
+            if !self.input.has_active_transitions() {
+                self.scheduler.clear_frame();
+            } else if now >= frame_at {
+                self.scheduler.clear_frame();
+                let visual_changed = self.input.step_transitions(now, self.theme);
+                if visual_changed {
+                    if let Some(w) = self.window.clone() {
+                        self.request_redraw(&w);
+                    }
+                } else if self.input.has_active_transitions() {
+                    self.scheduler.schedule_frame(now);
+                }
+            }
+        }
+        events.set_control_flow(ControlFlow::WaitUntil(self.scheduler.next_wakeup()))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(win) = self.window.clone() else {
             return;
         };
+        let now = Instant::now();
+        let theme = self.theme;
         let i = &mut self.input;
-        match event {
-            WindowEvent::CloseRequested => events.exit(),
+        let redraw = match event {
+            WindowEvent::CloseRequested => {
+                events.exit();
+                return;
+            }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.paint(&win) {
                     self.error = Some(e);
@@ -272,6 +617,8 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 i.pressed = Action::None;
+                let _ = i.sync_transitions(now, theme);
+                true
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
@@ -281,16 +628,19 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 i.hover = next;
+                i.sync_transitions(now, theme)
             }
             WindowEvent::Focused(false) => {
                 self.shift = false;
                 i.shortcut = false;
                 i.pressed = Action::None;
+                i.sync_transitions(now, theme)
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.pressed = Action::None;
+                i.sync_transitions(now, theme)
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -305,7 +655,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.pressed = i.hover;
                 if i.pressed == Action::Drag {
                     let _ = win.drag_window();
+                    return;
                 }
+                i.sync_transitions(now, theme)
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -313,18 +665,30 @@ impl<C: Client> ApplicationHandler for App<C> {
                 ..
             } => {
                 let pressed = std::mem::take(&mut i.pressed);
+                let mut changed = i.sync_transitions(now, theme);
                 if pressed == i.hover {
                     match pressed {
-                        Action::Close => events.exit(),
-                        Action::Minimize => win.set_minimized(true),
-                        Action::Maximize => win.set_maximized(!win.is_maximized()),
+                        Action::Close => {
+                            events.exit();
+                            return;
+                        }
+                        Action::Minimize => {
+                            win.set_minimized(true);
+                            changed = true;
+                        }
+                        Action::Maximize => {
+                            win.set_maximized(!win.is_maximized());
+                            changed = true;
+                        }
                         Action::Control(id) => {
                             i.focus = pressed;
-                            self.client.activate(id, i)
+                            self.client.activate(id, i);
+                            changed = true;
                         }
                         _ => {}
                     }
                 }
+                changed
             }
             WindowEvent::ModifiersChanged(s) => {
                 self.shift = s.state().shift_key();
@@ -333,12 +697,275 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 match event.logical_key {
-                    Key::Named(NamedKey::Tab) => i.traverse(self.shift),
-                    ref key => self.client.key(key, i),
+                    Key::Named(NamedKey::Tab) => {
+                        let prev = i.focus;
+                        i.traverse(self.shift);
+                        i.focus != prev
+                    }
+                    ref key => {
+                        self.client.key(key, i);
+                        true
+                    }
                 }
             }
             _ => return,
+        };
+        if redraw {
+            self.request_redraw(&win);
+        } else if self.input.has_active_transitions() {
+            self.scheduler.schedule_frame(now);
+        } else {
+            self.scheduler.clear_frame();
         }
-        win.request_redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_hover_and_press_transitions_interpolate_and_settle() {
+        let t0 = Instant::now();
+        let theme = Theme::default();
+        let mut input = Input::default();
+        let btn = Action::Control(1);
+
+        input.hover = btn;
+        assert!(!input.sync_transitions(t0, theme));
+        assert!(input.has_active_transitions());
+        assert_eq!(input.highlight(btn), None);
+
+        let mid_hover = t0 + Duration::from_millis(55);
+        assert!(input.step_transitions(mid_hover, theme));
+        let mid_pair = input.highlight(btn).unwrap();
+        assert!(mid_pair.0 > 0 && mid_pair.0 < SURFACE_HOVER.0);
+
+        let end_hover = t0 + MOTION_HOVER_IN;
+        assert!(input.step_transitions(end_hover, theme));
+        assert_eq!(input.highlight(btn), Some(SURFACE_HOVER));
+        assert!(!input.has_active_transitions());
+        // Further stepping once settled produces no visual changes or idle redraws.
+        assert!(!input.step_transitions(end_hover + FRAME_STEP, theme));
+
+        input.pressed = btn;
+        assert!(!input.sync_transitions(end_hover, theme));
+        assert!(input.has_active_transitions());
+        assert!(input.step_transitions(end_hover + Duration::from_millis(32), theme));
+        let mid_press = input.highlight(btn).unwrap();
+        assert!(mid_press.0 > SURFACE_HOVER.0 && mid_press.0 < SURFACE_PRESSED.0);
+
+        let end_press = end_hover + MOTION_PRESS_IN;
+        assert!(input.step_transitions(end_press, theme));
+        assert_eq!(input.highlight(btn), Some(SURFACE_PRESSED));
+        assert!(!input.has_active_transitions());
+
+        input.pressed = Action::None;
+        assert!(!input.sync_transitions(end_press, theme));
+        assert!(input.has_active_transitions());
+        let end_release = end_press + MOTION_PRESS_OUT;
+        let _ = input.step_transitions(end_release, theme);
+        assert_eq!(input.highlight(btn), Some(SURFACE_HOVER));
+        assert!(!input.has_active_transitions());
+
+        input.hover = Action::None;
+        assert!(!input.sync_transitions(end_release, theme));
+        assert!(input.has_active_transitions());
+        let end_out = end_release + MOTION_HOVER_OUT;
+        let _ = input.step_transitions(end_out, theme);
+        assert_eq!(input.highlight(btn), None);
+        assert!(!input.has_active_transitions());
+        assert!(input.motions.is_empty());
+    }
+
+    #[test]
+    fn reduced_motion_snaps_immediately_with_zero_active_transitions() {
+        let t0 = Instant::now();
+        let reduced = Theme {
+            dark: true,
+            reduced: true,
+            accent: None,
+        };
+        let mut input = Input::default();
+        let btn = Action::Close;
+
+        input.hover = btn;
+        assert!(input.sync_transitions(t0, reduced));
+        assert_eq!(input.highlight(btn), Some(SURFACE_HOVER));
+        assert!(!input.has_active_transitions());
+
+        input.pressed = btn;
+        assert!(input.sync_transitions(t0, reduced));
+        assert_eq!(input.highlight(btn), Some(SURFACE_PRESSED));
+        assert!(!input.has_active_transitions());
+
+        input.hover = Action::None;
+        input.pressed = Action::None;
+        assert!(input.sync_transitions(t0, reduced));
+        assert_eq!(input.highlight(btn), None);
+        assert!(!input.has_active_transitions());
+        assert!(input.motions.is_empty());
+    }
+
+    #[test]
+    fn mid_transition_enabling_reduced_motion_snaps_and_stops_animation() {
+        let t0 = Instant::now();
+        let normal = Theme::default();
+        let reduced = Theme {
+            reduced: true,
+            ..Theme::default()
+        };
+        let mut input = Input::default();
+        let btn = Action::Control(3);
+
+        input.hover = btn;
+        let _ = input.sync_transitions(t0, normal);
+        assert!(input.step_transitions(t0 + Duration::from_millis(32), normal));
+        assert!(input.has_active_transitions());
+
+        assert!(input.sync_transitions(t0 + Duration::from_millis(32), reduced));
+        assert_eq!(input.highlight(btn), Some(SURFACE_HOVER));
+        assert!(!input.has_active_transitions());
+    }
+
+    #[test]
+    fn non_interactive_and_removed_targets_suppress_idle_redraws() {
+        let t0 = Instant::now();
+        let theme = Theme::default();
+        let mut input = Input {
+            hover: Action::Drag,
+            ..Input::default()
+        };
+
+        // Moving between empty canvas and titlebar drag produces no transition or highlight.
+        assert!(!input.sync_transitions(t0, theme));
+        assert!(!input.has_active_transitions());
+        assert_eq!(input.highlight(Action::Drag), None);
+        assert_eq!(input.highlight(Action::None), None);
+
+        // Removing a mid-transition target prunes it immediately.
+        let btn = Action::Control(9);
+        input.register(Area(0., 0., 40., 24.), btn);
+        input.hover = btn;
+        let _ = input.sync_transitions(t0, theme);
+        assert!(input.has_active_transitions());
+        input.targets.clear();
+        input.prune_missing_targets();
+        assert!(!input.has_active_transitions());
+        assert!(input.motions.is_empty());
+    }
+
+    #[test]
+    fn direct_input_mutation_without_clock_remains_compatible() {
+        let mut input = Input::default();
+        let btn = Action::Control(7);
+        input.hover = btn;
+        assert_eq!(input.highlight(btn), Some(SURFACE_HOVER));
+        input.pressed = btn;
+        assert_eq!(input.highlight(btn), Some(SURFACE_PRESSED));
+        input.hover = Action::None;
+        assert_eq!(input.highlight(btn), None);
+    }
+
+    #[test]
+    fn frame_scheduler_coalesces_redraws_and_sleeps_when_idle() {
+        let t0 = Instant::now();
+        let mut sched = FrameScheduler::new(t0);
+        sched.next_check = t0 + POLL_INTERVAL;
+
+        assert!(sched.request_redraw());
+        assert!(!sched.request_redraw());
+        sched.schedule_frame(t0);
+        assert_eq!(sched.next_frame, None);
+
+        sched.begin_paint();
+        sched.finish_paint(t0, true);
+        assert_eq!(sched.next_frame, Some(t0 + FRAME_STEP));
+        assert_eq!(sched.next_wakeup(), t0 + FRAME_STEP);
+
+        sched.begin_paint();
+        sched.finish_paint(t0 + FRAME_STEP, false);
+        assert_eq!(sched.next_frame, None);
+        assert_eq!(sched.next_wakeup(), t0 + POLL_INTERVAL);
+    }
+
+    #[test]
+    fn interrupted_hover_reverses_smoothly_without_jumping() {
+        let t0 = Instant::now();
+        let theme = Theme::default();
+        let mut input = Input::default();
+        let a = Action::Control(1);
+        let b = Action::Control(2);
+
+        input.hover = a;
+        let _ = input.sync_transitions(t0, theme);
+        let t1 = t0 + Duration::from_millis(40);
+        assert!(input.step_transitions(t1, theme));
+        let a_peak = input.highlight(a).unwrap().0;
+        assert!(a_peak > 0 && a_peak < SURFACE_HOVER.0);
+
+        // Moving to B starts B fading in while A reverses smoothly from its current alpha.
+        input.hover = b;
+        let _ = input.sync_transitions(t1, theme);
+        assert_eq!(input.highlight(a).unwrap().0, a_peak);
+        assert!(input.has_active_transitions());
+
+        let t2 = t1 + Duration::from_millis(32);
+        assert!(input.step_transitions(t2, theme));
+        let a_after = input.highlight(a).map_or(0, |p| p.0);
+        let b_after = input.highlight(b).map_or(0, |p| p.0);
+        assert!(a_after < a_peak);
+        assert!(b_after > 0);
+    }
+
+    #[test]
+    fn button_and_chrome_render_smooth_and_reduced_motion_highlights() {
+        let mut r = Renderer::new().unwrap();
+        let t0 = Instant::now();
+        let area = Area(8., 44., 80., 32.);
+        let btn = Action::Control(1);
+
+        let sample_luma = |r: &mut Renderer, input: &mut Input, theme: Theme| -> u8 {
+            let mut f = r.frame(140, 96, 1., theme).unwrap();
+            f.pixels.fill(theme.color(SURFACE_CANVAS));
+            input.chrome(&mut f, 140.);
+            input.button(&mut f, area, 1, "OK", false);
+            // Sample inside the button background away from the centered label.
+            f.pixels.pixel(14, 50).unwrap().red()
+        };
+
+        // Light mode: idle > mid-hover > full-hover > full-press (darkening wash).
+        let light = Theme::default();
+        let mut input = Input::default();
+        let idle = sample_luma(&mut r, &mut input, light);
+        input.hover = btn;
+        let _ = input.sync_transitions(t0, light);
+        assert!(input.step_transitions(t0 + Duration::from_millis(55), light));
+        let mid_hover = sample_luma(&mut r, &mut input, light);
+        assert!(input.step_transitions(t0 + MOTION_HOVER_IN, light));
+        let full_hover = sample_luma(&mut r, &mut input, light);
+        input.pressed = btn;
+        let _ = input.sync_transitions(t0 + MOTION_HOVER_IN, light);
+        assert!(input.step_transitions(t0 + MOTION_HOVER_IN + MOTION_PRESS_IN, light));
+        let full_press = sample_luma(&mut r, &mut input, light);
+        assert!(idle > mid_hover && mid_hover > full_hover && full_hover > full_press);
+
+        // Dark mode with reduced motion: immediate brightening wash with no active transitions.
+        let dark_reduced = Theme {
+            dark: true,
+            reduced: true,
+            accent: None,
+        };
+        let mut dark_input = Input::default();
+        let dark_idle = sample_luma(&mut r, &mut dark_input, dark_reduced);
+        dark_input.hover = btn;
+        assert!(dark_input.sync_transitions(t0, dark_reduced));
+        assert!(!dark_input.has_active_transitions());
+        let dark_hover = sample_luma(&mut r, &mut dark_input, dark_reduced);
+        dark_input.pressed = btn;
+        assert!(dark_input.sync_transitions(t0, dark_reduced));
+        assert!(!dark_input.has_active_transitions());
+        let dark_press = sample_luma(&mut r, &mut dark_input, dark_reduced);
+        assert!(dark_idle < dark_hover && dark_hover < dark_press);
     }
 }

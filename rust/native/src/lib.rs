@@ -1,11 +1,60 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#[cfg(target_os = "linux")]
+mod wayland;
 use resvg::{tiny_skia::*, usvg};
 use rustybuzz::{ttf_parser::OutlineBuilder, Face, UnicodeBuffer};
 use std::collections::HashMap;
 pub mod tokens {
-    #[derive(Debug, Clone, Copy)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Pair(pub u32, pub u32);
+    impl Pair {
+        pub fn channel(self, dark: bool) -> u32 {
+            if dark {
+                self.1
+            } else {
+                self.0
+            }
+        }
+        pub fn scale_alpha(self, factor: f32) -> Self {
+            Self(
+                scale_argb_alpha(self.0, factor),
+                scale_argb_alpha(self.1, factor),
+            )
+        }
+        pub fn lerp(self, other: Self, t: f32) -> Self {
+            Self(lerp_argb(self.0, other.0, t), lerp_argb(self.1, other.1, t))
+        }
+        pub fn is_transparent(self) -> bool {
+            (self.0 >> 24) == 0 && (self.1 >> 24) == 0
+        }
+    }
+    fn scale_argb_alpha(argb: u32, factor: f32) -> u32 {
+        let [a, r, g, b] = argb.to_be_bytes();
+        let f = if factor.is_finite() {
+            factor.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let a = (f32::from(a) * f).round() as u8;
+        u32::from_be_bytes([a, r, g, b])
+    }
+    fn lerp_argb(from: u32, to: u32, t: f32) -> u32 {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let a = from.to_be_bytes();
+        let b = to.to_be_bytes();
+        let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+        u32::from_be_bytes([
+            mix(a[0], b[0]),
+            mix(a[1], b[1]),
+            mix(a[2], b[2]),
+            mix(a[3], b[3]),
+        ])
+    }
     include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 }
 use tokens::*;
@@ -31,6 +80,15 @@ impl Theme {
                 theme.merge(&data);
             }
         }
+        if matches!(
+            std::env::var("FINN_REDUCED_MOTION").as_deref(),
+            Ok(v) if {
+                let v = v.trim();
+                !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false")
+            }
+        ) {
+            theme.reduced = true;
+        }
         theme
     }
     fn merge(&mut self, data: &str) {
@@ -52,8 +110,7 @@ impl Theme {
         }
     }
     pub fn color(self, p: Pair) -> Color {
-        let argb = if self.dark { p.1 } else { p.0 };
-        let [a, r, g, b] = argb.to_be_bytes();
+        let [a, r, g, b] = p.channel(self.dark).to_be_bytes();
         Color::from_rgba8(r, g, b, a)
     }
     pub fn focus(self) -> Pair {
@@ -152,12 +209,15 @@ impl Renderer {
         scale: f32,
         theme: Theme,
     ) -> Option<Frame<'_>> {
+        self.frame_with(Pixmap::new(width, height)?, scale, theme)
+    }
+    pub fn frame_with(&mut self, pixels: Pixmap, scale: f32, theme: Theme) -> Option<Frame<'_>> {
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
         Some(Frame {
             renderer: self,
-            pixels: Pixmap::new(width, height)?,
+            pixels,
             theme,
             scale,
         })
@@ -174,13 +234,22 @@ impl Frame<'_> {
         Transform::from_scale(self.scale, self.scale)
     }
     pub fn rect(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>) {
+        let fill_color = self.theme.color(fill);
+        let edge_color = edge
+            .map(|e| self.theme.color(e))
+            .filter(|c| c.alpha() > 0.0);
+        if fill_color.alpha() <= 0.0 && edge_color.is_none() {
+            return;
+        }
         let path = area.path(r);
         let mut paint = Paint::default();
-        paint.set_color(self.theme.color(fill));
-        self.pixels
-            .fill_path(&path, &paint, FillRule::Winding, self.transform(), None);
-        if let Some(edge) = edge {
-            paint.set_color(self.theme.color(edge));
+        if fill_color.alpha() > 0.0 {
+            paint.set_color(fill_color);
+            self.pixels
+                .fill_path(&path, &paint, FillRule::Winding, self.transform(), None);
+        }
+        if let Some(edge_color) = edge_color {
+            paint.set_color(edge_color);
             self.pixels.stroke_path(
                 &path,
                 &paint,
@@ -398,5 +467,36 @@ mod tests {
         }
         assert_eq!(WINDOW_GLAZE.0, 0xb3ffffff);
         assert_eq!(WINDOW_SELECTION.0, 0x1a505050);
+    }
+    #[test]
+    fn pair_interpolation_and_transparent_rect_skip_work() {
+        assert_eq!(SURFACE_HOVER.scale_alpha(0.0), Pair(0x00000000, 0x00ffffff));
+        assert_eq!(SURFACE_HOVER.scale_alpha(1.0), SURFACE_HOVER);
+        assert_eq!(SURFACE_HOVER.scale_alpha(0.5), Pair(0x07000000, 0x0affffff));
+        assert_eq!(
+            SURFACE_HOVER.lerp(SURFACE_PRESSED, 0.5),
+            Pair(0x13000000, 0x1bffffff)
+        );
+        assert!(Pair(0x00123456, 0x00abcdef).is_transparent());
+        assert!(!SURFACE_HOVER.is_transparent());
+        assert_eq!(
+            SURFACE_HOVER.scale_alpha(f32::NAN),
+            Pair(0x00000000, 0x00ffffff)
+        );
+
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(16, 16, 1., Theme::default()).unwrap();
+        f.pixels.fill(Color::from_rgba8(10, 20, 30, 255));
+        f.rect(
+            Area(0., 0., 16., 16.),
+            0.,
+            Pair(0x00ffffff, 0x00ffffff),
+            None,
+        );
+        let px = f.pixels.pixel(8, 8).unwrap();
+        assert_eq!(
+            (px.red(), px.green(), px.blue(), px.alpha()),
+            (10, 20, 30, 255)
+        );
     }
 }

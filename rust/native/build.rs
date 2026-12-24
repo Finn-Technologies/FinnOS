@@ -38,6 +38,17 @@ fn main() {
                 argb(a),
                 argb(b)
             );
+        } else if let Some(spec) = line.strip_prefix("motion: ") {
+            let mut fields = spec.split_whitespace();
+            let name = fields.next().unwrap();
+            let Some(ms) = fields.next().and_then(|v| v.strip_suffix("ms")) else {
+                continue;
+            };
+            let ms: u64 = ms.parse().expect("invalid motion duration");
+            out += &format!(
+                "pub const MOTION_{}: std::time::Duration=std::time::Duration::from_millis({ms});\n",
+                name.to_uppercase()
+            );
         } else if let Some(spec) = line.strip_prefix("type: ") {
             let mut fields = spec.split_whitespace();
             let name = fields.next().unwrap();

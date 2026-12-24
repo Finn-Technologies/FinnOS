@@ -32,6 +32,27 @@ pub struct CachedBackdrop {
     pub pixels: Vec<u32>,
 }
 
+impl CachedBackdrop {
+    pub fn pixel(&self, x: usize, y: usize, width: usize, height: usize) -> u32 {
+        let axis = |pos: usize, src: usize, dst: usize| {
+            let p = ((pos as f32 + 0.5) * src as f32 / dst as f32 - 0.5)
+                .clamp(0.0, (src - 1) as f32);
+            let lo = p as usize;
+            (lo, (lo + 1).min(src - 1), ((p - lo as f32) * 256.0) as u32)
+        };
+        let (x0, x1, tx) = axis(x, self.width, width);
+        let (y0, y1, ty) = axis(y, self.height, height);
+        let mix = |a: u32, b: u32, t: u32| {
+            let inv = 256 - t;
+            let rb = ((a & 0xff00ff) * inv + (b & 0xff00ff) * t + 0x800080) >> 8;
+            let g = ((a & 0xff00) * inv + (b & 0xff00) * t + 0x8000) >> 8;
+            0xff000000 | (rb & 0xff00ff) | (g & 0xff00)
+        };
+        let row = |i| mix(self.pixels[i * self.width + x0], self.pixels[i * self.width + x1], tx);
+        mix(row(y0), row(y1), ty)
+    }
+}
+
 struct CacheSlot {
     key: BackdropKey,
     backdrop: CachedBackdrop,

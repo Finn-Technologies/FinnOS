@@ -64,15 +64,21 @@ impl Buffer {
 
 impl Frame {
     pub fn blend(&self, x: usize, y: usize, dst: u32, opacity: u32) -> u32 {
-        let src = self.pixels[y * self.width + x];
-        let inv = 255 - ((src >> 24) * opacity + 127) / 255;
-        let channel = |shift: u32| {
-            let s = (src >> shift) & 255;
-            let d = (dst >> shift) & 255;
-            ((s * opacity + d * inv + 127) / 255).min(255) << shift
-        };
-        0xff000000 | channel(16) | channel(8) | channel(0)
+        blend(self.pixels[y * self.width + x], dst, opacity)
     }
+}
+
+pub fn blend(src: u32, dst: u32, opacity: u32) -> u32 {
+    if opacity == 255 && src >> 24 == 255 {
+        return src;
+    }
+    let inv = 255 - ((src >> 24) * opacity + 127) / 255;
+    let channel = |shift: u32| {
+        let s = (src >> shift) & 255;
+        let d = (dst >> shift) & 255;
+        ((s * opacity + d * inv + 127) / 255).min(255) << shift
+    };
+    0xff000000 | channel(16) | channel(8) | channel(0)
 }
 
 #[cfg(test)]
