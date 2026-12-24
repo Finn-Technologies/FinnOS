@@ -174,3 +174,11 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   entry with text selection. The installed Qt client has a separate arithmetic
   engine with error history and different operation semantics. Cover both
   paths before removing them. No production registry or component pin changed.
+
+### Buffer copy cost
+
+On the ARM64 Linux guest the snapshot microbenchmark against `e375b8c`
+measured 0.7600 to 0.0930 ms for 800×500 packed ARGB and 2.7217 to
+0.4316 ms for 1280×832. Padded XRGB at 800×500 measured 0.2966 to 0.2826 ms.
+These medians cover a cached positional read into a frame. Physical
+presentation latency and sustained frame rate still need measurement.

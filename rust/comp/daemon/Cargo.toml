@@ -11,6 +11,7 @@ default = []
 drm-backend = []
 
 [dependencies]
+bytemuck = "1"
 image = { version = "0.25", default-features = false, features = ["webp"] }
 finn-comp-core = { path = ".." }
 

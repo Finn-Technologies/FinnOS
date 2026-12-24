@@ -16,7 +16,7 @@ pub struct Buffer {
 pub struct Frame {
     pub width: usize,
     pub height: usize,
-    pub pixels: Arc<[u32]>,
+    pub pixels: Arc<Vec<u32>>,
 }
 
 impl Buffer {
@@ -43,16 +43,23 @@ impl Buffer {
     }
 
     pub fn snapshot(&self) -> io::Result<Frame> {
-        let mut row = vec![0; self.width * 4];
-        let mut pixels = Vec::with_capacity(self.width * self.height);
-        let mask = if self.opaque { 0xff000000 } else { 0 };
-        for y in 0..self.height {
-            self.file
-                .read_exact_at(&mut row, self.offset + y as u64 * self.stride as u64)?;
-            pixels.extend(
-                row.chunks_exact(4)
-                    .map(|p| u32::from_ne_bytes(p.try_into().unwrap()) | mask),
-            );
+        let mut pixels = vec![0u32; self.width * self.height];
+        // wl_shm ARGB and XRGB are native-endian words. Read directly into
+        // owned storage so releasing the client buffer never aliases a frame.
+        let bytes = bytemuck::cast_slice_mut(&mut pixels);
+        let row_bytes = self.width * 4;
+        if self.stride == row_bytes {
+            self.file.read_exact_at(bytes, self.offset)?;
+        } else {
+            for (y, row) in bytes.chunks_exact_mut(row_bytes).enumerate() {
+                self.file
+                    .read_exact_at(row, self.offset + (y * self.stride) as u64)?;
+            }
+        }
+        if self.opaque {
+            for pixel in &mut pixels {
+                *pixel |= 0xff000000;
+            }
         }
         Ok(Frame {
             width: self.width,
@@ -105,11 +112,36 @@ mod tests {
     }
 
     #[test]
+    fn snapshots_ignore_padding_and_survive_buffer_reuse() {
+        let words = [
+            0, 0x40102030, 0x80607080, 0x01000000, 0x00ffffff, 0x12345678,
+        ];
+        let file = Arc::new(File::from(
+            crate::wayland::create_memfd_rgb32(&words).unwrap(),
+        ));
+        file.write_all_at(bytemuck::cast_slice(&words), 0).unwrap();
+        let packed = Buffer::new(file.clone(), 24, [4, 2, 2, 8, 0])
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        let padded = Buffer::new(file.clone(), 24, [4, 2, 2, 12, 1])
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        file.set_len(0).unwrap();
+        assert_eq!(packed.pixels.as_slice(), &words[1..5]);
+        assert_eq!(
+            padded.pixels.as_slice(),
+            &[0xff102030, 0xff607080, 0xffffffff, 0xff345678]
+        );
+    }
+
+    #[test]
     fn uses_premultiplied_alpha_once() {
         let frame = Frame {
             width: 1,
             height: 1,
-            pixels: Arc::from([0x80800000]),
+            pixels: Arc::new(vec![0x80800000]),
         };
         assert_eq!(frame.blend(0, 0, 0xff0000ff, 255), 0xff80007f);
         assert_eq!(frame.blend(0, 0, 0xff0000ff, 0), 0xff0000ff);

@@ -89,3 +89,11 @@ for presentation and downsamples the same pixels for the blur cache.
 A decode failure reports an error and falls back to the original gradient.
 Single-panel and wallpaper-only captures skip the extra scene copy. Multiple
 panels over windows sample the same unmodified scene.
+
+### Shared memory snapshots
+
+Run `tests/bench-rust-shm.sh e375b8c` with the locked bytemuck crate cached.
+The script compares the same packed ARGB and padded XRGB inputs, verifies
+pixel equality and reports median time per snapshot over 21 alternating
+rounds of 20 operations after warm-up. It uses a cached file and positional
+reads. It excludes drawing, presentation and GPU upload.
