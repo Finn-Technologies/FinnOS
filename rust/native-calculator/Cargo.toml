@@ -1,0 +1,8 @@
+[package]
+name = "finn-calculator-native"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+finn-native = { path = "../native" }

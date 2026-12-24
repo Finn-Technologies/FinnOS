@@ -1,0 +1,60 @@
+use std::{env, fs, path::PathBuf};
+fn main() {
+    let source = "../../ui/_tokens.fui";
+    let header = "../../src/common/paths.hpp";
+    println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed={header}");
+    let paths = fs::read_to_string(header).unwrap();
+    for key in ["kSettingsPath", "kUserSettingsRel"] {
+        let marker = format!(" {key} = \"");
+        let path = paths
+            .lines()
+            .find_map(|s| s.split_once(&marker))
+            .unwrap()
+            .1
+            .strip_suffix("\";")
+            .unwrap();
+        println!("cargo:rustc-env={key}={path}");
+    }
+    let mut out = String::new();
+    for line in fs::read_to_string(source).unwrap().lines() {
+        let line = line.split("//").next().unwrap().trim();
+        if let Some(pair) = line.strip_prefix("color: ") {
+            let (light, dark) = pair.split_once(',').unwrap();
+            let (name, a) = light.split_once(" #").unwrap();
+            let Some(name) = name.strip_suffix("_light") else {
+                continue;
+            };
+            let (other, b) = dark.trim().split_once(" #").unwrap();
+            assert_eq!(other, format!("{name}_dark"));
+            let argb = |s: &str| match s.len() {
+                6 => format!("FF{s}"),
+                8 => s.to_owned(),
+                _ => panic!("invalid color {s}"),
+            };
+            out += &format!(
+                "pub const {}: Pair=Pair(0x{},0x{});\n",
+                name.to_uppercase(),
+                argb(a),
+                argb(b)
+            );
+        } else if let Some(spec) = line.strip_prefix("type: ") {
+            let mut fields = spec.split_whitespace();
+            let name = fields.next().unwrap();
+            let size = fields.next().unwrap().split('/').next().unwrap();
+            out += &format!("pub const {}: f32={size}.0;\n", name.to_uppercase());
+        } else if line.starts_with("radius:") || line.starts_with("spacing:") {
+            for pair in line.split_once(':').unwrap().1.split(',') {
+                let mut fields = pair.split_whitespace();
+                let name = fields.next().unwrap();
+                let value = fields.next().unwrap().parse::<f32>().unwrap();
+                out += &format!("pub const {}: f32={value:?};\n", name.to_uppercase());
+            }
+        }
+    }
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tokens.rs"),
+        out,
+    )
+    .unwrap();
+}

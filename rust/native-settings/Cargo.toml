@@ -1,0 +1,11 @@
+[package]
+name = "finn-settings-native"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+finn-native = { path = "../native" }
+finn-system = { path = "../system" }
+rustix = { version = "1", features = ["fs"] }
+finn-session-client = { path = "../session" }

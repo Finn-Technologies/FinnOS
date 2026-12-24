@@ -1,0 +1,426 @@
+//! Independently runnable About client during the staged Settings migration.
+#![forbid(unsafe_code)]
+mod facts;
+use facts::Facts;
+use finn_native::{
+    tokens::*,
+    window::{self, Action, Client, Input, Key, NamedKey},
+    Area, Frame, Renderer, Theme,
+};
+use std::{
+    error::Error,
+    sync::mpsc::{self, Receiver},
+};
+
+const PAGES: [(&str, &str, &str, Pair); 8] = [
+    ("Wi-Fi", "wifi", "Wifi2", NETWORK_BADGE),
+    ("Bluetooth", "bluetooth", "Bluetooth", NETWORK_BADGE),
+    ("Network", "network", "Globe", NETWORK_BADGE),
+    ("General", "general", "Cog", GENERAL_BADGE),
+    ("Appearance", "appearance", "SwatchBook", APPEARANCE_BADGE),
+    ("Display", "displays", "SunDim", NETWORK_BADGE),
+    ("Sound", "sound", "Volume3", SOUND_BADGE),
+    ("About", "about", "Wifi1", NETWORK_BADGE),
+];
+const SEARCH: usize = PAGES.len();
+const ABOUT: usize = 7;
+const MENU: usize = SEARCH + 1;
+
+struct Settings {
+    facts: Facts,
+    query: String,
+    menu: bool,
+    pending: Option<Receiver<Result<(), String>>>,
+    error: Option<String>,
+}
+impl Settings {
+    fn new() -> Self {
+        Self {
+            facts: Facts::read(),
+            query: String::new(),
+            menu: false,
+            pending: None,
+            error: None,
+        }
+    }
+    fn matches(&self, id: usize) -> bool {
+        PAGES.get(id).is_some_and(|(label, key, ..)| {
+            let q = self.query.to_lowercase().replace('-', "");
+            label.to_lowercase().replace('-', "").contains(&q) || key.contains(&q)
+        })
+    }
+    fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
+        let width = sidebar - 2. * SP_3;
+        let search = Area(SP_3, 64., width, 30.);
+        let focused = i.focus == Action::Control(SEARCH);
+        f.rect(
+            search,
+            R_PILL,
+            WINDOW_GLAZE,
+            Some(if focused {
+                f.theme.focus()
+            } else {
+                WINDOW_DIVIDER
+            }),
+        );
+        i.register(search, Action::Control(SEARCH));
+        f.icon("Search2", 17., 69.);
+        let text = if self.query.is_empty() {
+            "Search anything"
+        } else {
+            &self.query
+        };
+        f.label(
+            text,
+            47.,
+            79.,
+            LABEL,
+            width - 43.,
+            if self.query.is_empty() {
+                WINDOW_HINT
+            } else {
+                WINDOW_INK
+            },
+        );
+        let mut y = 114.;
+        for (id, &(name, _, icon, color)) in PAGES.iter().enumerate() {
+            if !self.matches(id) {
+                continue;
+            }
+            if self.query.is_empty() && matches!(id, 3 | ABOUT) {
+                y += 15.;
+            }
+            let area = Area(SP_3, y, width, 36.);
+            let action = Action::Control(id);
+            if self.pending.is_none() {
+                i.register(area, action)
+            }
+            let fill = i
+                .highlight(action)
+                .or_else(|| (id == ABOUT).then_some(WINDOW_SELECTION));
+            let focus = (i.focus == action).then(|| f.theme.focus());
+            if fill.is_some() || focus.is_some() {
+                f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
+            }
+            f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
+            f.icon(icon, 19.5, y + 7.5);
+            f.label(name, 53., y + 18., BODY, width - 50., WINDOW_INK);
+            y += 41.;
+        }
+        if y == 114. {
+            f.label("No results", SP_3, y + 16., BODY, width, WINDOW_CAPTION);
+        }
+    }
+    fn about(&self, f: &mut Frame, left: f32, width: f32) {
+        let first = left + SP_3;
+        let full = width - SP_3 * 2.;
+        let single = full < 420.;
+        let col = if single { full } else { (full - 10.) * 0.5 };
+        let second = first + col + 10.;
+        let height = if single { 70. } else { 150. };
+        f.card(Area(first, 64., col, height), true);
+        let x = first + (col * 0.5 - 94.).max(10.);
+        let cy = 64. + height * 0.5;
+        let (name, version) = &self.facts.system;
+        let is_finn = name.eq_ignore_ascii_case("FinnOS");
+        let text_x = if is_finn {
+            f.icon("Light", x, cy - 11.);
+            x + 32.
+        } else {
+            x
+        };
+        let remaining = first + col - text_x - 10.;
+        let len = f.label(name, text_x, cy + 0.5, SECTION, remaining, WINDOW_INK);
+        if !version.is_empty() {
+            f.label(
+                version,
+                text_x + len + 4.,
+                cy + 0.5,
+                SECTION,
+                remaining - len - 4.,
+                WINDOW_CAPTION,
+            );
+        }
+        let data = &self.facts;
+        let cards = [
+            ("RAM", data.ram.0.as_str(), data.ram.1.as_str(), second, 64.),
+            (
+                "Memory",
+                data.storage.0.as_str(),
+                data.storage.1.as_str(),
+                second,
+                144.,
+            ),
+            ("CPU", &data.cpu, "", first, 224.),
+            ("GPU", &data.gpu, "", second, 224.),
+        ];
+        for (n, (title, value, detail, x, y)) in cards.into_iter().enumerate() {
+            let (x, y) = if single {
+                (first, 144. + n as f32 * 80.)
+            } else {
+                (x, y)
+            };
+            f.card(Area(x, y, col, 70.), false);
+            f.label(title, x + 10., y + 16., LABEL, col - 20., WINDOW_CAPTION);
+            let len = f.label(value, x + 10., y + 53., BODY, col - 20., WINDOW_INK);
+            if !detail.is_empty() {
+                f.label(
+                    detail,
+                    x + 14. + len,
+                    y + 53.,
+                    BODY,
+                    col - 24. - len,
+                    WINDOW_CAPTION,
+                );
+            }
+        }
+    }
+}
+impl Client for Settings {
+    fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
+        let compact = w < 620.;
+        let sidebar = if compact { 0. } else { (w * 0.3125).min(250.) };
+        let show_nav = !compact || self.menu;
+        f.window_glass(w, h, (!compact || !self.menu).then_some(sidebar));
+        i.chrome(f, w);
+        if show_nav {
+            f.label(
+                "Settings",
+                SP_3,
+                43.,
+                SECTION,
+                sidebar.max(150.),
+                WINDOW_INK,
+            );
+            self.sidebar(f, i, if compact { w } else { sidebar });
+        }
+        if compact && !self.menu {
+            let area = Area(8., 6., 104., 28.);
+            i.register(area, Action::Control(MENU));
+            f.rect(
+                area,
+                R_SM,
+                i.highlight(Action::Control(MENU)).unwrap_or(TILE),
+                Some(if i.focus == Action::Control(MENU) {
+                    f.theme.focus()
+                } else {
+                    HAIR_SOFT
+                }),
+            );
+            f.label("‹ Settings", 18., 20., BODY, 90., WINDOW_INK);
+        }
+        if !compact || !self.menu {
+            f.label(
+                "About this device",
+                sidebar + SP_3,
+                if compact { 49. } else { 43. },
+                SECTION,
+                w - sidebar - 24.,
+                WINDOW_INK,
+            );
+            self.about(f, sidebar, w - sidebar);
+        }
+        if let Some(msg) = self
+            .error
+            .as_deref()
+            .or(self.pending.as_ref().map(|_| "Opening Settings…"))
+        {
+            let (x, y) = if compact && self.menu {
+                (120., 43.)
+            } else {
+                (sidebar + SP_3, h - 14.)
+            };
+            f.label(
+                msg,
+                x,
+                y,
+                LABEL,
+                w - x - 12.,
+                if self.error.is_some() {
+                    DANGER
+                } else {
+                    WINDOW_HINT
+                },
+            );
+        }
+    }
+    fn activate(&mut self, id: usize, i: &mut Input) {
+        if id == MENU {
+            self.menu = true;
+            i.focus = Action::Control(SEARCH);
+            return;
+        }
+        if id == SEARCH || self.pending.is_some() || !self.matches(id) {
+            return;
+        }
+        self.error = None;
+        if id == ABOUT {
+            self.menu = false;
+            self.query.clear();
+            self.facts = Facts::read();
+            i.focus = Action::None;
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        let page = PAGES[id].1;
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                finn_session_client::launch("settings", Some(&format!("--page={page}")))
+                    .map_err(|e| format!("Cannot open Settings — {e}")),
+            );
+        });
+    }
+    fn poll(&mut self) -> bool {
+        let Some(rx) = &self.pending else {
+            return false;
+        };
+        match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => self.error = Some("Session request interrupted".into()),
+            Ok(result) => self.error = result.err(),
+        }
+        self.pending = None;
+        true
+    }
+    fn key(&mut self, key: &Key, i: &mut Input) {
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.query.clear();
+                self.menu = false;
+                self.error = None;
+                i.focus = Action::None;
+            }
+            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
+                i.traverse(*key == Key::Named(NamedKey::ArrowUp))
+            }
+            Key::Named(NamedKey::Enter) => {
+                if let Action::Control(id) = i.focus {
+                    if id == SEARCH {
+                        if let Some(n) = (0..PAGES.len()).find(|&n| self.matches(n)) {
+                            self.activate(n, i)
+                        }
+                    } else {
+                        self.activate(id, i)
+                    }
+                }
+            }
+            Key::Named(NamedKey::Backspace) if i.focus == Action::Control(SEARCH) => {
+                self.query.pop();
+            }
+            Key::Character(s) if self.query.len() < 128 && !s.chars().any(char::is_control) => {
+                self.menu = true;
+                self.query.push_str(s);
+                i.focus = Action::Control(SEARCH);
+            }
+            _ => {}
+        }
+    }
+}
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args().skip(1);
+    let mut settings = Settings::new();
+    if let Some(arg) = args.next() {
+        if arg != "--snapshot" {
+            return Err("Expected --snapshot OUTPUT.png [--dark]".into());
+        }
+        let output = args.next().ok_or("Missing PNG path")?;
+        let mut renderer = Renderer::new()?;
+        let mut f = renderer
+            .frame(
+                800,
+                500,
+                1.,
+                Theme {
+                    dark: args.any(|s| s == "--dark"),
+                    ..Default::default()
+                },
+            )
+            .ok_or("Cannot allocate frame")?;
+        settings.paint(&mut f, &mut Input::default(), 800., 500.);
+        f.pixels.save_png(output)?;
+        return Ok(());
+    }
+    window::run("Settings", settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layout_scales_once_and_uses_matching_hit_targets() {
+        let mut r = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        s.facts.system = ("FinnOS".into(), "One Preview".into());
+        let mut i = Input::default();
+        for scale in [1., 1.25, 2.] {
+            let w = (800. * scale) as u32;
+            let h = (500. * scale) as u32;
+            let mut f = r.frame(w, h, scale, Theme::default()).unwrap();
+            s.paint(&mut f, &mut i, 800., 500.);
+            let px = |x: f32, y: f32| {
+                f.pixels
+                    .pixel((x * scale) as u32, (y * scale) as u32)
+                    .unwrap()
+            };
+            assert_eq!(px(5., 100.).alpha(), 179);
+            assert!(px(275., 360.).alpha().abs_diff(232) <= 1);
+            assert_eq!(px(275., 100.).alpha(), 255);
+            assert!(px(275., 200.).red() < px(275., 130.).red());
+            assert_eq!(px(799., 0.).alpha(), 0);
+            for (id, y) in [114., 155., 196., 252., 293., 334., 375., 431.]
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(i.hit(12., *y), Action::Control(id));
+                assert_eq!(i.hit(237., y + 35.), Action::Control(id));
+                assert_eq!(i.hit(237., y + 36.), Action::None);
+            }
+            assert_eq!(i.hit(710., 17.), Action::Maximize);
+            assert_eq!(i.hit(750., 17.), Action::Minimize);
+            assert_eq!(i.hit(785., 17.), Action::Close);
+            assert_eq!(i.hit(22., 79.), Action::Control(SEARCH));
+        }
+    }
+    #[test]
+    fn compact_search_and_keyboard_return_to_detail() {
+        let mut r = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut f, &mut i, 360., 480.);
+        assert_eq!(i.hit(40., 12.), Action::Control(MENU));
+        s.activate(MENU, &mut i);
+        s.key(&Key::Character("ab".into()), &mut i);
+        s.paint(&mut f, &mut i, 360., 480.);
+        assert_eq!(i.hit(80., 128.), Action::Control(ABOUT));
+        assert_eq!(i.hit(80., 170.), Action::None);
+        s.key(&Key::Named(NamedKey::Enter), &mut i);
+        assert!(s.query.is_empty() && !s.menu);
+        s.query = "wifi".into();
+        assert!(s.matches(0));
+        s.activate(6, &mut i);
+        assert!(s.pending.is_none());
+    }
+    #[test]
+    fn dark_window_controls_keep_visible_ink() {
+        let mut r = Renderer::new().unwrap();
+        let mut f = r
+            .frame(
+                800,
+                500,
+                1.,
+                Theme {
+                    dark: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        Settings::new().paint(&mut f, &mut Input::default(), 800., 500.);
+        for x in [720, 750, 780] {
+            assert!(
+                (x - 9..x + 9).any(|a| (11..29).any(|b| f.pixels.pixel(a, b).unwrap().red() > 140))
+            );
+        }
+    }
+}

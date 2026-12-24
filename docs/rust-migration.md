@@ -19,3 +19,10 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Test CUPS option discovery, default selection arguments, page range validation, title, copies, paper, colour, duplex, orientation and scaling in `finn-printing`. Seven tests pass without submitting a job.
 - [ ] Verify printer discovery, defaults and submissions on real queues. Port the print sheet, PDF preview, page imposition and export before retiring the existing pipeline.
+
+## Native clients
+
+- [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
+- [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
+- [ ] About is native. Seven sidebar destinations request the existing Settings through the user broker with one `--page=KEY` argument. Test this handoff in an authenticated session. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [ ] The CPU surface presents opaque XRGB. The translucent layers in offscreen renders still need compositor backdrop integration, shadows and presentation-timed transitions. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.

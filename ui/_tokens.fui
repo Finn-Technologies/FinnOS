@@ -47,6 +47,17 @@ theme FinnTokens {
   color: hero_tint_light #EBFFDF, hero_tint_dark #15221B
   color: sound_badge_light #FF0000, sound_badge_dark #FF3B30
 
+  // Settings 20:98 and 21:119 use the same glaze twice on the content side.
+  color: window_glaze_light #B3FFFFFF, window_glaze_dark #C011151E
+  color: window_ink_light #000000, window_ink_dark #F5F7FA
+  color: window_caption_light #80000000, window_caption_dark #AAF5F7FA
+  color: window_hint_light #B3000000, window_hint_dark #CCF5F7FA
+  color: window_divider_light #1A000000, window_divider_dark #26FFFFFF
+  color: window_selection_light #1A505050, window_selection_dark #24FFFFFF
+  color: network_badge_light #007BFF, network_badge_dark #007BFF
+  color: general_badge_light #AEAEAE, general_badge_dark #777E89
+  color: appearance_badge_light #000000, appearance_badge_dark #000000
+
   // Semantic surfaces, states, and feedback tones (synced with FinnTokens).
   color: surface_canvas_light #F2F4F8, surface_canvas_dark #0E1117
   color: surface_input_light #F4F6FA, surface_input_dark #1C212D
@@ -92,6 +103,8 @@ theme FinnTokens {
 
   font: family "Fixel Display", weights [Regular 400, Medium 500, SemiBold 600, Bold 700]
     files: assets/fonts/FixelDisplay/*.otf, fallback: [DejaVu Sans, sans-serif]
+  type: section 16/22 "Fixel Display" 400
+  type: body 14/18 "Fixel Display" 400
   type: time 34/40 "Fixel Display" 400
   type: title 17/22 "Fixel Display" 400
   type: clock 18/22 "Fixel Display" 400

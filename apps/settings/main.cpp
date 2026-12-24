@@ -16,6 +16,10 @@ int main(int argc, char** argv) {
             std::puts("finn-settings 1.0.0");
             return 0;
         }
+        // APP.LAUNCH transports a single verbatim argument per request.
+        if (std::strncmp(argv[i], "--page=", 7) == 0 && argv[i][7]) {
+            initial_page = QString::fromLocal8Bit(argv[i] + 7).trimmed().toLower();
+        }
         if ((std::strcmp(argv[i], "--page") == 0 || std::strcmp(argv[i], "-p") == 0) &&
             i + 1 < argc) {
             initial_page = QString::fromLocal8Bit(argv[++i]).trimmed().toLower();

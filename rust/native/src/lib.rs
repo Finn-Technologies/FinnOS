@@ -1,0 +1,402 @@
+//! Logical-pixel controls for CPU-rendered FinnOS clients.
+#![forbid(unsafe_code)]
+use resvg::{tiny_skia::*, usvg};
+use rustybuzz::{ttf_parser::OutlineBuilder, Face, UnicodeBuffer};
+use std::collections::HashMap;
+pub mod tokens {
+    #[derive(Debug, Clone, Copy)]
+    pub struct Pair(pub u32, pub u32);
+    include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
+}
+use tokens::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Theme {
+    pub dark: bool,
+    pub reduced: bool,
+    pub accent: Option<u32>,
+}
+impl Theme {
+    pub fn load() -> Self {
+        let mut theme = Self::default();
+        let user = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(env!("kUserSettingsRel")));
+        for path in [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(data) = std::fs::read_to_string(path) {
+                theme.merge(&data);
+            }
+        }
+        theme
+    }
+    fn merge(&mut self, data: &str) {
+        for (key, v) in data.lines().filter_map(|s| s.split_once('=')) {
+            let v = v.trim();
+            let enabled = matches!(v, "true" | "1" | "yes" | "on");
+            match key.trim() {
+                "dark" => self.dark = enabled,
+                "reduced_motion" => self.reduced = enabled,
+                "accent"
+                    if v.starts_with('#')
+                        && v.len() == 7
+                        && v[1..].bytes().all(|c| c.is_ascii_hexdigit()) =>
+                {
+                    self.accent = Some(0xff000000 | u32::from_str_radix(&v[1..], 16).unwrap())
+                }
+                _ => {}
+            }
+        }
+    }
+    pub fn color(self, p: Pair) -> Color {
+        let argb = if self.dark { p.1 } else { p.0 };
+        let [a, r, g, b] = argb.to_be_bytes();
+        Color::from_rgba8(r, g, b, a)
+    }
+    pub fn focus(self) -> Pair {
+        self.accent.map_or(ACCENT, |v| Pair(v, v))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area(pub f32, pub f32, pub f32, pub f32);
+impl Area {
+    pub fn contains(self, x: f32, y: f32) -> bool {
+        x >= self.0 && y >= self.1 && x < self.0 + self.2 && y < self.1 + self.3
+    }
+    fn path(self, radius: f32) -> Path {
+        let Area(x, y, w, h) = self;
+        let r = radius.min(w * 0.5).min(h * 0.5);
+        let mut p = PathBuilder::new();
+        // Cubic control points for circular quarter arcs.
+        let k = r * 0.5522848;
+        p.move_to(x + r, y);
+        p.line_to(x + w - r, y);
+        p.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+        p.line_to(x + w, y + h - r);
+        p.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+        p.line_to(x + r, y + h);
+        p.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+        p.line_to(x, y + r);
+        p.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        p.close();
+        p.finish().unwrap()
+    }
+}
+#[derive(Default)]
+struct Outline(PathBuilder);
+impl OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x, y)
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x, y)
+    }
+    fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+        self.0.quad_to(a, b, x, y)
+    }
+    fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+        self.0.cubic_to(a, b, c, d, x, y)
+    }
+    fn close(&mut self) {
+        self.0.close()
+    }
+}
+
+pub struct Renderer {
+    face: Face<'static>,
+    icons: HashMap<&'static str, usvg::Tree>,
+    glyphs: HashMap<u16, Option<Path>>,
+}
+impl Renderer {
+    pub fn new() -> Result<Self, String> {
+        let face = Face::from_slice(
+            include_bytes!("../../../assets/fonts/FixelDisplay/FixelDisplay-Regular.otf"),
+            0,
+        )
+        .ok_or("Invalid Fixel Display Regular")?;
+        let mut icons = HashMap::new();
+        macro_rules! assets { ($($name:literal),*)=>{$(
+            let svg=include_bytes!(concat!("../../ui/assets/",$name,".svg"));
+            let tree=usvg::Tree::from_data(svg,&usvg::Options::default()).map_err(|e|format!("{}: {e}",$name))?;
+            icons.insert($name,tree);
+        )*};}
+        assets!(
+            "Expand",
+            "Minimise",
+            "X",
+            "Light",
+            "Search2",
+            "Wifi1",
+            "Wifi2",
+            "Bluetooth",
+            "Globe",
+            "Cog",
+            "SwatchBook",
+            "SunDim",
+            "Volume3"
+        );
+        Ok(Self {
+            face,
+            icons,
+            glyphs: HashMap::new(),
+        })
+    }
+    pub fn frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        theme: Theme,
+    ) -> Option<Frame<'_>> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        Some(Frame {
+            renderer: self,
+            pixels: Pixmap::new(width, height)?,
+            theme,
+            scale,
+        })
+    }
+}
+pub struct Frame<'a> {
+    renderer: &'a mut Renderer,
+    pub pixels: Pixmap,
+    pub theme: Theme,
+    scale: f32,
+}
+impl Frame<'_> {
+    fn transform(&self) -> Transform {
+        Transform::from_scale(self.scale, self.scale)
+    }
+    pub fn rect(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>) {
+        let path = area.path(r);
+        let mut paint = Paint::default();
+        paint.set_color(self.theme.color(fill));
+        self.pixels
+            .fill_path(&path, &paint, FillRule::Winding, self.transform(), None);
+        if let Some(edge) = edge {
+            paint.set_color(self.theme.color(edge));
+            self.pixels.stroke_path(
+                &path,
+                &paint,
+                &Stroke {
+                    width: 0.5,
+                    ..Default::default()
+                },
+                self.transform(),
+                None,
+            );
+        }
+    }
+    pub fn card(&mut self, area: Area, hero: bool) {
+        self.rect(area, R_SM, TILE, Some(HAIR_SOFT));
+        if hero {
+            let paint = Paint {
+                shader: LinearGradient::new(
+                    Point::from_xy(0., area.1 + area.3 * 0.5),
+                    Point::from_xy(0., area.1 + area.3),
+                    vec![
+                        GradientStop::new(0., self.theme.color(TILE)),
+                        GradientStop::new(1., self.theme.color(HERO_TINT)),
+                    ],
+                    SpreadMode::Pad,
+                    Transform::identity(),
+                )
+                .unwrap(),
+                ..Default::default()
+            };
+            self.pixels.fill_path(
+                &area.path(R_SM),
+                &paint,
+                FillRule::Winding,
+                self.transform(),
+                None,
+            );
+        }
+    }
+    pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
+        let area = Area(0., 0., width, height);
+        self.rect(area, R_LG, WINDOW_GLAZE, None);
+        if let Some(start) = detail {
+            // The second glaze must share both outer corner arcs with the first.
+            let mut path = PathBuilder::new();
+            let r = R_LG;
+            let k = r * 0.5522848;
+            path.move_to(start, 0.);
+            path.line_to(width - r, 0.);
+            path.cubic_to(width - r + k, 0., width, r - k, width, r);
+            path.line_to(width, height - r);
+            path.cubic_to(
+                width,
+                height - r + k,
+                width - r + k,
+                height,
+                width - r,
+                height,
+            );
+            path.line_to(start, height);
+            path.close();
+            let shape = if start > 0. {
+                path.finish().unwrap()
+            } else {
+                area.path(r)
+            };
+            let mut paint = Paint::default();
+            paint.set_color(self.theme.color(WINDOW_GLAZE));
+            self.pixels
+                .fill_path(&shape, &paint, FillRule::Winding, self.transform(), None);
+            if start > 0. {
+                self.rect(Area(start, 0., 0.5, height), 0., WINDOW_DIVIDER, None)
+            }
+        }
+    }
+    pub fn icon(&mut self, name: &str, x: f32, y: f32) {
+        let tree = &self.renderer.icons[name];
+        // Dark chrome uses the original SVG alpha as a mask for the theme ink.
+        if self.theme.dark && matches!(name, "Search2" | "Light" | "Expand" | "Minimise" | "X") {
+            let size = tree.size();
+            let mut glyph = Pixmap::new(
+                (size.width() * self.scale).ceil() as u32,
+                (size.height() * self.scale).ceil() as u32,
+            )
+            .unwrap();
+            resvg::render(tree, self.transform(), &mut glyph.as_mut());
+            let ink = self.theme.color(WINDOW_INK).to_color_u8();
+            for px in glyph.pixels_mut() {
+                *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), px.alpha())
+                    .premultiply();
+            }
+            self.pixels.draw_pixmap(
+                (x * self.scale).round() as i32,
+                (y * self.scale).round() as i32,
+                glyph.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            return;
+        }
+        let flip = name == "Volume3";
+        let h = tree.size().height();
+        let t = Transform::from_scale(1., if flip { -1. } else { 1. })
+            .post_translate(x, if flip { y + h } else { y })
+            .post_scale(self.scale, self.scale);
+        resvg::render(tree, t, &mut self.pixels.as_mut());
+    }
+    pub fn measure(&self, text: &str, size: f32) -> f32 {
+        let face = &self.renderer.face;
+        let mut buf = UnicodeBuffer::new();
+        buf.push_str(text);
+        rustybuzz::shape(face, &[], buf)
+            .glyph_positions()
+            .iter()
+            .map(|pos| pos.x_advance as f32)
+            .sum::<f32>()
+            * size
+            / face.units_per_em() as f32
+    }
+    // Text is aligned by cap height rather than the font's full ascender box.
+    pub fn label(
+        &mut self,
+        text: &str,
+        x: f32,
+        center: f32,
+        size: f32,
+        max_width: f32,
+        color: Pair,
+    ) -> f32 {
+        let face = &self.renderer.face;
+        let factor = size / face.units_per_em() as f32;
+        let base = center
+            + face
+                .capital_height()
+                .map_or(size * 0.35, |h| f32::from(h) * factor * 0.5);
+        let shape = |s: &str| {
+            let mut buf = UnicodeBuffer::new();
+            buf.push_str(s);
+            rustybuzz::shape(face, &[], buf)
+        };
+        let mut glyphs = shape(text);
+        let mut width = 0.;
+        let mut end = None;
+        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            width += pos.x_advance as f32 * factor;
+            if end.is_none() && width + size > max_width {
+                end = Some(info.cluster as usize)
+            }
+        }
+        if width > max_width {
+            if max_width < size {
+                return 0.;
+            }
+            glyphs = shape(&format!("{}…", &text[..end.unwrap_or(0)]));
+        }
+        let mut paint = Paint::default();
+        paint.set_color(self.theme.color(color));
+        let mut dx = 0.;
+        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            let id = info.glyph_id as u16;
+            let path = self.renderer.glyphs.entry(id).or_insert_with(|| {
+                let mut outline = Outline::default();
+                face.outline_glyph(rustybuzz::ttf_parser::GlyphId(id), &mut outline)?;
+                outline.0.finish()
+            });
+            let tx = x + dx + pos.x_offset as f32 * factor;
+            let ty = base - pos.y_offset as f32 * factor;
+            dx += pos.x_advance as f32 * factor;
+            if dx > max_width {
+                break;
+            }
+            if let Some(path) = path {
+                let t = Transform::from_scale(factor, -factor)
+                    .post_translate(tx, ty)
+                    .post_scale(self.scale, self.scale);
+                self.pixels
+                    .fill_path(path, &paint, FillRule::Winding, t, None);
+            }
+        }
+        dx
+    }
+}
+
+pub mod window;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn user_preferences_overlay_system_without_losing_valid_accent() {
+        let mut t = Theme::default();
+        t.merge("accent=#a34Fbc\ndark=1");
+        t.merge("dark=0\nreduced_motion=true\naccent=#--1122");
+        assert_eq!(
+            t,
+            Theme {
+                dark: false,
+                reduced: true,
+                accent: Some(0xffa34fbc)
+            }
+        );
+    }
+    #[test]
+    fn figma_assets_and_colors_are_present() {
+        let r = Renderer::new().unwrap();
+        assert_eq!(r.icons.len(), 13);
+        for (&name, tree) in &r.icons {
+            let expected = match name {
+                "Expand" | "Minimise" | "X" | "Search2" => 20.,
+                "Light" => 22.,
+                _ => 21.,
+            };
+            assert_eq!(tree.size().width(), expected, "{name}");
+            assert_eq!(tree.size().height(), expected, "{name}");
+        }
+        assert_eq!(WINDOW_GLAZE.0, 0xb3ffffff);
+        assert_eq!(WINDOW_SELECTION.0, 0x1a505050);
+    }
+}

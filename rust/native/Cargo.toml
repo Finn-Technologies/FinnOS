@@ -1,0 +1,11 @@
+[package]
+name = "finn-native"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+resvg = { version = "0.45", default-features = false }
+rustybuzz = "0.20"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
