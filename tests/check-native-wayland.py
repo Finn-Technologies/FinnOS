@@ -47,7 +47,8 @@ def connected(path):
 
 
 class Desktop:
-    def __init__(self, mcp, destination):
+    def __init__(self, mcp, destination, scale):
+        self.scale = scale
         self.mcp = mcp
         self.destination = destination
         self.seq = 0
@@ -91,20 +92,29 @@ class Desktop:
         return data
 
     def expect(self, **fields):
+        for key in ("x", "y", "width", "height"):
+            if key in fields:
+                fields[key] *= self.scale
+
         def match():
             wins = self.windows()
             return len(wins) == 1 and all(wins[0][k] == v for k, v in fields.items())
         wait_until(match, f"Expected one window matching {fields}")
 
     def act(self, *steps):
-        self.call("desktop_actions", steps=list(steps))
+        physical = [dict(step, x=step["x"] * self.scale, y=step["y"] * self.scale)
+                    if step["action"] == "pointer" else step for step in steps]
+        self.call("desktop_actions", steps=physical)
 
 
 def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
 
 
-def review(bin_dir, destination, dark, root):
+def review(bin_dir, destination, dark, root, scale, settle):
+    def pause(seconds):
+        time.sleep(max(seconds, settle))
+
     (root / ".config/finn").mkdir(parents=True)
     (root / ".config/finn/settings").write_text(f"dark={int(dark)}\n")
     marker = root / "login-user"
@@ -113,58 +123,71 @@ def review(bin_dir, destination, dark, root):
     env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
                WAYLAND_DISPLAY=str(path), FINN_WAYLAND_SOCK=str(path))
     server = [bin_dir / "finn-comp-rs", "--headless", "--socket", path,
-              "--state-dir", root, "--login-marker", marker, "--width", "1280",
-              "--height", "832", "--dark" if dark else "--light"]
+              "--state-dir", root, "--login-marker", marker, "--width", str(1280 * scale),
+              "--height", str(832 * scale), "--scale", str(scale), "--dark" if dark else "--light"]
     with contextlib.ExitStack() as stack:
         stack.enter_context(process(server, env))
         wait_until(lambda: connected(path), "No compositor listener")
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
-        desktop = Desktop(mcp, destination)
+        desktop = Desktop(mcp, destination, scale)
         rest = desktop.capture("wallpaper")
         settings = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
         normal = dict(x=240, y=166, width=800, height=500, maximized=False, minimized=False)
         desktop.expect(**normal, focused=True)
         wid = desktop.windows()[0]["id"]
-        time.sleep(0.8)
+        pause(0.8)
         about = desktop.capture("about")
         desktop.act(dict(action="pointer", x=320, y=558))
-        time.sleep(0.4)
-        if desktop.capture("hover") == about:
-            raise RuntimeError("Hover made no visible change")
+        pause(0.4)
+        wait_until(lambda: desktop.capture("hover") != about, "Hover made no visible change")
         desktop.act(click(320, 558))
-        time.sleep(1.3)
+        pause(1.3)
         sound = desktop.capture("sound")
         desktop.act(click(330, 247), dict(action="type", text="abo"))
-        time.sleep(0.6)
+        pause(0.6)
         filtered = desktop.capture("filtered")
         if len({rest, about, sound, filtered}) != 4:
             raise RuntimeError("Expected distinct wallpaper, About, Sound and filtered frames")
         desktop.act(dict(action="key", chord="Enter"), click(960, 186))
         desktop.expect(x=0, y=0, width=1280, height=832, maximized=True)
-        time.sleep(0.8)
+        pause(0.8)
         desktop.capture("maximized")
         desktop.act(click(1200, 20))
         desktop.expect(**normal)
-        time.sleep(0.8)
+        pause(0.8)
         desktop.capture("restored")
+        desktop.act(click(320, 478))
+        pause(1.5)
+        original = desktop.capture("appearance")
+        prefs = root / ".config/finn/settings"
+
+        def change_theme(to_dark):
+            desktop.act(click(900 if to_dark else 600, 285))
+            wait_until(lambda: f"dark={int(to_dark)}" in prefs.read_text().splitlines(),
+                       "Appearance did not persist the requested scheme")
+            pause(1.5)
+
+        change_theme(not dark)
+        wait_until(lambda: desktop.capture("live-theme") != original, "No live theme update")
+        change_theme(dark)
         desktop.act(click(990, 186))
         desktop.expect(minimized=True, focused=False)
-        time.sleep(0.8)
+        pause(0.8)
         if desktop.capture("minimized") != rest:
             raise RuntimeError("Minimized client still visible")
         desktop.act(dict(action="focus", id=wid))
         desktop.expect(**normal, focused=True)
-        time.sleep(0.8)
+        pause(0.8)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings exited abnormally")
         wait_until(lambda: not desktop.windows(), "Settings surface leaked")
         calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], env))
         desktop.expect(x=450, y=146, width=380, height=540, focused=True)
-        time.sleep(0.8)
+        pause(0.8)
         desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
-        time.sleep(0.8)
+        pause(0.8)
         desktop.capture("calculator")
         calc_id = desktop.windows()[0]["id"]
         other = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
@@ -176,10 +199,10 @@ def review(bin_dir, destination, dark, root):
             )
 
         wait_until(lambda: focused(False), "New client did not receive focus")
-        time.sleep(0.8)
+        pause(0.8)
         desktop.act(click(650, 158))
         wait_until(lambda: focused(True), "Exposed calculator did not regain focus")
-        time.sleep(0.5)
+        pause(0.5)
         desktop.capture("overlap")
         desktop.act(click(330, 247))
         wait_until(lambda: focused(False), "Click on exposed search did not raise Settings")
@@ -198,9 +221,12 @@ if __name__ == "__main__":
     parser.add_argument("bin_dir", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--dark", action="store_true")
+    parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
+                        help="minimum seconds between input and capture on slow emulators")
     args = parser.parse_args()
     if not os.getuid():
         parser.error("Use an unprivileged Linux review account")
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as runtime:
-        review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime))
+        review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle)

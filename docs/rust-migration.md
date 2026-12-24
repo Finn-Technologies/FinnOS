@@ -24,7 +24,7 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [ ] About and Sound are native. Six sidebar destinations and the full Sound button request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [ ] About, Sound and Appearance have native views. Five sidebar destinations and the full Sound and Appearance buttons request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
 ### Sound
@@ -47,7 +47,7 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 The local branch is `codex/rust-settings-parity`. No shared pins have moved.
 The review copies in Settings and Calculator use the sibling FinnOS-SDK
-checkout at `08d0fa4` until a published revision is available.
+checkout at `2160be1` until a published revision is available.
 They have independent manifests and lockfiles. The monorepo keeps the same
 source in `rust/native-settings` and `rust/apps/calculator`.
 
@@ -64,9 +64,9 @@ No ownership changes were posted.
 
 | Surface | Evidence or dependency | Still required before changing production |
 | --- | --- | --- |
-| Compositor | Rust layer, input, spring and blur tests | Real KMS/seat backend, lock and UID enforcement, focus, masks and workspaces, frame callbacks, committed maximize/restore geometry from 7a19f2f, one scale transform from 2be9c33 |
+| Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | About and Sound clients, sidebar handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, appearance, displays, power and updates |
+| Settings | Native About, Sound, Appearance and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
 | Calculator | Existing expression engine, new keyboard and history tests | Editable selection, keyboard layouts, repeated operations, error history, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -98,7 +98,7 @@ Do not overwrite its diverging implementation with the integration copy.
 - [x] The separate Wayland client run at 1280×832 covered hover, press, search focus, missing audio, missing broker, compact layout, dark theme and calculator input. RSS was unchanged over 20 idle seconds at 12,196 KiB for Settings and 8,568 KiB for Calculator. The short sample cannot establish leak freedom.
 - [x] On the FinnOS desktop, MCP observed native About, Sound, maximize, restore, minimize, refocus and the Display handoff. The private probe raised a QML TypeError before `e23f3d5`. After the rebuild, Display opened without that error. After `57f2b26` the signed-in shell successfully replaced the setup account's dock and blur files.
 - [ ] MCP observed all 12 registry applications opening windows. The compositor crashed once near the end of the sweep and restarted. The first run logged a GPU adapter failure. Elaris opened on its own afterward. Investigate the ARM core with `sudo coredumpctl info 23865`. The initial backtrace was inconclusive. MCP Alt+F4 did not reliably close windows. Retest each window individually with its close control. Recheck missing fonts, automount and networking services.
-- [ ] Resume the x86 builder with `limactl start --tty=false finnos-review-x86`, then `limactl shell --workdir / finnos-review-x86 bash -c 'cd ~/final/rust && cargo test --workspace --locked --no-fail-fast'`. The previous run was interrupted during compilation. Zig 0.17.1 is installed. Preserve the Cargo caches.
+- [x] Resumed the x86_64 builder in the continuation. Its current test checkout is `~/glass/rust`.
 - [ ] The ARM instance is `finnos-review-arm`. The disposable account is `review`. Its local credential is stored with mode 0600 under the instance directory, outside Git. Once signed in, run `limactl shell --workdir / finnos-review-arm sudo -Hu review env XDG_RUNTIME_DIR=/run/user/1001 /usr/local/bin/finn-mcp`. The independent native binaries in /usr/local/bin are named finn-settings-native and finn-calculator-native.
 - [ ] Screenshots, logs, benchmark and EFI images are local under `build/rust-review/`. Preserve them before cleaning the build. The JPEGs are MCP captures, setup PNGs are framebuffer captures and other PNGs come from the separate Wayland run. None is a full installer ISO.
 
@@ -192,3 +192,36 @@ presentation latency and sustained frame rate still need measurement.
 - [x] Use the Wayland harness to launch Settings over Calculator. Click
   the exposed percent key and then the exposed Settings search field.
   Check the active window after each click and after closing Settings.
+
+
+### Appearance and scaling
+
+- [x] Open Appearance in native Settings and persist the scheme, motion
+  preference and accent on a worker thread. The four swatches use shared
+  palette entries. The SDK handles invalid settings files, concurrent
+  updates from cooperating writers and private file permissions. Other
+  clients observe changes on their next theme poll. The full Appearance
+  button still uses the installed app for wallpaper selection.
+- [x] On ARM64, test both directions of live scheme changes within a
+  single process at 1280×832 and 2560×1664. The wallpaper stays on the
+  theme chosen by the test compositor's command line. The window updates
+  without restarting. Output coordinates in the JSON records are physical.
+  JPEGs are normalized to 1280×832. The larger surface opened at
+  (480,332) with a 1600×1000 buffer, maximized to 2560×1664 and restored.
+- [x] Read the About and Sound frames in the Figma desktop application.
+  The measured reference uses an 800×500 window at (240,166), a 250 px
+  sidebar, two 258 px columns and a 10 px gap. The taskbar at (306,773)
+  is 713×44 with 15 px gaps. Its 254×44 app group has 32 px tiles with
+  10 px gaps, a radius of 12 and a 70% white background over blur.
+  The native compositor captures exercise clients without the dock.
+- [ ] Verify the complete desktop against exported reference images. The
+  screenshot checks inspect specific regions, including hover, sidebar
+  badges, Sound, search, live appearance and minimize. They cannot establish
+  pixel equality. The native Appearance controls extend the design language.
+  Real device values and disabled sound services differ from sample content.
+
+To rerun the scaled check, add `--scale 2` to both Wayland commands above.
+Use a separate output directory. With Pillow installed, run
+`python3 tests/check-native-captures.py build/native` on the parent of the
+light and dark directories. Use `--settle 6` for slow emulated guest CPUs.
+Do not infer that a frame is up to date from geometry alone.

@@ -1,5 +1,6 @@
-//! Independently runnable About client during the staged Settings migration.
+//! Independently runnable native client during the staged Settings migration.
 #![forbid(unsafe_code)]
+mod appearance;
 mod facts;
 mod sound;
 use facts::Facts;
@@ -24,6 +25,7 @@ const PAGES: [(&str, &str, &str, Pair); 8] = [
     ("About", "about", "Wifi1", NETWORK_BADGE),
 ];
 const SEARCH: usize = PAGES.len();
+const APPEARANCE: usize = 4;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
 const MENU: usize = SEARCH + 1;
@@ -34,6 +36,7 @@ struct Settings {
     audio: sound::Sound,
     query: String,
     menu: bool,
+    saving: bool,
     pending: Option<Receiver<Result<(), String>>>,
     error: Option<String>,
 }
@@ -45,6 +48,7 @@ impl Settings {
             audio: sound::Sound::default(),
             query: String::new(),
             menu: false,
+            saving: false,
             pending: None,
             error: None,
         }
@@ -217,10 +221,10 @@ impl Client for Settings {
         }
         if !compact || !self.menu {
             f.label(
-                if self.page == SOUND {
-                    "Sound"
-                } else {
-                    "About this device"
+                match self.page {
+                    SOUND => "Sound",
+                    APPEARANCE => "Appearance",
+                    _ => "About this device",
                 },
                 sidebar + SP_3,
                 if compact { 49. } else { 43. },
@@ -228,18 +232,22 @@ impl Client for Settings {
                 w - sidebar - 24.,
                 WINDOW_INK,
             );
-            if self.page == SOUND {
+            if self.page == APPEARANCE {
+                appearance::paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            } else if self.page == SOUND {
                 self.audio
                     .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
             } else {
                 self.about(f, sidebar, w - sidebar);
             }
         }
-        if let Some(msg) = self
-            .error
-            .as_deref()
-            .or(self.pending.as_ref().map(|_| "Opening Settings…"))
-        {
+        if let Some(msg) = self.error.as_deref().or(self.pending.as_ref().map(|_| {
+            if self.saving {
+                "Saving appearance…"
+            } else {
+                "Opening Settings…"
+            }
+        })) {
             let (x, y) = if compact && self.menu {
                 (120., 43.)
             } else {
@@ -269,18 +277,37 @@ impl Client for Settings {
             self.audio.activate(id);
             return;
         }
-        let more = id == sound::MORE && self.page == SOUND;
+        if self.page == APPEARANCE && self.pending.is_none() {
+            if let Some(preference) = appearance::preference(id) {
+                let (tx, rx) = mpsc::channel();
+                self.error = None;
+                self.saving = true;
+                self.pending = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(
+                        preference
+                            .save()
+                            .map_err(|e| format!("Cannot save appearance — {e}")),
+                    );
+                });
+                return;
+            }
+        }
+        let more = matches!(
+            (self.page, id),
+            (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
+        );
         if id == SEARCH || self.pending.is_some() || (!more && !self.matches(id)) {
             return;
         }
         self.error = None;
-        if matches!(id, ABOUT | SOUND) {
+        if matches!(id, ABOUT | SOUND | APPEARANCE) {
             self.page = id;
             self.menu = false;
             self.query.clear();
             if id == SOUND {
                 self.audio.refresh()
-            } else {
+            } else if id == ABOUT {
                 self.facts = Facts::read();
             }
             i.focus = Action::None;
@@ -288,7 +315,7 @@ impl Client for Settings {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        let page = PAGES[if more { SOUND } else { id }].1;
+        let page = PAGES[if more { self.page } else { id }].1;
         std::thread::spawn(move || {
             let _ = tx.send(
                 finn_session_client::launch("settings", Some(&format!("--page={page}")))
@@ -306,6 +333,7 @@ impl Client for Settings {
             Err(_) => self.error = Some("Session request interrupted".into()),
             Ok(result) => self.error = result.err(),
         }
+        self.saving = false;
         self.pending = None;
         true
     }
@@ -434,6 +462,32 @@ mod tests {
         assert!(s.matches(0));
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
+    }
+    #[test]
+    fn appearance_uses_live_theme_and_disables_controls_while_saving() {
+        use finn_native::preferences::Preference;
+        let mut r = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.activate(APPEARANCE, &mut i);
+        assert!(s.pending.is_none());
+        for width in [360., 800.] {
+            let mut f = r.frame(width as u32, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut f, &mut i, width, 480.);
+            assert_eq!(i.hit(width - 60., 120.), Action::Control(21));
+            assert_eq!(i.hit(width - 60., 220.), Action::Control(23));
+            assert_eq!(appearance::preference(21), Some(Preference::Dark(true)));
+            assert_eq!(
+                appearance::preference(23),
+                Some(Preference::ReducedMotion(true))
+            );
+            assert_eq!(appearance::preference(appearance::MORE), None);
+            let (_tx, rx) = mpsc::channel();
+            s.pending = Some(rx);
+            s.paint(&mut f, &mut i, width, 480.);
+            assert_eq!(i.hit(width - 60., 120.), Action::None);
+            s.pending = None;
+        }
     }
     #[test]
     fn dark_window_controls_keep_visible_ink() {
