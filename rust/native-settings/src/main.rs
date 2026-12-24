@@ -1,6 +1,7 @@
 //! Independently runnable About client during the staged Settings migration.
 #![forbid(unsafe_code)]
 mod facts;
+mod sound;
 use facts::Facts;
 use finn_native::{
     tokens::*,
@@ -23,11 +24,14 @@ const PAGES: [(&str, &str, &str, Pair); 8] = [
     ("About", "about", "Wifi1", NETWORK_BADGE),
 ];
 const SEARCH: usize = PAGES.len();
+const SOUND: usize = 6;
 const ABOUT: usize = 7;
 const MENU: usize = SEARCH + 1;
 
 struct Settings {
     facts: Facts,
+    page: usize,
+    audio: sound::Sound,
     query: String,
     menu: bool,
     pending: Option<Receiver<Result<(), String>>>,
@@ -37,6 +41,8 @@ impl Settings {
     fn new() -> Self {
         Self {
             facts: Facts::read(),
+            page: ABOUT,
+            audio: sound::Sound::default(),
             query: String::new(),
             menu: false,
             pending: None,
@@ -97,7 +103,7 @@ impl Settings {
             }
             let fill = i
                 .highlight(action)
-                .or_else(|| (id == ABOUT).then_some(WINDOW_SELECTION));
+                .or_else(|| (id == self.page).then_some(WINDOW_SELECTION));
             let focus = (i.focus == action).then(|| f.theme.focus());
             if fill.is_some() || focus.is_some() {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
@@ -211,14 +217,23 @@ impl Client for Settings {
         }
         if !compact || !self.menu {
             f.label(
-                "About this device",
+                if self.page == SOUND {
+                    "Sound"
+                } else {
+                    "About this device"
+                },
                 sidebar + SP_3,
                 if compact { 49. } else { 43. },
                 SECTION,
                 w - sidebar - 24.,
                 WINDOW_INK,
             );
-            self.about(f, sidebar, w - sidebar);
+            if self.page == SOUND {
+                self.audio
+                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            } else {
+                self.about(f, sidebar, w - sidebar);
+            }
         }
         if let Some(msg) = self
             .error
@@ -250,20 +265,30 @@ impl Client for Settings {
             i.focus = Action::Control(SEARCH);
             return;
         }
-        if id == SEARCH || self.pending.is_some() || !self.matches(id) {
+        if self.page == SOUND && id > MENU && id != sound::MORE {
+            self.audio.activate(id);
+            return;
+        }
+        let more = id == sound::MORE && self.page == SOUND;
+        if id == SEARCH || self.pending.is_some() || (!more && !self.matches(id)) {
             return;
         }
         self.error = None;
-        if id == ABOUT {
+        if matches!(id, ABOUT | SOUND) {
+            self.page = id;
             self.menu = false;
             self.query.clear();
-            self.facts = Facts::read();
+            if id == SOUND {
+                self.audio.refresh()
+            } else {
+                self.facts = Facts::read();
+            }
             i.focus = Action::None;
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        let page = PAGES[id].1;
+        let page = PAGES[if more { SOUND } else { id }].1;
         std::thread::spawn(move || {
             let _ = tx.send(
                 finn_session_client::launch("settings", Some(&format!("--page={page}")))
@@ -272,11 +297,12 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
+        let audio_changed = self.audio.poll();
         let Some(rx) = &self.pending else {
-            return false;
+            return audio_changed;
         };
         match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) => return audio_changed,
             Err(_) => self.error = Some("Session request interrupted".into()),
             Ok(result) => self.error = result.err(),
         }

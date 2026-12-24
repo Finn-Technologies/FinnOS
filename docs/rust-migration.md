@@ -24,5 +24,11 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [ ] About is native. Seven sidebar destinations request the existing Settings through the user broker with one `--page=KEY` argument. Test this handoff in an authenticated session. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [ ] About and Sound are native. Six sidebar destinations and the full Sound button request the existing Settings through the user broker with one `--page=KEY` argument. Test this handoff in an authenticated session. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
 - [ ] The CPU surface presents opaque XRGB. The translucent layers in offscreen renders still need compositor backdrop integration, shadows and presentation-timed transitions. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
+
+
+### Sound
+
+- [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five system sound rows in frame 71:54 are unavailable until an interface sound service and sound set ship. No preference writes are made by these rows.
+- [ ] Verify device switching, hotplug, physical output levels and the full Settings handoff. The current native client reads levels on entry, after its own changes and on explicit refresh.
