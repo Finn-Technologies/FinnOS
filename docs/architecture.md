@@ -133,7 +133,15 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
 
 Floating Wayland windows use the shared large corner radius. The compositor
 clips the frame after translating client shadow margins into the visible
-window geometry. Maximized and fullscreen clients keep square edges.
+window geometry. Maximized and fullscreen clients settle on square edges.
+The compositor animates the frame from its current position and requests the
+final client size once. All four edges follow a single curve
+that peaks in speed a quarter of the way through and settles over 440 ms
+when expanding or 400 ms when restoring. The live surface stays attached.
+Qt advances motion with the output frames and scales the painted layers
+together to avoid per-frame texture allocations. Reduced motion skips
+the animation. Late configure acknowledgements cannot reverse a newer request. Leaving
+fullscreen restores the previous floating, maximized or snapped layout.
 Clients negotiating server decorations get a 44 dp header with the same
 8 dp vertical and 10 dp right inset used by FinnUI window controls. Clients
 that supply their own decorations retain their controls and input regions.

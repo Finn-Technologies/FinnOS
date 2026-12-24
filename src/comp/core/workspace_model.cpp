@@ -267,6 +267,7 @@ void WorkspaceModel::apply_form_factor_policy_to_window(WindowNode& win, bool is
 }
 
 void WorkspaceModel::retarget_window_springs(WindowNode& win, bool animate) {
+    win.layout_elapsed = -1;
     const RectI& g = overview_active_ ? win.overview_geometry : win.target_geometry;
     double target_x = static_cast<double>(g.x);
     double target_y = static_cast<double>(g.y);
@@ -486,6 +487,7 @@ void WorkspaceModel::resize_window_rect(std::uint64_t id, int x, int y,
                                         int width, int height, bool animate) {
     auto* w = find_window(id);
     if (!w) return;
+    w->layout_elapsed = -1;
     w->maximized = false;
     w->fullscreen = false;
     w->snap = SnapEdge::None;
@@ -510,6 +512,7 @@ void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
     if (!w) return;
     const int rw = w->saved_geometry.width > 0 ? w->saved_geometry.width : 800;
     const int rh = w->saved_geometry.height > 0 ? w->saved_geometry.height : 500;
+    w->layout_elapsed = -1;
     w->maximized = false;
     w->fullscreen = false;
     w->snap = SnapEdge::None;
@@ -528,9 +531,25 @@ void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
     }
 }
 
+void WorkspaceModel::animate_layout(WindowNode& w, bool animate) {
+    retarget_window_springs(w, animate);
+    if (!animate || reduced_motion_ || w.minimized || overview_active_) return;
+    w.start_x = w.spring_x.value();
+    w.start_y = w.spring_y.value();
+    w.start_width = w.spring_w.value();
+    w.start_height = w.spring_h.value();
+    w.layout_elapsed = 0;
+}
+
 void WorkspaceModel::set_maximized(std::uint64_t id, bool maximized) {
     auto* w = find_window(id);
     if (!w || w->maximized == maximized) return;
+    // While fullscreen, maximize describes the layout to restore on exit.
+    if (w->fullscreen) {
+        w->maximized = maximized;
+        if (maximized) w->snap = SnapEdge::None;
+        return;
+    }
     if (maximized) cancel_snap_assist_for_anchor(id);
     if (maximized) {
         if (!w->fullscreen && w->snap == SnapEdge::None) {
@@ -544,7 +563,7 @@ void WorkspaceModel::set_maximized(std::uint64_t id, bool maximized) {
         w->target_geometry = w->saved_geometry;
         keep_title_visible(w->target_geometry);
     }
-    retarget_window_springs(*w, true);
+    animate_layout(*w, true);
 }
 
 void WorkspaceModel::toggle_maximize(std::uint64_t id) {
@@ -563,12 +582,16 @@ void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen, bool anim
         }
         w->fullscreen = true;
         w->target_geometry = primary_output().geometry;
-        retarget_window_springs(*w, animate);
+        animate_layout(*w, animate);
     } else if (w->fullscreen) {
         w->fullscreen = false;
-        w->target_geometry = w->maximized ? primary_output().usable_area : w->saved_geometry;
+        const auto area = primary_output().usable_area;
+        if (w->maximized) w->target_geometry = area;
+        else if (w->snap != SnapEdge::None)
+            w->target_geometry = snap_rect_for(area, w->snap, w->min_width, w->min_height);
+        else w->target_geometry = w->saved_geometry;
         keep_title_visible(w->target_geometry);
-        retarget_window_springs(*w, animate);
+        animate_layout(*w, animate);
     }
 }
 
@@ -796,10 +819,31 @@ bool WorkspaceModel::step_animations(double dt_seconds) {
     bool any_active = false;
     const double dt = std::clamp(dt_seconds, 0.001, 0.05);
     for (auto& w : windows_) {
-        if (!w.spring_x.settled()) { w.spring_x.step(dt); any_active = true; }
-        if (!w.spring_y.settled()) { w.spring_y.step(dt); any_active = true; }
-        if (!w.spring_w.settled()) { w.spring_w.step(dt); any_active = true; }
-        if (!w.spring_h.settled()) { w.spring_h.step(dt); any_active = true; }
+        if (w.layout_elapsed >= 0) {
+            // One clock keeps all four edges aligned, even after a reversal.
+            w.layout_elapsed += dt;
+            // Peak velocity at one quarter, followed by a soft, non-overshooting landing.
+            const double duration = w.maximized || w.fullscreen ? 0.44 : 0.40;
+            const double t = reduced_motion_ ? 1.0 : std::min(1.0, w.layout_elapsed / duration);
+            const double u = 1.0 - t;
+            const double progress = 1.0 - u * u * u * u * (1.0 + 4.0 * t);
+            auto advance = [progress](auto& spring, double start) {
+                const double end = spring.target();
+                spring.set(std::lerp(start, end, progress));
+                spring.retarget(end);
+            };
+            advance(w.spring_x, w.start_x);
+            advance(w.spring_y, w.start_y);
+            advance(w.spring_w, w.start_width);
+            advance(w.spring_h, w.start_height);
+            if (t >= 1.0) w.layout_elapsed = -1;
+            any_active = true;
+        } else {
+            if (!w.spring_x.settled()) { w.spring_x.step(dt); any_active = true; }
+            if (!w.spring_y.settled()) { w.spring_y.step(dt); any_active = true; }
+            if (!w.spring_w.settled()) { w.spring_w.step(dt); any_active = true; }
+            if (!w.spring_h.settled()) { w.spring_h.step(dt); any_active = true; }
+        }
         if (!w.spring_opacity.settled()) { w.spring_opacity.step(dt); any_active = true; }
         if (!w.spring_scale.settled()) { w.spring_scale.step(dt); any_active = true; }
     }

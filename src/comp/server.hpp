@@ -83,6 +83,7 @@ public:
         DesktopIndexRole,
         SurfaceObjectRole,
         WindowGeometryRole,
+        LayoutBaseRole,
         WantsBackdropBlurRole,
         BackdropInsetLeftRole,
         BackdropInsetRightRole,

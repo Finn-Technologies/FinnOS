@@ -79,10 +79,17 @@ Window {
         delegate: Item {
             id: winDelegate
             visible: winOpacity > 0.01 && (desktopIndex < 0 || desktopIndex === FinnComp.currentDesktop)
-            x: fullscreen ? 0 : winX
-            y: fullscreen ? 0 : winY
-            width: fullscreen ? outputWindow.width : winWidth
-            height: fullscreen ? outputWindow.height : winHeight
+            x: winX
+            y: winY
+            // Transform the existing painted layers together. Resizing each painted
+            // texture per frame competes with the client repaint on high-DPI outputs.
+            readonly property bool inFlight: layoutBase.width > 0 && layoutBase.height > 0
+            width: inFlight ? layoutBase.width : winWidth
+            height: inFlight ? layoutBase.height : winHeight
+            transform: Scale {
+                xScale: winDelegate.inFlight ? winWidth / winDelegate.width : 1
+                yScale: winDelegate.inFlight ? winHeight / winDelegate.height : 1
+            }
             z: zIndex
             opacity: winOpacity
             scale: winScale
@@ -90,8 +97,16 @@ Window {
 
             readonly property rect xdgGeomRaw: xdgWindowGeometry
             readonly property bool floating: !fullscreen && !maximized
-            readonly property real frameRadius: floating ? outputWindow.appWindowRadius : 0
-
+            property real frameRadius: floating ? outputWindow.appWindowRadius : 0
+            Behavior on frameRadius {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 290; easing.type: Easing.InOutCubic }
+            }
+            property real chromeFraction: serverDecorated && !fullscreen ? 1 : 0
+            Behavior on chromeFraction {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.InOutCubic }
+            }
             // The surface transform below already removes the client's shadow
             // margins. Project only remaining transparent insets into frame space.
             CompositorBackdrop {
@@ -111,9 +126,9 @@ Window {
                 z: -2
                 server: FinnComp
                 windowId: model.windowId
-                screenX: winDelegate.x + x
-                screenY: winDelegate.y + y
-                radius: maximized ? 0 : Math.max(winDelegate.frameRadius, serverDecorated ? 0 : backdropRadius)
+                screenX: (winDelegate.inFlight ? layoutBase.x : winDelegate.x) + x
+                screenY: (winDelegate.inFlight ? layoutBase.y : winDelegate.y) + y
+                radius: winDelegate.inFlight || winDelegate.floating ? Math.max(outputWindow.appWindowRadius, serverDecorated ? 0 : backdropRadius) : 0
                 backdropVersion: FinnComp.backdropVersion
             }
 
@@ -121,7 +136,8 @@ Window {
             // padding is cancelled by a -14px margin so the cutout body matches the
             // window rect exactly; otherwise the halo sits detached from the edge.
             FinnSquircle {
-                visible: winDelegate.floating
+                visible: opacity > 0.001
+                opacity: winDelegate.frameRadius / Math.max(1, outputWindow.appWindowRadius)
                 anchors.fill: parent
                 anchors.margins: -14
                 z: -3
@@ -132,15 +148,13 @@ Window {
                 shadow: true
                 shadowPadding: 14
                 shadowAlpha: focused ? (FinnTheme.dark ? 58 : 34) : (FinnTheme.dark ? 24 : 14)
-                Behavior on shadowAlpha {
-                    enabled: !FinnTheme.reducedMotion
-                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-                }
             }
 
             // A second opaque fill under the title bar would hide the live blur.
             Item {
-                visible: serverDecorated && !fullscreen
+                visible: opacity > 0
+                enabled: serverDecorated && !fullscreen
+                opacity: winDelegate.chromeFraction
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -149,8 +163,8 @@ Window {
 
                 FinnSquircle {
                     anchors.fill: parent
-                    topLeftRadius: maximized ? 0 : outputWindow.appWindowRadius
-                    topRightRadius: maximized ? 0 : outputWindow.appWindowRadius
+                    topLeftRadius: winDelegate.frameRadius
+                    topRightRadius: winDelegate.frameRadius
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
                     color: FinnTheme.withAlpha(FinnTheme.bone, focused ? 0.72 : 0.80)
@@ -249,8 +263,7 @@ Window {
                 // Live Wayland client surface buffer rendered directly via WaylandQuickItem
                 ClientSurfaceItem {
                     id: surfaceItem
-                    readonly property real topMargin: serverDecorated && !fullscreen
-                        ? outputWindow.ssdBarHeight : 0
+                    readonly property real topMargin: outputWindow.ssdBarHeight * winDelegate.chromeFraction
                     readonly property real availH: winDelegate.height - topMargin
                     // Align the surface by its xdg window geometry (not the
                     // buffer corner) via item offset + Scale transform:
@@ -261,6 +274,8 @@ Window {
                     // in destination coordinates (see xdgGeom above).
                     readonly property bool hasGeom: winDelegate.xdgGeomRaw.width > 16
                         && winDelegate.xdgGeomRaw.height > 16
+                        && winDelegate.xdgGeomRaw.x + winDelegate.xdgGeomRaw.width <= width + 1
+                        && winDelegate.xdgGeomRaw.y + winDelegate.xdgGeomRaw.height <= height + 1
                     readonly property real geoDestW: hasGeom ? winDelegate.xdgGeomRaw.width : 0
                     readonly property real geoDestH: hasGeom ? winDelegate.xdgGeomRaw.height : 0
                     readonly property real geoScaleX: (hasGeom && geoDestW > 0)
@@ -295,13 +310,14 @@ Window {
             // Cover only the four outside corners in final frame coordinates.
             CompositorBackdrop {
                 enabled: false
-                visible: winDelegate.floating
+                visible: opacity > 0.001
+                opacity: winDelegate.frameRadius / Math.max(1, outputWindow.appWindowRadius)
                 anchors.fill: parent
                 z: 5
                 server: FinnComp
                 windowId: model.windowId
-                screenX: winDelegate.x + x
-                screenY: winDelegate.y + y
+                screenX: (winDelegate.inFlight ? layoutBase.x : winDelegate.x) + x
+                screenY: (winDelegate.inFlight ? layoutBase.y : winDelegate.y) + y
                 radius: outputWindow.appWindowRadius
                 cornerMaskOnly: true
                 backdropVersion: FinnComp.backdropVersion
@@ -312,7 +328,8 @@ Window {
             // enabled:false for the same wheel-delivery reason as the mask above.
             FinnSquircle {
                 enabled: false
-                visible: winDelegate.floating
+                visible: opacity > 0.001
+                opacity: winDelegate.frameRadius / Math.max(1, outputWindow.appWindowRadius)
                 anchors.fill: parent
                 z: 6
                 radius: outputWindow.appWindowRadius

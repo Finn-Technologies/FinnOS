@@ -92,6 +92,9 @@ struct WindowNode {
     finn::ui::SpringAnimator spring_opacity{finn::ui::springs::kSnappy, 1.0};
     finn::ui::SpringAnimator spring_scale{finn::ui::springs::kWindow, 1.0};
 
+    double layout_elapsed = -1;
+    double start_x = 0, start_y = 0, start_width = 0, start_height = 0;
+
     static int titlebar_height(double scale) noexcept {
         return static_cast<int>(std::lround(44.0 * scale));
     }
@@ -209,6 +212,7 @@ private:
     void recompute_form_factor();
     void apply_form_factor_policy_to_window(WindowNode& win, bool is_new);
     void retarget_window_springs(WindowNode& win, bool animate);
+    void animate_layout(WindowNode& win, bool animate);
     void keep_title_visible(RectI& rect) const;
     void compute_overview_layout();
     RectI cascade_geometry(int w, int h) const;

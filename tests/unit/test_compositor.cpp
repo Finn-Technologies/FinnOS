@@ -34,6 +34,9 @@ bool test_viewport_geometry() {
     using finn::comp::surface_coordinate;
     // Padded SHM allocation with a fractional viewport, then the same
     // allocation reused for a narrower window without a buffer resize.
+    CHECK((SurfaceAxis{978, 978, 978, 1}.window_extent(79, 820) == 820));
+    CHECK((SurfaceAxis{1956, 978, 978, 2}.window_extent(79, 820) == 1640));
+    CHECK((SurfaceAxis{978, 978, 978, 1}.window_extent(79, 978) == 978));
     SurfaceAxis width{896, 855, 570, 1};
     const SurfaceAxis height{768, 641, 427, 1};
     CHECK(width.extent() == 855 && height.extent() == 641);
@@ -531,6 +534,50 @@ bool test_backdrop_crop_alignment() {
     return true;
 }
 
+bool test_fullscreen_reversal() {
+    using namespace finn::comp;
+    WorkspaceModel ws;
+    const auto id = ws.add_window("Client", 640, 420);
+    ws.move_window(id, 120, 100, false);
+    const auto* w = ws.find_window(id);
+    ws.set_fullscreen(id, true);
+    ws.step_animations(0.05);
+    const auto mid = w->spring_w.value();
+    CHECK(mid > 640 && mid < w->target_geometry.width);
+    ws.set_fullscreen(id, false);
+    CHECK(w->spring_w.value() == mid);
+    ws.step_animations(0.016);
+    CHECK(w->spring_w.value() < mid);
+    ws.set_fullscreen(id, true);
+    ws.set_maximized(id, true);
+    CHECK(w->target_geometry.height == ws.primary_output().geometry.height);
+    ws.set_fullscreen(id, false);
+    CHECK(w->target_geometry.height == ws.primary_output().usable_area.height);
+    for (int i = 0; i < 30; ++i) ws.step_animations(0.016);
+    ws.set_maximized(id, false);
+    const double full = w->spring_w.value();
+    for (int i = 0; i < 10; ++i) ws.step_animations(0.020);
+    const double fraction = (full - w->spring_w.value()) / (full - 640);
+    CHECK(fraction > 0.75 && fraction < 0.90);
+    CHECK(std::abs(w->spring_x.value() / 120 - fraction) < 0.0001);
+    for (int i = 0; i < 11; ++i) {
+        const double before = w->spring_w.value();
+        ws.step_animations(0.020);
+        CHECK(w->spring_w.value() <= before && w->spring_w.value() >= 640);
+    }
+    CHECK(w->spring_w.value() == 640);
+    ws.set_reduced_motion(true);
+    ws.set_maximized(id, true);
+    ws.set_maximized(id, false);
+    CHECK(w->spring_w.value() == 640 && w->spring_x.value() == 120);
+    ws.snap_window(id, SnapEdge::Left);
+    const auto snapped = w->target_geometry;
+    ws.set_fullscreen(id, true);
+    ws.set_fullscreen(id, false);
+    CHECK(w->spring_w.value() == snapped.width && w->spring_x.value() == snapped.x);
+    return true;
+}
+
 bool test_maximize_restore_drag_unmaximize_and_resize() {
     using namespace finn::comp;
     WorkspaceModel ws;
@@ -918,6 +965,7 @@ int main() {
     ok &= test_pointer_morph_and_loading_animation();
     ok &= test_raise_on_interaction();
     ok &= test_backdrop_crop_alignment();
+    ok &= test_fullscreen_reversal();
     ok &= test_maximize_restore_drag_unmaximize_and_resize();
     ok &= test_snap_layouts_and_assist();
     ok &= test_surface_backdrop_analysis();

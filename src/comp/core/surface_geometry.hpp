@@ -26,6 +26,14 @@ struct SurfaceAxis {
         return std::max(destination > limit / scale ? limit : destination * scale, visible_pixels());
     }
 
+    int window_extent(int offset, int span) const {
+        // XDG excludes client-side shadows. Preserve viewport scaling when
+        // converting that logical rectangle to compositor pixels.
+        if (offset < 0 || span <= 16 || span > destination || offset > destination - span)
+            return extent();
+        return std::max(1, static_cast<int>(std::round(double(span) * extent() / destination)));
+    }
+
     double configure_scale(bool cropped, double preferred = 0) const {
         if (scale > 1 || destination <= 0) return scale;
         const double ratio = double(visible_pixels()) / destination;

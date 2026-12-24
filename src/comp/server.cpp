@@ -257,6 +257,12 @@ QVariant CompositorWindowListModel::data(const QModelIndex& index, int role) con
         case ZIndexRole:          return w.z_index(index.row() + (w.focused ? 500 : 0));
         case DesktopIndexRole:    return w.desktop_index;
         case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id).data());
+        case LayoutBaseRole:
+            if (w.layout_elapsed < 0) return QRectF();
+            if (w.maximized || w.fullscreen)
+                return QRectF(w.start_x, w.start_y, w.start_width, w.start_height);
+            return QRectF(w.target_geometry.x, w.target_geometry.y,
+                          w.target_geometry.width, w.target_geometry.height);
         case WindowGeometryRole:  return window_geometries_.value(w.id);
         case WantsBackdropBlurRole:   return w.backdrop.wants_blur;
         case BackdropInsetLeftRole:   return w.backdrop.inset_left;
@@ -286,6 +292,7 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
         {ZIndexRole, "zIndex"},
         {DesktopIndexRole, "desktopIndex"},
         {SurfaceObjectRole, "surfaceObject"},
+        {LayoutBaseRole, "layoutBase"},
         {WindowGeometryRole, "xdgWindowGeometry"},
         {WantsBackdropBlurRole, "wantsBackdropBlur"},
         {BackdropInsetLeftRole, "backdropInsetLeft"},
@@ -345,7 +352,7 @@ void CompositorWindowListModel::syncWindowRoles() {
     // The surface is bound before endInsertRows. Geometry changes have
     // their own notification and never require a second shell object lookup.
     emit dataChanged(index(0), index(n - 1),
-                     {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
+                     {TitleRole, XRole, YRole, WidthRole, HeightRole, LayoutBaseRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
                       ServerDecoratedRole, ZIndexRole, DesktopIndexRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
@@ -356,7 +363,7 @@ void CompositorWindowListModel::syncGeometryFrames() {
     const int n = rowCount();
     if (n <= 0) return;
     emit dataChanged(index(0), index(n - 1),
-                     {XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
+                     {XRole, YRole, WidthRole, HeightRole, LayoutBaseRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole, ZIndexRole});
 }
 
@@ -369,7 +376,13 @@ CompositorServer::CompositorServer(QObject* parent)
       last_activity_msec_(monotonic_now_ms()) {
     frame_timer_.setTimerType(Qt::PreciseTimer);
     frame_timer_.setInterval(16);  // Synchronized to display refresh (updated in setOutputSize)
-    connect(&frame_timer_, &QTimer::timeout, this, &CompositorServer::stepFrame);
+    connect(&frame_timer_, &QTimer::timeout, this, [this]() {
+        // Keep a fallback clock for hidden outputs and stalled presentation.
+        if (output_window_ && output_window_->isExposed() && frame_clock_.elapsed() < 64)
+            output_window_->update();
+        else
+            stepFrame();
+    });
 
     auto& theme = finn::ui::FinnThemeManager::instance();
     ui_scale_ = std::clamp(theme.settings().scale, 0.75, 3.0);
@@ -603,9 +616,11 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     }
                     toplevel_map_.insert(wid, toplevel);
                     window_model_->bindSurfaceObject(wid, xdg_surface->surface(), xdg_surface->windowGeometry());
-                    connect(xdg_surface, &QWaylandXdgSurface::windowGeometryChanged, this,
-                            [this, wid, xdg_surface]() {
-                                window_model_->setWindowGeometry(wid, xdg_surface->windowGeometry());
+                    // A client can send set_window_geometry before attaching the new
+                    // buffer. Pair the rectangle with the commit that presents it.
+                    connect(xdg_surface->surface(), &QWaylandSurface::redraw, this,
+                            [this, wid, xdg = QPointer<QWaylandXdgSurface>(xdg_surface)]() {
+                                if (xdg) window_model_->setWindowGeometry(wid, xdg->windowGeometry());
                             });
                     window_model_->endAddWindow();
                     window_model_->syncWindowRoles();
@@ -665,23 +680,22 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         // unmap frame fires these signals with the toplevel
                         // already freed (observed SIGSEGV in fullscreen()).
                         auto sync_surface_size = [this, wid,
+                                                  xdgPtr = QPointer<QWaylandXdgSurface>(xdg_surface),
                                                   topPtr = QPointer<QWaylandXdgToplevel>(toplevel),
                                                   surfPtr = QPointer<QWaylandSurface>(surf)]() {
                             QWaylandXdgToplevel* toplevel = topPtr.data();
                             QWaylandSurface* surf = surfPtr.data();
-                            if (!toplevel || !surf) return;
+                            if (!toplevel || !surf || !xdgPtr) return;
                             if (surf->destinationSize().isEmpty()) return;
-                            const QSize sz = SurfaceViewport(surf).size();
-                            if (toplevel->fullscreen()) {
-                                if (const auto* w = workspace_.find_window(wid); !w || !w->fullscreen) {
-                                    workspace_.set_fullscreen(wid, true, false);
-                                    window_model_->syncWindowRoles();
-                                    scheduleBackdropRefresh(wid);
-                                }
-                                return;
-                            }
+                            const SurfaceViewport viewport(surf);
+                            const QRect rect = xdgPtr->windowGeometry();
+                            const QSize sz(viewport.x.window_extent(rect.x(), rect.width()),
+                                           viewport.y.window_extent(rect.y(), rect.height()));
                             const auto* w = workspace_.find_window(wid);
-                            if (!w || grab_.window_id == wid) return;
+                            // An older configure can be acknowledged after a reversal.
+                            // Only requests change state. Ignore buffers for the old layout.
+                            if (!w || grab_.window_id == wid || w->fullscreen ||
+                                toplevel->fullscreen() || toplevel->maximized() != w->maximized) return;
                             if (w->initial_size_committed &&
                                 (!w->spring_w.settled() || !w->spring_h.settled())) return;
                             if (workspace_.commit_surface_size(wid, sz.width(), sz.height())) {
@@ -690,10 +704,11 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 scheduleBackdropRefresh(wid);
                             }
                         };
-                        connect(surf, &QWaylandSurface::destinationSizeChanged, this, sync_surface_size);
-                        connect(surf, &QWaylandSurface::sourceGeometryChanged, this, sync_surface_size);
-                        connect(surf, &QWaylandSurface::bufferSizeChanged, this, sync_surface_size);
-                        connect(surf, &QWaylandSurface::bufferScaleChanged, this, sync_surface_size);
+                        // Read geometry and buffer dimensions from the same completed commit.
+                        connect(surf, &QWaylandSurface::destinationSizeChanged, this, sync_surface_size, Qt::QueuedConnection);
+                        connect(surf, &QWaylandSurface::sourceGeometryChanged, this, sync_surface_size, Qt::QueuedConnection);
+                        connect(surf, &QWaylandSurface::bufferSizeChanged, this, sync_surface_size, Qt::QueuedConnection);
+                        connect(surf, &QWaylandSurface::bufferScaleChanged, this, sync_surface_size, Qt::QueuedConnection);
                     }
 
                     connect(toplevel, &QWaylandXdgToplevel::titleChanged, this, [this, wid, toplevel]() {
@@ -728,18 +743,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         writeWindowStateFile();
                         scheduleBackdropRefresh(wid);
                     });
-                    connect(toplevel, &QWaylandXdgToplevel::maximizedChanged, this, [this, wid, toplevel]() {
-                        const auto* w = workspace_.find_window(wid);
-                        if (!w || w->maximized == toplevel->maximized()) return;
-                        workspace_.set_maximized(wid, toplevel->maximized());
-                        sendToplevelConfigure(wid);
-                        ensureFrameTimerRunning();
-                        window_model_->syncWindowRoles();
-                        writeWindowStateFile();
-                        scheduleBackdropRefresh(wid);
-                    });
-                    connect(toplevel, &QWaylandXdgToplevel::setFullscreen, this, [this, wid]() {
-                        workspace_.set_fullscreen(wid, true, true);
+                    connect(toplevel, &QWaylandXdgToplevel::setFullscreen, this, [this, wid, xdg_surface]() {
+                        workspace_.set_fullscreen(wid, true, xdg_surface->surface() && xdg_surface->surface()->hasContent());
                         sendToplevelConfigure(wid);
                         ensureFrameTimerRunning();
                         window_model_->syncWindowRoles();
@@ -748,16 +753,6 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     });
                     connect(toplevel, &QWaylandXdgToplevel::unsetFullscreen, this, [this, wid]() {
                         workspace_.set_fullscreen(wid, false, true);
-                        sendToplevelConfigure(wid);
-                        ensureFrameTimerRunning();
-                        window_model_->syncWindowRoles();
-                        writeWindowStateFile();
-                        scheduleBackdropRefresh(wid);
-                    });
-                    connect(toplevel, &QWaylandXdgToplevel::fullscreenChanged, this, [this, wid, toplevel]() {
-                        const auto* w = workspace_.find_window(wid);
-                        if (!w || w->fullscreen == toplevel->fullscreen()) return;
-                        workspace_.set_fullscreen(wid, toplevel->fullscreen(), true);
                         sendToplevelConfigure(wid);
                         ensureFrameTimerRunning();
                         window_model_->syncWindowRoles();
@@ -1048,6 +1043,11 @@ void CompositorServer::attachOutputWindow(QQuickWindow* window) {
     // vector morphing cursor is the single authoritative pointer on screen.
     output_window_->setCursor(Qt::BlankCursor);
     output_window_->installEventFilter(this);
+    connect(window, &QQuickWindow::afterAnimating, this, [this, window]() {
+        if (window != output_window_ || !frame_timer_.isActive()) return;
+        stepFrame();
+        if (frame_timer_.isActive()) window->update();
+    });
     startLibinputGestures();
     if (output_window_->width() > 0 && output_window_->height() > 0) {
         setOutputSize(output_window_->width(), output_window_->height());
@@ -1599,8 +1599,12 @@ void CompositorServer::stepFrame() {
         // Bump backdropVersion directly without blocking the frame loop on
         // GPU-to-CPU surface readbacks or PNG thumbnail encoding; cached
         // thumbnails and wallpaper slice at full display refresh rate.
-        ++backdrop_version_;
-        emit backdropChanged();
+        const auto& windows = workspace_.windows();
+        if (std::none_of(windows.begin(), windows.end(),
+                         [](const auto& w) { return w.layout_elapsed >= 0; })) {
+            ++backdrop_version_;
+            emit backdropChanged();
+        }
     }
     if (cursor_anim || cursor_was_anim) {
         ++cursor_version_;
