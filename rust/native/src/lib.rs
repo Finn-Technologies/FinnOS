@@ -1,5 +1,6 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
 #![deny(unsafe_code)]
+pub mod preferences;
 #[cfg(target_os = "linux")]
 mod wayland;
 use resvg::{tiny_skia::*, usvg};
@@ -68,10 +69,7 @@ pub struct Theme {
 impl Theme {
     pub fn load() -> Self {
         let mut theme = Self::default();
-        let user = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(env!("kUserSettingsRel")));
+        let user = preferences::user_path();
         for path in [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
             .into_iter()
             .flatten()

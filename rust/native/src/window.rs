@@ -20,6 +20,25 @@ use winit::{
 const FRAME_STEP: Duration = Duration::from_millis(16);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+fn accent_ink(background: u32) -> Pair {
+    let [_, r, g, b] = background.to_be_bytes();
+    let linear = |v: u8| {
+        let v = f32::from(v) / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    // Pick whichever ink gives higher contrast on the user's actual swatch.
+    if (luminance + 0.05).powi(2) > 0.05 * 1.05 {
+        Pair(WINDOW_INK.0, WINDOW_INK.0)
+    } else {
+        FILL
+    }
+}
+
 fn ease_out_cubic(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
@@ -301,14 +320,17 @@ impl Input {
         } else {
             HAIR_SOFT
         };
-        f.rect(area, R_SM, if emphasis { ACCENT } else { TILE }, Some(edge));
+        let fill = if emphasis { f.theme.focus() } else { TILE };
+        f.rect(area, R_SM, fill, Some(edge));
         if let Some(fill) = self.highlight(action) {
             f.rect(area, R_SM, fill, None)
         }
-        let size = if caption.chars().count() > 4 {
-            LABEL
-        } else {
+        let size = if caption.chars().count() == 1 {
             SECTION
+        } else if f.measure(caption, BODY) <= area.2 - 8. {
+            BODY
+        } else {
+            LABEL
         };
         let len = f.measure(caption, size).min(area.2 - 8.);
         f.label(
@@ -317,7 +339,11 @@ impl Input {
             area.1 + area.3 * 0.5,
             size,
             area.2 - 8.,
-            if emphasis { FILL } else { WINDOW_INK },
+            if emphasis {
+                accent_ink(fill.channel(f.theme.dark))
+            } else {
+                WINDOW_INK
+            },
         );
     }
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
@@ -761,6 +787,27 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themed_buttons_use_contrasting_ink_in_both_modes() {
+        for dark in [true, false] {
+            assert_eq!(accent_ink(FILL.channel(dark)).channel(dark), WINDOW_INK.0);
+            assert_eq!(accent_ink(WINDOW_INK.0), FILL);
+            let mut r = Renderer::new().unwrap();
+            let theme = Theme {
+                dark,
+                accent: Some(SUCCESS.0),
+                ..Theme::default()
+            };
+            let mut frame = r.frame(180, 60, 1., theme).unwrap();
+            Input::default().button(&mut frame, Area(0., 0., 150., 50.), 0, "Reduced", true);
+            let p = frame.pixels.pixel(10, 25).unwrap();
+            assert_eq!(
+                [p.alpha(), p.red(), p.green(), p.blue()],
+                SUCCESS.0.to_be_bytes()
+            );
+        }
+    }
 
     #[test]
     fn smooth_hover_and_press_transitions_interpolate_and_settle() {

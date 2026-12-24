@@ -102,3 +102,11 @@ seat. The software compositor still lacks a data device. Verify transfers
 with an independent paste client on a compositor supporting selections.
 Use `Input::request_width` for responsive tools. The compositor retains
 control over maximized and fullscreen sizes.
+
+### Native appearance changes
+
+Settings writes dark mode, reduced motion and accent through the shared
+`finn_native::preferences::Preference` API on a worker thread. It preserves
+unrelated entries, rejects non-regular files and checks for intervening
+changes. Native controls use the active accent and choose a contrasting
+foreground. Wallpaper selection still opens the installed Settings.
