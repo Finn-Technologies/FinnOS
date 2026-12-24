@@ -927,12 +927,11 @@ pub fn bind_wayland_socket(path: &Path) -> io::Result<SocketGuard> {
 
 /// Runs the headless / nested UNIX-socket compositor loop until `shutdown` is set.
 pub fn run_server(
-    socket_path: &Path,
+    guard: SocketGuard,
     state: &mut CompositorState,
     blur_cache: &mut BlurCache,
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
-    let guard = bind_wayland_socket(socket_path)?;
     let _ = state.write_windows_tsv();
 
     let mut clients: Vec<ClientConn> = Vec::new();
@@ -1080,19 +1079,11 @@ mod tests {
         let mut cache = BlurCache::new(16);
         let shutdown = Arc::new(AtomicBool::new(false));
         let stop_srv = Arc::clone(&shutdown);
-        let sock_srv = sock.clone();
-
+        // A filesystem entry can appear between bind(2) and listen(2).
+        let guard = bind_wayland_socket(&sock).unwrap();
         let srv = thread::spawn(move || {
-            run_server(&sock_srv, &mut st, &mut cache, &stop_srv).unwrap();
+            run_server(guard, &mut st, &mut cache, &stop_srv).unwrap();
         });
-        for _ in 0..100 {
-            if sock.exists() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(sock.exists());
-
         let mut cli = UnixStream::connect(&sock).unwrap();
         let fd = cli.as_raw_fd();
 

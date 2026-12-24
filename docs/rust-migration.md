@@ -101,3 +101,10 @@ Do not overwrite its diverging implementation with the integration copy.
 - [ ] Resume the x86 builder with `limactl start --tty=false finnos-review-x86`, then `limactl shell --workdir / finnos-review-x86 bash -c 'cd ~/final/rust && cargo test --workspace --locked --no-fail-fast'`. The previous run was interrupted during compilation. Zig 0.17.1 is installed. Preserve the Cargo caches.
 - [ ] The ARM instance is `finnos-review-arm`. The disposable account is `review`. Its local credential is stored with mode 0600 under the instance directory, outside Git. Once signed in, run `limactl shell --workdir / finnos-review-arm sudo -Hu review env XDG_RUNTIME_DIR=/run/user/1001 /usr/local/bin/finn-mcp`. The independent native binaries in /usr/local/bin are named finn-settings-native and finn-calculator-native.
 - [ ] Screenshots, logs, benchmark and EFI images are local under `build/rust-review/`. Preserve them before cleaning the build. The JPEGs are MCP captures, setup PNGs are framebuffer captures and other PNGs come from the separate Wayland run. None is a full installer ISO.
+
+## Continuation checks
+
+- [x] Bind the test listener before connecting the Wayland client. The x86_64
+  builder observed a socket path before the listener was ready and refused
+  the first connection. The compositor suite and 15 additional consecutive
+  registry, buffer and capture runs passed on each Linux architecture.

@@ -144,5 +144,6 @@ fn main() -> io::Result<()> {
         reduced_motion,
     );
     let mut blur_cache = BlurCache::with_wallpaper(64, wallpaper::desktop);
-    wayland::run_server(&socket_path, &mut state, &mut blur_cache, &SHUTDOWN)
+    let socket = wayland::bind_wayland_socket(&socket_path)?;
+    wayland::run_server(socket, &mut state, &mut blur_cache, &SHUTDOWN)
 }
