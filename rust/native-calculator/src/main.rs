@@ -23,6 +23,10 @@ const NEWER: usize = 4;
 const OLDER: usize = 5;
 const PAGE: usize = 3;
 const ID_BKSP: usize = 3;
+const MC: usize = 6;
+const MR: usize = 7;
+const M_ADD: usize = 8;
+const M_SUB: usize = 9;
 const ID_STD_BASE: usize = 10;
 const ID_SCI_BASE: usize = 40;
 const ID_HIST_BASE: usize = 100;
@@ -59,6 +63,7 @@ struct Calculator {
     hist_open: bool,
     history: Vec<HistoryEntry>,
     offset: usize,
+    memory: f64,
 }
 
 impl Calculator {
@@ -73,6 +78,7 @@ impl Calculator {
             hist_open: false,
             history: Vec::new(),
             offset: 0,
+            memory: 0.,
         }
     }
     fn clear(&mut self) {
@@ -107,22 +113,105 @@ impl Calculator {
         if self.error.is_some() {
             return;
         }
-        if self.expr.is_empty() {
-            self.expr.push('-');
-        } else if let Some(inner) = self
-            .expr
+        let text = self.expr.as_str();
+        let wrapped = text
             .strip_prefix("-(")
             .and_then(|s| s.strip_suffix(')'))
-        {
-            self.expr = inner.to_owned();
-        } else if let Some(rest) = self.expr.strip_prefix('-') {
-            self.expr = rest.to_owned();
-        } else if self.expr.contains(['+', '-', '*', '/', '×', '÷', '−', '^']) {
-            self.expr = format!("-({})", self.expr);
+            .filter(|inner| {
+                let mut depth = 0i32;
+                for c in inner.chars() {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                depth == 0
+            });
+        let next = if let Some(inner) = wrapped {
+            inner.to_owned()
+        } else if text == "-" || text.parse::<f64>().is_ok() || text.is_empty() {
+            text.strip_prefix('-')
+                .map_or_else(|| format!("-{text}"), str::to_owned)
         } else {
-            self.expr.insert(0, '-');
+            format!("-({text})")
+        };
+        if next.chars().count() <= MAX_EXPR_CHARS {
+            self.expr = next;
+            self.just_eval = false;
         }
-        self.just_eval = false;
+    }
+
+    fn memory_action(&mut self, id: usize) {
+        match id {
+            MC => self.memory = 0.,
+            MR => {
+                let value = if self.memory.abs() >= 1e12
+                    || (self.memory != 0. && self.memory.abs() < 1e-7)
+                {
+                    format!("{:e}", self.memory)
+                } else {
+                    self.memory.to_string()
+                };
+                if self.error.is_none()
+                    && self
+                        .expr
+                        .ends_with(['+', '-', '−', '×', '÷', '*', '/', '^', '(', ','])
+                {
+                    let token = if self.memory < 0. {
+                        format!("({value})")
+                    } else {
+                        value
+                    };
+                    self.append(&token, false);
+                } else {
+                    self.clear();
+                    self.expr = value;
+                    self.just_eval = true;
+                }
+            }
+            M_ADD | M_SUB if self.error.is_none() => {
+                let Ok(current) = evaluate(&self.expr, self.mode) else {
+                    self.subtitle = "Cannot store this expression".into();
+                    return;
+                };
+                let next = if id == M_ADD {
+                    self.memory + current
+                } else {
+                    self.memory - current
+                };
+                if next.is_finite() {
+                    self.memory = next;
+                    self.subtitle.clear();
+                } else {
+                    self.subtitle = "Memory overflow".into();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Preserve the most recent operand at the right edge, including multibyte operators.
+    fn display_tail<'a>(
+        f: &Frame,
+        text: &'a str,
+        size: f32,
+        width: f32,
+    ) -> std::borrow::Cow<'a, str> {
+        if f.measure(text, size) <= width {
+            return text.into();
+        }
+        let starts: Vec<_> = text.char_indices().map(|(i, _)| i).collect();
+        let available = width - f.measure("…", size);
+        let idx = starts.partition_point(|&i| f.measure(&text[i..], size) > available);
+        format!(
+            "…{}",
+            &text[starts.get(idx).copied().unwrap_or(text.len())..]
+        )
+        .into()
     }
     fn eval(&mut self) {
         if self.error.is_some() {
@@ -174,9 +263,24 @@ impl Calculator {
         } else {
             &self.subtitle
         };
-        let sub_w = f.measure(sub, LABEL).min(inner_w);
+        let memory = if self.memory != 0. {
+            let msg = format!("M {}", format_result(self.memory));
+            f.label(
+                &msg,
+                area.0 + SP_3,
+                area.1 + 20.,
+                LABEL,
+                inner_w * 0.4,
+                WINDOW_INK,
+            );
+            inner_w * 0.45
+        } else {
+            0.
+        };
+        let sub = Self::display_tail(f, sub, LABEL, inner_w - memory);
+        let sub_w = f.measure(&sub, LABEL).min(inner_w - memory);
         f.label(
-            sub,
+            &sub,
             right - sub_w,
             area.1 + 20.,
             LABEL,
@@ -198,8 +302,9 @@ impl Calculator {
             .copied()
             .find(|&s| f.measure(text, s) <= inner_w)
             .unwrap_or(LABEL);
-        let tw = f.measure(text, size).min(inner_w);
-        f.label(text, right - tw, area.1 + 56., size, inner_w, color);
+        let text = Self::display_tail(f, text, size, inner_w);
+        let tw = f.measure(&text, size).min(inner_w);
+        f.label(&text, right - tw, area.1 + 56., size, inner_w, color);
     }
     fn paint_history(&self, f: &mut Frame, i: &mut Input, area: Area) {
         f.card(area, false);
@@ -296,13 +401,26 @@ impl Client for Calculator {
         }
         self.paint_display(f, Area(SP_3, 78., content_w, 84.));
 
-        let mut top = 170.;
+        let memory_width = (content_w - 18.) / 4.;
+        for (index, (id, label)) in [(MC, "MC"), (MR, "MR"), (M_ADD, "M+"), (M_SUB, "M−")]
+            .into_iter()
+            .enumerate()
+        {
+            let rect = Area(
+                SP_3 + index as f32 * (memory_width + 6.),
+                170.,
+                memory_width,
+                28.,
+            );
+            i.button(f, rect, id, label, id == MR && self.memory != 0.);
+        }
+        let mut top = 206.;
         if self.hist_open {
             self.paint_history(f, i, Area(SP_3, top, content_w, 108.));
             top += 108. + SP_2;
         }
         let gap = if self.sci && content_w < 460. { 4. } else { 6. };
-        let row_h = ((h - top - SP_3).max(160.) - 4. * gap) / 5.;
+        let row_h = ((h - top - SP_3) - 4. * gap) / 5.;
         let cols = if self.sci { 7 } else { 4 };
         let col_w = (content_w - (cols - 1) as f32 * gap) / cols as f32;
         let std_x = if self.sci {
@@ -342,6 +460,7 @@ impl Client for Calculator {
             ID_SCI => self.sci = !self.sci,
             ID_HIST => self.hist_open = !self.hist_open,
             ID_BKSP => self.backspace(),
+            MC | MR | M_ADD | M_SUB => self.memory_action(id),
             NEWER if self.hist_open => self.offset = self.offset.saturating_sub(PAGE),
             OLDER if self.hist_open && self.offset + PAGE < self.history.len() => {
                 self.offset += PAGE
@@ -445,7 +564,7 @@ mod tests {
         let mut r = Renderer::new().unwrap();
         let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
         calc.paint(&mut f, &mut i, 360., 480.);
-        assert_eq!(i.hit(40., 245.), Action::Control(ID_HIST_BASE + 49));
+        assert_eq!(i.hit(40., 281.), Action::Control(ID_HIST_BASE + 49));
         calc.activate(ID_HIST_BASE + 49, &mut i);
         assert_eq!(calc.expr, "4");
         calc.key(&Key::Named(NamedKey::PageUp), &mut i);
@@ -467,13 +586,69 @@ mod tests {
         assert_eq!(i.hit(120., 55.), Action::Control(ID_SCI));
         assert_eq!(i.hit(200., 55.), Action::Control(ID_HIST));
         assert_eq!(i.hit(310., 55.), Action::Control(ID_BKSP));
-        assert_eq!(i.hit(40., 200.), Action::Control(ID_STD_BASE));
+        assert_eq!(i.hit(40., 185.), Action::Control(MC));
+        assert_eq!(i.hit(40., 218.), Action::Control(ID_STD_BASE));
         assert_eq!(i.hit(320., 440.), Action::Control(ID_STD_BASE + 19));
 
         calc.activate(ID_SCI, &mut i);
         calc.paint(&mut f, &mut i, 360., 480.);
-        assert_eq!(i.hit(20., 200.), Action::Control(ID_SCI_BASE));
+        assert_eq!(i.hit(20., 218.), Action::Control(ID_SCI_BASE));
         assert_eq!(i.hit(330., 440.), Action::Control(ID_STD_BASE + 19));
+    }
+
+    #[test]
+    fn memory_persists_across_clear_and_rejects_errors_and_overflow() {
+        let mut calc = Calculator::new();
+        let mut input = Input::default();
+        calc.expr = "2×3".into();
+        calc.activate(M_ADD, &mut input);
+        calc.clear();
+        calc.expr = "8+".into();
+        calc.activate(MR, &mut input);
+        calc.eval();
+        assert_eq!(calc.expr, "14");
+        calc.activate(M_SUB, &mut input);
+        assert_eq!(calc.memory, -8.);
+        calc.expr = "1/0".into();
+        calc.eval();
+        calc.activate(M_ADD, &mut input);
+        calc.activate(MR, &mut input);
+        assert_eq!(calc.expr, "-8");
+        calc.activate(MC, &mut input);
+        assert_eq!(calc.memory, 0.);
+        calc.expr = "1e308".into();
+        calc.activate(M_ADD, &mut input);
+        calc.activate(M_ADD, &mut input);
+        assert_eq!(calc.memory, 1e308);
+        assert_eq!(calc.subtitle, "Memory overflow");
+        calc.activate(MR, &mut input);
+        assert!(calc.expr.len() <= MAX_EXPR_CHARS);
+        assert_eq!(evaluate(&calc.expr, calc.mode), Ok(1e308));
+    }
+
+    #[test]
+    fn negation_preserves_precedence_and_input_bound() {
+        let mut calc = Calculator::new();
+        for text in ["-3+4", "-(2)+(3)", "2^3", "1e-4", "sin(2)×3"] {
+            calc.expr = text.into();
+            calc.toggle_sign();
+            assert_eq!(
+                evaluate(&calc.expr, calc.mode).unwrap(),
+                -evaluate(text, calc.mode).unwrap()
+            );
+            calc.toggle_sign();
+            assert_eq!(calc.expr, text);
+        }
+        let long = "1×".repeat(63) + "42";
+        calc.expr = long.clone();
+        calc.toggle_sign();
+        calc.append("3", false);
+        assert_eq!(calc.expr, long);
+        let mut r = Renderer::new().unwrap();
+        let f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        let shown = Calculator::display_tail(&f, &long, LABEL, 120.);
+        assert!(shown.starts_with('…') && shown.ends_with("42"));
+        assert!(f.measure(&shown, LABEL) <= 120.);
     }
 
     #[test]

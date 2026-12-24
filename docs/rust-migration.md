@@ -149,3 +149,11 @@ Do not overwrite its diverging implementation with the integration copy.
 python3 tests/check-native-wayland.py rust/target/debug build/native/light
 python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
 ```
+
+- [x] Match the Sound list to five 32 px rows with 12 px captions. Keep
+  unsupported system sound settings disabled. Verify the default output
+  separately from system sounds.
+- [x] Restore Calculator memory operations and handle overflow, nested signs
+  and multibyte expressions. The display keeps the most recent operand in view.
+  The corresponding local branches are Settings at `042d410`, Calculator at
+  `1946b7a` and SDK at `524ab42`.

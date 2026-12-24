@@ -134,7 +134,8 @@ impl Sound {
     pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, broker_busy: bool) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
-        f.card(Area(x, 64., w, 200.), false);
+        let row_height = 32.;
+        f.card(Area(x, 64., w, row_height * 5.), false);
         // No interface sound service or packaged alerts exist. Disabled rows have no input targets.
         for (n, title) in [
             "Alert sound",
@@ -146,19 +147,19 @@ impl Sound {
         .iter()
         .enumerate()
         {
-            let y = 84. + n as f32 * 40.;
-            f.label(title, x + 12., y, BODY, w - 115., WINDOW_HINT);
+            let y = 64. + row_height * (n as f32 + 0.5);
+            f.label(title, x + 10., y, LABEL, w - 108., WINDOW_HINT);
             f.label("Unavailable", x + w - 85., y, LABEL, 78., WINDOW_CAPTION);
             if n < 4 {
                 f.rect(
-                    Area(x + 12., y + 20., w - 24., 0.5),
+                    Area(x + 1., y + row_height * 0.5, w - 2., 0.5),
                     0.,
                     WINDOW_DIVIDER,
                     None,
                 )
             }
         }
-        f.card(Area(x, 276., w, 105.), false);
+        f.card(Area(x, 236., w, 105.), false);
         let text = match self.output {
             _ if self.pending.is_some() => "Checking output…".into(),
             Some(Ok((level, muted))) => format!(
@@ -168,7 +169,7 @@ impl Sound {
             Some(Err(e)) => e.into(),
             None => "Output unavailable".into(),
         };
-        f.label(&text, x + 12., 301., BODY, w - 24., WINDOW_INK);
+        f.label(&text, x + 12., 261., BODY, w - 24., WINDOW_INK);
         let mute = if matches!(self.output, Some(Ok((_, true)))) {
             "Unmute"
         } else {
@@ -184,7 +185,7 @@ impl Sound {
         .into_iter()
         .enumerate()
         {
-            let a = Area(x + 12. + n as f32 * (cell + 6.), 329., cell, 36.);
+            let a = Area(x + 12. + n as f32 * (cell + 6.), 289., cell, 36.);
             if self.enabled(id) {
                 i.button(f, a, id, label, false)
             } else {
@@ -193,7 +194,7 @@ impl Sound {
                 f.label(
                     label,
                     a.0 + (cell - len) * 0.5,
-                    347.,
+                    307.,
                     LABEL,
                     cell,
                     WINDOW_CAPTION,
@@ -203,7 +204,7 @@ impl Sound {
         if !broker_busy {
             i.button(
                 f,
-                Area(x, 395., w, 36.),
+                Area(x, 355., w, 36.),
                 MORE,
                 "Open full sound settings",
                 false,
@@ -244,8 +245,8 @@ mod tests {
             s.activate(id);
             assert!(s.pending.is_none())
         }
-        assert_eq!(i.hit(40., 347.), Action::None);
-        assert_eq!(i.hit(312., 347.), Action::Control(REFRESH));
+        assert_eq!(i.hit(40., 307.), Action::None);
+        assert_eq!(i.hit(312., 307.), Action::Control(REFRESH));
         assert_eq!(i.hit(290., 166.), Action::None);
         s.output = Some(Ok((100., true)));
         assert!(!s.enabled(RAISE) && s.enabled(LOWER) && s.enabled(MUTE));
