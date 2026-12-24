@@ -1,6 +1,7 @@
 mod blur_cache;
 mod shm;
 mod state;
+mod wallpaper;
 mod wayland;
 
 use blur_cache::BlurCache;
@@ -142,6 +143,6 @@ fn main() -> io::Result<()> {
         dark,
         reduced_motion,
     );
-    let mut blur_cache = BlurCache::new(64);
+    let mut blur_cache = BlurCache::with_wallpaper(64, wallpaper::desktop);
     wayland::run_server(&socket_path, &mut state, &mut blur_cache, &SHUTDOWN)
 }

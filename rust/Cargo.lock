@@ -743,6 +743,7 @@ name = "finn-comp-rs"
 version = "0.1.0"
 dependencies = [
  "finn-comp-core",
+ "image",
  "libc",
 ]
 

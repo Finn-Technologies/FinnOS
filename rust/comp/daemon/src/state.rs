@@ -520,15 +520,7 @@ impl CompositorState {
         let w = self.output_width as usize;
         let h = self.output_height as usize;
         blur_cache.ensure_default_wallpaper(self.output_width, self.output_height, self.dark_theme);
-        let (qw, qh, wp) = blur_cache.wallpaper_quarter();
-        let mut frame = vec![0u32; w * h];
-        for y in 0..h {
-            let sy = (y * qh) / h;
-            for x in 0..w {
-                let sx = (x * qw) / w;
-                frame[y * w + x] = wp[sy * qw + sx];
-            }
-        }
+        let mut frame = blur_cache.desktop().to_vec();
 
         // Order surfaces strictly by (effective_layer, stack_index + focus_boost).
         let mut ordered: Vec<(usize, &ManagedWindow)> = self
@@ -550,6 +542,7 @@ impl CompositorState {
             width: self.output_width,
             height: self.output_height,
         };
+        let wallpaper_only = ordered.iter().all(|(_, win)| win.frame.is_none());
         for (_, win) in ordered {
             let r = if win.fullscreen {
                 full
@@ -574,8 +567,10 @@ impl CompositorState {
 
         // Composite frosted overlay blur rectangles using the dirty-version cache.
         if !self.overlay_blur_rects.is_empty() {
-            let scene_snapshot = frame.clone();
-            let wallpaper_only = self.windows.iter().all(|w| !w.mapped || w.minimized);
+            // Only overlapping live surfaces need the original scene preserved
+            // across draws. A single panel can sample before modifying the frame.
+            let scene_snapshot = (!wallpaper_only && self.overlay_blur_rects.len() > 1)
+                .then(|| frame.clone());
             let tint = if self.dark_theme {
                 pack_argb(135, 24, 26, 32)
             } else {
@@ -595,9 +590,8 @@ impl CompositorState {
                     dark: self.dark_theme,
                     dim_alpha: 0,
                 };
-                let blur = blur_cache
-                    .sample_region(key, &scene_snapshot, w, h, wallpaper_only)
-                    .clone();
+                let scene = scene_snapshot.as_deref().unwrap_or(&frame);
+                let blur = blur_cache.sample_region(key, scene, w, h, wallpaper_only);
                 BlurCache::composite_glass_rect(
                     &mut frame,
                     w,
@@ -609,7 +603,7 @@ impl CompositorState {
                     ov.r as f32,
                     tint,
                     ov.opacity as f32,
-                    &blur,
+                    blur,
                 );
             }
         }

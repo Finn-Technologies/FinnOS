@@ -82,3 +82,10 @@ the median of 64 iterations and compares the resulting pixel files byte for byte
 The daemon downsamples only the crop and its blur margin, blends directly into
 strided output rows and evicts the least recently used entry at capacity.
 Recycled pixels outside the active cache are bounded to 2 MiB.
+
+The headless compositor embeds both WebP desktop fills. On a size or theme
+change it centre-crops the selected fill, keeps the full-resolution desktop
+for presentation and downsamples the same pixels for the blur cache.
+A decode failure reports an error and falls back to the original gradient.
+Single-panel and wallpaper-only captures skip the extra scene copy. Multiple
+panels over windows sample the same unmodified scene.

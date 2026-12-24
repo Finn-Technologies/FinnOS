@@ -38,6 +38,8 @@ struct CacheSlot {
     last_used: u64,
 }
 
+type WallpaperSource = fn(u32, u32, bool) -> Option<Vec<u32>>;
+
 /// Reusable scratch buffers + backdrop blur cache.
 pub struct BlurCache {
     wp_width: usize,
@@ -45,7 +47,9 @@ pub struct BlurCache {
     wp_quarter: Vec<u32>,
     wp_blurred: Vec<u32>,
     wp_dark: bool,
-    wp_version: u64,
+    source: Option<WallpaperSource>,
+    output: (u32, u32),
+    desktop: Vec<u32>,
 
     cache_version: u64,
     access_tick: u64,
@@ -72,7 +76,9 @@ impl BlurCache {
             wp_quarter: Vec::new(),
             wp_blurred: Vec::new(),
             wp_dark: true,
-            wp_version: 0,
+            source: None,
+            output: (0, 0),
+            desktop: Vec::new(),
             cache_version: 0,
             access_tick: 0,
             slots: Vec::new(),
@@ -164,28 +170,59 @@ impl BlurCache {
         self.access_tick
     }
 
-    /// Generates and pre-blurs the default gradient wallpaper once per theme/size change.
+    pub fn with_wallpaper(max_entries: usize, source: WallpaperSource) -> Self {
+        Self {
+            source: Some(source),
+            ..Self::new(max_entries)
+        }
+    }
+
+    pub fn desktop(&self) -> &[u32] {
+        &self.desktop
+    }
+
+    // Widths differing by a single pixel can have the same quarter-resolution
+    // extent but different centre crops. Key the cache by the full output.
     pub fn ensure_default_wallpaper(&mut self, out_w: u32, out_h: u32, dark: bool) {
         let qw = (out_w as usize / BACKDROP_SCALE_DIV).max(16);
         let qh = (out_h as usize / BACKDROP_SCALE_DIV).max(16);
-        if self.wp_width == qw
-            && self.wp_height == qh
-            && self.wp_dark == dark
-            && !self.wp_quarter.is_empty()
-        {
+        if self.output == (out_w, out_h) && self.wp_dark == dark && !self.wp_quarter.is_empty() {
             return;
         }
         self.wp_width = qw;
         self.wp_height = qh;
         self.wp_dark = dark;
-        self.wp_version = self.wp_version.wrapping_add(1);
+        self.output = (out_w, out_h);
         let wp_len = qw * qh;
         self.wp_quarter.resize(wp_len, 0);
         if self.wp_quarter.capacity() > wp_len.saturating_mul(2) {
             self.wp_quarter.shrink_to(wp_len);
         }
 
-        fill_default_wallpaper(&mut self.wp_quarter, qw, qh, dark);
+        let (w, h) = (out_w as usize, out_h as usize);
+        self.desktop.clear();
+        if let Some(pixels) = self
+            .source
+            .and_then(|load| load(out_w, out_h, dark))
+            .filter(|pixels| pixels.len() == w * h)
+        {
+            self.desktop = pixels;
+            finn_comp_core::blur::downsample_quarter(
+                &self.desktop,
+                w,
+                h,
+                &mut self.wp_quarter,
+                qw,
+                qh,
+            );
+        } else {
+            fill_default_wallpaper(&mut self.wp_quarter, qw, qh, dark);
+            self.desktop.reserve(w * h);
+            for y in 0..h {
+                let row = &self.wp_quarter[(y * qh / h) * qw..];
+                self.desktop.extend((0..w).map(|x| row[x * qw / w]));
+            }
+        }
 
         // Reuse the blurred wallpaper allocation across theme toggles.
         self.wp_blurred.resize(wp_len, 0);
@@ -228,6 +265,7 @@ impl BlurCache {
         self.recycle_entries();
     }
 
+    #[cfg(test)]
     pub fn wallpaper_quarter(&self) -> (usize, usize, &[u32]) {
         (self.wp_width, self.wp_height, &self.wp_quarter)
     }
@@ -1459,6 +1497,25 @@ mod tests {
         for x in 0..=65_534u32 {
             assert_eq!(div255_u32(x), x / 255, "mismatch at x={x}");
         }
+    }
+
+    #[test]
+    fn wallpaper_and_blur_follow_every_output_pixel_and_theme() {
+        let mut cache = BlurCache::with_wallpaper(8, |w, h, dark| {
+            let color = if dark { 0xff111111 } else { 0xffeeeeee };
+            Some(vec![color; (w * h) as usize])
+        });
+        cache.ensure_default_wallpaper(1280, 832, false);
+        assert_eq!(cache.desktop().len(), 1280 * 832);
+        assert_eq!(cache.wallpaper_quarter().2[0], 0xffeeeeee);
+        let ptr = cache.desktop().as_ptr();
+        cache.ensure_default_wallpaper(1280, 832, false);
+        assert_eq!(cache.desktop().as_ptr(), ptr);
+        cache.ensure_default_wallpaper(1281, 832, false);
+        assert_eq!(cache.desktop().len(), 1281 * 832);
+        cache.ensure_default_wallpaper(1281, 832, true);
+        assert_eq!(cache.wallpaper_quarter().2[0], 0xff111111);
+        assert_eq!(cache.desktop()[0], 0xff111111);
     }
 
     #[test]

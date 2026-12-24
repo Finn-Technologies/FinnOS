@@ -11,6 +11,7 @@ default = []
 drm-backend = []
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["webp"] }
 finn-comp-core = { path = ".." }
 
 [target.'cfg(unix)'.dependencies]
