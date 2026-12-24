@@ -78,7 +78,7 @@ pub struct ManagedWindow {
     pub motion: WindowMotion,
     pub frame: Option<crate::shm::Frame>,
     pub blur: Region,
-    pub input_region: Option<Vec<Rect>>,
+    pub input_region: Option<Region>,
 }
 
 impl ManagedWindow {
@@ -387,15 +387,31 @@ impl CompositorState {
                 } else {
                     w.animated_rect()
                 };
+                let accepts = w.input_region.as_ref().is_none_or(|ops| {
+                    let local = |v: f64, start: i32, span: u32, size: u32| {
+                        (v - start as f64) * size as f64 / span.max(1) as f64 / self.output_scale as f64
+                    };
+                    let lx = local(x, frame.x, frame.width, w.target_rect.width);
+                    let ly = local(y, frame.y, frame.height, w.target_rect.height);
+                    ops.iter().rev().find_map(|&(add, r)| {
+                        let dx = lx - r.x as f64;
+                        let dy = ly - r.y as f64;
+                        (dx >= 0. && dx < r.width as f64 && dy >= 0. && dy < r.height as f64).then_some(add)
+                    }).unwrap_or(false)
+                });
                 Surface {
                     id: w.id,
                     layer: w.effective_layer(),
                     frame,
-                    content: frame,
+                    content: Rect {
+                        x: 0, y: 0,
+                        width: w.target_rect.width / self.output_scale,
+                        height: w.target_rect.height / self.output_scale,
+                    },
                     title_height: 0,
-                    input_region: w.input_region.as_deref(),
+                    input_region: None,
                     desktop: w.desktop,
-                    mapped: w.mapped,
+                    mapped: w.mapped && accepts,
                     minimized: w.minimized,
                     focused: w.focused,
                 }
@@ -889,6 +905,11 @@ mod tests {
         });
         st.commit_buffer(id, image(1600, 1000), 2);
         let expected = Rect { x: 240, y: 166, width: 800, height: 500 };
+        let local = Target::Client { x: 20., y: 24. };
+        assert_eq!(st.hit_test_at(260., 190.).unwrap().1, local);
+        st.find_window_mut(id).unwrap().input_region = Some(vec![(true, expected)]);
+        assert!(st.hit_test_at(260., 190.).is_none());
+        st.find_window_mut(id).unwrap().input_region = None;
         assert_eq!(st.find_window(id).unwrap().animated_rect(), expected);
         st.commit_buffer(id, image(380, 540), 1);
         assert_eq!(st.find_window(id).unwrap().target_rect, Rect { width: 380, height: 540, ..expected });

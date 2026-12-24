@@ -10,6 +10,9 @@
 //! `xdg_wm_base`, `zwlr_layer_shell_v1`, and `finn_desktop_v1` (matching
 //! `src/protocol/finn-desktop-v1.xml`).
 
+#[path = "seat.rs"]
+mod seat;
+
 use crate::{blur_cache::BlurCache, state::CompositorState};
 use finn_comp_core::{Rect, SceneLayer};
 use std::{
@@ -165,12 +168,14 @@ enum ObjKind {
     Shm,
     ShmPool(std::sync::Arc<fs::File>, u64),
     Buffer(crate::shm::Buffer),
-    Seat,
+    Seat(u32),
+    Pointer(u32, Option<u32>),
+    Keyboard(Option<u32>),
     Output,
     XdgWmBase,
     XdgPositioner,
     XdgSurface { surface_obj: u32 },
-    XdgToplevel { window_id: u64 },
+    XdgToplevel { window_id: u64, xdg: u32, surface: u32 },
     LayerShell,
     LayerSurface { window_id: u64 },
     FinnDesktop,
@@ -184,6 +189,10 @@ struct SurfaceState {
     scale: Option<u32>,
     pending_scale: Option<u32>,
     initial_configure: Option<(u32, u32)>,
+    pending_input: Option<Option<crate::state::Region>>,
+    restore: Option<Rect>,
+    requested: Option<(u32, bool, Rect)>,
+    acknowledged: Option<(bool, Rect)>,
     pending_callbacks: Vec<u32>,
     committed_callbacks: Vec<u32>,
 }
@@ -196,6 +205,7 @@ struct ClientConn {
     rx_fds: Vec<OwnedFd>,
     objects: HashMap<u32, ObjKind>,
     surfaces: HashMap<u32, SurfaceState>,
+    input: Vec<seat::Request>,
     serial: u32,
     dead: bool,
 }
@@ -213,6 +223,7 @@ impl ClientConn {
             rx_fds: Vec::new(),
             surfaces: HashMap::new(),
             objects,
+            input: Vec::new(),
             serial: 1,
             dead: false,
         })
@@ -392,23 +403,22 @@ fn send_with_fds(fd: RawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
 }
 
 pub(crate) fn create_memfd_rgb32(pixels: &[u32]) -> io::Result<OwnedFd> {
-    let name = c"finn-frame";
-    let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
-    if raw < 0 {
-        return Err(Error::last_os_error());
-    }
-    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-    let mut file = unsafe { fs::File::from_raw_fd(libc::dup(fd.as_raw_fd())) };
     // Packed RGB32 bytes (little-endian BGRX == ARGB32 u32 in memory).
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
     for &px in pixels {
         bytes.extend_from_slice(&(px | 0xff00_0000).to_le_bytes());
     }
-    file.write_all(&bytes)?;
-    unsafe {
-        libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET);
-    }
-    Ok(fd)
+    create_memfd(&bytes)
+}
+
+fn create_memfd(bytes: &[u8]) -> io::Result<OwnedFd> {
+    use std::io::Seek;
+    let raw = unsafe { libc::memfd_create(c"finn-frame".as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 { return Err(Error::last_os_error()); }
+    let mut file = unsafe { fs::File::from_raw_fd(raw) };
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file.into())
 }
 
 fn dispatch_message(
@@ -468,12 +478,14 @@ fn dispatch_message(
                 }
                 (GLOBAL_SEAT, "wl_seat") => {
                     let mut cap = WireBuf::new(new_id, 0); // capabilities: pointer | keyboard
-                    cap.u32(3);
+                    cap.u32(if seat::keymap().is_some() { 3 } else { 1 });
                     conn.send(cap.finish(), &[]);
+                    if _ver >= 2 {
                     let mut nm = WireBuf::new(new_id, 1); // name
                     nm.string("seat0");
                     conn.send(nm.finish(), &[]);
-                    ObjKind::Seat
+                    }
+                    ObjKind::Seat(_ver.min(7))
                 }
                 (GLOBAL_OUTPUT, "wl_output") => {
                     let mut geo = WireBuf::new(new_id, 0);
@@ -514,6 +526,28 @@ fn dispatch_message(
                 }
             };
             conn.objects.insert(new_id, obj);
+        }
+        ObjKind::Seat(version) if opcode == 0 => {
+            if let Some(id) = r.u32() {
+                conn.objects.insert(id, ObjKind::Pointer(version, None));
+            }
+        }
+        ObjKind::Seat(version) if opcode == 1 => {
+            if let Some(id) = r.u32() {
+                conn.bind_keyboard(id, version);
+            }
+        }
+        ObjKind::Pointer(_, _) if opcode == 1 => {
+            conn.objects.remove(&obj_id);
+            conn.send_delete_id(obj_id);
+        }
+        ObjKind::Keyboard(_) if opcode == 0 => {
+            conn.objects.remove(&obj_id);
+            conn.send_delete_id(obj_id);
+        }
+        ObjKind::Seat(_) if opcode == 3 => {
+            conn.objects.remove(&obj_id);
+            conn.send_delete_id(obj_id);
         }
         ObjKind::Compositor => match opcode {
             0 => {
@@ -632,6 +666,11 @@ fn dispatch_message(
                 conn.surfaces.get_mut(&obj_id).unwrap().attachment = Some(id);
             }
             0 => {
+                for object in conn.objects.values_mut() {
+                    if let ObjKind::Pointer(_, focus) | ObjKind::Keyboard(focus) = object {
+                        if *focus == Some(obj_id) { *focus = None; }
+                    }
+                }
                 if let Some(surface) = conn.surfaces.remove(&obj_id) {
                     if let Some(effect) = surface.effect {
                         conn.objects.insert(effect, ObjKind::Effect(None));
@@ -655,6 +694,17 @@ fn dispatch_message(
                 }
                 surface.pending_callbacks.push(cb);
             }
+            5 => {
+                let region = match r.u32() {
+                    Some(0) => None,
+                    Some(id) => match conn.objects.get(&id) {
+                        Some(ObjKind::Region(rects)) => Some(rects.clone()),
+                        _ => return conn.send_error(obj_id, 0, "unknown input region"),
+                    },
+                    None => return conn.send_error(obj_id, 0, "missing input region"),
+                };
+                conn.surfaces.get_mut(&obj_id).unwrap().pending_input = Some(region);
+            }
             8 => {
                 let Some(scale) = r.i32().filter(|s| *s > 0) else {
                     return conn.send_error(obj_id, 0, "invalid buffer scale");
@@ -667,6 +717,12 @@ fn dispatch_message(
                 surface.scale = surface.pending_scale.take().or(surface.scale);
                 let scale = surface.scale.unwrap_or(1);
                 let attachment = surface.attachment.take();
+                if let (Some(id), Some(region)) = (window_id, surface.pending_input.take()) {
+                    if let Some(win) = state.find_window_mut(id) {
+                        win.input_region = region;
+                    }
+                }
+                let acknowledged = if attachment.is_some() { surface.acknowledged.take() } else { None };
                 if let (Some(id), Some(region)) = (window_id, surface.pending_blur.take()) {
                     if let Some(win) = state.find_window_mut(id) {
                         win.blur = region;
@@ -699,6 +755,31 @@ fn dispatch_message(
                         if image.as_ref().is_some_and(|im| im.width as u32 % scale != 0 || im.height as u32 % scale != 0) {
                             return conn.send_error(obj_id, 2, "buffer size is not divisible by scale");
                         }
+                        let mapping = image.is_some() && state.find_window(wid).is_some_and(|w| !w.mapped);
+                        if mapping {
+                            for (&output, kind) in &conn.objects {
+                                if matches!(kind, ObjKind::Output) {
+                                    let mut enter = WireBuf::new(obj_id, 0);
+                                    enter.u32(output);
+                                    if send_with_fds(conn.stream.as_raw_fd(), &enter.finish(), &[]).is_err() {
+                                        conn.dead = true;
+                                    }
+                                }
+                            }
+                        }
+                        if let (Some((maximized, rect)), Some(frame)) = (acknowledged, &image) {
+                            if (frame.width as u32 / scale, frame.height as u32 / scale)
+                                == (rect.width / state.output_scale, rect.height / state.output_scale)
+                            {
+                                if let Some(w) = state.find_window_mut(wid) {
+                                    w.maximized = maximized;
+                                }
+                                state.move_resize_window(wid, rect);
+                                if !maximized {
+                                    conn.surfaces.get_mut(&obj_id).unwrap().restore = None;
+                                }
+                            }
+                        }
                         state.commit_buffer(wid, image, scale);
                         let _ = state.write_windows_tsv();
                     }
@@ -729,6 +810,16 @@ fn dispatch_message(
                 conn.objects.remove(&obj_id);
                 conn.send_delete_id(obj_id);
             }
+            4 => {
+                if let (Some(surface), Some(serial)) = (conn.surfaces.get_mut(&surface_obj), r.u32()) {
+                    if let Some((expected, mode, rect)) = surface.requested {
+                        if serial == expected {
+                            surface.acknowledged = Some((mode, rect));
+                            surface.requested = None;
+                        }
+                    }
+                }
+            }
             1 => {
                 if let Some(top_id) = r.u32() {
                     let Some(surface) = conn.surfaces.get_mut(&surface_obj) else {
@@ -750,12 +841,43 @@ fn dispatch_message(
                         *window_id = Some(wid);
                     }
                     conn.objects
-                        .insert(top_id, ObjKind::XdgToplevel { window_id: wid });
+                        .insert(top_id, ObjKind::XdgToplevel { window_id: wid, xdg: obj_id, surface: surface_obj });
                 }
             }
             _ => {}
         },
-        ObjKind::XdgToplevel { window_id } => match opcode {
+        ObjKind::XdgToplevel { window_id, xdg, surface } => match opcode {
+            9 | 10 => {
+                let maximized = opcode == 9;
+                let Some(win) = state.find_window(window_id) else { return };
+                let serial = conn.next_serial();
+                let Some(s) = conn.surfaces.get_mut(&surface) else { return };
+                if !win.mapped { return; }
+                let rect = if maximized {
+                    s.restore.get_or_insert(win.target_rect);
+                    Rect { x: 0, y: 0, width: state.output_width, height: state.output_height }
+                } else {
+                    s.restore.unwrap_or(win.target_rect)
+                };
+                // Do not change published geometry until the matching ack and buffer.
+                s.requested = Some((serial, maximized, rect));
+                s.acknowledged = None;
+                let mut tc = WireBuf::new(obj_id, 0);
+                tc.u32(rect.width / state.output_scale);
+                tc.u32(rect.height / state.output_scale);
+                let mut flags = Vec::new();
+                if maximized { flags.extend_from_slice(&1u32.to_le_bytes()); }
+                if win.focused { flags.extend_from_slice(&4u32.to_le_bytes()); }
+                tc.array(&flags);
+                conn.send(tc.finish(), &[]);
+                let mut sc = WireBuf::new(xdg, 0);
+                sc.u32(serial);
+                conn.send(sc.finish(), &[]);
+            }
+            13 => {
+                state.minimize_window(window_id);
+                let _ = state.write_windows_tsv();
+            }
             0 => {
                 state.close_window(window_id);
                 let _ = state.write_windows_tsv();
@@ -913,18 +1035,7 @@ fn handle_finn_desktop(
                 send_done(conn, "Invalid pointer action", ow, oh, cur_d);
                 return;
             }
-            if button != 0 {
-                if let Some((wid, _)) = state.hit_test_at(x as f64, y as f64) {
-                    if state
-                        .find_window(wid.get())
-                        .is_some_and(|w| w.effective_layer() == SceneLayer::Toplevels)
-                    {
-                        state.focus_window(wid.get());
-                        let _ = state.write_windows_tsv();
-                    }
-                }
-            }
-            send_done(conn, "", ow, oh, state.current_desktop as i32);
+            conn.input.push(seat::Request { reply: obj_id, action: seat::Action::Pointer(x, y, button, scroll) });
         }
         OP_KEY => {
             if !state.windows.iter().any(|w| w.mapped && w.focused) {
@@ -935,7 +1046,7 @@ fn handle_finn_desktop(
                 send_done(conn, "Invalid key", ow, oh, cur_d);
                 return;
             }
-            send_done(conn, "", ow, oh, cur_d);
+            conn.input.push(seat::Request { reply: obj_id, action: seat::Action::Key(x as u32, y as u32) });
         }
         _ => send_done(conn, "Unknown action", ow, oh, cur_d),
     }
@@ -1092,6 +1203,23 @@ pub fn run_server(
                 process_client(c, state, blur_cache);
             }
         }
+        let time = epoch.elapsed().as_millis() as u32;
+        for idx in 0..clients.len() {
+            if clients[idx].dead { continue; }
+            for request in std::mem::take(&mut clients[idx].input) {
+                let err = if state.desktop_protocol_allowed(clients[idx].peer_uid) {
+                    seat::route(&mut clients, state, request.action, time)
+                } else {
+                    "Requires your unlocked FinnOS desktop"
+                };
+                let mut reply = WireBuf::new(request.reply, 3);
+                reply.string(err);
+                reply.i32(state.output_width as i32);
+                reply.i32(state.output_height as i32);
+                reply.i32(state.current_desktop as i32);
+                clients[idx].send(reply.finish(), &[]);
+            }
+        }
         for client in clients.iter().filter(|c| c.dead) {
             for object in client.objects.values() {
                 if let ObjKind::Surface { window_id: Some(id) } = object {
@@ -1106,6 +1234,7 @@ pub fn run_server(
         changed |= state.poll_lock_files();
         changed |= state.poll_blur_rects();
         changed |= state.poll_window_commands();
+        seat::sync_focus(&mut clients, state);
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f64();
         last_tick = now;

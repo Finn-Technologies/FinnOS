@@ -620,6 +620,12 @@ fn ascii_us_evdev(c: char) -> Option<(i32, i32)> {
         '6' => (7, 0), '7' => (8, 0), '8' => (9, 0), '9' => (10, 0), '0' => (11, 0),
         '-' => (12, 0), '=' => (13, 0), ' ' => (57, 0), '\t' => (15, 0), '\n' => (28, 0),
         '.' => (52, 0), ',' => (51, 0), '/' => (53, 0), ';' => (39, 0), '\'' => (40, 0),
+        '[' => (26, 0), ']' => (27, 0), '`' => (41, 0), '\\' => (43, 0),
+        '!' => (2, 1), '@' => (3, 1), '#' => (4, 1), '$' => (5, 1), '%' => (6, 1),
+        '^' => (7, 1), '&' => (8, 1), '*' => (9, 1), '(' => (10, 1), ')' => (11, 1),
+        '_' => (12, 1), '+' => (13, 1), '{' => (26, 1), '}' => (27, 1), ':' => (39, 1),
+        '"' => (40, 1), '~' => (41, 1), '|' => (43, 1), '<' => (51, 1), '>' => (52, 1),
+        '?' => (53, 1),
         _ => return None,
     };
     Some((code, shift))
@@ -1030,6 +1036,17 @@ mod tests {
         for expected in ["desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions", "terminal_config_read", "terminal_config_update"] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
+    }
+
+    #[test]
+    fn us_text_has_a_unique_mapping_for_every_printable_ascii_character() {
+        let keys: std::collections::HashSet<_> = (' '..='~')
+            .map(|c| ascii_us_evdev(c).expect("missing printable key"))
+            .collect();
+        assert_eq!(keys.len(), 95);
+        assert_eq!(ascii_us_evdev('+'), Some((13, 1)));
+        assert_eq!(ascii_us_evdev('*'), Some((9, 1)));
+        assert!(ascii_us_evdev('é').is_none());
     }
 
     #[test]

@@ -131,3 +131,21 @@ Do not overwrite its diverging implementation with the integration copy.
   Previously the x86_64 test sometimes wrote after the broker had already
   denied the peer. The test now requires denial before any request bytes.
   No authorization checks changed.
+- [x] Deliver authenticated desktop pointer and key requests to the matching
+  Wayland resources. Respect surface input masks, handle minimize and focus,
+  and commit maximized or restored bounds after acknowledgement and a matching
+  buffer. The virtual keyboard needs xkbcli and currently uses the US layout.
+  This path exercises the software output only.
+- [x] Run the following as a non-root Linux user with xkbcli installed. The
+  harness creates its own Wayland display, runtime, login marker and user
+  preferences. It writes MCP screenshots and window state for each step.
+  Inspect the frames for visual correctness. Distinct images alone cannot
+  establish a match to the design.
+
+```sh
+(cd rust && cargo build --locked -p finn-comp-rs -p finn-tools-rs \
+    -p finn-settings-native -p finn-calculator-native \
+    --bin finn-comp-rs --bin finn-mcp --bin finn-settings-native --bin finn-calculator-native)
+python3 tests/check-native-wayland.py rust/target/debug build/native/light
+python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
+```

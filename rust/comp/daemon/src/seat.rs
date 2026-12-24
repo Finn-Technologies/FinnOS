@@ -1,0 +1,244 @@
+//! Route the authenticated virtual seat to Wayland resources owned by the hit client.
+use super::{ClientConn, CompositorState, ObjKind, WireBuf};
+use finn_comp_core::{SceneLayer, Target};
+use std::os::fd::AsRawFd;
+use std::sync::OnceLock;
+
+pub(super) enum Action {
+    Pointer(i32, i32, u32, i32),
+    Key(u32, u32),
+}
+
+pub(super) struct Request {
+    pub reply: u32,
+    pub action: Action,
+}
+
+// The virtual seat currently uses evdev with the US keymap. Do not advertise a
+// keyboard if the guest cannot compile its installed XKB definitions.
+pub(super) fn keymap() -> Option<&'static [u8]> {
+    static KEYMAP: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    KEYMAP
+        .get_or_init(|| {
+            let output = std::process::Command::new("xkbcli")
+                .args(["compile-keymap", "--layout", "us"])
+                .output()
+                .ok()?;
+            if !output.status.success() || !output.stdout.starts_with(b"xkb_keymap") {
+                return None;
+            }
+            let mut bytes = output.stdout;
+            bytes.push(0);
+            Some(bytes)
+        })
+        .as_deref()
+}
+
+impl ClientConn {
+    pub(super) fn bind_keyboard(&mut self, id: u32, version: u32) {
+        let Some(map) = keymap() else {
+            return self.send_error(id, 0, "XKB keymap unavailable");
+        };
+        let Ok(fd) = super::create_memfd(map) else {
+            return self.send_error(id, 0, "Cannot share XKB keymap");
+        };
+        self.objects.insert(id, ObjKind::Keyboard(None));
+        let mut event = WireBuf::new(id, 0);
+        event.u32(1);
+        event.u32(map.len() as u32);
+        self.send(event.finish(), &[fd.as_raw_fd()]);
+        if version >= 4 {
+            self.event(id, 5, &[25, 600]);
+        }
+    }
+
+    fn event(&mut self, id: u32, opcode: u16, words: &[u32]) {
+        let mut msg = WireBuf::new(id, opcode);
+        for &word in words {
+            msg.u32(word);
+        }
+        self.send(msg.finish(), &[]);
+    }
+
+    fn serial_event(&mut self, id: u32, opcode: u16, words: &[u32]) {
+        let mut msg = WireBuf::new(id, opcode);
+        msg.u32(self.next_serial());
+        for &word in words {
+            msg.u32(word);
+        }
+        self.send(msg.finish(), &[]);
+    }
+
+    fn surface_for(&self, window: Option<u64>) -> Option<u32> {
+        let wid = window?;
+        self.objects.iter().find_map(|(&id, object)| match object {
+            ObjKind::Surface { window_id: Some(w) } if *w == wid => Some(id),
+            _ => None,
+        })
+    }
+
+    fn focus_keys(&mut self, window: Option<u64>) -> Vec<u32> {
+        let target = self.surface_for(window);
+        let mut active = Vec::new();
+        let mut changes = Vec::new();
+        for (&id, object) in &mut self.objects {
+            if let ObjKind::Keyboard(last) = object {
+                if target != *last {
+                    changes.push((id, *last));
+                    *last = target;
+                }
+                if target.is_some() {
+                    active.push(id);
+                }
+            }
+        }
+        for (id, prev) in changes {
+            if let Some(old) = prev {
+                if self.surfaces.contains_key(&old) {
+                    self.serial_event(id, 2, &[old]);
+                }
+            }
+            if let Some(surface) = target {
+                self.serial_event(id, 1, &[surface, 0]);
+                self.serial_event(id, 4, &[0, 0, 0, 0]);
+            }
+        }
+        active
+    }
+
+    fn pointer(
+        &mut self,
+        target: Option<(u64, u32, u32)>,
+        button: u32,
+        scroll: i32,
+        time: u32,
+    ) -> bool {
+        let surface = self.surface_for(target.map(|t| t.0));
+        let mut pointers = Vec::new();
+        for (&id, object) in &mut self.objects {
+            if let ObjKind::Pointer(version, last) = object {
+                if last.is_some() || surface.is_some() {
+                    pointers.push((id, *version, *last));
+                    *last = surface;
+                }
+            }
+        }
+        let mut sent = false;
+        for (id, version, previous) in pointers {
+            if previous != surface {
+                if let Some(old) = previous.filter(|s| self.surfaces.contains_key(s)) {
+                    self.serial_event(id, 1, &[old]);
+                }
+            }
+            if let (Some(s), Some((_, x, y))) = (surface, target) {
+                if previous != surface {
+                    self.serial_event(id, 0, &[s, x, y]);
+                }
+                self.event(id, 2, &[time, x, y]);
+                if button != 0 {
+                    let code = match button {
+                        1 => 0x110,
+                        2 => 0x111,
+                        _ => 0x112,
+                    };
+                    self.serial_event(id, 3, &[time, code, 1]);
+                    self.serial_event(id, 3, &[time, code, 0]);
+                }
+                if scroll != 0 {
+                    if version >= 5 {
+                        self.event(id, 6, &[0]);
+                        self.event(id, 8, &[0, (-scroll) as u32]);
+                    }
+                    self.event(id, 4, &[time, 0, (-scroll * 10 * 256) as u32]);
+                }
+                sent = !self.dead;
+            }
+            if version >= 5 {
+                self.event(id, 5, &[]);
+            }
+        }
+        sent
+    }
+}
+
+fn focused(state: &CompositorState) -> Option<u64> {
+    state
+        .windows
+        .iter()
+        .find(|w| {
+            !state.session_locked
+                && w.mapped
+                && w.focused
+                && !w.minimized
+                && w.desktop == Some(state.current_desktop)
+        })
+        .map(|w| w.id.get())
+}
+
+pub(super) fn sync_focus(clients: &mut [ClientConn], state: &CompositorState) {
+    let focus = focused(state);
+    for client in clients {
+        client.focus_keys(focus);
+    }
+}
+
+pub(super) fn route(
+    clients: &mut [ClientConn],
+    state: &mut CompositorState,
+    action: Action,
+    time: u32,
+) -> &'static str {
+    match action {
+        Action::Pointer(x, y, button, scroll) => {
+            let target = match state.hit_test_at(x as f64, y as f64) {
+                Some((id, Target::Client { x, y })) => Some((
+                    id.get(),
+                    (x * 256.).round() as u32,
+                    (y * 256.).round() as u32,
+                )),
+                _ => None,
+            };
+            if let Some((id, _, _)) = target {
+                if button != 0
+                    && state
+                        .find_window(id)
+                        .is_some_and(|w| w.layer == SceneLayer::Toplevels)
+                {
+                    state.focus_window(id);
+                    let _ = state.write_windows_tsv();
+                    sync_focus(clients, state);
+                }
+            }
+            let mut delivered = false;
+            for c in clients {
+                delivered |= c.pointer(target, button, scroll, time);
+            }
+            if !delivered && (button != 0 || scroll != 0) {
+                return "No pointer target";
+            }
+        }
+        Action::Key(code, mask) => {
+            let focus = focused(state);
+            let mut delivered = false;
+            for c in clients {
+                for id in c.focus_keys(focus) {
+                    // XKB Shift, Control, Mod1, Mod4, Mod5 in the evdev map.
+                    let mods = (mask & 1) | ((mask & 6) << 1) | ((mask & 24) << 3);
+                    if mods != 0 {
+                        c.serial_event(id, 4, &[mods, 0, 0, 0]);
+                    }
+                    c.serial_event(id, 3, &[time, code, 1]);
+                    c.serial_event(id, 3, &[time, code, 0]);
+                    if mods != 0 {
+                        c.serial_event(id, 4, &[0, 0, 0, 0]);
+                    }
+                    delivered |= !c.dead;
+                }
+            }
+            if !delivered {
+                return "No keyboard target";
+            }
+        }
+    }
+    ""
+}

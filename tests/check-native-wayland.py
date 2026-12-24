@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Exercise real native clients through a private Rust compositor and MCP socket."""
+import argparse
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+import tempfile
+import time
+
+
+@contextlib.contextmanager
+def process(args, env, **kwargs):
+    child = subprocess.Popen(args, env=env, **kwargs)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def wait_until(check, message):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.08)
+    raise RuntimeError(message)
+
+
+def connected(path):
+    with socket.socket(socket.AF_UNIX) as probe:
+        try:
+            probe.connect(str(path))
+            return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            return False
+
+
+class Desktop:
+    def __init__(self, mcp, destination):
+        self.mcp = mcp
+        self.destination = destination
+        self.seq = 0
+        self.rpc("initialize", protocolVersion="2024-11-05", capabilities={},
+                 clientInfo={"name": "native-review", "version": "1"})
+        self.rpc("notifications/initialized")
+
+    def rpc(self, method, **params):
+        self.seq += 1
+        request = dict(jsonrpc="2.0", method=method, params=params)
+        if not method.startswith("notifications/"):
+            request["id"] = self.seq
+        print(json.dumps(request), file=self.mcp.stdin, flush=True)
+        if "id" not in request:
+            return
+        if not select.select([self.mcp.stdout], [], [], 90)[0]:
+            raise TimeoutError(method)
+        response = json.loads(self.mcp.stdout.readline())
+        if "error" in response or response["id"] != self.seq:
+            raise RuntimeError(response)
+        return response["result"]
+
+    def call(self, name, **args):
+        reply = self.rpc("tools/call", name=name, arguments=args)
+        if reply.get("isError"):
+            raise RuntimeError(reply["content"][0]["text"])
+        return reply["content"]
+
+    def windows(self):
+        return json.loads(self.call("desktop_state")[0]["text"])["windows"]
+
+    def capture(self, name):
+        reply = self.call("screenshot", maxWidth=1280)
+        data = base64.b64decode(next(c["data"] for c in reply if c["type"] == "image"), validate=True)
+        if not data:
+            raise RuntimeError("Empty frame")
+        (self.destination / (name + ".jpg")).write_bytes(data)
+        windows = self.windows()
+        (self.destination / (name + ".json")).write_text(json.dumps(windows, indent=2))
+        print(name, windows, flush=True)
+        return data
+
+    def expect(self, **fields):
+        def match():
+            wins = self.windows()
+            return len(wins) == 1 and all(wins[0][k] == v for k, v in fields.items())
+        wait_until(match, f"Expected one window matching {fields}")
+
+    def act(self, *steps):
+        self.call("desktop_actions", steps=list(steps))
+
+
+def click(x, y):
+    return dict(action="pointer", x=x, y=y, button="left")
+
+
+def review(bin_dir, destination, dark, root):
+    (root / ".config/finn").mkdir(parents=True)
+    (root / ".config/finn/settings").write_text(f"dark={int(dark)}\n")
+    marker = root / "login-user"
+    marker.write_text(f"review\n{os.getuid()}\n")
+    path = root / "wayland"
+    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
+               WAYLAND_DISPLAY=str(path), FINN_WAYLAND_SOCK=str(path))
+    server = [bin_dir / "finn-comp-rs", "--headless", "--socket", path,
+              "--state-dir", root, "--login-marker", marker, "--width", "1280",
+              "--height", "832", "--dark" if dark else "--light"]
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(process(server, env))
+        wait_until(lambda: connected(path), "No compositor listener")
+        mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, text=True))
+        desktop = Desktop(mcp, destination)
+        rest = desktop.capture("wallpaper")
+        settings = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
+        normal = dict(x=240, y=166, width=800, height=500, maximized=False, minimized=False)
+        desktop.expect(**normal, focused=True)
+        wid = desktop.windows()[0]["id"]
+        time.sleep(0.8)
+        about = desktop.capture("about")
+        desktop.act(dict(action="pointer", x=320, y=558))
+        time.sleep(0.4)
+        desktop.capture("hover")
+        desktop.act(click(320, 558))
+        time.sleep(1.3)
+        sound = desktop.capture("sound")
+        desktop.act(click(330, 247), dict(action="type", text="abo"))
+        time.sleep(0.6)
+        filtered = desktop.capture("filtered")
+        if len({rest, about, sound, filtered}) != 4:
+            raise RuntimeError("Expected distinct wallpaper, About, Sound and filtered frames")
+        desktop.act(dict(action="key", chord="Enter"), click(960, 186))
+        desktop.expect(x=0, y=0, width=1280, height=832, maximized=True)
+        time.sleep(0.8)
+        desktop.capture("maximized")
+        desktop.act(click(1200, 20))
+        desktop.expect(**normal)
+        time.sleep(0.8)
+        desktop.capture("restored")
+        desktop.act(click(990, 186))
+        desktop.expect(minimized=True, focused=False)
+        time.sleep(0.8)
+        if desktop.capture("minimized") != rest:
+            raise RuntimeError("Minimized client still visible")
+        desktop.act(dict(action="focus", id=wid))
+        desktop.expect(**normal, focused=True)
+        time.sleep(0.8)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally")
+        wait_until(lambda: not desktop.windows(), "Settings surface leaked")
+        calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], env))
+        desktop.expect(x=450, y=146, width=380, height=540, focused=True)
+        time.sleep(0.8)
+        desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
+        time.sleep(0.8)
+        desktop.capture("calculator")
+        desktop.act(click(810, 166))
+        if calc.wait(timeout=30):
+            raise RuntimeError("Calculator exited abnormally")
+        wait_until(lambda: not desktop.windows(), "Calculator surface leaked")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bin_dir", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--dark", action="store_true")
+    args = parser.parse_args()
+    if not os.getuid():
+        parser.error("Use an unprivileged Linux review account")
+    args.output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as runtime:
+        review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime))
