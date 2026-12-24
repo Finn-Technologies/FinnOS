@@ -24,9 +24,15 @@ cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${o
 for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
     install -m755 "$target/$profile/$bin" "$stage/bin/"
     if [[ "$profile" == debug ]]; then strip --strip-debug "$stage/bin/$bin"; fi
+    # Inspect the resolved chain too, since an SDK dependency can bring in a toolkit.
+    links=$(LC_ALL=C ldd "$stage/bin/$bin")
+    if grep -Eq '(^|[[:space:]/])lib(Qt[0-9A-Za-z]|gtk[-.]|gtkmm[-.])|=> not found' <<<"$links"; then
+        printf 'Unexpected UI toolkit or missing library in %s\n%s\n' "$bin" "$links" >&2
+        exit 1
+    fi
 done
 install -m644 LICENSE NOTICE CREDITS rust/Cargo.lock tests/check-native-{captures,wayland}.py \
-    tests/check-native-calculator.sh "$stage/"
+    tests/check-native-calculator.sh tests/bench-native-windows.py "$stage/"
 cat >"$stage/README.md" <<'GUIDE'
 # Native Wayland review
 
@@ -41,6 +47,7 @@ sha256sum -c SHA256SUMS
 python3 check-native-wayland.py bin captures/light
 python3 check-native-wayland.py bin captures/dark --dark
 python3 check-native-captures.py captures
+python3 bench-native-windows.py bin --cycles 30
 ```
 
 Append `--scale 2` to both Wayland commands for a 2560×1664 virtual display.

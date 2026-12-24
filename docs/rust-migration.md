@@ -1,6 +1,47 @@
 # Rust migration and verification
 
-The integration base is FinnOS main `2be9c33`. Keep shipping binaries and registry entries in place until the corresponding runtime passes feature and visual tests. Branch work stays local pending component review.
+The integration base is FinnOS main `2be9c33`. Keep shipping binaries and registry entries in place until the corresponding runtime passes feature and visual tests. The review branch is `codex/rust-settings-parity` in FinnOS, FinnOS-SDK, Settings and Calculator. Production pins and registry entries are unchanged.
+
+## Review checkpoint
+
+- [x] Use FinnOS with SDK `2160be1`, Settings `2222288` and Calculator
+  `2fc44e0` on the same review branch. Place the SDK in a sibling
+  `FinnOS-SDK` directory for the standalone path dependencies. FinnOS
+  `6ea2832` includes the latest native Calculator work. The separate
+  desktop commit preserves the pre-existing shell edits for review.
+- [x] Host lint, unit tests and ISO tree checks passed. The Python suite
+  ran 638 tests with 40 skipped. Strict Clippy passed for the native SDK,
+  Settings and Calculator. The two Linux guests each passed 271 Rust
+  workspace tests. The one ignored GTK terminal launch test passed separately
+  with VTE extracted in a private directory. GDK warned about the keyboard
+  seat in both runs. The Wayland traces show the seat advertised but no GTK
+  bind request. Verify keyboard interaction separately.
+- [x] Build with `bash vm/native-review.sh build/native-review release`
+  on ARM64 and use `debug` on the emulated x86_64 builder. Two builds
+  in each guest matched byte for byte. The packaging check rejects missing
+  libraries and Qt or GTK linkage in the four review executables. Follow
+  the extracted README as an unprivileged user. The review packages are
+  Linux programs for a private virtual output. UEFI images only check
+  bootloader handoff. Both handoff tests passed in QEMU.
+- [x] Use `tests/check-native-wayland.py` and `tests/check-native-captures.py`
+  to verify light and dark client captures at 1280×832 on both architectures
+  and at 2560×1664 on ARM64. Local review files are under
+  `build/native-review/` with the gallery in `captures.html`, checksums in
+  `SHA256SUMS` and raw evidence under `build/continuation/`. Preserve these
+  ignored directories before cleaning. The installed desktop captures are
+  from the older Qt session.
+- [x] Run `python3 tests/bench-native-windows.py PATH_TO_EXTRACTED_BIN`
+  on ARM64. After warm-up, 30 Settings cycles exercised maximize, restore,
+  minimize, refocus and close. The same server sampled every five cycles
+  held 26,156 KiB RSS and five open descriptors after close. The wallpaper
+  returned exactly. Median map observation was 86.81 ms including 80 ms
+  polling. Over 20 seconds idle the server used 0.01 CPU seconds and
+  Settings used less than one measured tick. Long-duration resource
+  growth and physical frame latency remain open.
+- [ ] Before production cutover, investigate the installed ARM desktop crash
+  and the GTK seat warning. Complete the parity gates below. The x86_64
+  guest is a generic Linux builder. Full installer media, branch CI, physical
+  devices and whole-desktop Figma pixel comparisons remain unverified.
 
 ## Session
 
@@ -67,7 +108,7 @@ No ownership changes were posted.
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
 | Settings | Native About, Sound, Appearance and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
-| Calculator | Existing expression engine, new keyboard and history tests | Editable selection, keyboard layouts, repeated operations, error history, accessibility and localization |
+| Calculator | Expression parser, repeated equals and read-only error history | Editable selection, keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
 | Notes, Viewer, Capture and Monitor | No production substitution | Document persistence, PDF and print workflow, recording permissions, telemetry and process actions |
@@ -172,8 +213,13 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   data-device support for Copy. No clipboard access is implied by a screenshot.
 - [ ] The older combined desktop preview still provides an editable GTK
   entry with text selection. The installed Qt client has a separate arithmetic
-  engine with error history and different operation semantics. Cover both
+  engine with immediate execution and different operation semantics. Cover both
   paths before removing them. No production registry or component pin changed.
+
+- [x] Repeated equals reuses the outer binary operation with its evaluated
+  right operand. Failed entries stay visible without accepting input. In the
+  ARM64 Sway run, independent clipboard reads confirmed 7 and then 5 after
+  entering 9 minus 2 and pressing equals twice following a division error.
 
 ### Buffer copy cost
 
