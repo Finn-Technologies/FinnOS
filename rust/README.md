@@ -93,3 +93,12 @@ standalone apps, printing, system, recovery and compatibility libraries,
 and tools for MCP, opening files, display, accounts, cursors, login and
 updates. Boot is an entry inspector. The shipping UEFI loader remains in
 src/boot. Elaris is an external Linux distribution of the browser.
+
+### Native Wayland selections
+
+Clients opt in with `Client::wants_clipboard`. Only expose Copy when
+`Input::can_copy` is true. `Input::copy` queues a text offer on the Wayland
+seat. The software compositor still lacks a data device. Verify transfers
+with an independent paste client on a compositor supporting selections.
+Use `Input::request_width` for responsive tools. The compositor retains
+control over maximized and fullscreen sizes.

@@ -127,6 +127,9 @@ pub struct Input {
     pub pressed: Action,
     pub focus: Action,
     pub shortcut: bool,
+    clipboard_available: bool,
+    pending_copy: Option<String>,
+    requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
     motions: Vec<(Action, ControlMotion)>,
     tracked_hover: Action,
@@ -135,6 +138,18 @@ pub struct Input {
     last_step: Option<Instant>,
 }
 impl Input {
+    pub fn can_copy(&self) -> bool {
+        self.clipboard_available
+    }
+    /// Queue a selection offer. Only a recipient can confirm a transfer.
+    pub fn copy(&mut self, text: &str) {
+        if self.can_copy() {
+            self.pending_copy = Some(text.to_owned());
+        }
+    }
+    pub fn request_width(&mut self, width: u32) {
+        self.requested_width = Some(width);
+    }
     pub fn hit(&self, x: f32, y: f32) -> Action {
         self.targets
             .iter()
@@ -330,6 +345,9 @@ impl Input {
 }
 
 pub trait Client {
+    fn wants_clipboard(&self) -> bool {
+        false
+    }
     fn initial_size(&self) -> (u32, u32) {
         (800, 500)
     }
@@ -457,7 +475,10 @@ impl<C: Client> App<C> {
         let win = Rc::new(events.create_window(attrs)?);
         #[cfg(target_os = "linux")]
         {
-            self.surface = Some(super::wayland::Presenter::new(win.clone())?);
+            let presenter =
+                super::wayland::Presenter::new(win.clone(), self.client.wants_clipboard())?;
+            self.input.clipboard_available = presenter.clipboard().is_some();
+            self.surface = Some(presenter);
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -710,6 +731,23 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             _ => return,
         };
+        #[cfg(target_os = "linux")]
+        if let Some(text) = i.pending_copy.take() {
+            if let Some(clipboard) = self.surface.as_ref().and_then(|s| s.clipboard()) {
+                clipboard.store(text);
+            }
+        }
+        if let Some(width) = i
+            .requested_width
+            .take()
+            .filter(|_| !win.is_maximized() && win.fullscreen().is_none())
+        {
+            let height = win
+                .inner_size()
+                .to_logical::<u32>(win.scale_factor())
+                .height;
+            let _ = win.request_inner_size(LogicalSize::new(width, height));
+        }
         if redraw {
             self.request_redraw(&win);
         } else if self.input.has_active_transitions() {

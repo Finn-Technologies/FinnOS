@@ -68,6 +68,7 @@ impl Dispatch<Manager, ()> for Events {
 }
 
 pub(super) struct Presenter {
+    clipboard: Option<smithay_clipboard::Clipboard>,
     buffers: Vec<Buffer>,
     pool: SlotPool,
     surface: WlSurface,
@@ -83,7 +84,7 @@ pub(super) struct Presenter {
 
 impl Presenter {
     #[allow(unsafe_code)]
-    pub(super) fn new(window: Rc<Window>) -> Result<Self> {
+    pub(super) fn new(window: Rc<Window>, wants_clipboard: bool) -> Result<Self> {
         let RawDisplayHandle::Wayland(display) = window.display_handle()?.as_raw() else {
             return Err("A Wayland display is required".into());
         };
@@ -111,7 +112,19 @@ impl Presenter {
         } else {
             None
         };
+        let clipboard = if wants_clipboard
+            && globals.contents().with_list(|list| {
+                list.iter().any(|g| g.interface == "wl_data_device_manager")
+                    && list.iter().any(|g| g.interface == "wl_seat")
+            }) {
+            // SAFETY: The worker joins on drop before the retained window and
+            // its display are released. It uses a separate Wayland event queue.
+            Some(unsafe { smithay_clipboard::Clipboard::new(display.display.as_ptr()) })
+        } else {
+            None
+        };
         Ok(Self {
+            clipboard,
             buffers: Vec::new(),
             pool,
             surface,
@@ -123,6 +136,10 @@ impl Presenter {
             _connection: connection,
             window,
         })
+    }
+
+    pub(super) fn clipboard(&self) -> Option<&smithay_clipboard::Clipboard> {
+        self.clipboard.as_ref()
     }
 
     pub(super) fn blur_supported(&self) -> bool {
