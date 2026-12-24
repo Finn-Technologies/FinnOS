@@ -579,10 +579,8 @@ fn parse_apple_model_id(raw: &str) -> Option<(MacBookFamily, i32, i32)> {
         (MacBookFamily::MacBookPro, r)
     } else if let Some(r) = s.strip_prefix("MacBookAir") {
         (MacBookFamily::MacBookAir, r)
-    } else if let Some(r) = s.strip_prefix("MacBook") {
-        (MacBookFamily::MacBook, r)
     } else {
-        return None;
+        (MacBookFamily::MacBook, s.strip_prefix("MacBook")?)
     };
     let (maj_s, min_s) = rest.split_once(',')?;
     if maj_s.is_empty()
