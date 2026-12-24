@@ -17,6 +17,8 @@
 #include <QDir>
 #include <QFile>
 #include <QSaveFile>
+#include <QTemporaryFile>
+#include <cerrno>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
@@ -750,13 +752,22 @@ void ShellCorona::publishBlurRects() {
     // clear can leave the previous hover rectangle on screen indefinitely.
     const auto publish = [&dir](const char* name, const QByteArray& data, QByteArray& previous) {
         if (!previous.isNull() && data == previous) return;
-        QSaveFile file(dir + QLatin1Char('/') + QString::fromLatin1(name));
-        if (!file.open(QIODevice::WriteOnly) ||
+        // The setup shell leaves files owned by its own UID. QSaveFile
+        // rejects those before considering the shared directory's rename rights.
+        const QString path = dir + QLatin1Char('/') + QString::fromLatin1(name);
+        QTemporaryFile file(path + QStringLiteral(".XXXXXX"));
+        if (!file.open() ||
             !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther) ||
-            file.write(data) != data.size() || !file.commit()) {
+            file.write(data) != data.size() || !file.flush()) {
             qWarning("Cannot publish %s: %s", name, qPrintable(file.errorString()));
             return;
         }
+        if (std::rename(QFile::encodeName(file.fileName()).constData(),
+                        QFile::encodeName(path).constData()) != 0) {
+            qWarning("Cannot replace %s: %s", name, std::strerror(errno));
+            return;
+        }
+        file.setAutoRemove(false);
         previous = data.isNull() ? QByteArray("") : data;
     };
     publish(finn::kBlurRectsFile, out, blur_rects_raw_);
