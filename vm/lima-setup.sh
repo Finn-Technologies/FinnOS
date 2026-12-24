@@ -5,7 +5,7 @@
 #   vm/lima-setup.sh             create (or reuse) the VM, then vm/deploy.sh
 #   FINN_LIMA_NAME=other ...     a second instance beside the first
 #
-# Needs `limactl` and `qemu-system-aarch64` (brew install lima qemu).
+# Needs `limactl` and `qemu-system-aarch64` (brew install lima qemu mtools).
 #
 # The image Lima can fetch is Arch Linux ARM from March 2022, and bringing
 # it to today is where a hand-made VM goes wrong, so the steps are here
@@ -18,14 +18,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 for tool in limactl qemu-system-aarch64; do
     command -v "$tool" >/dev/null 2>&1 ||
-        { echo "error: $tool is not installed (brew install lima qemu)" >&2; exit 1; }
+        { echo "error: $tool is not installed (brew install lima qemu mtools)" >&2; exit 1; }
 done
 
 guest() { limactl shell --workdir / "$NAME" sudo bash -c "$1"; }
 
 if ! limactl list -q 2>/dev/null | grep -qx "$NAME"; then
+    for tool in mcopy mmd mtype python3 clang make qemu-img; do
+        command -v "$tool" >/dev/null 2>&1 ||
+            { echo "error: $tool is required for the ARM boot image (brew install lima qemu mtools and install command line tools)" >&2; exit 1; }
+    done
     echo "==> creating the Lima instance $NAME"
     limactl create --name="$NAME" --tty=false "$ROOT/vm/lima.yaml"
+    # Recent QEMU firmware lacks the shell needed to run startup.nsh.
+    DIR="$(limactl list --format '{{.Dir}}' "$NAME")"
+    python3 "$ROOT/vm/lima-boot.py" "$DIR/disk"
 fi
 
 if [ "$(limactl list --format '{{.Status}}' "$NAME")" != "Running" ]; then

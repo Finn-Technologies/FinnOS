@@ -9,11 +9,13 @@ For AI agent and MCP-over-SSH setup, see [docs/mcp-and-vm.md](../docs/mcp-and-vm
 ## 1. Development VM Workflows
 
 ### Apple Silicon macOS (Lima + QEMU/HVF)
-Requires `brew install lima qemu`:
+Install the command line developer tools and run `brew install lima qemu mtools`. Start the development VM with
 ```sh
 vm/dev.sh
 ```
 Creates (or reuses) the `finnos` Lima instance defined in `vm/lima.yaml` (`aarch64`, 4 vCPUs, 6 GiB RAM, 30 GiB disk, `virtio-gpu` Cocoa display), upgrades the base cloud image in a single transaction, configures `eglfs_kms`, deploys the current tree, then watches for edits and redeploys automatically. Stop the watcher with `Ctrl-C`. The shell watcher uses `find` and `cksum`, with no extra host package. `FINN_WATCH_INTERVAL` and `FINN_WATCH_QUIET` tune its polling and save debounce in seconds.
+
+For a newly created instance, `lima-boot.py` builds the ARM FinnOS loader and gives the pinned builder disk a standard EFI fallback entry. This also boots on firmware without a built-in EFI shell. The original disk is retained as `disk.before-finn-boot`. Existing instances are left alone. To retry a failed setup, use a fresh instance name. A builder boot is separate from testing installed FinnOS media.
 
 Use `FINN_LIMA_NAME=preview vm/dev.sh` to select a different instance for the entire session. Edits saved during a build trigger another deploy after the files settle. If a build fails, the watcher stays active and retries on the next edit, including after a failed first build. Run `vm/lima-setup.sh` directly to deploy once.
 
