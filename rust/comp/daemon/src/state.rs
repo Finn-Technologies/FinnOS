@@ -69,12 +69,14 @@ impl ManagedWindow {
     }
 
     pub fn animated_rect(&self) -> Rect {
-        Rect {
-            x: self.motion.x.value.round() as i32,
-            y: self.motion.y.value.round() as i32,
-            width: self.motion.width.value.max(0.0).round() as u32,
-            height: self.motion.height.value.max(0.0).round() as u32,
-        }
+        // Rendering and hit testing must agree during the scale spring.
+        let axis = |origin: f64, length: f64| {
+            let size = (length * self.motion.scale.value).round().max(1.0);
+            ((origin + (length - size) * 0.5).round() as i32, size as u32)
+        };
+        let (x, width) = axis(self.motion.x.value, self.motion.width.value);
+        let (y, height) = axis(self.motion.y.value, self.motion.height.value);
+        Rect { x, y, width, height }
     }
 }
 
@@ -161,7 +163,8 @@ impl CompositorState {
         } else {
             None
         };
-        if layer == SceneLayer::Toplevels {
+        let mapped = rect.width > 0 && rect.height > 0;
+        if mapped && layer == SceneLayer::Toplevels {
             for w in &mut self.windows {
                 w.focused = false;
             }
@@ -172,11 +175,11 @@ impl CompositorState {
             title,
             layer,
             desktop,
-            mapped: true,
+            mapped,
             minimized: false,
             maximized: false,
             fullscreen: false,
-            focused: layer == SceneLayer::Toplevels,
+            focused: mapped && layer == SceneLayer::Toplevels,
             owner_pid,
             target_rect: rect,
             motion,
@@ -185,6 +188,57 @@ impl CompositorState {
         });
         self.bump_backdrop();
         id
+    }
+
+    pub fn commit_buffer(&mut self, id: u64, image: Option<crate::shm::Frame>, scale: u32) {
+        let (ow, oh) = (self.output_width, self.output_height);
+        let reduced = self.reduced_motion;
+        let output_scale = self.output_scale;
+        let Some(win) = self.find_window_mut(id) else { return };
+        let first = win.frame.is_none();
+        if let Some(frame) = &image {
+            if win.layer == SceneLayer::Toplevels && !win.fullscreen && !win.maximized {
+                // Use the client's chosen size until an explicit WM resize.
+                // Keep oversized content at its native scale and clip at the output.
+                let dimension = |px: usize| (px as u32 / scale).saturating_mul(output_scale);
+                let width = dimension(frame.width);
+                let height = dimension(frame.height);
+                let mut rect = win.target_rect;
+                if first {
+                    rect.x = (ow.saturating_sub(width) / 2) as i32;
+                    rect.y = (oh.saturating_sub(height) / 2) as i32;
+                }
+                rect.width = width;
+                rect.height = height;
+                if first {
+                    win.motion.begin_open(rect.x as f64, rect.y as f64, width as f64, height as f64, reduced);
+                } else if win.target_rect != rect {
+                    win.motion.set_target_rect(rect.x as f64, rect.y as f64, width as f64, height as f64, true);
+                }
+                win.target_rect = rect;
+            }
+        }
+        let was_focused = win.focused;
+        let activate = first && image.is_some() && win.layer == SceneLayer::Toplevels;
+        win.mapped = image.is_some();
+        win.frame = image;
+        if !win.mapped {
+            win.focused = false;
+            if was_focused {
+                self.restore_focus();
+            }
+        } else if activate {
+            self.focus_window(id);
+        }
+        self.bump_backdrop();
+    }
+
+    fn restore_focus(&mut self) {
+        if let Some(w) = self.windows.iter_mut().rev().find(|w| {
+            w.mapped && !w.minimized && w.desktop == Some(self.current_desktop)
+        }) {
+            w.focused = true;
+        }
     }
 
     pub fn find_window(&self, id: u64) -> Option<&ManagedWindow> {
@@ -212,6 +266,9 @@ impl CompositorState {
         target.focused = true;
         target.motion.opacity.set_target(1.0);
         target.motion.scale.set_target(1.0);
+        if self.reduced_motion {
+            target.motion.step(0.0, true);
+        }
         self.bump_backdrop();
         true
     }
@@ -221,9 +278,11 @@ impl CompositorState {
         let Some(w) = self.find_window_mut(id) else {
             return false;
         };
+        let was_focused = w.focused;
         w.minimized = true;
         w.focused = false;
         w.motion.begin_close(reduced);
+        if was_focused { self.restore_focus(); }
         self.bump_backdrop();
         true
     }
@@ -240,10 +299,12 @@ impl CompositorState {
     }
 
     pub fn close_window(&mut self, id: u64) -> bool {
+        let focused = self.find_window(id).is_some_and(|w| w.focused);
         let before = self.windows.len();
         self.windows.retain(|w| w.id.get() != id);
         let removed = self.windows.len() != before;
         if removed {
+            if focused { self.restore_focus(); }
             self.bump_backdrop();
         }
         removed
@@ -529,7 +590,6 @@ impl CompositorState {
             .enumerate()
             .filter(|(_, win)| {
                 win.mapped
-                    && !win.minimized
                     && win.motion.opacity.value > 0.01
                     && win.desktop.is_none_or(|d| d == self.current_desktop)
             })
@@ -754,6 +814,30 @@ mod tests {
         assert_eq!(cache.cache_misses, 1);
         assert_eq!(cache.cache_hits, 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commit_centres_client_pixels_once_and_preserves_resize_origin() {
+        let dir = test_temp_dir("commit");
+        let mut st = mk_state(&dir);
+        st.output_height = 832;
+        st.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
+        let id = st.add_window(SceneLayer::Toplevels, "".into(), "".into(), rect, 100).get();
+        let image = |width, height| Some(crate::shm::Frame {
+            width, height, pixels: vec![0xffabc123; width * height].into(),
+        });
+        st.commit_buffer(id, image(1600, 1000), 2);
+        let expected = Rect { x: 240, y: 166, width: 800, height: 500 };
+        assert_eq!(st.find_window(id).unwrap().animated_rect(), expected);
+        st.commit_buffer(id, image(380, 540), 1);
+        assert_eq!(st.find_window(id).unwrap().target_rect, Rect { width: 380, height: 540, ..expected });
+        st.commit_buffer(id, None, 1);
+        assert!(st.hit_test_at(260., 190.).is_none());
+        st.output_scale = 2;
+        st.commit_buffer(id, image(760, 1080), 2);
+        assert_eq!(st.find_window(id).unwrap().animated_rect(), Rect { x: 260, y: 0, width: 760, height: 1080 });
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

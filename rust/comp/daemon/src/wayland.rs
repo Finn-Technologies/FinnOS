@@ -172,6 +172,16 @@ enum ObjKind {
     FinnDesktop,
 }
 
+#[derive(Default)]
+struct SurfaceState {
+    attachment: Option<u32>,
+    scale: Option<u32>,
+    pending_scale: Option<u32>,
+    initial_configure: Option<(u32, u32)>,
+    pending_callbacks: Vec<u32>,
+    committed_callbacks: Vec<u32>,
+}
+
 struct ClientConn {
     stream: UnixStream,
     peer_uid: u32,
@@ -179,7 +189,7 @@ struct ClientConn {
     rx_buf: Vec<u8>,
     rx_fds: Vec<OwnedFd>,
     objects: HashMap<u32, ObjKind>,
-    pending: HashMap<u32, u32>,
+    surfaces: HashMap<u32, SurfaceState>,
     serial: u32,
     dead: bool,
 }
@@ -195,7 +205,7 @@ impl ClientConn {
             peer_pid,
             rx_buf: Vec::new(),
             rx_fds: Vec::new(),
-            pending: HashMap::new(),
+            surfaces: HashMap::new(),
             objects,
             serial: 1,
             dead: false,
@@ -496,6 +506,7 @@ fn dispatch_message(
         ObjKind::Compositor => match opcode {
             0 => {
                 if let Some(surf_id) = r.u32() {
+                    conn.surfaces.insert(surf_id, SurfaceState::default());
                     conn.objects
                         .insert(surf_id, ObjKind::Surface { window_id: None });
                 }
@@ -543,7 +554,11 @@ fn dispatch_message(
             _ => {}
         },
         ObjKind::Buffer(_) | ObjKind::Region if opcode == 0 => {
-            conn.pending.retain(|_, id| *id != obj_id);
+            for surface in conn.surfaces.values_mut() {
+                if surface.attachment == Some(obj_id) {
+                    surface.attachment = None;
+                }
+            }
             conn.objects.remove(&obj_id);
             conn.send_delete_id(obj_id);
         }
@@ -553,10 +568,14 @@ fn dispatch_message(
                 if id != 0 && !matches!(conn.objects.get(&id), Some(ObjKind::Buffer(_))) {
                     return conn.send_error(obj_id, 0, "unknown buffer");
                 }
-                conn.pending.insert(obj_id, id);
+                conn.surfaces.get_mut(&obj_id).unwrap().attachment = Some(id);
             }
             0 => {
-                conn.pending.remove(&obj_id);
+                if let Some(surface) = conn.surfaces.remove(&obj_id) {
+                    for cb in surface.pending_callbacks.into_iter().chain(surface.committed_callbacks) {
+                        conn.send_delete_id(cb);
+                    }
+                }
                 if let Some(wid) = window_id {
                     state.close_window(wid);
                     let _ = state.write_windows_tsv();
@@ -565,13 +584,37 @@ fn dispatch_message(
                 conn.send_delete_id(obj_id);
             }
             3 => {
-                if let Some(cb) = r.u32() {
-                    let s = conn.next_serial();
-                    conn.send_callback_done(cb, s);
+                let Some(cb) = r.u32() else { return conn.send_error(obj_id, 0, "missing callback") };
+                let surface = conn.surfaces.get_mut(&obj_id).unwrap();
+                if surface.pending_callbacks.len() + surface.committed_callbacks.len() >= 256 {
+                    return conn.send_error(obj_id, 0, "too many outstanding frame callbacks");
                 }
+                surface.pending_callbacks.push(cb);
+            }
+            8 => {
+                let Some(scale) = r.i32().filter(|s| *s > 0) else {
+                    return conn.send_error(obj_id, 0, "invalid buffer scale");
+                };
+                conn.surfaces.get_mut(&obj_id).unwrap().pending_scale = Some(scale as u32);
             }
             6 => {
-                if let Some(id) = conn.pending.remove(&obj_id) {
+                let surface = conn.surfaces.get_mut(&obj_id).unwrap();
+                surface.committed_callbacks.append(&mut surface.pending_callbacks);
+                surface.scale = surface.pending_scale.take().or(surface.scale);
+                let scale = surface.scale.unwrap_or(1);
+                let attachment = surface.attachment.take();
+                if let Some((xdg, top)) = surface.initial_configure.take() {
+                    // Zero dimensions let the client choose its initial logical size.
+                    let mut tc = WireBuf::new(top, 0);
+                    tc.i32(0);
+                    tc.i32(0);
+                    tc.array(&[]);
+                    conn.send(tc.finish(), &[]);
+                    let mut sc = WireBuf::new(xdg, 0);
+                    sc.u32(conn.next_serial());
+                    conn.send(sc.finish(), &[]);
+                }
+                if let Some(id) = attachment {
                     let image = match conn.objects.get(&id) {
                         Some(ObjKind::Buffer(buffer)) => {
                             let Ok(image) = buffer.snapshot() else {
@@ -582,13 +625,14 @@ fn dispatch_message(
                         }
                         _ => None,
                     };
-                    if let Some(win) = window_id.and_then(|wid| state.find_window_mut(wid)) {
-                        win.mapped = image.is_some();
-                        win.frame = image;
+                    if let Some(wid) = window_id {
+                        if image.as_ref().is_some_and(|im| im.width as u32 % scale != 0 || im.height as u32 % scale != 0) {
+                            return conn.send_error(obj_id, 2, "buffer size is not divisible by scale");
+                        }
+                        state.commit_buffer(wid, image, scale);
+                        let _ = state.write_windows_tsv();
                     }
-                    let _ = state.write_windows_tsv();
                 }
-                state.bump_backdrop();
             }
             _ => {}
         },
@@ -617,12 +661,11 @@ fn dispatch_message(
             }
             1 => {
                 if let Some(top_id) = r.u32() {
-                    let default_rect = Rect {
-                        x: 96,
-                        y: 72,
-                        width: (state.output_width * 2 / 3).max(400),
-                        height: (state.output_height * 2 / 3).max(300),
+                    let Some(surface) = conn.surfaces.get_mut(&surface_obj) else {
+                        return conn.send_error(obj_id, 0, "missing surface");
                     };
+                    surface.initial_configure = Some((obj_id, top_id));
+                    let default_rect = Rect { x: 0, y: 0, width: 0, height: 0 };
                     let wid = state
                         .add_window(
                             SceneLayer::Toplevels,
@@ -638,18 +681,6 @@ fn dispatch_message(
                     }
                     conn.objects
                         .insert(top_id, ObjKind::XdgToplevel { window_id: wid });
-                    let _ = state.write_windows_tsv();
-
-                    let mut tc = WireBuf::new(top_id, 0); // xdg_toplevel.configure
-                    tc.i32(default_rect.width as i32);
-                    tc.i32(default_rect.height as i32);
-                    tc.array(&[]);
-                    conn.send(tc.finish(), &[]);
-
-                    let serial = conn.next_serial();
-                    let mut sc = WireBuf::new(obj_id, 0); // xdg_surface.configure
-                    sc.u32(serial);
-                    conn.send(sc.finish(), &[]);
                 }
             }
             _ => {}
@@ -936,7 +967,9 @@ pub fn run_server(
 
     let mut clients: Vec<ClientConn> = Vec::new();
     let mut animating = false;
-    let mut last_tick = Instant::now();
+    let epoch = Instant::now();
+    let mut last_tick = epoch;
+    let mut last_frame = epoch;
 
     while !shutdown.load(Ordering::Relaxed) {
         let mut pfds = Vec::with_capacity(clients.len() + 1);
@@ -952,7 +985,12 @@ pub fn run_server(
                 revents: 0,
             });
         }
-        let timeout_ms = if animating { ANIM_POLL_MS } else { IDLE_POLL_MS };
+        let waiting = clients.iter().any(|c| c.surfaces.values().any(|s| !s.committed_callbacks.is_empty()));
+        let timeout_ms = if animating || waiting {
+            (ANIM_POLL_MS - last_frame.elapsed().as_millis().min(ANIM_POLL_MS as u128) as i32).max(0)
+        } else {
+            IDLE_POLL_MS
+        };
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms) };
         if rc < 0 {
             let err = Error::last_os_error();
@@ -1002,6 +1040,21 @@ pub fn run_server(
         let dt = now.duration_since(last_tick).as_secs_f64();
         last_tick = now;
         animating = state.step_animations(dt.min(0.05)) || changed;
+        // The headless output has a software frame clock. A callback belongs
+        // to the next commit, never to the frame request itself.
+        if now.duration_since(last_frame).as_millis() >= ANIM_POLL_MS as u128 {
+            last_frame = now;
+            let timestamp = now.duration_since(epoch).as_millis() as u32;
+            for client in &mut clients {
+                let mut ready = Vec::new();
+                for surface in client.surfaces.values_mut() {
+                    ready.append(&mut surface.committed_callbacks);
+                }
+                for cb in ready {
+                    client.send_callback_done(cb, timestamp);
+                }
+            }
+        }
         if changed {
             let _ = state.write_windows_tsv();
         }
@@ -1142,6 +1195,8 @@ mod tests {
         set_title.string("Example Surface");
         send_with_fds(fd, &set_title.finish(), &[]).unwrap();
 
+        send_with_fds(fd, &WireBuf::new(10, 6).finish(), &[]).unwrap();
+
         // 4. Create a LayerOverlay surface to verify zwlr_layer_shell_v1
         let mut cs2 = WireBuf::new(3, 0);
         cs2.u32(20);
@@ -1167,6 +1222,15 @@ mod tests {
         }
         send_with_fds(fd, &buf.finish(), &[]).unwrap();
         send_with_fds(fd, &WireBuf::new(30, 1).finish(), &[]).unwrap();
+        let mut attach_top = WireBuf::new(10, 1);
+        attach_top.u32(31);
+        attach_top.i32(0);
+        attach_top.i32(0);
+        send_with_fds(fd, &attach_top.finish(), &[]).unwrap();
+        send_with_fds(fd, &WireBuf::new(10, 6).finish(), &[]).unwrap();
+        let mut cb = WireBuf::new(10, 3);
+        cb.u32(32);
+        send_with_fds(fd, &cb.finish(), &[]).unwrap();
         let mut attach = WireBuf::new(20, 1);
         attach.u32(31);
         attach.i32(0);
@@ -1194,6 +1258,14 @@ mod tests {
         }));
 
         assert!(msgs.iter().any(|(obj, op, _)| (*obj, *op) == (31, 0)));
+        assert!(msgs.iter().any(|(o, op, p)| (*o, *op) == (12, 0) && p[..8] == [0; 8]));
+        assert!(!msgs.iter().any(|(o, _, _)| *o == 32));
+        send_with_fds(fd, &WireBuf::new(10, 6).finish(), &[]).unwrap();
+        let (obj, op, data) = read_wire_msg(&mut cli, &mut raw, &mut fds);
+        assert_eq!((obj, op), (32, 0));
+        assert!(WireReader::new(&data).u32().unwrap() >= ANIM_POLL_MS as u32);
+        let (obj, op, data) = read_wire_msg(&mut cli, &mut raw, &mut fds);
+        assert_eq!((obj, op, WireReader::new(&data).u32()), (1, 1, Some(32)));
         send_with_fds(fd, &WireBuf::new(31, 0).finish(), &[]).unwrap();
 
         // 5. Capture a real memfd RGB32 frame over SCM_RIGHTS.

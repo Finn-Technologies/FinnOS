@@ -48,7 +48,7 @@ impl SceneLayer {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,

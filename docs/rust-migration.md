@@ -108,3 +108,11 @@ Do not overwrite its diverging implementation with the integration copy.
   builder observed a socket path before the listener was ready and refused
   the first connection. The compositor suite and 15 additional consecutive
   registry, buffer and capture runs passed on each Linux architecture.
+- [x] Let xdg clients choose their initial size, place them on buffer commit
+  and use the same animated bounds for drawing and hit testing. At 1280×832
+  the ARM64 headless compositor reported the native Settings client at
+  (240, 166) with an 800×500 buffer. The previous forced size was 853×554.
+- [x] Defer wl_surface frame callbacks until a commit and the virtual output
+  tick. Tests distinguish callbacks on different surfaces, check callback
+  retirement and exercise 1× and 2× buffer sizing. Physical display timing,
+  presentation feedback, client shadows and full xdg state remain open.
