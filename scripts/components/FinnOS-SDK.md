@@ -1,15 +1,19 @@
 # FinnOS SDK for Rust
 
-Pure-Rust, zero-subprocess UI SDK, session client, system telemetry, and recovery library for [FinnOS](https://github.com/Finn-Technologies/FinnOS).
+Rust UI libraries, session client, system telemetry, and recovery library for [FinnOS](https://github.com/Finn-Technologies/FinnOS).
 
 ## Workspace Crates
 
 | Crate | Path | Role |
 | --- | --- | --- |
+| `finn-native` | `rust/native` | Experimental GTK-free Wayland clients with Fixel Display text shaping, token-based cards, input and window controls |
+| `finn-printing` | `rust/printing` | CUPS command-line client, job tickets, page ranges and printer capabilities |
 | `finn-ui` | `rust/ui` | Glass widgets (`GlassWindow`, `GlassSidebar`, `GlassHeroCard`, `GlassCard`, `GlassRowGroup`, `GlassSwitch`, `GlassSlider`, `NotificationCard`, `WindowControlsPill`, `BlurPublisher`), 60fps spring physics, pure-Rust `resvg`/`image` media decoding (zero `glycin`/`bwrap` subprocesses), Figma tokens, and live theme watching |
 | `finn-session-client` | `rust/session` | Session broker client (`list`, `launch`, `power`) and `finn-session-rs` binary |
 | `finn-system` | `rust/system` | Hardware, display/EDID, backlight, battery, loadavg, account, and login protocol helpers |
 | `finn-recovery` | `rust/recovery` | Pure-Rust read-only disk inventory (`lsblk` JSON parser), OS detection, and SHA-512 verification |
+
+Run `cargo test --locked -p finn-native -p finn-printing` to check the native controls and printing logic without GTK. The existing `finn-ui` crate still requires GTK. Rust recovery plans are for review only. Use the installed recovery program for disk changes.
 
 ## Requirements
 

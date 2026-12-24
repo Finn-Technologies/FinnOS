@@ -27,7 +27,8 @@ APPS = {
 
 SOURCES = {
     "FinnOS-SDK": (
-        "rust/ui rust/session rust/system rust/recovery ui/_tokens.fui "
+        "rust/ui rust/native rust/printing rust/session rust/system rust/recovery ui/_tokens.fui "
+        "assets/fonts/FixelDisplay/FixelDisplay-Regular.otf "
         "src/common/paths.hpp assets/apps.registry assets/icons/apps "
         "assets/icons/shell/info.svg assets/icons/LICENSE-hugeicons.md"
     ),
@@ -46,7 +47,7 @@ SOURCES = {
 }
 
 MEMBERS = {
-    "FinnOS-SDK": ["rust/ui", "rust/session", "rust/system", "rust/recovery"],
+    "FinnOS-SDK": ["rust/ui", "rust/native", "rust/printing", "rust/session", "rust/system", "rust/recovery"],
     "Finn-System-UI": ["rust/shell", "rust/desktop", "rust/settings"],
     **{repo: [f"rust/apps/{app_id}"] for repo, app_id in APPS.items()},
 }
