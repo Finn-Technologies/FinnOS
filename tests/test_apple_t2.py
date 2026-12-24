@@ -575,6 +575,8 @@ class T2FirmwareTest(unittest.TestCase):
 
     def test_archive_accepts_brcm_prefix_and_ignores_unrelated_files(self):
         self.pack([
+            ("brcm/", (tarfile.DIRTYPE, "")),
+            ("./brcm/", (tarfile.DIRTYPE, "")),
             ("brcm/" + WIFI, b"wifi"),
             ("brcm/brcmfmac4377b3-pcie.apple,fiji.txt", b"txt"),
             ("brcm/README.txt", b"not firmware"),

@@ -131,6 +131,8 @@ def select_files(archive, profile):
             entries += 1
             if entries > MAX_ENTRIES:
                 raise ValueError("Archive has too many entries")
+            if member.isdir():
+                continue
             name = archive_member_name(member.name)
             if not (WIFI.fullmatch(name) or BLUETOOTH.fullmatch(name)):
                 continue
