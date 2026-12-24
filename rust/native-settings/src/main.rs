@@ -310,6 +310,13 @@ impl Client for Settings {
         true
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
+        if i.shortcut {
+            if matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")) {
+                self.menu = true;
+                i.focus = Action::Control(SEARCH);
+            }
+            return;
+        }
         match key {
             Key::Named(NamedKey::Escape) => {
                 self.query.clear();

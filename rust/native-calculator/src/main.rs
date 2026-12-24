@@ -19,6 +19,9 @@ const MAX_HISTORY: usize = 50;
 const ID_MODE: usize = 0;
 const ID_SCI: usize = 1;
 const ID_HIST: usize = 2;
+const NEWER: usize = 4;
+const OLDER: usize = 5;
+const PAGE: usize = 3;
 const ID_BKSP: usize = 3;
 const ID_STD_BASE: usize = 10;
 const ID_SCI_BASE: usize = 40;
@@ -55,6 +58,7 @@ struct Calculator {
     sci: bool,
     hist_open: bool,
     history: Vec<HistoryEntry>,
+    offset: usize,
 }
 
 impl Calculator {
@@ -68,6 +72,7 @@ impl Calculator {
             sci: false,
             hist_open: false,
             history: Vec::new(),
+            offset: 0,
         }
     }
     fn clear(&mut self) {
@@ -143,6 +148,7 @@ impl Calculator {
                     },
                 );
                 self.history.truncate(MAX_HISTORY);
+                self.offset = 0;
             }
             Err(msg) => {
                 self.subtitle = raw;
@@ -210,20 +216,44 @@ impl Calculator {
             );
             return;
         }
-        let rows = self.history.len().min(3);
+        let rows = (self.history.len() - self.offset).min(PAGE);
+        let paging = self.history.len() > PAGE;
+        if paging {
+            let x = area.0 + area.2 - 68.;
+            if self.offset > 0 {
+                i.button(f, Area(x, area.1 + 6., 62., 28.), NEWER, "Newer", false);
+            }
+            if self.offset + PAGE < self.history.len() {
+                i.button(f, Area(x, area.1 + 74., 62., 28.), OLDER, "Older", false);
+            }
+            let count = format!(
+                "{} / {}",
+                self.offset / PAGE + 1,
+                self.history.len().div_ceil(PAGE)
+            );
+            let len = f.measure(&count, LABEL);
+            f.label(
+                &count,
+                x + (62. - len) * 0.5,
+                area.1 + 54.,
+                LABEL,
+                62.,
+                WINDOW_CAPTION,
+            );
+        }
         let pad = 6.;
         let row_h = ((area.3 - 2. * pad - SP_1 * (rows - 1) as f32) / rows as f32).max(24.);
-        for (idx, e) in self.history.iter().take(rows).enumerate() {
+        for (idx, e) in self.history.iter().skip(self.offset).take(rows).enumerate() {
             let row = Area(
                 area.0 + pad,
                 area.1 + pad + idx as f32 * (row_h + SP_1),
-                area.2 - 2. * pad,
+                area.2 - 2. * pad - if paging { 68. } else { 0. },
                 row_h,
             );
             i.button(
                 f,
                 row,
-                ID_HIST_BASE + idx,
+                ID_HIST_BASE + self.offset + idx,
                 &format!("{} = {}", e.expr, e.result),
                 false,
             );
@@ -312,6 +342,10 @@ impl Client for Calculator {
             ID_SCI => self.sci = !self.sci,
             ID_HIST => self.hist_open = !self.hist_open,
             ID_BKSP => self.backspace(),
+            NEWER if self.hist_open => self.offset = self.offset.saturating_sub(PAGE),
+            OLDER if self.hist_open && self.offset + PAGE < self.history.len() => {
+                self.offset += PAGE
+            }
             id if (ID_STD_BASE..ID_STD_BASE + 20).contains(&id) => {
                 let idx = id - ID_STD_BASE;
                 match STD_KEYS[idx / 4][idx % 4] {
@@ -331,7 +365,19 @@ impl Client for Calculator {
         }
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
+        if i.shortcut {
+            if let Key::Character(c) = key {
+                match c.to_ascii_lowercase().as_str() {
+                    "s" => self.activate(ID_SCI, i),
+                    "h" => self.activate(ID_HIST, i),
+                    _ => {}
+                }
+            }
+            return;
+        }
         match key {
+            Key::Named(NamedKey::PageDown) => self.activate(OLDER, i),
+            Key::Named(NamedKey::PageUp) => self.activate(NEWER, i),
             Key::Named(NamedKey::Enter) => self.eval(),
             Key::Named(NamedKey::Space) => {
                 if let Action::Control(id) = i.focus {
@@ -376,6 +422,37 @@ fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn all_fifty_history_entries_are_reachable_and_shortcuts_do_not_type() {
+        let mut calc = Calculator::new();
+        let mut i = Input::default();
+        for n in 1..=53 {
+            calc.expr = n.to_string();
+            calc.eval();
+        }
+        i.shortcut = true;
+        for key in ["s", "h", "c"] {
+            calc.key(&Key::Character(key.into()), &mut i)
+        }
+        assert!(calc.sci && calc.hist_open);
+        assert_eq!(calc.expr, "53");
+        i.shortcut = false;
+        for _ in 0..20 {
+            calc.key(&Key::Named(NamedKey::PageDown), &mut i)
+        }
+        assert_eq!(calc.offset, 48);
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        calc.paint(&mut f, &mut i, 360., 480.);
+        assert_eq!(i.hit(40., 245.), Action::Control(ID_HIST_BASE + 49));
+        calc.activate(ID_HIST_BASE + 49, &mut i);
+        assert_eq!(calc.expr, "4");
+        calc.key(&Key::Named(NamedKey::PageUp), &mut i);
+        assert_eq!(calc.offset, 45);
+        calc.eval();
+        assert_eq!(calc.offset, 0);
+    }
 
     #[test]
     fn compact_scientific_and_history_layouts_register_targets() {

@@ -30,6 +30,7 @@ pub struct Input {
     pub hover: Action,
     pub pressed: Action,
     pub focus: Action,
+    pub shortcut: bool,
     targets: Vec<(Area, Action)>,
 }
 impl Input {
@@ -204,7 +205,14 @@ impl<C: Client> App<C> {
             h.get() as f32 / scale,
         );
         // A filter or resize can move a target without a pointer event.
-        self.input.hover = self.input.hit(self.cursor.0, self.cursor.1);
+        let hover = self.input.hit(self.cursor.0, self.cursor.1);
+        if self.input.hover != hover {
+            self.input.hover = hover;
+            win.request_redraw();
+        }
+        if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
+            self.input.focus = Action::None;
+        }
         surface.resize(w, h)?;
         let mut buf = surface.buffer_mut()?;
         for (dst, src) in buf.iter_mut().zip(f.pixels.pixels()) {
@@ -263,7 +271,12 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
                 i.hover = next;
             }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+            WindowEvent::Focused(false) => {
+                self.shift = false;
+                i.shortcut = false;
+                i.pressed = Action::None;
+            }
+            WindowEvent::CursorLeft { .. } => {
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.pressed = Action::None;
@@ -304,6 +317,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::ModifiersChanged(s) => {
                 self.shift = s.state().shift_key();
+                i.shortcut = s.state().control_key() || s.state().super_key();
                 return;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {

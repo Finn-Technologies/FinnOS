@@ -32,3 +32,8 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five system sound rows in frame 71:54 are unavailable until an interface sound service and sound set ship. No preference writes are made by these rows.
 - [ ] Verify device switching, hotplug, physical output levels and the full Settings handoff. The current native client reads levels on entry, after its own changes and on explicit refresh.
+
+### Keyboard and history
+
+- [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
+- [ ] Port clipboard integration and check input method support.
