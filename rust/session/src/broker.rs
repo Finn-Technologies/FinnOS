@@ -370,6 +370,18 @@ pub fn current_euid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+// The host test suite must exercise kernel credentials even without Linux SO_PEERCRED.
+#[cfg(target_os = "macos")]
+pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: stream owns a valid descriptor and both outputs live through the call.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+#[cfg(not(target_os = "macos"))]
 /// Reads the kernel-authenticated peer UID via `SO_PEERCRED`.
 pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     let mut cred = libc::ucred {
@@ -777,19 +789,15 @@ mod tests {
         os::unix::fs::PermissionsExt,
         sync::Arc,
         thread,
-        time::{SystemTime, UNIX_EPOCH},
+        sync::atomic::AtomicUsize,
     };
 
     fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = env::temp_dir().join(format!(
-            "finn-session-test-{label}-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        // macOS supplies a long per-user TMPDIR and only 104 bytes for sun_path.
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = env::temp_dir().join(format!("fs-{}-{id}-{label}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
         dir
     }
 
