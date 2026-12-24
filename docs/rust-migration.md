@@ -6,3 +6,8 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 
 - [x] Run all 14 Rust session tests on macOS, including kernel peer identity, rejected UIDs, socket ownership, framing, registry and launch validation. Use `cargo test --locked --manifest-path rust/Cargo.toml -p finn-session-client`. The host broker uses getpeereid. Linux retains SO_PEERCRED.
 - [ ] Repeat on Linux for both target architectures. Compare the registry, Store, Android and file-open behavior with the installed broker before switching services.
+
+## Recovery
+
+- [x] Add 12 host regression tests to the original six. Exercise offline digest checks, firmware, capacity floors, target selection, repair and disk operation plans without invoking disk tools.
+- [ ] Keep the shipping installer authoritative. The Rust planner still needs the current installer argument contract, disk identity revalidation, mounted-root and A/B guards, owner-signed media rules and geometry checks. A successful plan alone does not establish that it is safe to execute.
