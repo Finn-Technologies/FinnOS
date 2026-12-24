@@ -60,3 +60,11 @@ state. While locked, a miss must discard the event. Remove lock surfaces on
 unlock. Within each layer, focus adds 500 positions as in the original model.
 Priority compares layers first so even a large stack cannot cross a layer
 boundary.
+
+### Comparing glass performance
+
+From the repository root, run `tests/bench-rust-glass.sh [baseline-revision]`.
+The default baseline is 2be9c33. It compiles both implementations into one
+optimized test program, asserts identical pixels and alternates execution
+order over 15 rounds. The measurements cover CPU math only. They exclude
+Wayland transport, presentation, input and scheduling delays in a real desktop.
