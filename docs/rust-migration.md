@@ -940,7 +940,13 @@ presentation latency and sustained frame rate still need measurement.
   or F5 reloads the saved preferences after a concurrent change.
   The chooser reads installed and imported WebP files, three per page.
   Each directory is limited to 64 regular images up to 32 MiB each
-  from its first 1,024 entries. The `dwebp` helper runs off the UI
+  from its first 1,024 entries. If the active desktop or lock image
+  is outside that listing, the chooser checks its saved absolute
+  path against the same regular-file, type and size limits. It does
+  not scan the image's parent directory. Opening the chooser shows
+  the desktop selection. Switching targets reveals the corresponding
+  page when possible. Page Up and Page Down move between pages, and
+  Home and End jump to the first and last. The `dwebp` helper runs off the UI
   thread. Previews outside the size or time limits and missing tools
   leave the affected images unselectable. Opening the gallery never
   imports or removes a picture. Use full Appearance for other formats
@@ -949,6 +955,9 @@ presentation latency and sustained frame rate still need measurement.
   saved matching preferences. Both builds of the C++ parser read all
   three cases. At 360×480 the gallery comparisons found three pixels
   differing by one blue level. The decoder outputs also varied slightly.
+  The `--wallpaper-editor` test also puts custom active files on
+  separate pages, changes targets, replaces a previewed file with
+  one of the same size and checks that saving requires a fresh preview.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run

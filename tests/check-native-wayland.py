@@ -1318,7 +1318,8 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         wait_until(lambda: values() == expected, "Incorrect wallpaper settings")
         if len(prefs.read_text().splitlines()) != len(expected):
             raise RuntimeError("Duplicate or missing preference keys")
-        (desktop.destination / name).write_text(prefs.read_text().replace(str(gallery), "GALLERY"))
+        content = prefs.read_text().replace(str(gallery), "GALLERY").replace(str(root), "HOME")
+        (desktop.destination / name).write_text(content)
         wait_until(lambda: not thumbnails(desktop.screenshot()), "Gallery did not close")
         pause(0.3)
 
@@ -1380,11 +1381,60 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.still("gallery-retry", enabled)
         desktop.act(click(911, 596))
         verify(dict(original, lock_wallpaper=""), "wallpaper-saved.txt")
+
+        # Installed Settings keeps the two active paths even when they
+        # are not in a scanned directory. Put them on separate pages.
+        extra = gallery / "w-sample.webp"
+        shutil.copyfile(assets / "default.webp", extra)
+        os.utime(extra, (100, 100))
+        folder = root / "active"
+        folder.mkdir()
+        shore, night = folder / "shore.webp", folder / "night.webp"
+        shutil.copyfile(assets / "dunes.webp", shore)
+        shutil.copyfile(assets / "dark.webp", night)
+        active = dict(original, wallpaper=str(shore), lock_wallpaper=str(night))
+        prefs.write_text("".join(f"{k}={v}\n" for k, v in active.items()))
+
+        def current(data, lock=False):
+            with Image.open(io.BytesIO(data)) as image:
+                preview = ImageStat.Stat(image.crop((519, 327, 655, 396)).convert("RGB"))
+                if lock:
+                    return preview.mean[0] < 105 and max(preview.stddev) > 20 and not thumbnails(data)
+                last = ImageStat.Stat(image.crop((875, 327, 1011, 396)).convert("RGB"))
+                return preview.mean[0] > 175 and max(preview.stddev) > 10 and max(last.stddev) > 25
+
+        desktop.act(click(934, 596))
+        desktop.still("active-desktop", current)
+        desktop.act(click(768, 288))
+        desktop.still("active-lock", lambda data: current(data, lock=True))
+        desktop.act(dict(action="key", chord="Home"))
+        desktop.still("first", thumbnails)
+        desktop.act(dict(action="key", chord="End"))
+        desktop.still("last", lambda data: current(data, lock=True))
+        desktop.act(click(585, 288))
+        desktop.still("active-return", current)
+        desktop.act(click(943, 286), click(943, 360))
+        desktop.still("active-draft", lambda data: current(data) and enabled(data))
+        # Replace the previewed file, at the same path and byte length.
+        newer = folder / "replacement.webp"
+        shutil.copyfile(shore, newer)
+        newer.replace(shore)
+        desktop.act(click(911, 596))
+        desktop.still("active-replaced", lambda data: current(data) and form_error(data))
+        if values() != active:
+            raise RuntimeError("Replaced picture was applied without a new preview")
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.still("active-refreshed", lambda data: current(data) and not form_error(data))
+        desktop.act(click(943, 286), click(943, 360))
+        desktop.still("active-retry", lambda data: current(data) and enabled(data))
+        desktop.act(click(911, 596))
+        verify(dict(active, lock_wallpaper=""), "wallpaper-active.txt")
+        wait_until(lambda: not current(desktop.screenshot()), "Active gallery remained open")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Wallpaper editor exited abnormally")
         wait_until(lambda: not desktop.windows(), "Wallpaper window leaked")
-    print("Verified WebP previews, paging, unavailable images, cancellation, both targets and stale edits")
+    print("Verified previews, paging, active paths, both targets, cancellation and stale edits")
 
 
 def scale_editor(client, desktop, env, root, dark, pause, changed):

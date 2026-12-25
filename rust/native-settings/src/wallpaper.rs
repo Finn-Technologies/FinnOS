@@ -25,6 +25,8 @@ const DIM: usize = 145;
 const SAVE: usize = 146;
 const FIRST_TARGET: usize = 147;
 const FIRST_IMAGE: usize = 150;
+pub const HOME: usize = 153;
+pub const END: usize = 154;
 const PAGE: usize = 3;
 const TARGETS: [(Target, &str); 3] = [
     (Target::Desktop, "Desktop"),
@@ -95,21 +97,26 @@ struct Gallery {
 impl Gallery {
     fn load() -> io::Result<Self> {
         let prefs = Wallpaper::load()?;
-        let items = Picture::available()?;
-        let offset = items
-            .iter()
-            .position(|p| p.path() == prefs.path(Target::Desktop))
-            .map_or(0, |i| i / PAGE * PAGE);
-        Ok(Self {
+        let items = prefs.pictures()?;
+        let mut gallery = Self {
             dim: prefs.dim,
             prefs,
             items,
-            offset,
+            offset: 0,
             target: Target::Desktop,
             previews: vec![],
             selected: None,
             message: None,
-        })
+        };
+        gallery.reveal_current();
+        Ok(gallery)
+    }
+
+    fn reveal_current(&mut self) {
+        let path = self.prefs.path(self.target);
+        if let Some(index) = self.items.iter().position(|p| p.path() == path) {
+            self.offset = index / PAGE * PAGE;
+        }
     }
 
     fn load_previews(&mut self) {
@@ -168,6 +175,7 @@ impl Gallery {
             if self.can_choose() && self.target != *target {
                 self.target = *target;
                 self.selected = None;
+                self.reveal_current();
             }
         } else if let Some(at) = id.checked_sub(FIRST_IMAGE) {
             if self.previews.get(at).is_some_and(Option::is_some) {
@@ -230,14 +238,17 @@ impl Editor {
             return None;
         }
         let gallery = self.gallery.as_mut()?;
+        let before = gallery.offset;
         match id {
             SAVE => return gallery.change(),
             PREV if gallery.offset >= PAGE => gallery.offset -= PAGE,
             NEXT if gallery.offset + PAGE < gallery.items.len() => gallery.offset += PAGE,
-            _ => {
-                gallery.activate(id);
-                return None;
-            }
+            HOME => gallery.offset = 0,
+            END => gallery.offset = gallery.items.len().saturating_sub(1) / PAGE * PAGE,
+            _ => gallery.activate(id),
+        }
+        if gallery.offset == before {
+            return None;
         }
         let gallery = self.gallery.take();
         self.load(gallery);

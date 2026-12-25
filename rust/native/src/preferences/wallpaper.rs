@@ -119,6 +119,28 @@ impl Wallpaper {
         self.lock.is_empty()
     }
 
+    /// Keep both configured pictures reachable even when a library is
+    /// full or an active image lives outside it. Inspect only these two
+    /// paths, without browsing the rest of either parent directory.
+    pub fn pictures(&self) -> io::Result<Vec<Picture>> {
+        let mut pictures = Picture::available()?;
+        self.include_active(&mut pictures);
+        Ok(pictures)
+    }
+
+    fn include_active(&self, pictures: &mut Vec<Picture>) {
+        for target in [Target::Desktop, Target::Lock] {
+            let path = self.path(target);
+            if !path.is_absolute() || pictures.iter().any(|item| item.path() == path) {
+                continue;
+            }
+            let default = path == Path::new(env!("kDefaultWallpaperPath"));
+            if let Some(picture) = Picture::inspect(path.to_owned(), default) {
+                pictures.push(picture);
+            }
+        }
+    }
+
     pub fn path(&self, target: Target) -> &Path {
         if target == Target::Lock && !self.follows_desktop() {
             Path::new(&self.lock)
@@ -196,6 +218,50 @@ impl Wallpaper {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn active_pictures_survive_scan_limits_without_importing_siblings_or_links() {
+        let dir = std::env::temp_dir().join(format!("wallpaper-active-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let library = dir.join("wallpapers");
+        fs::create_dir(&library).unwrap();
+        for i in 0..65 {
+            fs::write(library.join(format!("{i:02}.webp")), [1]).unwrap();
+        }
+        let mut files = Picture::scan(&library, false).unwrap();
+        assert_eq!(files.len(), 64);
+        let other = (0..65)
+            .map(|n| library.join(format!("{n:02}.webp")))
+            .find(|path| !files.iter().any(|image| image.path() == path))
+            .unwrap();
+        let lock = dir.join("lock.webp");
+        let link = dir.join("link.webp");
+        fs::write(&lock, b"first").unwrap();
+        fs::write(dir.join("sibling.webp"), b"unlisted").unwrap();
+        symlink(&lock, &link).unwrap();
+        let mut prefs = Wallpaper::parse(&format!(
+            "wallpaper={}\nlock_wallpaper={}\n",
+            other.display(),
+            lock.display()
+        ));
+        prefs.include_active(&mut files);
+        prefs.include_active(&mut files);
+        assert_eq!(files.len(), 66);
+        assert_eq!(files[64].path(), other);
+        assert_eq!(files[65].path(), lock);
+        let replacement = dir.join("new.webp");
+        fs::write(&replacement, b"other").unwrap();
+        fs::rename(&replacement, &lock).unwrap();
+        assert!(!files[65].unchanged());
+        prefs.lock = link.to_string_lossy().into_owned();
+        let mut fresh = Vec::new();
+        prefs.include_active(&mut fresh);
+        assert_eq!(fresh, vec![files[64].clone()]);
+        prefs.lock.clear();
+        prefs.include_active(&mut fresh);
+        assert_eq!(fresh.len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn respects_independent_lock_wallpaper_and_user_selection() {

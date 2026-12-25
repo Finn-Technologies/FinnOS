@@ -983,6 +983,8 @@ impl Client for Settings {
                     Key::Named(NamedKey::F5) => return self.activate(wallpaper::REFRESH, i),
                     Key::Named(NamedKey::PageDown) => return self.activate(wallpaper::NEXT, i),
                     Key::Named(NamedKey::PageUp) => return self.activate(wallpaper::PREV, i),
+                    Key::Named(NamedKey::Home) => return self.activate(wallpaper::HOME, i),
+                    Key::Named(NamedKey::End) => return self.activate(wallpaper::END, i),
                     _ => {}
                 }
             }
