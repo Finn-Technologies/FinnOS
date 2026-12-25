@@ -96,7 +96,7 @@ impl Theme {
             // Preserve SDK fallback colors and motion. Like the installed
             // desktop, take the whole schedule from the most specific file.
             theme.merge(data.as_ref());
-            schedule = Some(schedule::DarkSchedule::parse(data.as_ref()));
+            schedule = Some(schedule::Daily::parse(data.as_ref(), schedule::DARK));
         }
         if let Some(schedule) = schedule {
             theme.dark = schedule.resolve(theme.dark, now);

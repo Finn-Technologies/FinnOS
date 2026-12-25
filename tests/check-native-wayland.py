@@ -641,7 +641,105 @@ def schedule_fixture(bin_dir, desktop, env, root, dark):
     print("Verified local midnight, unchanged settings and manual override in both clients")
 
 
-def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False, schedule=False):
+def schedule_editor(client, desktop, env, root, dark, pause, changed):
+    """Use only the private user's preferences. This does not test tint output."""
+    from PIL import Image
+
+    prefs = root / ".config/finn/settings"
+    keep = "# preserve\ncustom=retained\n"
+    original = (f"dark={int(dark)}\neye_care=0\neye_schedule=0\ndark_schedule=0\n"
+                "eye_start=1200\neye_end=420\ndark_start=1200\ndark_end=420\n" + keep)
+    prefs.write_text(original)
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def type_time(value):
+        return dict(action="type", text=value)
+
+    def fields(data):
+        with Image.open(io.BytesIO(data)) as img:
+            frame = img.convert("L")
+        for y in (406, 507):
+            for x in (714, 977):
+                low, high = frame.crop((x - 24, y - 10, x + 24, y + 10)).getextrema()
+                if high - low < 85:
+                    return False
+        return True
+
+    def saved(**expected):
+        def match():
+            text = prefs.read_text()
+            lines = text.splitlines()
+            return keep in text and all(
+                [s for s in lines if s.startswith(k + "=")] == [f"{k}={v}"]
+                for k, v in expected.items())
+        wait_until(match, f"Missing schedule values {expected}")
+
+    # Keep the review session near noon, outside the chosen intervals.
+    clients = dict(env, TZ=f"FST{time.gmtime().tm_hour - 12:+d}")
+    with process([client, "--page=appearance"], clients) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(0.5)
+        desktop.act(click(732, 596))
+        initial = desktop.capture("editor", fields)
+        desktop.act(click(980, 364), click(714, 406), type_time("2460"))
+        warning = (505, 542, 812, 564)
+        invalid = desktop.capture("editor-invalid", changed(initial, warning, 1))
+        desktop.act(click(945, 592), click(714, 406), type_time("0715"),
+                    click(977, 406), type_time("0715"))
+        pause(0.6)
+        desktop.act(click(945, 592))
+        pause(0.5)
+        if prefs.read_text() != original:
+            raise RuntimeError("Invalid or equal times were saved")
+        desktop.act(click(714, 406), type_time("2030"), click(977, 406), key("Up"),
+                    click(980, 465), click(714, 507), type_time("2215"),
+                    click(977, 507), type_time("0545"))
+        desktop.capture("editor-valid", changed(invalid, (876, 579, 1010, 605), 45))
+        desktop.act(click(945, 592))
+        saved(eye_care=0, eye_schedule=1, eye_start=1230, eye_end=436,
+              dark_schedule=1, dark_start=1335, dark_end=345)
+        wait_until(lambda: not fields(desktop.screenshot()), "Schedule editor did not close")
+        pause(0.5)
+        desktop.act(click(732, 596))
+        desktop.capture("editor-reopened", fields)
+        before = prefs.read_text()
+        desktop.act(click(714, 507), type_time("2315"), key("Escape"))
+        wait_until(lambda: not fields(desktop.screenshot()), "Escape did not cancel")
+        if prefs.read_text() != before:
+            raise RuntimeError("Cancelled edit was saved")
+        desktop.act(click(732, 596))
+        wait_until(lambda: fields(desktop.screenshot()), "Missing schedules on reopen")
+        # The user is still looking at 22:15, but another writer has saved
+        # 23:00. Committing this draft must not replace the newer interval.
+        external = before.replace("dark_start=1335", "dark_start=1380")
+        prefs.write_text(external)
+        reference = desktop.screenshot()
+        desktop.act(click(714, 507), type_time("2305"))
+        desktop.capture("editor-draft", changed(reference, (876, 579, 1010, 605), 45))
+        desktop.act(click(945, 592))
+        # Keep the short, transient saving message outside this crop.
+        warning = changed(reference, (670, 641, 850, 662), 1)
+        desktop.capture("editor-conflict", lambda frame: warning(frame) and fields(frame))
+        if prefs.read_text() != external:
+            raise RuntimeError("Stale schedule replaced an external change")
+        desktop.act(key("F5"))
+        desktop.capture("editor-refreshed", lambda frame: not warning(frame) and fields(frame))
+        desktop.act(click(980, 281))
+        desktop.capture("editor-manual", changed(reference, (876, 579, 1010, 605), 45))
+        desktop.act(click(945, 592))
+        saved(eye_care=1, eye_schedule=0, eye_start=1230, eye_end=436,
+              dark_schedule=1, dark_start=1380, dark_end=345)
+        (desktop.destination / "editor-saved.txt").write_text(prefs.read_text())
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Editor exited abnormally")
+    print("Verified schedule validation, save, cancel, conflicts, refresh and Eye Care override")
+
+
+def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
+           schedule=False, editor=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -682,6 +780,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop = Desktop(mcp, destination, scale)
         if schedule:
             return schedule_fixture(bin_dir, desktop, env, root, dark)
+        if editor:
+            return schedule_editor(bin_dir / "finn-settings-native", desktop, env,
+                                   root, dark, pause, changed)
         if audio:
             return sound_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if broker:
@@ -809,6 +910,8 @@ if __name__ == "__main__":
                         help="exercise output switching with simulated WirePlumber devices")
     parser.add_argument("--schedule-fixture", action="store_true",
                         help="check a live local midnight transition in both clients")
+    parser.add_argument("--schedule-editor", action="store_true",
+                        help="exercise the integrated Appearance editor with private settings")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -817,7 +920,7 @@ if __name__ == "__main__":
         parser.error("Use an unprivileged Linux review account")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
-    if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.qt_compositor,
+    if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.session_broker))) > 1:
         parser.error("Run the sound, schedule, Qt and broker reviews separately")
     with tempfile.TemporaryDirectory() as runtime:
@@ -832,4 +935,4 @@ if __name__ == "__main__":
             args.output.mkdir(parents=True, exist_ok=True)
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
-                   args.sound_fixture, args.schedule_fixture)
+                   args.sound_fixture, args.schedule_fixture, args.schedule_editor)

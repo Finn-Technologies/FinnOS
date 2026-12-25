@@ -1,4 +1,5 @@
 //! Typed, per-user changes for the shared settings file.
+pub mod display;
 pub mod pointer;
 use std::{
     fs::{self, File, OpenOptions},

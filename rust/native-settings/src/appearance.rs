@@ -105,5 +105,13 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
             "Open full appearance settings",
             false,
         );
+        #[cfg(feature = "sdk-preferences")]
+        i.button(
+            f,
+            Area(x, 412., w, 36.),
+            crate::schedules::OPEN,
+            "Eye Care and Dark Mode…",
+            false,
+        );
     }
 }

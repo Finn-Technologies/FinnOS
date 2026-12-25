@@ -12,6 +12,8 @@ mod navigation;
 mod network;
 mod power;
 mod probe;
+#[cfg(feature = "sdk-preferences")]
+mod schedules;
 mod search;
 mod sound;
 mod wifi;
@@ -146,6 +148,8 @@ struct Settings {
     audio: sound::Sound,
     #[cfg(feature = "sdk-preferences")]
     mouse: mouse::Page,
+    #[cfg(feature = "sdk-preferences")]
+    schedules: Option<schedules::Editor>,
     lists: [Option<details::List>; PAGES.len()],
     hostname: String,
     search: search::Search,
@@ -163,6 +167,8 @@ impl Settings {
             audio: sound::Sound::default(),
             #[cfg(feature = "sdk-preferences")]
             mouse: mouse::Page::default(),
+            #[cfg(feature = "sdk-preferences")]
+            schedules: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
             search: search::Search::default(),
@@ -187,7 +193,7 @@ impl Settings {
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
-                "appearance" => "theme dark light color colour accent motion",
+                "appearance" => "theme dark light color colour accent motion schedule eyecare",
                 "displays" => "screen resolution brightness",
                 "about" => "storage memory ram cpu gpu system",
                 "general" => "hostname device",
@@ -209,6 +215,10 @@ impl Settings {
         self.lists[self.page].as_mut()
     }
     fn open(&mut self, page: usize) {
+        #[cfg(feature = "sdk-preferences")]
+        {
+            self.schedules = None;
+        }
         self.page = page;
         self.menu = false;
         self.search.clear();
@@ -223,6 +233,15 @@ impl Settings {
             ABOUT => self.facts = Facts::read(),
             _ => {}
         }
+    }
+    fn save_appearance(&mut self, change: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        self.error = None;
+        self.saving = true;
+        self.pending = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
+        });
     }
     fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
         let width = sidebar - 2. * SP_3;
@@ -338,6 +357,10 @@ impl Client for Settings {
     fn work_pending(&self) -> bool {
         self.pending.is_some()
             || self.mouse.pending()
+            || self
+                .schedules
+                .as_ref()
+                .is_some_and(schedules::Editor::pending)
             || self.audio.pending()
             || self.lists.iter().flatten().any(details::List::pending)
     }
@@ -395,13 +418,25 @@ impl Client for Settings {
                 WINDOW_INK,
             );
             let busy = self.pending.is_some();
-            self.history.paint(f, i, w, busy);
+            #[cfg(feature = "sdk-preferences")]
+            let editing = self.schedules.is_some();
+            #[cfg(not(feature = "sdk-preferences"))]
+            let editing = false;
+            if !editing {
+                self.history.paint(f, i, w, busy);
+            }
             if let Some(list) = self.list() {
                 list.paint(f, i, sidebar, w - sidebar, busy);
             } else if self.page == GENERAL {
                 general::paint(f, i, sidebar, w - sidebar, busy, &self.hostname);
             } else if self.page == APPEARANCE {
-                appearance::paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+                #[cfg(feature = "sdk-preferences")]
+                if let Some(editor) = &mut self.schedules {
+                    editor.paint(f, i, sidebar, w - sidebar, busy);
+                }
+                if !editing {
+                    appearance::paint(f, i, sidebar, w - sidebar, busy);
+                }
             } else if self.page == SOUND {
                 self.audio
                     .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
@@ -439,6 +474,25 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == APPEARANCE && self.pending.is_none() && id > MENU && id != search::CLEAR {
+            if let Some(editor) = &mut self.schedules {
+                self.error = None;
+                if matches!(id, schedules::CANCEL | navigation::BACK) {
+                    self.schedules = None;
+                    i.focus = Action::Control(schedules::OPEN);
+                } else if let Some((before, after)) = editor.activate(id) {
+                    self.save_appearance(move || before.save(after).map(|_| ()));
+                }
+                return;
+            }
+            if id == schedules::OPEN {
+                self.error = None;
+                self.schedules = Some(schedules::Editor::open());
+                i.focus = Action::None;
+                return;
+            }
+        }
         if matches!(id, navigation::BACK | navigation::FORWARD) {
             if self.pending.is_none() {
                 if let Some(page) = self.history.take(self.page, id) {
@@ -471,17 +525,7 @@ impl Client for Settings {
         }
         if self.page == APPEARANCE && self.pending.is_none() {
             if let Some(preference) = appearance::preference(id) {
-                let (tx, rx) = mpsc::channel();
-                self.error = None;
-                self.saving = true;
-                self.pending = Some(rx);
-                std::thread::spawn(move || {
-                    let _ = tx.send(
-                        preference
-                            .save()
-                            .map_err(|e| format!("Cannot save appearance — {e}")),
-                    );
-                });
+                self.save_appearance(move || preference.save());
                 return;
             }
         }
@@ -525,6 +569,9 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.mouse.poll() && self.page == MOUSE;
+            if let Some(editor) = &mut self.schedules {
+                device_changed |= editor.poll();
+            }
         }
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
@@ -538,6 +585,10 @@ impl Client for Settings {
             Err(mpsc::TryRecvError::Empty) => return device_changed,
             Err(_) => self.error = Some("Session request interrupted".into()),
             Ok(result) => self.error = result.err(),
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.saving && self.error.is_none() {
+            self.schedules = None;
         }
         self.saving = false;
         self.pending = None;
@@ -557,6 +608,27 @@ impl Client for Settings {
                 self.search.edit(key, i);
             }
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == APPEARANCE
+            && !self.menu
+            && self.pending.is_none()
+            && i.focus != Action::Control(SEARCH)
+        {
+            if let Some(editor) = &mut self.schedules {
+                match key {
+                    Key::Named(NamedKey::Escape) => return self.activate(schedules::CANCEL, i),
+                    Key::Named(NamedKey::F5) => {
+                        self.error = None;
+                        if !editor.pending() {
+                            *editor = schedules::Editor::open();
+                        }
+                        return;
+                    }
+                    _ if editor.key(key, i) => return,
+                    _ => {}
+                }
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == MOUSE && !self.menu && self.pending.is_none() {

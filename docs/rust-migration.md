@@ -597,7 +597,7 @@ presentation latency and sustained frame rate still need measurement.
   minute and excludes the end, including for overnight intervals.
   If local time is unavailable it keeps the manual mode. The Linux
   clock binding uses the system timezone rules. Other targets keep
-  manual mode. Use full Settings to configure schedules and Eye Care.
+  manual mode.
 - [x] Run `python3 tests/check-native-wayland.py BIN_DIR build/midnight --schedule-fixture`
   and repeat with a separate output directory and `--dark --scale 2`.
   A process-local timezone places midnight inside the test. Settings
@@ -606,6 +606,18 @@ presentation latency and sustained frame rate still need measurement.
   on x86_64 and AArch64 under QEMU user mode. These runs used the GNU
   C library. Other C libraries and installed timezone changes need
   separate checks.
+- [x] In builds with the integrated preferences, open Appearance →
+  Eye Care and Dark Mode. Type four digits per field, use Up and Down
+  for minutes or hold Shift for hours. Save applies both intervals
+  together. Cancel or Escape discards the draft. A manual Eye Care choice
+  turns off its own schedule. A conflicting edit requires a refresh
+  with F5 or the Refresh button. The existing full Settings path is
+  still available.
+- [ ] Check the installed compositor's warm tint and its transitions on
+  a display. The software review can verify preference readback only.
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/schedules --schedule-editor`
+  for field validation, overnight intervals, a conflicting change,
+  cancellation and a manual override in an isolated home.
 - [x] On ARM64, test both directions of live scheme changes within a
   single process at 1280×832 and 2560×1664. The wallpaper stays on the
   theme chosen by the test compositor's command line. The window updates

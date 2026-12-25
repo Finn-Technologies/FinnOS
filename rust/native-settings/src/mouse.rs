@@ -218,35 +218,7 @@ impl Page {
                 (TAP, 321., "Tap to click", prefs.tap),
                 (NATURAL, 368., "Natural scrolling", prefs.natural),
             ] {
-                let action = Action::Control(id);
-                let area = Area(x + 1., y - 21., w - 2., 42.);
-                if active {
-                    i.register(area, action);
-                    let edge = (i.focus == action).then_some(f.theme.focus());
-                    if edge.is_some() || i.highlight(action).is_some() {
-                        f.rect(
-                            area,
-                            R_NAV,
-                            i.highlight(action).unwrap_or(SURFACE_HOVER),
-                            edge,
-                        );
-                    }
-                }
-                f.label(label, x + SP_3, y, BODY, w - 98., WINDOW_INK);
-                let color = if !active {
-                    WINDOW_HINT
-                } else if on {
-                    f.theme.focus()
-                } else {
-                    TRACK
-                };
-                f.rect(Area(x + w - 56., y - 12., 44., 24.), R_PILL, color, None);
-                f.rect(
-                    Area(x + w - if on { 34. } else { 54. }, y - 10., 20., 20.),
-                    R_PILL,
-                    KNOB,
-                    None,
-                );
+                i.switch(f, Area(x, y - 21., w, 42.), id, label, on, active);
             }
         } else if let Some(error) = self.error.as_deref() {
             f.label(error, x, 121., BODY, w, DANGER);

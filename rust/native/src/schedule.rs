@@ -1,28 +1,33 @@
 //! Local wall time for daily appearance changes. The end minute is exclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DarkSchedule {
+pub struct Daily {
+    pub manual: bool,
     pub enabled: bool,
     pub start: u16,
     pub end: u16,
 }
 
-impl DarkSchedule {
-    pub fn parse(text: &str) -> Self {
+pub(crate) const DARK: [&str; 4] = ["dark", "dark_schedule", "dark_start", "dark_end"];
+pub(crate) const EYE: [&str; 4] = ["eye_care", "eye_schedule", "eye_start", "eye_end"];
+
+impl Daily {
+    pub(crate) fn parse(text: &str, keys: [&str; 4]) -> Self {
         // SettingsData defaults. Invalid times leave the prior value intact.
         let mut schedule = Self {
+            manual: false,
             enabled: false,
             start: 1200,
             end: 420,
         };
         for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
             let value = value.trim();
+            let enabled = matches!(value, "true" | "TRUE" | "1" | "yes");
             match key.trim() {
-                "dark_schedule" => {
-                    schedule.enabled = matches!(value, "true" | "TRUE" | "1" | "yes")
-                }
-                key @ ("dark_start" | "dark_end") => {
+                k if k == keys[0] => schedule.manual = enabled,
+                k if k == keys[1] => schedule.enabled = enabled,
+                k if k == keys[2] || k == keys[3] => {
                     if let Ok(minute @ 0..=1439) = value.parse::<u16>() {
-                        if key == "dark_start" {
+                        if k == keys[2] {
                             schedule.start = minute;
                         } else {
                             schedule.end = minute;
@@ -35,7 +40,7 @@ impl DarkSchedule {
         schedule
     }
 
-    pub fn resolve(self, manual: bool, now: impl FnOnce() -> Option<u16>) -> bool {
+    pub(crate) fn resolve(self, manual: bool, now: impl FnOnce() -> Option<u16>) -> bool {
         if !self.enabled {
             return manual;
         }
@@ -45,6 +50,14 @@ impl DarkSchedule {
         } else {
             minute >= self.start || minute < self.end
         }
+    }
+
+    pub fn active(self) -> bool {
+        self.resolve(self.manual, local_minute)
+    }
+
+    pub fn valid(self) -> bool {
+        self.start < 1440 && self.end < 1440 && (!self.enabled || self.start != self.end)
     }
 }
 
@@ -123,8 +136,8 @@ mod tests {
 
     #[test]
     fn matches_daily_windows_across_midnight_and_at_both_edges() {
-        let mut s = DarkSchedule::parse("dark_schedule=1");
-        let check = |s: DarkSchedule, minute| s.resolve(false, || Some(minute));
+        let mut s = Daily::parse("dark_schedule=1", DARK);
+        let check = |s: Daily, minute| s.resolve(false, || Some(minute));
         assert!(check(s, 1200) && check(s, 0) && check(s, 419));
         assert!(!check(s, 420) && !check(s, 1199));
         s.start = 360;
@@ -137,11 +150,11 @@ mod tests {
     #[test]
     fn invalid_times_and_missing_clocks_preserve_the_last_valid_values() {
         let text = "dark_start = 0\ndark_end=1439\ndark_start=-1\ndark_end=1440\ndark_end=x\ndark_schedule=TRUE\n";
-        let s = DarkSchedule::parse(text);
+        let s = Daily::parse(text, DARK);
         assert_eq!((s.start, s.end), (0, 1439));
         for manual in [false, true] {
             assert_eq!(s.resolve(manual, || None), manual);
-            let off = DarkSchedule::parse(&format!("{text}dark_schedule=0"));
+            let off = Daily::parse(&format!("{text}dark_schedule=0"), DARK);
             assert_eq!(
                 off.resolve(manual, || panic!("unneeded clock read")),
                 manual

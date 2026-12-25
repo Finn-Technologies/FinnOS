@@ -387,6 +387,48 @@ impl Input {
         };
         self.focus = actions[next];
     }
+    /// A controlled switch with a row-wide target. The client owns the value.
+    pub fn switch(
+        &mut self,
+        f: &mut Frame,
+        row: Area,
+        id: usize,
+        label: &str,
+        on: bool,
+        enabled: bool,
+    ) {
+        let action = Action::Control(id);
+        let Area(x, top, w, h) = row;
+        let y = top + h * 0.5;
+        if enabled {
+            let area = Area(x + 1., top, w - 2., h);
+            self.register(area, action);
+            let edge = (self.focus == action).then_some(f.theme.focus());
+            if edge.is_some() || self.highlight(action).is_some() {
+                f.rect(
+                    area,
+                    R_NAV,
+                    self.highlight(action).unwrap_or(SURFACE_HOVER),
+                    edge,
+                );
+            }
+        }
+        f.label(label, x + SP_3, y, BODY, w - 86., WINDOW_INK);
+        let color = if !enabled {
+            WINDOW_HINT
+        } else if on {
+            f.theme.focus()
+        } else {
+            TRACK
+        };
+        f.rect(Area(x + w - 56., y - 12., 44., 24.), R_PILL, color, None);
+        f.rect(
+            Area(x + w - if on { 34. } else { 54. }, y - 10., 20., 20.),
+            R_PILL,
+            KNOB,
+            None,
+        );
+    }
     pub fn button(&mut self, f: &mut Frame, area: Area, id: usize, caption: &str, emphasis: bool) {
         let action = Action::Control(id);
         self.register(area, action);
