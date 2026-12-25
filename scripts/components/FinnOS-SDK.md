@@ -37,3 +37,27 @@ finn-recovery = { git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev =
 ```
 
 Use `finn_ui::media::{render_svg_bytes, render_svg_file, load_image_file, load_image_bytes}` for in-process media decoding, `finn_ui::app_icon_at("files.svg", 32)` for padded registry icons (`24`, `32`, `40`, `42`, `64`), and `finn_ui::tile_icon("files.svg", 64)` (or `32`) for unpadded launcher/dock tile artwork.
+
+The review crate `finn-native` presents Linux windows through Wayland shared
+memory. It requests a rounded blur region when the compositor supports
+ext-background-effect-v1. Other compositors get solid interiors. Motion uses
+the shared hover and press durations and follows the reduced-motion setting.
+Run `cargo test --locked -p finn-native` before testing a downstream client.
+
+Clients can opt into text selection offers with `Client::wants_clipboard`.
+Check `Input::can_copy` before exposing Copy and use `Input::copy` from the
+corresponding user action. The Linux backend needs a Wayland seat and data
+device manager. A queued offer does not prove a paste occurred. A client
+may request a logical width using `Input::request_width`. Maximized and
+fullscreen windows retain compositor sizing.
+
+Use `finn_native::preferences::Preference` to change dark mode, reduced
+motion or the RGB accent from a user action. Call `save` off the UI thread.
+It replaces a regular file atomically and preserves unrelated preferences.
+If the directory is locked, the source is unreadable or a concurrent
+change is detected, surface the error to the user. Native buttons use the
+live accent with contrasting text. Resting clients poll once per second.
+
+Use `Input::shift` to extend text selections. It follows the same modifier
+state as reverse Tab traversal. Focus loss clears both Shift and the
+Control/Super shortcut flag.

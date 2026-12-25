@@ -146,6 +146,7 @@ pub struct Input {
     pub pressed: Action,
     pub focus: Action,
     pub shortcut: bool,
+    pub shift: bool,
     clipboard_available: bool,
     pending_copy: Option<String>,
     requested_width: Option<u32>,
@@ -446,7 +447,6 @@ struct App<C> {
     surface_size: (u32, u32),
     pixels: Option<Pixmap>,
     cursor: (f32, f32),
-    shift: bool,
     theme: Theme,
     scheduler: FrameScheduler,
     error: Option<Box<dyn Error>>,
@@ -465,7 +465,6 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         surface_size: (0, 0),
         pixels: None,
         cursor: (-1., -1.),
-        shift: false,
         theme: Theme::load(),
         scheduler: FrameScheduler::new(now),
         error: None,
@@ -678,7 +677,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme)
             }
             WindowEvent::Focused(false) => {
-                self.shift = false;
+                i.shift = false;
                 i.shortcut = false;
                 i.pressed = Action::None;
                 i.sync_transitions(now, theme)
@@ -738,7 +737,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 changed
             }
             WindowEvent::ModifiersChanged(s) => {
-                self.shift = s.state().shift_key();
+                i.shift = s.state().shift_key();
                 i.shortcut = s.state().control_key() || s.state().super_key();
                 return;
             }
@@ -746,7 +745,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 match event.logical_key {
                     Key::Named(NamedKey::Tab) => {
                         let prev = i.focus;
-                        i.traverse(self.shift);
+                        i.traverse(i.shift);
                         i.focus != prev
                     }
                     ref key => {
