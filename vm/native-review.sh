@@ -79,7 +79,8 @@ terminal stage requires a separate desktop preview and VTE runtime.
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.
 This saves PTY sizes and private display captures in a new directory.
-It checks zoom, reset and Clear while a raw foreground reader is active.
+It checks live theme and selection colors, a program's true-color output,
+zoom and reset. A raw foreground reader verifies Clear sends no input.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 
 For the separate Qt disconnect regression, supply a locally built Qt

@@ -1,4 +1,5 @@
 use gtk::{
+    gdk::RGBA,
     glib::{self, translate::*},
     prelude::*,
     Box as Panel, Button, Label, Orientation, Widget,
@@ -32,7 +33,124 @@ type Spawn = unsafe extern "C" fn(
     *mut c_void,
 );
 
+type SetColor = unsafe extern "C" fn(Terminal, *const gtk::gdk::ffi::GdkRGBA);
+
+struct Colors {
+    ink: SetColor,
+    paper: SetColor,
+    cursor: SetColor,
+    cursor_text: SetColor,
+    selection: SetColor,
+    selection_text: SetColor,
+}
+
+fn contrast(a: &RGBA, b: &RGBA) -> f64 {
+    fn linear(channel: f64) -> f64 {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let luminance = |c: &RGBA| {
+        0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue())
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn highlights(ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA) {
+    // If the user's accent vanishes into the surface use the SDK ink.
+    let cursor = if contrast(&accent, paper) >= 3. {
+        accent
+    } else {
+        *ink
+    };
+    let character = if contrast(&cursor, ink) > contrast(&cursor, paper) {
+        *ink
+    } else {
+        *paper
+    };
+    // Match FinnTerminalView's selection overlay. VTE accepts an opaque
+    // highlight color, so composite the accent against the actual surface.
+    let blend = |fg, bg| (fg * 100. + bg * 155.) / 255.;
+    let selection = RGBA::new(
+        blend(cursor.red(), paper.red()),
+        blend(cursor.green(), paper.green()),
+        blend(cursor.blue(), paper.blue()),
+        1.,
+    );
+    (cursor, character, selection)
+}
+
+#[test]
+fn selection_and_cursor_remain_visible_against_identical_accents() {
+    let light = RGBA::new(1., 1., 1., 1.);
+    let dark = RGBA::new(0., 0., 0., 1.);
+    let custom = RGBA::new(0.47, 0.1, 0.9, 1.);
+    for (ink, paper) in [(light, dark), (dark, light)] {
+        let (cursor, text, selection) = highlights(&ink, &paper, paper);
+        assert_eq!(cursor, ink);
+        assert_eq!(text, paper);
+        assert!(contrast(&ink, &selection) >= 4.5);
+        assert!(contrast(&paper, &selection) >= 2.);
+        let (cursor, text, selection) = highlights(&ink, &paper, custom);
+        assert_eq!(cursor, custom);
+        assert!(contrast(&cursor, &text) >= 4.5);
+        assert!(contrast(&selection, &ink) >= 4.5);
+    }
+}
+
+impl Colors {
+    fn load(lib: &Library) -> Result<Self, libloading::Error> {
+        // All six setters take a borrowed GTK 3 GdkRGBA and copy its value.
+        unsafe {
+            Ok(Self {
+                ink: *lib.get(b"vte_terminal_set_color_foreground\0")?,
+                paper: *lib.get(b"vte_terminal_set_color_background\0")?,
+                cursor: *lib.get(b"vte_terminal_set_color_cursor\0")?,
+                cursor_text: *lib.get(b"vte_terminal_set_color_cursor_foreground\0")?,
+                selection: *lib.get(b"vte_terminal_set_color_highlight\0")?,
+                selection_text: *lib.get(b"vte_terminal_set_color_highlight_foreground\0")?,
+            })
+        }
+    }
+
+    fn apply(&self, terminal: &Widget) {
+        let Some(window) = terminal.toplevel() else {
+            return;
+        };
+        let style = window.style_context();
+        let state = gtk::StateFlags::NORMAL;
+        let ink = style.color(state);
+        let Ok(paper) = style
+            .style_property_for_state("background-color", state)
+            .get::<RGBA>()
+        else {
+            return;
+        };
+        if paper.alpha() == 0. || contrast(&ink, &paper) < 4.5 {
+            return;
+        }
+        let (r, g, b, a) = finn_ui::preferences::accent_rgba();
+        let (cursor, character, selection) = highlights(&ink, &paper, RGBA::new(r, g, b, a));
+        // Preserve explicitly colored output and programs' indexed palettes.
+        for (set, color) in [
+            (self.paper, paper),
+            (self.ink, ink),
+            (self.cursor, cursor),
+            (self.cursor_text, character),
+            (self.selection, selection),
+            (self.selection_text, ink),
+        ] {
+            // Called only for the VTE instance returned by api.new.
+            unsafe { set(terminal.as_ptr(), color.to_glib_none().0) };
+        }
+    }
+}
+
 struct Api {
+    colors: Colors,
     new: unsafe extern "C" fn() -> Terminal,
     shell: unsafe extern "C" fn() -> *mut c_char,
     spawn: Spawn,
@@ -52,6 +170,7 @@ impl Api {
         unsafe {
             let lib = Library::new("libvte-2.91.so.0")?;
             Ok(Self {
+                colors: Colors::load(&lib)?,
                 new: *lib.get(b"vte_terminal_new\0")?,
                 shell: *lib.get(b"vte_get_user_shell\0")?,
                 spawn: *lib.get(b"vte_terminal_spawn_async\0")?,
@@ -232,7 +351,9 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
             None
         }
     });
-    terminal.connect_map(|w| {
+    finn_ui::preferences::subscribe_widget(&terminal, move |w, _| api.colors.apply(w));
+    terminal.connect_map(move |w| {
+        api.colors.apply(w);
         w.grab_focus();
     });
     let launch = Box::new(Launch {

@@ -168,6 +168,22 @@ multi-output moves, touch input and hardware presentation separately.
   marker after Clear. The separate Sway check used the toolbar at
   800×500 and the keyboard at 360×480. The narrow PTY changed from
   18×40 to 16×32 and returned to 18×40 on both architectures.
+- [x] The GTK Terminal uses the live FinnUI window ink and background
+  for the default grid. The cursor and selection follow the accent.
+  If the cursor would nearly disappear against the background, it uses
+  the window ink. The selection mix uses the Qt Terminal's 100/255
+  coverage. Changing the defaults leaves program colors intact.
+  The same `--terminal-controls` run now switches light and dark, changes
+  the accent during Select All and checks a true-color strip from the
+  foreground shell before and after. The test writes only to a temporary
+  home and the specified capture directory.
+
+  On x86_64 and emulated AArch64, Sway captures showed the previous grid
+  was black in both modes. The updated default backgrounds matched the
+  FinnUI bone colors on each target. Six of seven light, dark, accent
+  and restored frames were identical. Only the blinking cursor differed
+  in the seventh. Shared window controls and the production terminal
+  were unchanged.
 - [ ] Reconcile the existing standalone System UI lockfile before export.
   At `daab4de` with SDK `d496f1f`, Cargo 1.101 rejects the unchanged
   workspace with `--frozen`. An offline resolution in a disposable copy

@@ -182,6 +182,52 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
         print(name, grid, flush=True)
         return grid
 
+    def theme(name, dark, accent, selected=None):
+        prefs = root / ".config/finn/settings"
+        prefs.parent.mkdir(parents=True, exist_ok=True)
+        updated = prefs.with_suffix(".next")
+        updated.write_text(f"dark={int(dark)}\naccent={accent}\nreduced_motion=1\n")
+        updated.replace(prefs)
+
+        def ready():
+            data = desktop.screenshot()
+            with Image.open(io.BytesIO(data)) as im:
+                frame = im.crop(area).convert("RGB")
+            paper = frame.getpixel((frame.width - 65, frame.height - 55))
+            if not (max(paper) < 42 if dark else min(paper) > 225):
+                return False
+            # The accent changes while Select All remains active. Avoid
+            # relying on cursor blink or the exact contents of a prompt.
+            region = frame.crop((frame.width // 2, 145, frame.width - 35, 216))
+            if selected is not None:
+                colors = region.getcolors(maxcolors=region.width * region.height)
+                if sum(n for n, rgb in colors if selected(*rgb)) < 4500:
+                    return False
+            else:
+                # A true-color strip set by the foreground program survives
+                # a theme switch and deselection.
+                body = frame.crop((18, 140, frame.width - 18, frame.height - 18))
+                colors = body.getcolors(maxcolors=body.width * body.height)
+                if sum(n for n, (r, g, b) in colors
+                       if r < 70 and 110 < g < 165 and 175 < b < 225) < 1500:
+                    return False
+            (output / f"{name}.jpg").write_bytes(data)
+            return True
+
+        wait_checked(ready, f"Missing live Terminal palette for {name}")
+
+    command(r"printf '\033[48;2;31;140;200m%40s\033[0m\n' demo && touch vte-colors")
+    wait_checked(lambda: (root / "vte-colors").is_file(), "Missing colored terminal output")
+    theme("light", False, "#AE1D67")
+    desktop.act(dict(action="key", chord="Ctrl+Shift+A"))
+    theme("rose", False, "#AE1D67", lambda r, g, b: r - g > 35 and b - g > 14)
+    theme("green", False, "#008844", lambda r, g, b: g - r > 35 and g - b > 12)
+    theme("night", True, "#0092DD", lambda r, g, b: b - r > 60 and b - g > 15 and b < 145)
+    desktop.act(click(x + 150, y + 258))
+    theme("dark", True, "#0092DD")
+    theme("day", False, "#AE1D67")
+    print("Verified live Terminal appearance, selection accent and persistent true-color output")
+
     normal = size("normal")
     large = size("larger", "Ctrl+=", 3)
     small = size("smaller", "Ctrl+-", 6)
@@ -863,7 +909,7 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check live Terminal zoom and Clear, saving evidence in a new directory",
+        help="check live Terminal colors, zoom and Clear, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",
