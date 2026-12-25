@@ -1,0 +1,261 @@
+//! Single-line Settings search. Both ends of the selection are UTF-8 boundaries.
+use super::{Action, Area, Frame, Input, Key, NamedKey, SEARCH};
+use finn_native::tokens::*;
+use std::ops::Range;
+
+pub const CLEAR: usize = super::MENU + 1;
+const LIMIT: usize = 128;
+
+#[derive(Default)]
+pub struct Search {
+    text: String,
+    anchor: usize,
+    caret: usize,
+}
+
+impl Search {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = 0;
+        self.caret = self.text.len();
+    }
+
+    fn range(&self) -> Range<usize> {
+        self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
+    fn move_to(&mut self, at: usize, extend: bool) {
+        self.caret = at;
+        if !extend {
+            self.anchor = at;
+        }
+    }
+
+    fn replace(&mut self, insert: &str) {
+        let range = self.range();
+        if insert.len() > LIMIT - (self.text.len() - range.len())
+            || insert.chars().any(char::is_control)
+        {
+            return;
+        }
+        let end = range.start + insert.len();
+        self.text.replace_range(range, insert);
+        self.move_to(end, false);
+    }
+
+    pub fn edit(&mut self, key: &Key, input: &mut Input) {
+        if input.shortcut {
+            if let Key::Character(c) = key {
+                match c.to_ascii_lowercase().as_str() {
+                    "a" => self.select_all(),
+                    "c" | "x" if !self.range().is_empty() && input.can_copy() => {
+                        input.copy(&self.text[self.range()]);
+                        if c.eq_ignore_ascii_case("x") {
+                            self.replace("");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        let previous = self.text[..self.caret]
+            .char_indices()
+            .next_back()
+            .map_or(0, |p| p.0);
+        let next = self.text[self.caret..]
+            .chars()
+            .next()
+            .map_or(self.caret, |c| self.caret + c.len_utf8());
+        let range = self.range();
+        match key {
+            Key::Named(NamedKey::Home) => self.move_to(0, input.shift),
+            Key::Named(NamedKey::End) => self.move_to(self.text.len(), input.shift),
+            Key::Named(NamedKey::ArrowLeft) => self.move_to(
+                if !input.shift && !range.is_empty() {
+                    range.start
+                } else {
+                    previous
+                },
+                input.shift,
+            ),
+            Key::Named(NamedKey::ArrowRight) => self.move_to(
+                if !input.shift && !range.is_empty() {
+                    range.end
+                } else {
+                    next
+                },
+                input.shift,
+            ),
+            Key::Named(k @ (NamedKey::Backspace | NamedKey::Delete)) => {
+                if range.is_empty() {
+                    self.anchor = if *k == NamedKey::Backspace {
+                        previous
+                    } else {
+                        next
+                    };
+                }
+                self.replace("");
+            }
+            Key::Named(NamedKey::Space) => self.replace(" "),
+            Key::Character(s) if !s.is_empty() => self.replace(s),
+            _ => {}
+        }
+    }
+
+    // Keep the insertion point visible instead of ellipsizing the edited end.
+    fn visible(&self, f: &Frame, width: f32) -> Range<usize> {
+        let fits = |text: &str| f.measure(text, LABEL) <= width;
+        if fits(&self.text) {
+            return 0..self.text.len();
+        }
+        let boundaries: Vec<_> = self
+            .text
+            .char_indices()
+            .map(|p| p.0)
+            .chain([self.text.len()])
+            .collect();
+        let start =
+            boundaries.partition_point(|&i| i < self.caret && !fits(&self.text[i..self.caret]));
+        let left = boundaries[start];
+        let last = boundaries[start..].partition_point(|&i| fits(&self.text[left..i]));
+        left..boundaries[start + last - 1]
+    }
+
+    pub fn paint(&self, f: &mut Frame, i: &mut Input, width: f32) {
+        let field = Area(SP_3, 64., width, 30.);
+        let focused = i.focus == Action::Control(SEARCH);
+        f.rect(
+            field,
+            R_PILL,
+            WINDOW_GLAZE,
+            Some(if focused {
+                f.theme.focus()
+            } else {
+                WINDOW_DIVIDER
+            }),
+        );
+        i.register(field, Action::Control(SEARCH));
+        f.icon("Search2", 17., 69.);
+        let x = 47.;
+        if self.text.is_empty() {
+            f.label("Search anything", x, 79., LABEL, width - 43., WINDOW_HINT);
+        } else {
+            let clear = Area(field.0 + width - 28., 67., 24., 24.);
+            let action = Action::Control(CLEAR);
+            i.register(clear, action);
+            f.rect(
+                clear,
+                R_PILL,
+                i.highlight(action).unwrap_or(WINDOW_SELECTION),
+                (i.focus == action).then_some(f.theme.focus()),
+            );
+            f.icon("X", clear.0 + 2., clear.1 + 2.);
+            let available = (clear.0 - x - SP_1).max(0.);
+            let visible = self.visible(f, available);
+            let edge = |pos: usize| {
+                x + f.measure(
+                    &self.text[visible.start..pos.clamp(visible.start, visible.end)],
+                    LABEL,
+                )
+            };
+            let (left, right) = (edge(self.range().start), edge(self.range().end));
+            if focused && right > left {
+                f.rect(
+                    Area(left, 70., right - left, 18.),
+                    2.,
+                    f.theme.focus().scale_alpha(0.25),
+                    None,
+                );
+            }
+            f.label(&self.text[visible], x, 79., LABEL, available, WINDOW_INK);
+            if focused && self.range().is_empty() {
+                f.rect(Area(left, 70., 1., 18.), 0., f.theme.focus(), None);
+            }
+        }
+        if focused && self.text.is_empty() {
+            f.rect(Area(x - 2., 70., 1., 18.), 0., f.theme.focus(), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn selection_moves_both_ways_and_replaces_whole_characters() {
+        let mut search = Search::default();
+        let mut input = Input::default();
+        search.edit(&Key::Character("İş音".into()), &mut input);
+        input.shift = true;
+        search.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        assert_eq!(&search.text()[search.range()], "音");
+        input.shift = false;
+        search.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        search.edit(&Key::Named(NamedKey::Delete), &mut input);
+        assert_eq!(search.text(), "İş");
+        search.edit(&Key::Named(NamedKey::Home), &mut input);
+        input.shift = true;
+        search.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        search.edit(&Key::Character("A".into()), &mut input);
+        assert_eq!(search.text(), "Aş");
+        input.shift = false;
+        search.edit(&Key::Named(NamedKey::End), &mut input);
+        search.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(search.text(), "A");
+    }
+
+    #[test]
+    fn clipboard_unavailable_and_invalid_input_preserve_selection() {
+        let mut search = Search::default();
+        let mut input = Input::default();
+        search.replace("sound");
+        input.shortcut = true;
+        search.edit(&Key::Character("a".into()), &mut input);
+        search.edit(&Key::Character("x".into()), &mut input);
+        search.replace("a\nb");
+        search.replace(&"a".repeat(LIMIT + 1));
+        assert_eq!(search.text(), "sound");
+        assert_eq!(search.range(), 0..5);
+        search.replace(&"a".repeat(LIMIT));
+        search.replace("z");
+        assert_eq!(search.text().len(), LIMIT);
+    }
+
+    #[test]
+    fn long_query_shows_caret_without_hiding_clear() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut search = Search::default();
+        search.replace(&"Şİ".repeat(30));
+        let mut input = Input::default();
+        input.focus = Action::Control(SEARCH);
+        for scale in [1., 1.25, 2.] {
+            let mut f = renderer
+                .frame(
+                    (360. * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            for caret in [0, 60, 120] {
+                search.move_to(caret, false);
+                let visible = search.visible(&f, 98.);
+                assert!(visible.start <= caret && caret <= visible.end);
+                assert!(f.measure(&search.text()[visible], LABEL) <= 98.);
+            }
+            search.paint(&mut f, &mut input, 170.);
+            assert_eq!(input.hit(166., 79.), Action::Control(CLEAR));
+            assert_eq!(input.hit(95., 79.), Action::Control(SEARCH));
+        }
+    }
+}

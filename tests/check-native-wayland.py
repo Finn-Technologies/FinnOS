@@ -261,7 +261,12 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             if output.stat().st_size:
                 raise RuntimeError("Uninstalled app received a launch request")
             marker.write_text("settings\n")
-            desktop.act(key("Ctrl+F"), dict(action="type", text="wifi"), key("Enter"))
+            desktop.act(key("Ctrl+F"), dict(action="type", text="missing"))
+            desktop.capture("route-empty", changed(about, (252, 320, 480, 640), 3))
+            desktop.act(click(462, 245))
+            pause(0.4)
+            desktop.act(dict(action="type", text="wifx"), key("Shift+Left"),
+                        dict(action="type", text="i"), key("Down"), key("Enter"))
             received("wifi")
             pause(1.3)
             desktop.act(key("Escape"))

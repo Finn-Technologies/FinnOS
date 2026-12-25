@@ -59,7 +59,7 @@ uses Sway, wtype, grim and wl-paste in a new headless session.
 bash check-native-calculator.sh bin/finn-calculator-native clipboard
 ```
 
-To test regular clipboard ownership and transfers in the software compositor
+To test Calculator and Settings clipboard ownership and transfers in the software compositor
 with a C compiler and an independent Wayland reader, run
 `python3 check-native-clipboard.py bin --no-terminal`. The optional GTK
 terminal stage requires a separate desktop preview and VTE runtime.

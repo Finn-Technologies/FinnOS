@@ -157,9 +157,14 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         os.environ,
         HOME=str(root),
         XDG_RUNTIME_DIR=str(root),
+        XDG_CONFIG_HOME=str(root / ".config"),
+        XDG_CACHE_HOME=str(root / ".cache"),
+        FINN_SESSION_SOCK=str(root / "session.sock"),
         WAYLAND_DISPLAY=str(path),
         FINN_WAYLAND_SOCK=str(path),
     )
+    for key in ("WAYLAND_SOCKET", "DISPLAY", "NOTIFY_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
+        env.pop(key, None)
     server_cmd = [
         bin_dir / "finn-comp-rs",
         "--headless",
@@ -592,6 +597,39 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             raise RuntimeError(
                 f"Expected NO_OFFER after explicit wl_data_source.destroy\n{diag()}"
             )
+
+        # Stage 6: Read the selection, then the text left after a cut. This
+        # independently checks the edited query as well as Wayland ownership.
+        settings_bin = bin_dir / "finn-settings-native"
+        if settings_bin.is_file():
+            settings_log = root / "settings.log"
+            with settings_log.open("w") as log, process(
+                [settings_bin], dict(env, WAYLAND_DEBUG="client"), stderr=log
+            ):
+                wait_checked(
+                    lambda: any(w["title"] == "Settings" and w["focused"] for w in desktop.windows()),
+                    "Settings did not receive focus",
+                )
+                settings_id = next(w["id"] for w in desktop.windows() if w["title"] == "Settings")
+                pause(0.8)
+                desktop.act(dict(action="key", chord="Ctrl+F"), dict(action="type", text="volumex"))
+                for select_chord, transfer, expected in (
+                    ("Shift+Left", "Ctrl+X", b"x"), ("Ctrl+A", "Ctrl+C", b"volume")
+                ):
+                    before = count_in(settings_log, ".set_selection(")
+                    desktop.act(dict(action="key", chord=select_chord), dict(action="key", chord=transfer))
+                    wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
+                                 f"Settings {transfer} did not offer the search selection")
+                    focus_window(reader_id, READER_TITLE)
+                    wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+                                 "Missing Settings clipboard offer")
+                    payload = reader.read(UTF8_MIME)
+                    if payload != expected:
+                        raise RuntimeError(f"Expected {expected!r} from Settings, got {payload!r}")
+                    focus_window(settings_id, "Settings")
+            focus_window(reader_id, READER_TITLE)
+            wait_checked(lambda: reader.status()["offer"] == 0, "Settings clipboard survived exit")
+            print("Verified Settings search selection, cut, copy and ownership cleanup")
 
         reader.quit()
         wait_checked(lambda: not desktop.windows(), "Client surface leaked after teardown")

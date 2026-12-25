@@ -242,6 +242,17 @@ host. Both clients, MCP, compositor and broker used target builds.
 
 ### Keyboard and history
 
+- [x] Settings search supports Home, End, Left, Right, Shift selection,
+  Delete, Backspace, Ctrl+A and an inline clear button. Ctrl+F selects
+  the current query. Up and Down follow the filtered pages even if the
+  previous frame is still on screen. Search also recognizes terms such
+  as “volume”, “dark”, “IP address” and “Wi Fi”. Text stays within 128
+  bytes and editing preserves UTF-8 boundaries. The field scrolls to
+  the caret. Grapheme-aware editing and input methods remain open.
+- [x] On a seat with a clipboard, Ctrl+C and Ctrl+X offer the selected
+  search text. Without one, Cut preserves it. The clipboard test uses an
+  independent Wayland reader to check both the cut suffix and the remaining
+  query, then checks that the offer disappears on exit.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 

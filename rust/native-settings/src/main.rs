@@ -3,6 +3,7 @@
 mod appearance;
 mod facts;
 mod network;
+mod search;
 mod sound;
 use facts::Facts;
 use finn_native::{
@@ -113,7 +114,7 @@ struct Settings {
     page: usize,
     audio: sound::Sound,
     network: network::Network,
-    query: String,
+    search: search::Search,
     menu: bool,
     saving: bool,
     pending: Option<Receiver<Result<(), String>>>,
@@ -126,7 +127,7 @@ impl Settings {
             page: ABOUT,
             audio: sound::Sound::default(),
             network: network::Network::default(),
-            query: String::new(),
+            search: search::Search::default(),
             menu: false,
             saving: false,
             pending: None,
@@ -135,14 +136,24 @@ impl Settings {
     }
     fn matches(&self, id: usize) -> bool {
         PAGES.get(id).is_some_and(|(label, key, ..)| {
-            let q = self.query.to_lowercase().replace('-', "");
-            label.to_lowercase().replace('-', "").contains(&q) || key.contains(&q)
+            let q = self.search.text().to_lowercase().replace(['-', ' '], "");
+            let related = match *key {
+                "sound" => "volume audio mute speaker",
+                "network" => "ethernet ipaddress",
+                "appearance" => "theme dark light color colour accent motion",
+                "displays" => "screen resolution brightness",
+                "about" => "storage memory ram cpu gpu system",
+                _ => "",
+            };
+            label.to_lowercase().replace('-', "").contains(&q)
+                || key.contains(&q)
+                || (q.len() >= 2 && related.split_whitespace().any(|s| s.starts_with(&q)))
         })
     }
     fn open(&mut self, page: usize) {
         self.page = page;
         self.menu = false;
-        self.query.clear();
+        self.search.clear();
         match page {
             NETWORK => self.network.refresh(),
             SOUND => self.audio.refresh(),
@@ -152,43 +163,13 @@ impl Settings {
     }
     fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
         let width = sidebar - 2. * SP_3;
-        let search = Area(SP_3, 64., width, 30.);
-        let focused = i.focus == Action::Control(SEARCH);
-        f.rect(
-            search,
-            R_PILL,
-            WINDOW_GLAZE,
-            Some(if focused {
-                f.theme.focus()
-            } else {
-                WINDOW_DIVIDER
-            }),
-        );
-        i.register(search, Action::Control(SEARCH));
-        f.icon("Search2", 17., 69.);
-        let text = if self.query.is_empty() {
-            "Search anything"
-        } else {
-            &self.query
-        };
-        f.label(
-            text,
-            47.,
-            79.,
-            LABEL,
-            width - 43.,
-            if self.query.is_empty() {
-                WINDOW_HINT
-            } else {
-                WINDOW_INK
-            },
-        );
+        self.search.paint(f, i, width);
         let mut y = 114.;
         for (id, &(name, _, icon, color)) in PAGES.iter().enumerate() {
             if !self.matches(id) {
                 continue;
             }
-            if self.query.is_empty() && matches!(id, 3 | ABOUT) {
+            if self.search.text().is_empty() && matches!(id, 3 | ABOUT) {
                 y += 15.;
             }
             let area = Area(SP_3, y, width, 36.);
@@ -285,6 +266,9 @@ impl Settings {
     }
 }
 impl Client for Settings {
+    fn wants_clipboard(&self) -> bool {
+        true
+    }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;
         let sidebar = if compact {
@@ -374,6 +358,11 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        if id == search::CLEAR {
+            self.search.clear();
+            i.focus = Action::Control(SEARCH);
+            return;
+        }
         if id == MENU {
             self.menu = true;
             i.focus = Action::Control(SEARCH);
@@ -442,18 +431,36 @@ impl Client for Settings {
             if matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")) {
                 self.menu = true;
                 i.focus = Action::Control(SEARCH);
+                self.search.select_all();
+            } else if i.focus == Action::Control(SEARCH) {
+                self.search.edit(key, i);
             }
             return;
         }
         match key {
             Key::Named(NamedKey::Escape) => {
-                self.query.clear();
+                self.search.clear();
                 self.menu = false;
                 self.error = None;
                 i.focus = Action::None;
             }
             Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
-                i.traverse(*key == Key::Named(NamedKey::ArrowUp))
+                let up = *key == Key::Named(NamedKey::ArrowUp);
+                if let Action::Control(id) = i.focus {
+                    if id <= SEARCH && self.pending.is_none() {
+                        // Keyboard events can arrive before the filtered targets
+                        // are repainted. Traverse only current search results.
+                        let next = if up {
+                            (0..id).rev().find(|&n| self.matches(n))
+                        } else {
+                            let first = if id == SEARCH { 0 } else { id + 1 };
+                            (first..PAGES.len()).find(|&n| self.matches(n))
+                        };
+                        i.focus = Action::Control(next.unwrap_or(SEARCH));
+                        return;
+                    }
+                }
+                i.traverse(up)
             }
             Key::Named(NamedKey::Enter) => {
                 if let Action::Control(id) = i.focus {
@@ -466,14 +473,12 @@ impl Client for Settings {
                     }
                 }
             }
-            Key::Named(NamedKey::Backspace) if i.focus == Action::Control(SEARCH) => {
-                self.query.pop();
-            }
-            Key::Character(s) if self.query.len() < 128 && !s.chars().any(char::is_control) => {
+            Key::Character(s) if !s.is_empty() && !s.chars().any(char::is_control) => {
                 self.menu = true;
-                self.query.push_str(s);
                 i.focus = Action::Control(SEARCH);
+                self.search.edit(key, i);
             }
+            _ if i.focus == Action::Control(SEARCH) => self.search.edit(key, i),
             _ => {}
         }
     }
@@ -630,10 +635,35 @@ mod tests {
         assert_eq!(i.hit(80., 128.), Action::Control(ABOUT));
         assert_eq!(i.hit(80., 170.), Action::None);
         s.key(&Key::Named(NamedKey::Enter), &mut i);
-        assert!(s.query.is_empty() && !s.menu);
-        s.query = "wifi".into();
+        assert!(s.search.text().is_empty() && !s.menu);
+        s.key(&Key::Character("wi fi".into()), &mut i);
         assert!(s.matches(0));
         s.activate(6, &mut i);
+        assert!(s.pending.is_none());
+    }
+    #[test]
+    fn keyboard_uses_current_results_before_repaint_and_clear_restores_all_pages() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.key(&Key::Character("volume".into()), &mut i);
+        s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+        assert_eq!(i.focus, Action::Control(SOUND));
+        s.key(&Key::Named(NamedKey::ArrowUp), &mut i);
+        assert_eq!(i.focus, Action::Control(SEARCH));
+        i.shortcut = true;
+        s.key(&Key::Character("f".into()), &mut i);
+        i.shortcut = false;
+        s.key(&Key::Character("dark".into()), &mut i);
+        assert_eq!(s.search.text(), "dark");
+        s.key(&Key::Named(NamedKey::ArrowUp), &mut i);
+        assert_eq!(i.focus, Action::Control(APPEARANCE));
+        s.key(&Key::Named(NamedKey::Enter), &mut i);
+        assert_eq!(s.page, APPEARANCE);
+        s.key(&Key::Character("missing".into()), &mut i);
+        s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+        assert_eq!(i.focus, Action::Control(SEARCH));
+        s.activate(search::CLEAR, &mut i);
+        assert!((0..PAGES.len()).all(|id| s.matches(id)));
         assert!(s.pending.is_none());
     }
     #[test]
