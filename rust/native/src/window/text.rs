@@ -70,6 +70,28 @@ impl TextLine {
             .1
     }
 
+    /// Keep hit tests in the original text while the displayed line has
+    /// a preedit in place of the selection. Clicking cancels composition.
+    pub fn map_preedit(&mut self, replaced: Range<usize>, bytes: usize) {
+        let Some(end) = replaced.start.checked_add(bytes).filter(|&n| n <= self.len) else {
+            return;
+        };
+        let Some(len) = (self.len - bytes).checked_add(replaced.len()) else {
+            return;
+        };
+        if replaced.start > replaced.end {
+            return;
+        }
+        for (at, _) in &mut self.stops {
+            if *at >= end {
+                *at = *at - end + replaced.end;
+            } else if *at > replaced.start {
+                *at = replaced.start;
+            }
+        }
+        self.len = len;
+    }
+
     fn hit(&self, x: f32, word: bool) -> usize {
         for pair in self.stops.windows(2) {
             let [(a, left), (b, right)] = [pair[0], pair[1]];
@@ -191,6 +213,22 @@ impl Input {
 mod tests {
     use super::*;
     use crate::{tokens::LABEL, Renderer, Theme};
+
+    #[test]
+    fn preedit_hits_refer_to_the_original_selection() {
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(480, 240, 1., Theme::default()).unwrap();
+        let shown = "aTürkçez";
+        let mut line = TextLine::new(&frame, 40., LABEL, shown, 0..shown.len());
+        let middle = line.edge(4);
+        let right = line.edge(9);
+        let after = line.edge(10);
+        line.map_preedit(1..3, 8);
+        assert_eq!(line.hit(middle, false), 1);
+        assert_eq!(line.hit(right, false), 3);
+        assert_eq!(line.hit(after, false), 4);
+        assert_eq!(line.drag(600., Area(10., 20., 200., 30.)), 4);
+    }
 
     #[test]
     fn hit_tests_use_utf8_offsets_at_every_scale() {

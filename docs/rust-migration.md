@@ -379,8 +379,8 @@ multi-output moves, touch input and hardware presentation separately.
   `FINN_TEST_NOTO=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
   for an independent CJK selection and Arabic caret check on Sway.
 - [ ] Check font coverage and regional forms in the installed images.
-  Complete mixed-direction layout and selection, grapheme editing, input
-  methods and colour emoji remain open. Standalone clients still use their
+  Complete mixed-direction layout and selection, grapheme editing, installed
+  input methods and colour emoji remain open. Standalone clients still use their
   previous SDK revision.
 
 ### Settings routing
@@ -823,7 +823,24 @@ devices with the installed compositor.
   previous frame is still on screen. Search also recognizes terms such
   as “volume”, “dark”, “IP address” and “Wi Fi”. Text stays within 128
   bytes and editing preserves UTF-8 boundaries. The field scrolls to
-  the caret. Grapheme-aware editing and input methods remain open.
+  the caret. Grapheme-aware editing remains open.
+- [x] Integrated Settings enables Wayland text input only on focused,
+  visible search, language filter and keyboard sample fields. The SDK
+  places the candidate rectangle at the shaped caret in surface coordinates.
+  Underlined drafts support a selected range and a hidden caret. Drafts
+  leave the original selection, search results and clipboard unchanged.
+  Escape cancels a draft first. Moving focus discards it. Confirmed text
+  replaces the original selection subject to the single-line byte limit.
+  Physical keyboard editing still works without an input method.
+- Run `FINN_TEST_IME=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  with Sway's input-method-v2 and text-input-v3 protocols. The fixture
+  sends fixed samples on a new headless seat. It checks cancellation by
+  both the service and Escape, multibyte replacement, multiline rejection
+  and focus loss. Both x86_64 and emulated ARM64 passed. Separate checks
+  covered the compact Language & Keyboard fields and a fitted 400×350
+  logical window at 2×. The app sends no surrounding text. Winit 0.30
+  does not forward surrounding-text deletions. Verify installed services,
+  candidate popups, reconversion and physical input on FinnOS.
 - [x] On a seat with a clipboard, Ctrl+C and Ctrl+X offer the selected
   search text. Without one, Cut preserves it. The clipboard test uses an
   independent Wayland reader to check both the cut suffix and the remaining

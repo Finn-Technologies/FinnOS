@@ -553,6 +553,10 @@ impl Client for Settings {
         }
     }
     #[cfg(feature = "sdk-preferences")]
+    fn commit_text(&mut self, control: usize, text: &str) {
+        self.paste(control, text);
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn paste(&mut self, control: usize, text: &str) {
         if control == SEARCH {
             self.search.paste(text);

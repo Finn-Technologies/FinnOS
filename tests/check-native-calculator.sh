@@ -38,6 +38,17 @@ coproc POINTER { exec "$runtime/seat" --headless-pointer; }
 pointer=$POINTER_PID
 read -r -t 10 -u "${POINTER[0]}" ready
 [[ $ready == READY ]]
+input_step() {
+    local status
+    echo "ime $1" >&"${POINTER[1]}"
+    read -r -t 5 -u "${POINTER[0]}" status
+    [[ $status == "$2" ]] || { echo "Input method $1 returned $status" >&2; exit 1; }
+}
+if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
+    [[ -n $settings ]] || { echo 'Input test needs Settings' >&2; exit 1; }
+    # Bind before any client enables its first text input on this seat.
+    input_step status INACTIVE
+fi
 "$bin" >"$dest/client.log" 2>&1 &
 client=$!
 wait_for_width() {
@@ -280,6 +291,37 @@ PY
             echo 'Verified CJK glyph advances and Arabic caret direction'
         fi
 
+        if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
+            region="252,230 226x30"
+            wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
+            expect_copy Bird
+            grim -g "$region" "$dest/ime-selected.png"
+            input_step preview ACTIVE
+            wait_region ime-preview ime-selected different
+            input_step clear ACTIVE
+            wait_region ime-cancel ime-selected same
+            input_step hide ACTIVE
+            wait_region ime-hidden ime-selected different
+            wtype -k Escape
+            wait_region ime-escape ime-selected same
+            input_step preview ACTIVE
+            wait_region ime-retry ime-preview same
+            input_step commit ACTIVE
+            wait_region ime-commit ime-preview different
+            wtype -M ctrl -k a -m ctrl -s 300
+            expect_copy 'a東京Z'
+            input_step invalid ACTIVE
+            # Change the selection so a stale clipboard offer cannot pass.
+            wtype -s 400 -k End -M shift -k Left -k Left -k Left -m shift
+            expect_copy '東京Z'
+            input_step preview ACTIVE
+            wtype -s 450 -k Tab -s 900
+            input_step commit INACTIVE
+            wtype -M ctrl -k f -m ctrl -s 650
+            expect_copy 'a東京Z'
+            echo 'Verified input method preview, cancellation, replacement, validation and focus loss'
+        fi
+
         # A small tiled output can configure clients below the requested
         # minimum. Match the 400×350 logical size seen at 2× on offscreen Qt.
         wtype -k Escape -s 300
@@ -329,8 +371,8 @@ PY
         sleep 1
         grim "$dest/fitted-calculator.png"
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
-    elif [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
-        echo 'The font check requires the integrated Settings review build' >&2
+    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ]]; then
+        echo 'The font and input checks require the integrated Settings review build' >&2
         exit 1
     fi
 fi

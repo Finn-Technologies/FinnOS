@@ -54,6 +54,8 @@ struct client {
     uint32_t seat_name, seat_ver, seat_id;
     uint32_t ddm_name, ddm_ver, ddm_id;
     uint32_t virtual_pointer_name, virtual_pointer_ver;
+    uint32_t ime_name, ime_id, ime_serial;
+    bool ime_active;
 
     uint32_t surface_id;
     uint32_t xdg_surface_id;
@@ -545,6 +547,8 @@ static void dispatch_message(struct client *c, uint32_t obj_id, uint16_t opcode,
         } else if (strcmp(iface, "zwlr_virtual_pointer_manager_v1") == 0) {
             c->virtual_pointer_name = name;
             c->virtual_pointer_ver = ver;
+        } else if (strcmp(iface, "zwp_input_method_manager_v2") == 0 && ver >= 1) {
+            c->ime_name = name;
         }
         return;
     }
@@ -579,6 +583,13 @@ static void dispatch_message(struct client *c, uint32_t obj_id, uint16_t opcode,
         return;
     }
 
+    if (c->ime_id && obj_id == c->ime_id) {
+        if (opcode == 0) c->ime_active = true;
+        if (opcode == 1) c->ime_active = false;
+        if (opcode == 5) c->ime_serial++; /* done */
+        if (opcode == 6) die("headless seat input method unavailable");
+        return;
+    }
     if (c->seat_id != 0 && obj_id == c->seat_id && opcode == 0) {
         uint32_t caps = 0;
         if (read_u32(payload, plen, &pos, &caps) && (caps & 2u) && c->keyboard_id == 0) {
@@ -1149,6 +1160,53 @@ static bool handle_command_line(struct client *c, char *line) {
     return true;
 }
 
+/* Optional fixture on the private headless seat. Only inject fixed samples.
+ * No keyboard grab or surrounding text is needed. */
+static void input_step(struct client *c, const char *cmd) {
+    struct wire_buf wb;
+    if (!c->ime_id) {
+        if (!c->ime_name || !c->seat_name) die("missing headless input method manager or seat");
+        uint32_t manager = bind_global(c, c->ime_name, "zwp_input_method_manager_v2", 1, 1);
+        uint32_t seat = bind_global(c, c->seat_name, "wl_seat", c->seat_ver, 1);
+        c->ime_id = alloc_id(c);
+        wb_init(&wb, manager, 0); /* get_input_method */
+        wb_u32(&wb, seat);
+        wb_u32(&wb, c->ime_id);
+        wb_send(c, &wb, NULL, 0);
+    }
+    wl_roundtrip(c);
+    if (c->ime_active && strcmp(cmd, "status\n") != 0) {
+        if (strcmp(cmd, "commit\n") == 0 || strcmp(cmd, "invalid\n") == 0) {
+            wb_init(&wb, c->ime_id, 0); /* commit_string */
+            wb_str(&wb, strcmp(cmd, "commit\n") == 0 ? "東京" : "line\nbreak");
+        } else {
+            wb_init(&wb, c->ime_id, 1); /* set_preedit_string */
+            if (strcmp(cmd, "preview\n") == 0) {
+                wb_str(&wb, "Türkçe");
+                wb_u32(&wb, 3);
+                wb_u32(&wb, 7);
+            } else if (strcmp(cmd, "hide\n") == 0) {
+                wb_str(&wb, "仮");
+                wb_u32(&wb, UINT32_MAX);
+                wb_u32(&wb, UINT32_MAX);
+            } else if (strcmp(cmd, "clear\n") == 0) {
+                wb_str(&wb, "");
+                wb_u32(&wb, 0);
+                wb_u32(&wb, 0);
+            } else {
+                die("unknown input method step");
+            }
+        }
+        wb_send(c, &wb, NULL, 0);
+        wb_init(&wb, c->ime_id, 3); /* commit */
+        wb_u32(&wb, c->ime_serial);
+        wb_send(c, &wb, NULL, 0);
+        wl_roundtrip(c);
+    }
+    puts(c->ime_active ? "ACTIVE" : "INACTIVE");
+    fflush(stdout);
+}
+
 /* The calculator review uses a private headless Sway seat. The virtual
  * pointer keeps wl_pointer advertised even without a physical device. */
 static void headless_pointer(struct client *c) {
@@ -1169,6 +1227,10 @@ static void headless_pointer(struct client *c) {
     fflush(stdout);
     char cmd[16];
     while (fgets(cmd, sizeof(cmd), stdin)) {
+        if (strncmp(cmd, "ime ", 4) == 0) {
+            input_step(c, cmd + 4);
+            continue;
+        }
         bool select_text = strcmp(cmd, "select\n") == 0;
         if (strcmp(cmd, "drag\n") == 0 || select_text) {
             /* A Sway cursor warp can skip motion during an implicit grab. */

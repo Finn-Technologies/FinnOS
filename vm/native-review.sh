@@ -65,6 +65,9 @@ Backspace in Calculator and Space on the Settings contrast switch. Each
 activation should occur once while deletion repeats.
 With Noto Sans CJK and Arabic installed, prefix the command below with
 `FINN_TEST_NOTO=1` for pointer selection and caret checks in both scripts.
+On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
+to test draft, cancellation, validation and commit in Settings search.
+The fixture uses fixed samples on its private seat and never grabs the keyboard.
 
 ```sh
 bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native

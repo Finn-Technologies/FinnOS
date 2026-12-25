@@ -1,6 +1,8 @@
 //! Event-driven redraws with smooth hover/press transitions and idle suppression.
+mod ime;
 mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
+pub use ime::Preedit;
 use resvg::tiny_skia::{Paint, Pixmap, Stroke};
 #[cfg(not(target_os = "linux"))]
 use softbuffer::{Context, Surface};
@@ -206,6 +208,7 @@ pub struct Input {
     buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
+    ime: ime::Composition,
     sliding: Option<(usize, f32)>,
     motions: Vec<(Action, ControlMotion)>,
     tracked_hover: Action,
@@ -655,6 +658,8 @@ pub trait Client {
         false
     }
     fn paste(&mut self, _control: usize, _text: &str) {}
+    /// Insert confirmed input method text at the current selection.
+    fn commit_text(&mut self, _control: usize, _text: &str) {}
     fn select_text(&mut self, _control: usize, _selection: TextSelection) {}
     fn initial_size(&self) -> (u32, u32) {
         (800, 500)
@@ -916,6 +921,7 @@ impl<C: Client> App<C> {
         }
         #[cfg(not(target_os = "linux"))]
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
+        self.input.ime.requested = None;
         self.client.paint(
             &mut f,
             &mut self.input,
@@ -941,6 +947,7 @@ impl<C: Client> App<C> {
         if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
             self.input.focus = Action::None;
         }
+        self.input.sync_ime(win, self.fit);
         self.scheduler
             .finish_paint(now, self.input.has_active_transitions());
         let Some(surface) = self.surface.as_mut() else {
@@ -1053,6 +1060,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         if matches!(
             event,
             WindowEvent::Focused(false)
+                | WindowEvent::Ime(winit::event::Ime::Preedit(..) | winit::event::Ime::Commit(_))
                 | WindowEvent::MouseInput { .. }
                 | WindowEvent::MouseWheel { .. }
                 | WindowEvent::ScaleFactorChanged { .. }
@@ -1064,6 +1072,18 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
         }
         let redraw = match event {
+            WindowEvent::Ime(event) => {
+                let change = i.ime.event(i.visible_focus(), event);
+                match change {
+                    ime::Change::Ignore => return,
+                    ime::Change::Redraw => true,
+                    ime::Change::Commit(id, text) => {
+                        i.fields.cancel();
+                        self.client.commit_text(id, &text);
+                        true
+                    }
+                }
+            }
             WindowEvent::CloseRequested => {
                 events.exit();
                 return;
@@ -1076,6 +1096,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 return;
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                i.ime.cancel_draft(&win);
                 self.scroll = PageScroll::default();
                 // Ignore pointer presses between configure and repaint. The
                 // old hit targets may now be under entirely different controls.
@@ -1097,6 +1118,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 let (x, y) = content_point(self.cursor, self.fit);
                 let mut dragging = i.slide(x);
                 if let Some((id, selection)) = i.fields.drag(x) {
+                    i.ime.cancel_draft(&win);
                     self.client.select_text(id, selection);
                     dragging = true;
                 }
@@ -1115,6 +1137,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme) || dragging
             }
             WindowEvent::Focused(false) => {
+                i.ime.disconnect(&win);
                 i.inactive = true;
                 self.scroll = PageScroll::default();
                 i.fields.cancel();
@@ -1123,11 +1146,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.shortcut = false;
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
-                i.sync_transitions(now, theme) || cancelled
+                i.sync_transitions(now, theme) || cancelled || i.fields.contains(i.focus)
             }
             WindowEvent::Focused(true) => {
                 i.inactive = false;
-                i.sync_transitions(now, theme)
+                i.sync_transitions(now, theme) || i.fields.contains(i.focus)
             }
             WindowEvent::CursorLeft { .. } => {
                 self.scroll = PageScroll::default();
@@ -1150,6 +1173,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 else {
                     return;
                 };
+                i.ime.cancel_draft(&win);
                 self.client.scroll_page(cursor, key, i);
                 true
             }
@@ -1166,6 +1190,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
                 i.pressed = i.hover;
                 if let Some((id, selection)) = i.fields.press(i.pressed, cursor, i.shift, now) {
+                    i.ime.cancel_draft(&win);
                     i.focus = i.pressed;
                     self.client.select_text(id, selection);
                     self.request_redraw(&win);
@@ -1202,6 +1227,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                             changed = true;
                         }
                         Action::Control(id) => {
+                            i.ime.cancel_draft(&win);
                             i.focus = pressed;
                             self.client.activate(id, i);
                             changed = true;
@@ -1228,7 +1254,20 @@ impl<C: Client> ApplicationHandler for App<C> {
                     i.pressed = Action::None;
                 }
                 i.fields.cancel();
+                let modifier = matches!(
+                    event.logical_key,
+                    Key::Named(
+                        NamedKey::Shift
+                            | NamedKey::Control
+                            | NamedKey::Alt
+                            | NamedKey::AltGraph
+                            | NamedKey::Super
+                            | NamedKey::Meta
+                    )
+                );
+                let cancelled = !modifier && i.ime.cancel_draft(&win);
                 match event.logical_key {
+                    Key::Named(NamedKey::Escape) if cancelled => true,
                     Key::Named(NamedKey::Escape) if i.sliding.is_some() => {
                         i.sliding = None;
                         i.pressed = Action::None;
@@ -1239,7 +1278,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                     Key::Named(NamedKey::Tab) => {
                         let prev = i.focus;
                         i.traverse(i.shift);
-                        i.focus != prev
+                        i.focus != prev || cancelled
                     }
                     ref key => {
                         self.client.key(key, i);

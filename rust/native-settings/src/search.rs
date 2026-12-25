@@ -20,6 +20,31 @@ pub struct Search {
 }
 
 impl Search {
+    #[cfg(feature = "sdk-preferences")]
+    fn preview(
+        &self,
+        preedit: &finn_native::window::Preedit,
+    ) -> Option<(Self, Range<usize>, bool)> {
+        let selection = self.range();
+        let start = selection.start;
+        let mut text = self.text.clone();
+        if preedit.text.is_empty() || preedit.text.len() > LIMIT - (text.len() - selection.len()) {
+            return None;
+        }
+        text.replace_range(selection, &preedit.text);
+        let end = preedit.text.len();
+        let (caret, anchor) = preedit.cursor.unwrap_or((end, end));
+        Some((
+            Self {
+                text,
+                caret: start + caret,
+                anchor: start + anchor,
+            },
+            start..start + end,
+            preedit.cursor.is_some(),
+        ))
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -261,30 +286,56 @@ impl Search {
             f.icon("Search2", left + 5., center - 10.);
         }
         let x = left + if find { 35. } else { SP_3 };
-        if self.text.is_empty() {
+        #[cfg(feature = "sdk-preferences")]
+        let draft = i.preedit(id).and_then(|value| self.preview(value));
+        #[cfg(feature = "sdk-preferences")]
+        let display = draft.as_ref().map_or(self, |(field, _, _)| field);
+        #[cfg(not(feature = "sdk-preferences"))]
+        let display = self;
+        if display.text.is_empty() {
             #[cfg(feature = "sdk-preferences")]
-            i.register_text(field, id, TextLine::new(f, x, LABEL, "", 0..0));
+            {
+                i.register_text(field, id, TextLine::new(f, x, LABEL, "", 0..0));
+                i.text_cursor(id, Area(x - 2., center - 9., 1., 18.));
+            }
             f.label(hint, x, center, LABEL, left + width - x - 8., WINDOW_HINT);
         } else {
             let clear = Area(field.0 + width - 28., center - 12., 24., 24.);
             let available = (clear.0 - x - SP_1).max(0.);
-            let visible = self.visible(f, available);
+            let visible = display.visible(f, available);
             #[cfg(feature = "sdk-preferences")]
-            let (start, end) = {
-                let line = TextLine::new(f, x, LABEL, &self.text, visible.clone());
-                let edges = (line.edge(self.range().start), line.edge(self.range().end));
+            let (start, end, show_caret) = {
+                let mut line = TextLine::new(f, x, LABEL, &display.text, visible.clone());
+                let caret = line.edge(display.caret);
+                let anchor = line.edge(display.anchor);
+                i.text_cursor(id, Area(caret, center - 9., 1., 18.));
+                let mut show = true;
+                if let Some((_, marked, visible_cursor)) = &draft {
+                    let a = line.edge(marked.start);
+                    let b = line.edge(marked.end);
+                    f.rect(
+                        Area(a.min(b), center + 8., (b - a).abs(), 1.),
+                        0.,
+                        f.theme.focus(),
+                        None,
+                    );
+                    line.map_preedit(self.range(), marked.len());
+                    show = *visible_cursor;
+                }
                 i.register_text(field, id, line);
-                edges
+                (caret, anchor, show)
             };
-            let action = Action::Control(clear_id);
-            i.register(clear, action);
-            f.rect(
-                clear,
-                R_PILL,
-                i.highlight(action).unwrap_or(WINDOW_SELECTION),
-                (i.focus == action).then_some(f.theme.focus()),
-            );
-            f.icon("X", clear.0 + 2., clear.1 + 2.);
+            if !self.text.is_empty() {
+                let action = Action::Control(clear_id);
+                i.register(clear, action);
+                f.rect(
+                    clear,
+                    R_PILL,
+                    i.highlight(action).unwrap_or(WINDOW_SELECTION),
+                    (i.focus == action).then_some(f.theme.focus()),
+                );
+                f.icon("X", clear.0 + 2., clear.1 + 2.);
+            }
             #[cfg(not(feature = "sdk-preferences"))]
             let edge = |pos: usize| {
                 x + f.measure(
@@ -293,7 +344,7 @@ impl Search {
                 )
             };
             #[cfg(not(feature = "sdk-preferences"))]
-            let (start, end) = (edge(self.range().start), edge(self.range().end));
+            let (start, end, show_caret) = (edge(self.range().start), edge(self.range().end), true);
             let (left, right) = (start.min(end), start.max(end));
             if focused && right > left {
                 f.rect(
@@ -303,12 +354,19 @@ impl Search {
                     None,
                 );
             }
-            f.label(&self.text[visible], x, center, LABEL, available, WINDOW_INK);
-            if focused && self.range().is_empty() {
+            f.label(
+                &display.text[visible],
+                x,
+                center,
+                LABEL,
+                available,
+                WINDOW_INK,
+            );
+            if focused && show_caret && display.range().is_empty() {
                 f.rect(Area(left, center - 9., 1., 18.), 0., f.theme.focus(), None);
             }
         }
-        if focused && self.text.is_empty() {
+        if focused && display.text.is_empty() {
             f.rect(
                 Area(x - 2., center - 9., 1., 18.),
                 0.,
@@ -345,6 +403,37 @@ mod tests {
         search.edit(&Key::Named(NamedKey::End), &mut input);
         search.edit(&Key::Named(NamedKey::Backspace), &mut input);
         assert_eq!(search.text(), "A");
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn composing_is_temporary_and_commit_replaces_the_original_range() {
+        use finn_native::window::Preedit;
+        let mut search = Search {
+            text: "a漢字e".to_string(),
+            caret: 1,
+            anchor: 7,
+        };
+        let mut input = Preedit {
+            text: "Türkçe".to_string(),
+            cursor: Some((3, 7)),
+        };
+        let (draft, mark, visible) = search.preview(&input).unwrap();
+        assert_eq!(draft.text(), "aTürkçee");
+        assert_eq!(draft.range(), 4..8);
+        assert_eq!(mark, 1..9);
+        assert!(visible);
+        input.cursor = None;
+        let (hidden, _, visible) = search.preview(&input).unwrap();
+        assert!(!visible);
+        assert_eq!(hidden.caret, 9);
+        input.text = "ü".repeat(64);
+        assert!(search.preview(&input).is_none());
+        assert_eq!(search.text(), "a漢字e");
+        assert_eq!(search.range(), 1..7);
+        search.paste("東京");
+        assert_eq!(search.text(), "a東京e");
+        assert_eq!(search.range(), 7..7);
     }
 
     #[test]
