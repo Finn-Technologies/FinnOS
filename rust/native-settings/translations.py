@@ -12,6 +12,11 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Security
+Never
+Auto-lock after inactivity
+Lock screen wallpaper
+Saving…
 Add
 Pictures
 Downloads
@@ -107,6 +112,13 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "%1 min": ("%1 Min.", "%1 dk."),
+    "Auto-lock changed. Refresh and try again.": ("Sperrzeit geändert. Bitte aktualisieren.", "Kilit süresi değişti. Yenileyip tekrar deneyin."),
+    "Cannot read auto-lock settings.": ("Sperreinstellungen nicht verfügbar.", "Kilit ayarları okunamadı."),
+    "Cannot confirm auto-lock. Refresh to check.": ("Sperrzeit unbestätigt. Bitte aktualisieren.", "Kilit süresi doğrulanmadı. Yenileyin."),
+    "The screen will stay unlocked when idle.": ("Bei Inaktivität bleibt der Bildschirm entsperrt.", "Boştayken ekran kilitlenmez."),
+    "Reading settings…": ("Einstellungen werden gelesen…", "Ayarlar okunuyor…"),
+    "Finish this change before editing the wallpaper.": ("Zuerst die Sperrzeit speichern oder verwerfen.", "Önce süre değişikliğini kaydedin veya iptal edin."),
     "Apply to": ("Anwenden auf", "Uygulanacak yer"),
     "Wallpaper name unavailable.": ("Kein freier Bildname verfügbar.", "Duvar kâğıdı adı kullanılamıyor."),
     "Cannot read photo folder.": ("Fotoordner nicht lesbar.", "Fotoğraf klasörü okunamadı."),

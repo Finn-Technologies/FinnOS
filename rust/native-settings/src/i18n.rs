@@ -135,6 +135,14 @@ impl Language {
             ],
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
+            #[cfg(feature = "sdk-preferences")]
+            "general" => &[
+                "Hostname",
+                "Security",
+                "Auto-lock after inactivity",
+                "Lock screen wallpaper",
+            ],
+            #[cfg(not(feature = "sdk-preferences"))]
             "general" => &["Hostname"],
             "deepsystem" => &["Assistant", "On-device models", "API providers", "Profile"],
             "mouse" => &["Mouse speed", "Natural scrolling"],

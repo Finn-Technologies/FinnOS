@@ -106,6 +106,12 @@ Check the picker itself with `python3 check-native-wayland.py bin scales --scale
 The virtual output stays fixed while the test checks each selection, the
 saved preferences and recovery from another writer's edit.
 
+Run `python3 check-native-wayland.py bin idle --security-editor` to check
+General → Security in a temporary home. Select each interval, including
+Never, cancel a draft and check stale edits and saved values. For the
+interactive review, Change opens the wallpaper chooser on Lock Screen.
+The private compositor cannot verify installed session locking or resume.
+
 Run `python3 check-native-wayland.py bin backlights --brightness-fixture`
 to review five simulated backlights. This test supplies a private
 brightnessctl helper. In an interactive session the Display page offers

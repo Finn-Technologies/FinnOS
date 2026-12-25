@@ -107,7 +107,7 @@ struct Gallery {
 }
 
 impl Gallery {
-    fn load() -> io::Result<Self> {
+    fn load(target: Target) -> io::Result<Self> {
         let prefs = Wallpaper::load()?;
         let items = prefs.pictures()?;
         let mut gallery = Self {
@@ -116,7 +116,7 @@ impl Gallery {
             place: None,
             items,
             offset: 0,
-            target: Target::Desktop,
+            target,
             previews: vec![],
             selected: None,
             message: None,
@@ -230,6 +230,7 @@ impl Gallery {
 
 #[derive(Default)]
 pub struct Editor {
+    lock_first: bool,
     loading: Option<Receiver<io::Result<Gallery>>>,
     gallery: Option<Gallery>,
     library: Option<Gallery>,
@@ -238,7 +239,18 @@ pub struct Editor {
 
 impl Editor {
     pub fn open() -> Self {
-        let mut editor = Self::default();
+        Self::start(false)
+    }
+
+    pub fn for_lock() -> Self {
+        Self::start(true)
+    }
+
+    fn start(lock_first: bool) -> Self {
+        let mut editor = Self {
+            lock_first,
+            ..Self::default()
+        };
         editor.load(None);
         editor
     }
@@ -247,11 +259,18 @@ impl Editor {
         let (tx, rx) = mpsc::channel();
         self.loading = Some(rx);
         self.failed = false;
+        let initial = if self.lock_first {
+            Target::Lock
+        } else {
+            Target::Desktop
+        };
         std::thread::spawn(move || {
-            let result = current.map_or_else(Gallery::load, Ok).map(|mut gallery| {
-                gallery.load_previews();
-                gallery
-            });
+            let result = current
+                .map_or_else(|| Gallery::load(initial), Ok)
+                .map(|mut gallery| {
+                    gallery.load_previews();
+                    gallery
+                });
             let _ = tx.send(result);
         });
     }
@@ -288,7 +307,7 @@ impl Editor {
             return None;
         }
         if id == REFRESH {
-            *self = Self::open();
+            *self = Self::start(self.lock_first);
             return None;
         }
         if id == ADD && self.library.is_none() {

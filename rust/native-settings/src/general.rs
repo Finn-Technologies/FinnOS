@@ -74,11 +74,23 @@ pub fn paint(
         y += row_height;
     }
     if !busy {
+        #[cfg(feature = "sdk-preferences")]
+        let more = w - 110.;
+        #[cfg(not(feature = "sdk-preferences"))]
+        let more = w;
         i.button(
             f,
-            Area(x, y + SP_3, w, 36.),
+            Area(x, y + SP_3, more, 36.),
             MORE,
             language.text("Open full general settings"),
+            false,
+        );
+        #[cfg(feature = "sdk-preferences")]
+        i.button(
+            f,
+            Area(x + more + 8., y + SP_3, 102., 36.),
+            crate::security::OPEN,
+            language.text("Security"),
             false,
         );
     }

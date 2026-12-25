@@ -27,6 +27,8 @@ mod scale;
 #[cfg(feature = "sdk-preferences")]
 mod schedules;
 mod search;
+#[cfg(feature = "sdk-preferences")]
+mod security;
 mod sound;
 mod users;
 #[cfg(feature = "sdk-preferences")]
@@ -187,6 +189,8 @@ enum Operation {
     OpenSettings,
     SaveAppearance,
     #[cfg(feature = "sdk-preferences")]
+    SaveSecurity,
+    #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
 }
 
@@ -212,6 +216,8 @@ struct Settings {
     schedules: Option<schedules::Editor>,
     #[cfg(feature = "sdk-preferences")]
     wallpaper: Option<wallpaper::Editor>,
+    #[cfg(feature = "sdk-preferences")]
+    security: Option<security::Editor>,
     lists: [Option<details::List>; PAGES.len()],
     hostname: Option<String>,
     search: search::Search,
@@ -245,6 +251,8 @@ impl Settings {
             schedules: None,
             #[cfg(feature = "sdk-preferences")]
             wallpaper: None,
+            #[cfg(feature = "sdk-preferences")]
+            security: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: None,
             search: search::Search::default(),
@@ -301,6 +309,9 @@ impl Settings {
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
                 "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
                 "about" => "storage memory ram cpu gpu system",
+                #[cfg(feature = "sdk-preferences")]
+                "general" => "hostname device security autolock lockscreen inactivity",
+                #[cfg(not(feature = "sdk-preferences"))]
                 "general" => "hostname device",
                 "power" => "battery charging energy",
                 "users" => "accounts profile",
@@ -325,6 +336,7 @@ impl Settings {
         {
             self.schedules = None;
             self.wallpaper = None;
+            self.security = None;
             self.scale.visible = false;
             self.brightness.visible = false;
             self.language.leave();
@@ -509,6 +521,10 @@ impl Client for Settings {
             || self.language.pending()
             || self.mouse.pending()
             || self
+                .security
+                .as_ref()
+                .is_some_and(security::Editor::pending)
+            || self
                 .schedules
                 .as_ref()
                 .is_some_and(schedules::Editor::pending)
@@ -607,6 +623,7 @@ impl Client for Settings {
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
             let editing = self.schedules.is_some()
+                || self.security.is_some()
                 || self.wallpaper.is_some()
                 || self.scale.visible
                 || self.brightness.visible;
@@ -647,15 +664,21 @@ impl Client for Settings {
                     list.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
             } else if self.page == GENERAL {
-                general::paint(
-                    f,
-                    i,
-                    sidebar,
-                    w - sidebar,
-                    busy,
-                    self.hostname.as_deref(),
-                    self.labels,
-                );
+                if !editing {
+                    general::paint(
+                        f,
+                        i,
+                        sidebar,
+                        w - sidebar,
+                        busy,
+                        self.hostname.as_deref(),
+                        labels,
+                    );
+                }
+                #[cfg(feature = "sdk-preferences")]
+                if let Some(editor) = &self.security {
+                    editor.paint(f, i, sidebar, w - sidebar, busy, labels);
+                }
             } else if self.page == APPEARANCE {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &mut self.schedules {
@@ -685,14 +708,17 @@ impl Client for Settings {
             }
         }
         let error = self.error.as_deref().map(|msg| self.labels.failure(msg));
-        if let Some(msg) = error.as_deref().or(self.pending.as_ref().map(|_| {
-            self.labels.text(match self.operation {
+        if let Some(msg) = error.as_deref().or_else(|| {
+            self.pending.as_ref()?;
+            Some(self.labels.text(match self.operation {
                 Operation::SaveAppearance => "Saving appearance…",
+                #[cfg(feature = "sdk-preferences")]
+                Operation::SaveSecurity => return None, // shown in the editor
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
-            })
-        })) {
+            }))
+        }) {
             let color = if self.error.is_some() {
                 DANGER
             } else {
@@ -713,6 +739,39 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == GENERAL && self.pending.is_none() && id > MENU && id != search::CLEAR {
+            if let Some(editor) = &mut self.security {
+                if matches!(id, security::CANCEL | navigation::BACK) {
+                    self.error = None;
+                    self.security = None;
+                    i.focus = Action::Control(security::OPEN);
+                } else if id == security::WALLPAPER && editor.can_open_wallpaper() {
+                    self.error = None;
+                    self.history.visit(GENERAL, APPEARANCE);
+                    self.open(APPEARANCE);
+                    self.wallpaper = Some(wallpaper::Editor::for_lock());
+                    i.focus = Action::None;
+                } else {
+                    if id == security::REFRESH {
+                        self.error = None;
+                    }
+                    if let Some(rx) = editor.activate(id) {
+                        self.error = None;
+                        self.pending = Some(rx);
+                        self.operation = Operation::SaveSecurity;
+                        i.focus = Action::None;
+                    }
+                }
+                return;
+            }
+            if id == security::OPEN {
+                self.error = None;
+                self.security = Some(security::Editor::open());
+                i.focus = Action::None;
+                return;
+            }
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == DISPLAY
             && self.pending.is_none()
@@ -917,6 +976,9 @@ impl Client for Settings {
             if let Some(editor) = &mut self.wallpaper {
                 device_changed |= editor.poll();
             }
+            if let Some(editor) = &mut self.security {
+                device_changed |= editor.poll();
+            }
         }
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
@@ -935,6 +997,14 @@ impl Client for Settings {
         if self.operation == Operation::SaveAppearance && self.error.is_none() {
             self.schedules = None;
             self.wallpaper = None;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::SaveSecurity {
+            if let (Some(editor), Some(error)) = (&mut self.security, self.error.take()) {
+                editor.save_failed(error);
+            } else {
+                self.security = None;
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::OpenAssistant && self.error.is_some() {
@@ -967,6 +1037,22 @@ impl Client for Settings {
                 self.search.edit(key, i);
             }
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.security.is_some()
+            && !self.menu
+            && self.pending.is_none()
+            && i.focus != Action::Control(SEARCH)
+        {
+            let action = match key {
+                Key::Named(NamedKey::Escape) => Some(security::CANCEL),
+                Key::Named(NamedKey::F5) => Some(security::REFRESH),
+                Key::Named(NamedKey::Space) => security::space(i),
+                _ => None,
+            };
+            if let Some(action) = action {
+                return self.activate(action, i);
+            }
         }
         if matches!(self.page, WIFI | BLUETOOTH) && !self.menu && self.pending.is_none() {
             if let (Key::Named(NamedKey::Space), Action::Control(id)) = (key, i.focus) {

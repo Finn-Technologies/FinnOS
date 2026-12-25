@@ -1624,6 +1624,106 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
 
 
+def security_editor(client, desktop, env, root, dark, pause):
+    """Use a private preferences file. The headless session has no idle timer."""
+    from PIL import Image
+
+    prefs = root / ".config/finn/settings"
+    keep = (f"dark={int(dark)}\n# keep\ntext_scale=1.15\nlock_wallpaper=/pictures/Lake.webp\n"
+            "lock_on_sleep=1\ncustom=retained\n")
+
+    def content(minutes):
+        return keep + f"auto_lock_minutes={minutes}\n"
+
+    prefs.write_text(content(7))
+    centers = {n: 574 + 127 * i for i, n in enumerate((0, 2, 5, 15))}
+
+    def blue(rgb, x, y):
+        r, _, b = rgb.getpixel((x, y))
+        return b - r > 90
+
+    def overview(data):
+        # The FinnIntelligence link is between cards in the editor.
+        # Both pages have a footer button and text around the wallpaper row.
+        with Image.open(io.BytesIO(data)) as frame:
+            lo, hi = frame.crop((514, 418, 690, 436)).convert("L").getextrema()
+            return hi - lo > 85
+
+    def selected(minutes, draft=False):
+        def ready(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                rgb = frame.convert("RGB")
+                active = [n for n, x in centers.items() if blue(rgb, x - 40, 357)]
+                # Check the wallpaper row as well so a blank or loading
+                # panel cannot count as an unlisted interval.
+                lo, hi = rgb.crop((514, 441, 812, 468)).convert("L").getextrema()
+                return (hi - lo > 85 and not overview(data) and blue(rgb, 798, 593) == draft
+                        and active == ([minutes] if minutes in centers else []))
+        return ready
+
+    def conflict(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            rgb = frame.crop((514, 315, 1010, 365)).convert("RGB")
+            return any(r - max(g, b) > 75 for r, g, b in
+                       (rgb.getpixel((x, y)) for y in range(rgb.height) for x in range(rgb.width)))
+
+    def unchanged(minutes, before):
+        if prefs.read_text() != content(minutes) or prefs.stat().st_mtime_ns != before:
+            raise RuntimeError("Unexpected write to the inactivity preference")
+
+    def enter(minutes, label):
+        desktop.act(click(977, 590))
+        desktop.still(label, selected(minutes))
+
+    def draft(minutes, name):
+        desktop.act(click(centers[minutes], 357))
+        desktop.still(name, selected(minutes, True))
+
+    with process([client, "--page=general"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.still("general", overview)
+        start = prefs.stat().st_mtime_ns
+        enter(7, "custom")
+        desktop.act(click(909, 594))  # disabled
+        draft(0, "cancel-draft")
+        desktop.act(click(965, 492))  # wallpaper navigation disabled during a draft
+        pause(0.3)
+        desktop.still("no-navigation", selected(0, True))
+        desktop.act(dict(action="key", chord="Escape"))
+        desktop.still("cancel", overview)
+        unchanged(7, start)
+        enter(7, "custom-again")
+        draft(15, "stale-draft")
+        prefs.write_text(content(2))
+        newer = prefs.stat().st_mtime_ns
+        desktop.act(click(909, 594))
+        desktop.still("conflict", conflict)
+        desktop.act(click(centers[0], 357), click(909, 594))
+        pause(0.3)
+        unchanged(2, newer)
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.still("refreshed", selected(2))
+        previous = 2
+        for minutes in (15, 0, 2, 5):
+            before = prefs.stat().st_mtime_ns
+            draft(minutes, f"draft-{minutes}")
+            unchanged(previous, before)
+            desktop.act(click(909, 594))
+            wait_until(lambda: prefs.read_text() == content(minutes), "Incorrect lock interval")
+            desktop.still(f"general-{minutes}", overview)
+            if prefs.stat().st_mode & 0o077:
+                raise RuntimeError("The saved user file is not private")
+            (desktop.destination / f"saved-{minutes}.txt").write_text(prefs.read_text())
+            enter(minutes, f"readback-{minutes}")
+            previous = minutes
+        desktop.act(dict(action="key", chord="Ctrl+["))
+        desktop.still("back", overview)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after the auto-lock review")
+    print("Verified four inactivity presets, cancellation, conflicts, readback and Back")
+
+
 def scale_editor(client, desktop, env, root, dark, pause, changed):
     """Check the saved scale independently of the virtual output density."""
     from PIL import Image
@@ -1873,7 +1973,8 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
-           radios=False, brightness=False, translations=False, photos=False, formats=False):
+           radios=False, brightness=False, translations=False, photos=False, formats=False,
+           security=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1912,6 +2013,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if security:
+            return security_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause)
         if translations:
             return translation_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, changed)
         if brightness:
@@ -2083,6 +2186,8 @@ if __name__ == "__main__":
                         help="check private WebP imports from temporary XDG photo folders")
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
+    parser.add_argument("--security-editor", action="store_true",
+                        help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -2098,7 +2203,8 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
-                     args.translation_fixture, args.wallpaper_import, args.photo_formats))) > 1:
+                     args.translation_fixture, args.wallpaper_import, args.photo_formats,
+                     args.security_editor))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2114,4 +2220,5 @@ if __name__ == "__main__":
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
-                   args.brightness_fixture, args.translation_fixture, args.wallpaper_import, args.photo_formats)
+                   args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
+                   args.photo_formats, args.security_editor)

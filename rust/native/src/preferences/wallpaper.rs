@@ -119,7 +119,7 @@ impl Wallpaper {
         Ok(Self::parse(&settings()?))
     }
 
-    fn parse(text: &str) -> Self {
+    pub(super) fn parse(text: &str) -> Self {
         let mut value = Self {
             desktop: String::new(),
             lock: String::new(),

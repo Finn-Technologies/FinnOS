@@ -562,8 +562,33 @@ General groups Language & Keyboard, Mouse & Touchpad, Users,
 FinnIntelligence, Power, Compatibility and Software Update. Type at least
 two characters to include these links in search. The original sidebar
 geometry is unchanged. The hostname is read-only. The existing Settings
-app still handles account changes, auto-lock, software updates and other
+app still handles account changes, software updates and other
 unported controls.
+
+With the integrated SDK, open General → Security. Auto-lock after
+inactivity offers Never, 2, 5 and 15 minutes. Settings displays other
+saved intervals up to 120 minutes without rounding them. The existing
+desktop reader uses the last valid interval and defaults to five minutes.
+Choose a time and press Save. Never shows a warning before confirmation.
+Escape, Cancel and Back discard the draft. If another writer changed the
+interval, refresh with F5 and choose again. Saving preserves unrelated
+edits and the separate lock-on-sleep setting. Change opens the Appearance
+gallery with Lock Screen selected. Finish or cancel a staged timeout
+before using this shortcut. The standalone build with SDK `ccb9753`
+retains the link to full General settings.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/idle --security-editor`
+with a fresh directory and repeat with `--dark --scale 2`. The test uses a
+temporary home. It checks all four presets, a seven-minute custom value,
+cancellation, concurrent edits, disabled controls and readback. On x86_64
+and emulated AArch64 the 44 German 1× and Turkish 2× frame pairs matched.
+The 360×480 Sway reviews also matched across 17 keyboard frames and
+eight lock-wallpaper frames. They checked Tab, Space, Enter, refresh
+after a conflict, a live language change, Turkish search and a lock-only
+wallpaper change. Both C++ readers and the desktop's inactivity check
+agreed on 22 files from these runs, including just before and at the
+timeout. Check live inactivity, lock, unlock, suspend and resume on an
+installed session. No headless test here locks a real session.
 
 Power (`--page=power`) reads each reported battery through the system
 library. Missing data never implies AC power or a full battery. Refresh
@@ -609,7 +634,7 @@ and physical input on an installed desktop.
 
 The integrated review client uses the user's saved language, then the
 session language. English, German and Turkish cover the window title,
-sidebar, destination titles, search, General, About, Language & Keyboard,
+sidebar, destination titles, search, General, Security, About, Language & Keyboard,
 Mouse & Touchpad, Display, Sound, Network, Wi-Fi, Bluetooth, Users, Power,
 Compatibility, FinnIntelligence links, Appearance, schedules and the
 wallpaper chooser. Other languages fall
@@ -856,7 +881,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP, PNG and JPEG selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, BMP, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG and JPEG selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, BMP, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
