@@ -1030,8 +1030,80 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified WebP previews, paging, unavailable images, cancellation, both targets and stale edits")
 
 
+def scale_editor(client, desktop, env, root, dark, pause, changed):
+    """Check the saved scale independently of the virtual output density."""
+    from PIL import Image
+
+    prefs = root / ".config/finn/settings"
+    keep = f"dark={int(dark)}\n# keep\ntext_scale=1.15\nresolution=1280x720\ncustom=retained\n"
+    prefs.write_text(keep + "scale=1.00\n")
+    centers = {75 + i * 25: (round(562 + (i % 5) * 101.6), 325 + (i // 5) * 40)
+               for i in range(10)}
+
+    def overview(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            lo, hi = frame.crop((664, 575, 865, 598)).convert("L").getextrema()
+            return hi - lo > 85
+
+    def selected(data, percent):
+        with Image.open(io.BytesIO(data)) as frame:
+            rgb = frame.convert("RGB")
+            active = []
+            for value, (x, y) in centers.items():
+                r, _, b = rgb.getpixel((x - 32, y))
+                if b - r > 90:
+                    active.append(value)
+            return active == ([percent] if percent else [])
+
+    def conflict(data):
+        with Image.open(io.BytesIO(data)) as image:
+            region = image.crop((502, 403, 798, 426)).convert("RGB")
+            return any(r - max(g, b) > 75 for r, g, b in
+                       (region.getpixel((x, y)) for y in range(region.height)
+                        for x in range(region.width)))
+
+    def choose(percent, name):
+        desktop.act(click(*centers[percent]))
+        expected = keep + f"scale={percent / 100:.2f}\n"
+        wait_until(lambda: prefs.read_text() == expected, f"Incorrect preferences at {percent}%")
+        desktop.capture(name, lambda data: selected(data, percent))
+        (desktop.destination / (name + ".txt")).write_text(prefs.read_text())
+
+    with process([client, "--page=displays"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.capture("scale-display", overview)
+        desktop.act(click(742, 586))
+        initial = desktop.capture("scale-presets", lambda data: selected(data, 100))
+        loading = changed(initial, (502, 262, 615, 282), 1)
+        before = prefs.stat()
+        desktop.act(click(*centers[100]))
+        pause(0.3)
+        if prefs.stat().st_ino != before.st_ino or prefs.stat().st_mtime_ns != before.st_mtime_ns:
+            raise RuntimeError("Current preset rewrote the file")
+        for percent in (125, 150, 175, 200, 225, 250, 275, 300, 75, 100):
+            choose(percent, f"scale-{percent}")
+        custom = keep + "scale=1.30\n"
+        prefs.write_text(custom)
+        desktop.act(click(*centers[200]))
+        desktop.capture("scale-conflict", conflict)
+        desktop.act(click(*centers[250]))
+        pause(0.3)
+        if prefs.read_text() != custom:
+            raise RuntimeError("A stale or disabled preset overwrote a custom scale")
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.capture("scale-custom", lambda data: not loading(data) and selected(data, None)
+                        and not conflict(data))
+        choose(125, "scale-retry")
+        desktop.act(dict(action="key", chord="Ctrl+["))
+        desktop.capture("scale-return", overview)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Scale editor exited abnormally")
+    print("Verified ten display presets, concurrent edit protection, refresh and Back")
+
+
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
-           schedule=False, editor=False, language=False, wallpapers=None):
+           schedule=False, editor=False, language=False, wallpapers=None, scaling=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1070,6 +1142,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if scaling:
+            return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -1212,6 +1286,8 @@ if __name__ == "__main__":
                         help="exercise the integrated Appearance editor with private settings")
     parser.add_argument("--language-editor", action="store_true",
                         help="exercise user locale and XKB preferences in a temporary home")
+    parser.add_argument("--scale-editor", action="store_true",
+                        help="exercise desktop scale preferences in a temporary home")
     parser.add_argument("--wallpaper-editor", type=Path, metavar="DIR",
                         help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -1227,7 +1303,8 @@ if __name__ == "__main__":
     if args.live_scale and not args.qt_compositor:
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
-                     args.language_editor, args.wallpaper_editor, args.session_broker))) > 1:
+                     args.language_editor, args.wallpaper_editor, args.scale_editor,
+                     args.session_broker))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1242,4 +1319,4 @@ if __name__ == "__main__":
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
-                   args.wallpaper_editor)
+                   args.wallpaper_editor, args.scale_editor)

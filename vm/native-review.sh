@@ -85,6 +85,9 @@ python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 
 Add `--live-scale` when the Qt build supports fractional scaling. The first
 pair of clients must receive scale updates and frame callbacks at each of
 the ten display presets. The test writes only temporary user preferences.
+Check the picker itself with `python3 check-native-wayland.py bin scales --scale-editor`.
+The virtual output stays fixed while the test checks each selection, the
+saved preferences and recovery from another writer's edit.
 
 To check page routing, supply a matching build of the Rust session broker.
 This mode uses a temporary registry and records launch arguments without

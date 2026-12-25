@@ -19,6 +19,8 @@ mod network;
 mod power;
 mod probe;
 #[cfg(feature = "sdk-preferences")]
+mod scale;
+#[cfg(feature = "sdk-preferences")]
 mod schedules;
 mod search;
 mod sound;
@@ -178,6 +180,8 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     mouse: mouse::Page,
     #[cfg(feature = "sdk-preferences")]
+    scale: scale::Panel,
+    #[cfg(feature = "sdk-preferences")]
     schedules: Option<schedules::Editor>,
     #[cfg(feature = "sdk-preferences")]
     wallpaper: Option<wallpaper::Editor>,
@@ -202,6 +206,8 @@ impl Settings {
             language: language::Page::default(),
             #[cfg(feature = "sdk-preferences")]
             mouse: mouse::Page::default(),
+            #[cfg(feature = "sdk-preferences")]
+            scale: scale::Panel::default(),
             #[cfg(feature = "sdk-preferences")]
             schedules: None,
             #[cfg(feature = "sdk-preferences")]
@@ -231,7 +237,7 @@ impl Settings {
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background",
-                "displays" => "screen resolution brightness",
+                "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
                 "about" => "storage memory ram cpu gpu system",
                 "general" => "hostname device",
                 "power" => "battery charging energy",
@@ -258,6 +264,7 @@ impl Settings {
         {
             self.schedules = None;
             self.wallpaper = None;
+            self.scale.visible = false;
             self.language.leave();
         }
         self.page = page;
@@ -401,6 +408,7 @@ impl Client for Settings {
     #[cfg(feature = "sdk-preferences")]
     fn work_pending(&self) -> bool {
         self.pending.is_some()
+            || self.scale.pending()
             || self.language.pending()
             || self.mouse.pending()
             || self
@@ -490,14 +498,23 @@ impl Client for Settings {
             );
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
-            let editing = self.schedules.is_some() || self.wallpaper.is_some();
+            let editing =
+                self.schedules.is_some() || self.wallpaper.is_some() || self.scale.visible;
             #[cfg(not(feature = "sdk-preferences"))]
             let editing = false;
             if !editing {
                 self.history.paint(f, i, w, busy);
             }
             let page = self.page;
-            if let Some(list) = self.list() {
+            if page == DISPLAY {
+                if !editing {
+                    if let Some(list) = self.list() {
+                        list.paint(f, i, sidebar, w - sidebar, busy);
+                    }
+                }
+                #[cfg(feature = "sdk-preferences")]
+                self.scale.paint(f, i, sidebar, w - sidebar, busy);
+            } else if let Some(list) = self.list() {
                 if page == USERS {
                     list.paint_with(f, i, sidebar, w - sidebar, busy, users::paint);
                 } else {
@@ -561,6 +578,25 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == DISPLAY
+            && self.pending.is_none()
+            && id > MENU
+            && id != search::CLEAR
+            && (self.scale.visible || id == scale::OPEN)
+        {
+            self.menu = false;
+            self.error = None;
+            self.scale.activate(
+                if id == navigation::BACK {
+                    scale::CLOSE
+                } else {
+                    id
+                },
+                i,
+            );
+            return;
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == LANGUAGE && self.pending.is_none() {
             if id == navigation::BACK && self.language.editing() {
@@ -702,6 +738,7 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.mouse.poll() && self.page == MOUSE;
+            device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |= self.language.poll() && self.page == LANGUAGE;
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
@@ -787,6 +824,18 @@ impl Client for Settings {
                     }
                     _ if editor.key(key, i) => return,
                     _ => {}
+                }
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == DISPLAY
+            && !self.menu
+            && self.pending.is_none()
+            && i.focus != Action::Control(SEARCH)
+        {
+            if let Key::Named(k) = key {
+                if self.scale.key(*k, i) {
+                    return;
                 }
             }
         }

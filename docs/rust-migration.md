@@ -336,8 +336,32 @@ Display (`--page=displays`) lists reported backlight settings, connected
 DRM connectors and available resolutions. Refresh rates appear only with
 timing data. The order of available modes cannot establish the active
 resolution or scale. The native page never applies a mode. Use the full
-Settings button to open the existing controls. Network and Display share
+Settings button for mode and brightness controls. Network and Display share
 paginated cards, Page Up, Page Down and F5 for a fresh snapshot.
+
+The integrated build adds **Size of text and apps** to Display. Like the
+existing app, the grid writes one of ten desktop scales, 75% through 300%
+in 25-point steps, when selected. The percentage is the user preference.
+The compositor controls output density and individual clients can fit a
+smaller window. Non-preset scales remain visible without selecting the
+nearest button. The current choice is inactive. Refresh or F5 reloads a
+conflicting edit. Done, Escape and Back return to the display list.
+Text size, resolution, the system defaults and unrelated settings stay
+intact. A standalone build on the older SDK keeps the display list and
+the full Settings link.
+
+Run `python3 tests/check-native-wayland.py rust/target/release build/scales --scale-editor`
+with a temporary output directory and Pillow. Repeat with a separate
+directory and `--dark --scale 2`. The virtual output stays at its launch
+density so each choice can be checked against the saved file. See
+[Live scaling and small windows](#live-scaling-and-small-windows) for
+the complementary Qt compositor test.
+
+Light 1× and dark 2× reviews passed on x86_64 and emulated AArch64.
+Each run saved the ten choices and one retry. All 22 pairs of files
+matched across targets. Both builds of the C++ settings parser and
+serializer preserved the scale, text size and resolution in all 44
+files. The seven compact Sway captures also matched across targets.
 
 The Linux review host exposes no DRM or backlight class. Tests cover
 multiple connector directories, missing and duplicate modes, disconnected
@@ -544,7 +568,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, language, keyboard and pointer preferences, Users, FinnIntelligence links, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale, language, keyboard and pointer preferences, Users, FinnIntelligence links, device snapshots and broker handoff | Radio, network, mode and brightness controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

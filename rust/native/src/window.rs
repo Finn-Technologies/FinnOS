@@ -467,16 +467,31 @@ impl Input {
         );
     }
     pub fn button(&mut self, f: &mut Frame, area: Area, id: usize, caption: &str, emphasis: bool) {
+        self.button_enabled(f, area, id, caption, emphasis, true);
+    }
+
+    /// Draw an inactive choice in place without making it a click or tab target.
+    pub fn button_enabled(
+        &mut self,
+        f: &mut Frame,
+        area: Area,
+        id: usize,
+        caption: &str,
+        emphasis: bool,
+        enabled: bool,
+    ) {
         let action = Action::Control(id);
-        self.register(area, action);
-        let edge = if self.focus == action {
+        if enabled {
+            self.register(area, action);
+        }
+        let edge = if enabled && self.focus == action {
             f.theme.focus()
         } else {
             HAIR_SOFT
         };
         let fill = if emphasis { f.theme.focus() } else { TILE };
         f.rect(area, R_SM, fill, Some(edge));
-        if let Some(fill) = self.highlight(action) {
+        if let Some(fill) = self.highlight(action).filter(|_| enabled) {
             f.rect(area, R_SM, fill, None)
         }
         let size = if caption.chars().count() == 1 {
@@ -495,6 +510,8 @@ impl Input {
             area.2 - 8.,
             if emphasis {
                 accent_ink(fill.channel(f.theme.dark))
+            } else if !enabled {
+                WINDOW_CAPTION
             } else {
                 WINDOW_INK
             },

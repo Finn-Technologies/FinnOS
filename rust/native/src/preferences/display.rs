@@ -1,8 +1,84 @@
-//! Per-user schedules consumed by the desktop theme manager.
+//! Per-user display preferences consumed by the desktop theme manager.
 use super::{location, read, settings, system, update};
 pub use crate::schedule::Daily;
 use crate::schedule::{local_minute, DARK, EYE};
 use std::{io, path::Path};
+
+/// Stored desktop scale. Physical output modes and buffer density are
+/// independent of this preference and are controlled by the compositor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale(f64);
+
+impl Default for Scale {
+    fn default() -> Self {
+        // SettingsData::scale in src/system/sys_files.hpp.
+        Self(1.)
+    }
+}
+
+impl Scale {
+    pub const PRESETS: [u16; 10] = [75, 100, 125, 150, 175, 200, 225, 250, 275, 300];
+
+    pub fn load() -> io::Result<Self> {
+        Self::parse(&settings()?)
+    }
+
+    fn parse(source: &str) -> io::Result<Self> {
+        // Read the older SettingsData range as well. Offer only the ten
+        // choices accepted by the current Settings UI.
+        let Some((_, value)) = source
+            .lines()
+            .rev()
+            .filter_map(|line| line.split_once('='))
+            .find(|(key, _)| key.trim() == "scale")
+        else {
+            return Ok(Self::default());
+        };
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| (0.5..=4.).contains(v))
+            .map(Self)
+            .ok_or_else(|| io::Error::other("Invalid display scale"))
+    }
+
+    pub fn percent(self) -> f64 {
+        self.0 * 100.
+    }
+
+    pub fn selected(self, percent: u16) -> bool {
+        (self.0 - f64::from(percent) / 100.).abs() < 0.001
+    }
+
+    pub fn save(self, percent: u16) -> io::Result<Self> {
+        self.write_to(&location()?, system(), percent)
+    }
+
+    fn write_to(self, path: &Path, fallback: &Path, percent: u16) -> io::Result<Self> {
+        if !Self::PRESETS.contains(&percent) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Unsupported scale",
+            ));
+        }
+        update(path, Some(fallback), |source| {
+            if Self::parse(source)? != self {
+                return Err(io::Error::other("Scale changed. Refresh and try again."));
+            }
+            Ok(vec![(
+                "scale",
+                format!("{}.{:02}", percent / 100, percent % 100),
+            )])
+        })?;
+        let saved =
+            Self::parse(&read(path)?.ok_or_else(|| io::Error::other("Missing display settings"))?)?;
+        if !saved.selected(percent) {
+            return Err(io::Error::other("Scale changed during save."));
+        }
+        Ok(saved)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedules {
@@ -77,6 +153,48 @@ impl Schedules {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn scale_keeps_custom_values_distinct_from_presets_and_text_size() {
+        assert!(Scale::parse("text_scale=1.5").unwrap().selected(100));
+        let custom = Scale::parse("scale=2\n scale = 1.17\n").unwrap();
+        assert!((custom.percent() - 117.).abs() < 0.001);
+        assert!(!Scale::PRESETS.iter().any(|&p| custom.selected(p)));
+        assert!(Scale::parse("scale=1.2501").unwrap().selected(125));
+        for value in ["NaN", "", "inf", "-1", "0.25", "4.5", "100%", "1.5x"] {
+            assert!(Scale::parse(&format!("scale={value}")).is_err());
+        }
+    }
+
+    #[test]
+    fn all_presets_roundtrip_without_overwriting_a_newer_preference() {
+        let dir = std::env::temp_dir().join(format!("display-scale-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("user");
+        let system = dir.join("system");
+        let original = "# keep\ntext_scale=1.35\nresolution=1280x720\nscale=1\nscale=1.5\n";
+        fs::write(&system, original).unwrap();
+        let mut current = Scale::parse(original).unwrap();
+        for p in Scale::PRESETS {
+            current = current.write_to(&path, &system, p).unwrap();
+            assert!(current.selected(p));
+            let file = fs::read_to_string(&path).unwrap();
+            assert!(file.starts_with("# keep\ntext_scale=1.35\nresolution=1280x720\n"));
+            assert_eq!(file.lines().filter(|l| l.starts_with("scale=")).count(), 1);
+        }
+        assert_eq!(fs::read_to_string(&system).unwrap(), original);
+        let newer = "scale=1.8\ncustom=x\n";
+        fs::write(&path, newer).unwrap();
+        assert!(current.write_to(&path, &system, 100).is_err());
+        for p in [0, 80, 301, u16::MAX] {
+            assert!(Scale::parse(newer)
+                .unwrap()
+                .write_to(&path, &system, p)
+                .is_err());
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn invalid_or_stale_intervals_do_not_partially_write_another_schedule() {
