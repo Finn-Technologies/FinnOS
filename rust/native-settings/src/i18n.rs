@@ -36,7 +36,7 @@ impl Language {
             .map_or_else(Self::session, Self::from_code))
     }
 
-    pub fn text(self, source: &'static str) -> &'static str {
+    pub fn text(self, source: &str) -> &str {
         if self == Self::English {
             return source;
         }
@@ -102,6 +102,28 @@ pub fn normalized(text: &str) -> String {
         .filter(|c| !matches!(c, '-' | ' ' | '&' | '\u{307}'))
         .map(|c| if c == 'ı' { 'i' } else { c })
         .collect()
+}
+
+/// Fit a translated control name without moving its input area. Prefer
+/// an intact phrase, then split on a space or keep a hyphen on line one.
+#[cfg(feature = "sdk-preferences")]
+pub fn lines<'a>(
+    frame: &finn_native::Frame,
+    text: &'a str,
+    size: f32,
+    width: f32,
+) -> (&'a str, Option<&'a str>) {
+    if frame.measure(text, size) <= width {
+        return (text, None);
+    }
+    text.match_indices([' ', '-'])
+        .map(|(at, _)| text.split_at(at + 1))
+        .map(|(left, right)| (left.trim_end(), right.trim_start()))
+        .filter(|(left, right)| !left.is_empty() && !right.is_empty())
+        .map(|(a, b)| (a, b, frame.measure(a, size).max(frame.measure(b, size))))
+        .filter(|(_, _, w)| *w <= width)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map_or((text, None), |(left, right, _)| (left, Some(right)))
 }
 
 #[cfg(test)]

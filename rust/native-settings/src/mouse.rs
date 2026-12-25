@@ -35,6 +35,15 @@ fn percent(position: f32) -> u16 {
     (speed * 100.).round() as u16
 }
 
+fn speed_label(speed: Speed) -> &'static str {
+    match speed {
+        Speed::Mouse => "Mouse speed",
+        Speed::Trackpad => "Trackpad speed",
+        Speed::Wheel => "Wheel scroll speed",
+        Speed::Fingers => "Two-finger scroll speed",
+    }
+}
+
 fn speed(id: usize) -> Option<Speed> {
     Speed::ALL.get(id.checked_sub(FIRST)?).copied()
 }
@@ -81,7 +90,7 @@ impl Page {
         match result {
             Ok(prefs) => self.current = Some(prefs),
             Err(e) => {
-                self.error = Some(format!("Cannot access pointer settings — {e}"));
+                self.error = Some(e.to_string());
                 self.current = None;
                 self.restore = None;
             }
@@ -150,7 +159,15 @@ impl Page {
         true
     }
 
-    pub fn paint(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: crate::i18n::Language,
+    ) {
         let x = left + SP_3;
         let w = width - SP_6;
         let active = !busy && self.pending.is_none();
@@ -166,16 +183,11 @@ impl Page {
             (true, false) => "Reading pointer settings…",
             _ => "Applies to mice and touchpads.",
         };
-        f.label(info, x, 77., LABEL, w, WINDOW_CAPTION);
+        f.label(labels.text(info), x, 77., LABEL, w, WINDOW_CAPTION);
         if let Some(prefs) = self.current {
             f.card(Area(x, 96., w, 192.), false);
             for (n, speed) in Speed::ALL.into_iter().enumerate() {
-                let title = match speed {
-                    Speed::Mouse => "Mouse speed",
-                    Speed::Trackpad => "Trackpad speed",
-                    Speed::Wheel => "Wheel scroll speed",
-                    Speed::Fingers => "Two-finger scroll speed",
-                };
+                let title = speed_label(speed);
                 let y = 120. + 48. * n as f32;
                 if n > 0 {
                     f.rect(
@@ -186,14 +198,14 @@ impl Page {
                     );
                 }
                 let label = 180_f32.min(w * 0.48);
-                f.label(
-                    title,
-                    x + SP_3,
-                    y,
-                    if w < 380. { LABEL } else { BODY },
-                    label - SP_3,
-                    WINDOW_INK,
-                );
+                let size = if w < 380. { LABEL } else { BODY };
+                let (first, second) = crate::i18n::lines(f, labels.text(title), size, label - SP_3);
+                if let Some(second) = second {
+                    f.label(first, x + SP_3, y - 9., size, label - SP_3, WINDOW_INK);
+                    f.label(second, x + SP_3, y + 9., size, label - SP_3, WINDOW_INK);
+                } else {
+                    f.label(first, x + SP_3, y, size, label - SP_3, WINDOW_INK);
+                }
                 let area = Area(x + label, y - 16., w - label - 58., 32.);
                 let pos = i.slider(f, area, FIRST + n, fraction(prefs.percent(speed)), active);
                 let text = format!("{}%", percent(pos));
@@ -218,18 +230,39 @@ impl Page {
                 (TAP, 321., "Tap to click", prefs.tap),
                 (NATURAL, 368., "Natural scrolling", prefs.natural),
             ] {
-                i.switch(f, Area(x, y - 21., w, 42.), id, label, on, active);
+                i.switch(
+                    f,
+                    Area(x, y - 21., w, 42.),
+                    id,
+                    labels.text(label),
+                    on,
+                    active,
+                );
             }
         } else if let Some(error) = self.error.as_deref() {
-            f.label(error, x, 121., BODY, w, DANGER);
+            f.label(
+                labels.text("Cannot access pointer settings"),
+                x,
+                121.,
+                BODY,
+                w,
+                DANGER,
+            );
+            f.label(labels.text(error), x, 145., LABEL, w, WINDOW_CAPTION);
         }
         if active {
-            i.button(f, Area(x, 406., 90., 36.), REFRESH, "Refresh", false);
+            i.button(
+                f,
+                Area(x, 406., 90., 36.),
+                REFRESH,
+                labels.text("Refresh"),
+                false,
+            );
             i.button(
                 f,
                 Area(x + 98., 406., w - 98., 36.),
                 MORE,
-                "Open full pointer settings",
+                labels.text("Open full pointer settings"),
                 false,
             );
         }
@@ -240,6 +273,34 @@ impl Page {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn speed_labels_fit_to_the_left_of_each_slider() {
+        use crate::i18n::{lines, Language::*};
+        let mut renderer = Renderer::new().unwrap();
+        for (width, scale) in [(360., 1.), (404., 1.25), (550., 2.)] {
+            let frame = renderer
+                .frame(
+                    (width * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let w = width - SP_6;
+            let available = 180_f32.min(w * 0.48) - SP_3;
+            let size = if w < 380. { LABEL } else { BODY };
+            for labels in [English, German, Turkish] {
+                for speed in Speed::ALL {
+                    let text = labels.text(speed_label(speed));
+                    let (a, b) = lines(&frame, text, size, available);
+                    for part in [Some(a), b].into_iter().flatten() {
+                        assert!(frame.measure(part, size) <= available, "{part} at {width}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn interrupted_reads_offer_only_refresh_and_handoff_after_completion() {
@@ -259,13 +320,27 @@ mod tests {
                 ..Page::default()
             };
             let mut i = Input::default();
-            page.paint(&mut f, &mut i, 0., width, false);
+            page.paint(
+                &mut f,
+                &mut i,
+                0.,
+                width,
+                false,
+                crate::i18n::Language::English,
+            );
             assert_eq!(i.hit(50., 422.), Action::None);
             assert!(!page.poll());
             drop(tx);
             assert!(page.poll());
             assert!(!page.pending() && page.error.is_some());
-            page.paint(&mut f, &mut i, 0., width, false);
+            page.paint(
+                &mut f,
+                &mut i,
+                0.,
+                width,
+                false,
+                crate::i18n::Language::English,
+            );
             assert_eq!(i.hit(50., 422.), Action::Control(REFRESH));
             assert_eq!(i.hit(170., 422.), Action::Control(MORE));
             assert_eq!(i.hit(width - 95., 120.), Action::None);

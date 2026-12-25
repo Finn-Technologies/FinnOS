@@ -1,5 +1,6 @@
 //! Match the installed Settings catalog. Only offer language codes found
 //! on this host. Validate a layout and variant as a pair before saving.
+use crate::i18n::Language;
 use crate::probe::run;
 use finn_native::preferences::language::{Keyboard, Locale};
 
@@ -198,19 +199,19 @@ impl Snapshot {
         })
     }
 
-    pub fn label(&self, field: Field) -> String {
+    pub fn label(&self, field: Field, labels: Language) -> String {
         match self.code(field) {
             Ok(Some(code)) => field
                 .all()
                 .iter()
                 .find(|(c, _)| field.matches(c, code))
-                .map(|&(_, name)| name)
+                .map(|&(_, name)| labels.text(name))
                 .unwrap_or(code)
                 .chars()
                 .filter(|c| !c.is_control())
                 .collect(),
-            Ok(None) => "No preference set".into(),
-            Err(msg) => msg.into(),
+            Ok(None) => labels.text("No preference set").into(),
+            Err(msg) => labels.text(msg).into(),
         }
     }
 
@@ -315,8 +316,14 @@ mod tests {
         let data = fixture(true);
         assert!(data.options(Field::Layout).is_ok());
         assert!(data.options(Field::Variant).is_err());
-        assert_eq!(data.label(Field::Layout), "No preference set");
-        assert_eq!(data.label(Field::Language), "No preference set");
+        assert_eq!(
+            data.label(Field::Layout, Language::English),
+            "No preference set"
+        );
+        assert_eq!(
+            data.label(Field::Language, Language::English),
+            "No preference set"
+        );
         assert!(data.save(Field::Layout, ("arbitrary", "Unknown")).is_err());
         assert!(fixture(false).options(Field::Layout).is_err());
         assert!(fixture(false).options(Field::Language).is_err());

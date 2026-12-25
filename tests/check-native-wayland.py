@@ -1057,7 +1057,12 @@ def language_editor(client, desktop, env, root, dark, changed):
     def submit(name, path, expected):
         desktop.act(key("Enter"))
         wait_until(lambda: path.read_text() == expected, f"{name} save did not match")
-        return desktop.capture(name + "-saved", overview)
+        if name == "language":
+            desktop.expect(title="Einstellungen", app="finn-settings-native", focused=True)
+        # An overview can arrive before the locale watcher has run. As in
+        # the translation fixture, wait for the longer German sidebar title.
+        return desktop.capture(name + "-saved", lambda frame:
+                               overview(frame) and ink(frame, (327, 200, 360, 218)))
 
     with process([client, "--page=language"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -1077,12 +1082,13 @@ def language_editor(client, desktop, env, root, dark, changed):
         submit("language", locale, expected_locale)
         if prefs.read_text() != base:
             raise RuntimeError("Language save changed keyboard preferences")
-        choose("layout", 317, "turk")
+        # Only the translated label "Französisch" can satisfy this query.
+        choose("layout", 317, "franz")
         desktop.act(key("Escape"))
         desktop.capture("layout-cancelled", overview)
         if prefs.read_text() != base:
             raise RuntimeError("Cancelled keyboard edit was saved")
-        choose("layout-retry", 317, "turk")
+        choose("layout-retry", 317, "turk")  # English lookup still works
         standard = keep + "kb_layout=tr\nkb_variant=\n"
         submit("layout", prefs, standard)
         draft = choose("variant", 377, "turk")

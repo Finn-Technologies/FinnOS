@@ -456,8 +456,10 @@ Battery changes, adapter events and sleep require hardware.
 ### Language & Keyboard
 
 Use General → Language & Keyboard or `--page=language` with the integrated
-SDK preferences. Choose a row, filter by name or code and confirm with
-Save. Enter in the filter selects the first result. Escape cancels and
+SDK preferences. Choose a row, filter by the translated name, English
+name or code, then confirm with Save. If a change of display language
+changes the filtered choices, Settings keeps the query and requires a
+new selection. Enter in the filter selects the first result. Escape cancels and
 F5 reloads the preferences. The keyboard sample uses the window's active
 keymap. Leaving the page clears the sample.
 
@@ -472,12 +474,16 @@ These changes are per user. They never call system-wide setters.
 
 With the German UTF-8 locale and the Turkish F XKB variant available, run
 `python3 tests/check-native-wayland.py rust/target/release build/language --language-editor`.
-The temporary home isolates edits. The check covers typing, filtering,
-save, cancel, conflict, refresh and readback of both files. The helpers
+The temporary home isolates edits. The check covers typing, switching
+to German, finding French by its German label and Turkish by its English
+label, save, cancel, conflict, refresh and readback of both files. The helpers
 ran on the x86_64 host for both the native and emulated ARM64 clients.
 Readback matched on both. In a separate headless Sway check the two
 clients produced identical 360×480 dark captures of the overview,
 layout list, filtered selection, saved layout, variants and saved Turkish F.
+Ten more compact captures matched for German and Turkish, including a
+session-only German startup, a translated search, a locale change while
+a selection was pending and both versions of Mouse & Touchpad.
 Verify live keymap changes, translated desktop content, keyboard lighting
 and physical input on an installed desktop.
 
@@ -485,9 +491,10 @@ and physical input on an installed desktop.
 
 The integrated review client uses the user's saved language, then the
 session language. English, German and Turkish cover the window title,
-sidebar, destination titles, search, General, About and the main Appearance
-controls. Other languages fall back to English. Changing the user locale
-while Settings is open refreshes labels and the window title. The app ID,
+sidebar, destination titles, search, General, About, Language & Keyboard,
+Mouse & Touchpad and the main Appearance controls. Other languages fall
+back to English. Changing the user locale while Settings is open refreshes
+labels and the window title. The app ID,
 current page, history, input and focus stay in place. Localized names and
 selected control labels are searchable alongside English aliases. Turkish
 search accepts dotted and dotless I. Device names and route keys stay intact.
@@ -549,6 +556,8 @@ range with 100% in the middle. Drag to preview and release to save.
 Escape cancels the drag. Use Left and Right for five percentage points,
 Home and End for the limits, and Space on either switch. F5 reloads.
 Settings displays the saved preferences independently of device presence.
+Longer translated speed labels wrap inside the row so the slider retains
+its position and usable range in compact windows.
 
 The SDK keeps the system file's values on the first user edit, since the
 installed reader subsequently uses the whole user file. A save checks

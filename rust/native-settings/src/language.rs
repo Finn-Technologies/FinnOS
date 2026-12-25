@@ -2,6 +2,7 @@
 //! compositor's active keymap, so keep the layout test in this window.
 mod catalog;
 use super::search::Search;
+use crate::i18n::{normalized, Language};
 use catalog::{Choice, Field, Snapshot};
 use finn_native::{
     tokens::*,
@@ -26,6 +27,7 @@ const FIRST: usize = 123;
 const COUNT: usize = 4;
 
 struct Picker {
+    labels: Language,
     field: Field,
     query: Search,
     offset: usize,
@@ -34,15 +36,17 @@ struct Picker {
 
 impl Picker {
     fn options(&self, snapshot: &Snapshot) -> Vec<Choice> {
-        let term = self.query.text().trim().to_ascii_lowercase();
+        let term = normalized(self.query.text().trim());
         snapshot
             .options(self.field)
             .unwrap_or_default()
             .iter()
             .copied()
             .filter(|(code, name)| {
-                code.to_ascii_lowercase().contains(&term)
-                    || name.to_ascii_lowercase().contains(&term)
+                term.is_empty()
+                    || normalized(code).contains(&term)
+                    || normalized(name).contains(&term)
+                    || normalized(self.labels.text(name)).contains(&term)
             })
             .collect()
     }
@@ -75,6 +79,7 @@ impl Picker {
 
 #[derive(Default)]
 pub struct Page {
+    labels: Language,
     current: Option<Snapshot>,
     picker: Option<Picker>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
@@ -83,6 +88,20 @@ pub struct Page {
 }
 
 impl Page {
+    pub fn set_language(&mut self, labels: Language) {
+        self.labels = labels;
+        if let (Some(picker), Some(data)) = (&mut self.picker, &self.current) {
+            let previous = picker.options(data);
+            picker.labels = labels;
+            if previous != picker.options(data) {
+                // A translated filter can expose an entirely different row
+                // at the same position. Require a fresh choice before Save.
+                picker.offset = 0;
+                picker.selected = None;
+            }
+        }
+    }
+
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -182,6 +201,7 @@ impl Page {
                 self.sample.clear();
                 self.error = None;
                 self.picker = Some(Picker {
+                    labels: self.labels,
                     field,
                     query: Search::default(),
                     offset: 0,
@@ -277,7 +297,7 @@ impl Page {
                         false,
                     );
                     f.label(
-                        field.title(),
+                        self.labels.text(field.title()),
                         x + SP_3,
                         y + 16.,
                         LABEL,
@@ -285,7 +305,7 @@ impl Page {
                         WINDOW_CAPTION,
                     );
                     f.label(
-                        &data.label(field),
+                        &data.label(field, self.labels),
                         x + SP_3,
                         y + 37.,
                         BODY,
@@ -297,9 +317,10 @@ impl Page {
                             f.label("›", x + w - 23., y + 27., SECTION, 20., WINDOW_CAPTION);
                         }
                         Err(msg) if data.code(field).is_ok() => {
-                            let start = (f.measure(field.title(), LABEL) + 24.).max(w * 0.38);
+                            let start = (f.measure(self.labels.text(field.title()), LABEL) + 24.)
+                                .max(w * 0.38);
                             f.label(
-                                msg,
+                                self.labels.text(msg),
                                 x + start,
                                 y + 16.,
                                 LABEL,
@@ -316,7 +337,7 @@ impl Page {
                         input,
                         Area(x, 254., w, 34.),
                         (TEST, CLEAR_TEST),
-                        "Type to test the active keyboard",
+                        self.labels.text("Type to test the active keyboard"),
                         false,
                     );
                 }
@@ -327,18 +348,24 @@ impl Page {
                 f,
                 Area(x + w * 2. / 3., 310., w / 3., 34.),
                 REFRESH,
-                "Refresh",
+                self.labels.text("Refresh"),
                 false,
             );
             input.button(
                 f,
                 Area(x, 355., w, 36.),
                 MORE,
-                "Open full language settings",
+                self.labels.text("Open full language settings"),
                 false,
             );
         } else if self.editing() && self.error.is_some() && !blocked {
-            input.button(f, Area(x, 434., w, 32.), REFRESH, "Refresh", false);
+            input.button(
+                f,
+                Area(x, 434., w, 32.),
+                REFRESH,
+                self.labels.text("Refresh"),
+                false,
+            );
         }
         let message = if self.pending() {
             if self.current.is_some() {
@@ -354,7 +381,7 @@ impl Page {
             ""
         };
         f.label(
-            message,
+            self.labels.text(message),
             x,
             416.,
             LABEL,
@@ -409,21 +436,35 @@ impl Picker {
         Area(x, y, w, _): Area,
         blocked: bool,
     ) {
-        f.label(self.field.title(), x, y + 10., BODY, w, WINDOW_INK);
+        f.label(
+            self.labels.text(self.field.title()),
+            x,
+            y + 10.,
+            BODY,
+            w,
+            WINDOW_INK,
+        );
         if !blocked {
             self.query.field(
                 f,
                 input,
                 Area(x, y + 28., w, 30.),
                 (FILTER, CLEAR_FILTER),
-                "Filter by name or code",
+                self.labels.text("Filter by name or code"),
                 true,
             );
         }
         let options = self.options(data);
         let old = data.code(self.field).ok().flatten();
         if options.is_empty() {
-            f.label("No matches", x, 161., BODY, w, WINDOW_CAPTION);
+            f.label(
+                self.labels.text("No matches"),
+                x,
+                161.,
+                BODY,
+                w,
+                WINDOW_CAPTION,
+            );
         }
         for (n, choice) in options.iter().skip(self.offset).take(COUNT).enumerate() {
             let &(code, name) = choice;
@@ -438,14 +479,21 @@ impl Picker {
                 chosen,
             );
             let detail = if current {
-                "Saved"
+                self.labels.text("Saved")
             } else if chosen {
-                "Selected"
+                self.labels.text("Selected")
             } else {
                 code
             };
             let len = f.measure(detail, LABEL).ceil();
-            f.label(name, x + SP_3, top + 17., BODY, w - len - 36., WINDOW_INK);
+            f.label(
+                self.labels.text(name),
+                x + SP_3,
+                top + 17.,
+                BODY,
+                w - len - 36.,
+                WINDOW_INK,
+            );
             f.label(
                 detail,
                 x + w - len - SP_3,
@@ -460,20 +508,44 @@ impl Picker {
             Field::Layout => "A new layout starts with its standard variant.",
             Field::Variant => "Save checks the variant against the chosen layout.",
         };
-        f.label(hint, x, 300., LABEL, w, WINDOW_CAPTION);
+        f.label(self.labels.text(hint), x, 300., LABEL, w, WINDOW_CAPTION);
         if blocked {
             return;
         }
         let cell = (w - 8.) / 2.;
         if self.offset > 0 {
-            input.button(f, Area(x, 314., cell, 32.), PREVIOUS, "Previous", false);
+            input.button(
+                f,
+                Area(x, 314., cell, 32.),
+                PREVIOUS,
+                self.labels.text("Previous"),
+                false,
+            );
         }
         if self.offset + COUNT < options.len() {
-            input.button(f, Area(x + cell + 8., 314., cell, 32.), NEXT, "Next", false);
+            input.button(
+                f,
+                Area(x + cell + 8., 314., cell, 32.),
+                NEXT,
+                self.labels.text("Next"),
+                false,
+            );
         }
-        input.button(f, Area(x, 355., cell, 36.), CANCEL, "Cancel", false);
+        input.button(
+            f,
+            Area(x, 355., cell, 36.),
+            CANCEL,
+            self.labels.text("Cancel"),
+            false,
+        );
         if self.choice(data).is_some() {
-            input.button(f, Area(x + cell + 8., 355., cell, 36.), SAVE, "Save", true);
+            input.button(
+                f,
+                Area(x + cell + 8., 355., cell, 36.),
+                SAVE,
+                self.labels.text("Save"),
+                true,
+            );
         }
     }
 }
@@ -540,6 +612,54 @@ mod tests {
         assert!(!page.pending());
         assert!(page.key(&Key::Named(NamedKey::Escape), &mut i));
         assert!(!page.editing());
+    }
+
+    #[test]
+    fn a_changed_translation_invalidates_only_a_changed_result_list() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.set_language(Language::German);
+        page.activate(OPEN + 1, &mut input);
+        page.paste(FILTER, "TÜRKISCH");
+        page.activate(FILTER, &mut input);
+        assert_eq!(
+            paint(&page, 360, false).hit(289., 372.),
+            Action::Control(SAVE)
+        );
+        page.set_language(Language::Turkish);
+        let picker = page.picker.as_ref().unwrap();
+        assert_eq!(picker.query.text(), "TÜRKISCH");
+        assert_eq!(picker.selected, None);
+        assert!(picker.options(page.current.as_ref().unwrap()).is_empty());
+        assert_eq!(paint(&page, 360, false).hit(289., 372.), Action::None);
+        page.activate(SAVE, &mut input);
+        assert!(!page.pending());
+
+        for term in ["Türkçe", "Turkish", "tr"] {
+            page.activate(CLEAR_FILTER, &mut input);
+            page.paste(FILTER, term);
+            page.activate(FILTER, &mut input);
+            assert_eq!(
+                page.picker.as_ref().unwrap().selected,
+                Some(("tr", "Turkish"))
+            );
+        }
+        // Locale-independent English search remains valid after a switch.
+        page.activate(CLEAR_FILTER, &mut input);
+        page.paste(FILTER, "Turkish");
+        page.activate(FILTER, &mut input);
+        page.set_language(Language::German);
+        assert_eq!(
+            paint(&page, 360, false).hit(289., 372.),
+            Action::Control(SAVE)
+        );
+        assert_eq!(
+            page.picker.as_ref().unwrap().selected,
+            Some(("tr", "Turkish"))
+        );
     }
 
     #[test]

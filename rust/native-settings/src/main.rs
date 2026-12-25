@@ -242,6 +242,7 @@ impl Settings {
         settings.labels = i18n::Language::session();
         #[cfg(feature = "sdk-preferences")]
         {
+            settings.language.set_language(settings.labels);
             settings.next_language_check = Some(std::time::Instant::now());
             settings.refresh_language();
         }
@@ -261,6 +262,9 @@ impl Settings {
         };
         let changed = labels != self.labels;
         self.labels = labels;
+        if changed {
+            self.language.set_language(labels);
+        }
         changed
     }
 
@@ -648,7 +652,8 @@ impl Client for Settings {
                 self.language.paint(f, i, sidebar, w - sidebar, busy);
             } else if self.page == MOUSE {
                 #[cfg(feature = "sdk-preferences")]
-                self.mouse.paint(f, i, sidebar, w - sidebar, busy);
+                self.mouse
+                    .paint(f, i, sidebar, w - sidebar, busy, self.labels);
             } else if self.page == INTELLIGENCE {
                 #[cfg(feature = "sdk-preferences")]
                 self.assistant.paint(f, i, sidebar, w - sidebar, busy);
