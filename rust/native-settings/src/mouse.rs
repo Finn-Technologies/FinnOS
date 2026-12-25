@@ -208,7 +208,7 @@ impl Page {
                 }
                 let area = Area(x + label, y - 16., w - label - 58., 32.);
                 let pos = i.slider(f, area, FIRST + n, fraction(prefs.percent(speed)), active);
-                let text = format!("{}%", percent(pos));
+                let text = labels.percent(percent(pos));
                 let tw = f.measure(&text, LABEL);
                 f.label(
                     &text,

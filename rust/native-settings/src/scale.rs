@@ -1,5 +1,6 @@
 //! The scale grid changes only the user's desktop preference. Active
 //! resolution and per-output pixel density belong to the display service.
+use crate::i18n::Language;
 use finn_native::{
     preferences::display::Scale,
     tokens::*,
@@ -107,7 +108,15 @@ impl Panel {
         true
     }
 
-    pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         let active = !busy && !self.pending();
@@ -116,18 +125,27 @@ impl Panel {
                 f,
                 Area(x, 402., w, 36.),
                 OPEN,
-                "Size of text and apps",
+                labels.text("Size of text and apps"),
                 false,
                 active,
             );
             return;
         }
-        f.label("Size of text and apps", x, 78., SECTION, w, WINDOW_INK);
+        f.label(
+            labels.text("Size of text and apps"),
+            x,
+            78.,
+            SECTION,
+            w,
+            WINDOW_INK,
+        );
         let message = match self.current {
-            Some(_) if self.pending() => "Saving scale…".to_owned(),
-            Some(s) => format!("Scale preference   {:.0}%", s.percent()),
-            None if self.pending() => "Reading display settings…".to_owned(),
-            None => "Scale unavailable".to_owned(),
+            Some(_) if self.pending() => labels.text("Saving scale…").to_owned(),
+            Some(s) => labels
+                .text("Scale preference   %1")
+                .replace("%1", &labels.percent(format_args!("{:.0}", s.percent()))),
+            None if self.pending() => labels.text("Reading display settings…").to_owned(),
+            None => labels.text("Scale unavailable").to_owned(),
         };
         f.label(&message, x, 106., BODY, w, WINDOW_HINT);
         let inset = SP_3;
@@ -149,17 +167,17 @@ impl Panel {
                 f,
                 area,
                 FIRST + n,
-                &format!("{p}%"),
+                &labels.percent(p),
                 checked,
                 active && self.current.is_some() && !checked,
             );
         }
         let top = 150. + height;
         if let Some(error) = &self.error {
-            f.label(error, x, top, LABEL, w, DANGER);
+            f.label(labels.text(error), x, top, LABEL, w, DANGER);
         } else {
             f.label(
-                "Changes apply immediately on supported desktops.",
+                labels.text("Changes apply immediately on supported desktops."),
                 x,
                 top,
                 LABEL,
@@ -172,7 +190,7 @@ impl Panel {
             f,
             Area(x, top + 22., half, 36.),
             REFRESH,
-            "Refresh",
+            labels.text("Refresh"),
             false,
             active,
         );
@@ -180,7 +198,7 @@ impl Panel {
             f,
             Area(x + half + 8., top + 22., half, 36.),
             CLOSE,
-            "Done",
+            labels.text("Done"),
             false,
             !busy,
         );
@@ -208,7 +226,14 @@ mod tests {
                 .unwrap();
             for busy in [false, true] {
                 let mut i = Input::default();
-                panel.paint(&mut frame, &mut i, left, width - left, busy);
+                panel.paint(
+                    &mut frame,
+                    &mut i,
+                    left,
+                    width - left,
+                    busy,
+                    Language::German,
+                );
                 assert_eq!(i.hit(second, 159.), Action::None);
                 assert_eq!(
                     i.hit(last_x, last_y),
@@ -242,13 +267,13 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut i = Input::default();
-        panel.paint(&mut frame, &mut i, 0., 360., false);
+        panel.paint(&mut frame, &mut i, 0., 360., false, Language::English);
         assert_eq!(i.hit(50., 159.), Action::None);
         assert_eq!(i.hit(50., 328.), Action::None);
         drop(tx);
         assert!(panel.poll());
         assert!(panel.error.is_some());
-        panel.paint(&mut frame, &mut i, 0., 360., false);
+        panel.paint(&mut frame, &mut i, 0., 360., false, Language::Turkish);
         assert_eq!(i.hit(50., 159.), Action::None);
         assert_eq!(i.hit(50., 328.), Action::Control(REFRESH));
     }

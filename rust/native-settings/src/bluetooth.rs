@@ -1,6 +1,6 @@
 //! Read explicit BlueZ filters. A known device need not be paired or connected.
 use crate::{
-    details::{Reader, Row, Snapshot, Source},
+    details::{Cell, Reader, Row, Snapshot, Source},
     probe,
     radio::{Kind, Power, Scan},
 };
@@ -43,10 +43,10 @@ fn controller(text: &str) -> Result<(Row, Option<Power>), &'static str> {
         Row {
             title: "Bluetooth".into(),
             state: state.into(),
-            detail: field("Alias:")
-                .or_else(|| field("Name:"))
-                .unwrap_or("Default controller")
-                .into(),
+            detail: field("Alias:").or_else(|| field("Name:")).map_or_else(
+                || "Default controller".into(),
+                |name| Cell::Literal(name.to_owned()),
+            ),
         },
         (valid_address(address)
             && state != "Unknown"
@@ -77,35 +77,37 @@ fn devices(text: &str) -> Result<BTreeMap<String, String>, &'static str> {
 }
 
 fn inventory(paired: &str, connected: &str) -> Snapshot {
+    fn device_name(name: String) -> Cell {
+        if name.is_empty() {
+            "Unnamed device".into()
+        } else {
+            name.into()
+        }
+    }
     let mut paired = devices(paired)?;
     let mut rows = Vec::new();
     for (address, name) in devices(connected)? {
         let known = paired.remove(&address);
         rows.push(Row {
-            title: if name.is_empty() {
+            title: device_name(if name.is_empty() {
                 known.clone().unwrap_or_default()
             } else {
                 name
-            },
+            }),
             state: "Connected".into(),
             detail: if known.is_some() {
-                format!("Paired  ·  {address}")
+                Cell::Joined("  ·  ", vec!["Paired".into(), address.into()])
             } else {
-                address
+                address.into()
             },
         });
     }
     for (address, title) in paired {
         rows.push(Row {
-            title,
+            title: device_name(title),
             state: "Paired".into(),
-            detail: address,
+            detail: address.into(),
         });
-    }
-    for row in &mut rows {
-        if row.title.is_empty() {
-            row.title = "Unnamed device".into();
-        }
     }
     Ok(rows)
 }
@@ -121,14 +123,14 @@ pub fn current() -> Option<Power> {
 pub fn snapshot() -> Scan {
     let (adapter, power) = controller(&bluez(&["show"])?)?;
     let mut rows = vec![adapter];
-    if rows[0].state == "On" {
+    if rows[0].state == Cell::Label("On") {
         let list = bluez(&["devices", "Paired"])
             .and_then(|paired| inventory(&paired, &bluez(&["devices", "Connected"])?));
         match list {
             Ok(items) if !items.is_empty() => rows.extend(items),
             result => rows.push(Row {
                 title: "Devices".into(),
-                state: String::new(),
+                state: "".into(),
                 detail: result
                     .err()
                     .unwrap_or("No paired or connected devices reported")
@@ -146,7 +148,11 @@ mod tests {
     fn never_infer_an_active_radio_or_pairing() {
         assert!(controller("No default controller available").is_err());
         assert_eq!(
-            controller("Controller ANY\nName: Test").unwrap().0.state,
+            controller("Controller ANY\nName: Test")
+                .unwrap()
+                .0
+                .english()
+                .state,
             "Unknown"
         );
         let (row, power) = controller(
@@ -156,18 +162,18 @@ mod tests {
         let power = power.unwrap();
         assert!(power.on);
         assert_eq!(power.adapters, ["02:00:00:00:00:AB"]);
-        assert_eq!(row.detail, "Laptop");
+        assert_eq!(row.english().detail, "Laptop");
         let rows = inventory(
             "Device 00:00:00:00:00:AA Keyboard\nDevice 00:00:00:00:00:BB",
             "Device 00:00:00:00:00:aa Keyboard\nDevice 00:00:00:00:00:cc Headset",
         )
         .unwrap();
         assert_eq!(rows.len(), 3);
-        assert!(rows[0].detail.starts_with("Paired"));
-        assert_eq!(rows[1].state, "Connected");
-        assert!(!rows[1].detail.contains("Paired"));
-        assert_eq!(rows[2].title, "Unnamed device");
-        assert_eq!(rows[2].state, "Paired");
+        assert!(rows[0].english().detail.starts_with("Paired"));
+        assert_eq!(rows[1].english().state, "Connected");
+        assert!(!rows[1].english().detail.contains("Paired"));
+        assert_eq!(rows[2].english().title, "Unnamed device");
+        assert_eq!(rows[2].english().state, "Paired");
         assert!(devices("Device invalid Keyboard").is_err());
         assert!(devices("Unknown command").is_err());
     }

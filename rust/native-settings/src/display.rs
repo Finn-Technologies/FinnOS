@@ -1,5 +1,5 @@
 //! Physical display capabilities are independent of the Wayland window size.
-use crate::details::{Row, Snapshot, Source};
+use crate::details::{Cell, Row, Snapshot, Source};
 use finn_system::{
     display,
     telemetry::{self, BacklightInfo},
@@ -25,8 +25,8 @@ fn backlight(info: BacklightInfo) -> Option<Row> {
     let level = 100. * f64::from(info.brightness) / f64::from(info.max_brightness);
     Some(Row {
         title: "Backlight setting".into(),
-        state: format!("{level:.0}%"),
-        detail: info.name,
+        state: Cell::Percent(level.round_ties_even() as u32),
+        detail: info.name.into(),
     })
 }
 
@@ -58,7 +58,7 @@ fn snapshot(root: &Path, lights: Vec<BacklightInfo>) -> Snapshot {
         }
         if status.trim() != "connected" {
             rows.push(Row {
-                title: name,
+                title: name.into(),
                 state: "Unknown".into(),
                 detail: "Connection status unavailable".into(),
             });
@@ -72,25 +72,26 @@ fn snapshot(root: &Path, lights: Vec<BacklightInfo>) -> Snapshot {
         let edid = fs::read(path.join("edid")).unwrap_or_default();
         let modes = display::intersect_modes(&reported, &display::parse_edid(&edid));
         rows.push(Row {
-            title: name.clone(),
+            title: name.clone().into(),
             state: "Connected".into(),
             detail: match modes.len() {
                 0 => "No modes reported".into(),
                 1 => "1 available mode".into(),
-                n => format!("{n} available modes"),
+                n => Cell::Format("%1 available modes", n.to_string()),
             },
         });
         // Neither the DRM list order nor the first EDID timing tells us the
         // current resolution. Leave changes to the existing display service.
         for mode in modes {
             capabilities.push(Row {
-                title: format!("{} × {}", mode.width, mode.height),
+                title: format!("{} × {}", mode.width, mode.height).into(),
                 state: if mode.refresh_hz > 0 {
                     format!("{} Hz", mode.refresh_hz)
                 } else {
                     String::new()
-                },
-                detail: format!("Available on {name}"),
+                }
+                .into(),
+                detail: Cell::Format("Available on %1", name.clone()),
             });
         }
     }
@@ -111,8 +112,8 @@ mod tests {
         };
         assert!(backlight(info(0, 0)).is_none());
         assert!(backlight(info(11, 10)).is_none());
-        assert_eq!(backlight(info(0, 10)).unwrap().state, "0%");
-        assert_eq!(backlight(info(2, 3)).unwrap().state, "67%");
+        assert_eq!(backlight(info(0, 10)).unwrap().english().state, "0%");
+        assert_eq!(backlight(info(2, 3)).unwrap().english().state, "67%");
     }
 
     #[test]
@@ -139,12 +140,12 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert!(snapshot(&root, vec![]).is_err());
         assert_eq!(rows.len(), 5);
-        assert_eq!(rows[0].state, "Unknown");
-        assert_eq!(rows[1].detail, "2 available modes");
-        assert_eq!(rows[2].detail, "No modes reported");
-        assert_eq!(rows[3].title, "1920 × 1080");
-        assert!(rows[3].state.is_empty());
-        assert_eq!(rows[4].state, "60 Hz");
-        assert_eq!(rows[4].detail, "Available on card0-eDP-1");
+        assert_eq!(rows[0].english().state, "Unknown");
+        assert_eq!(rows[1].english().detail, "2 available modes");
+        assert_eq!(rows[2].english().detail, "No modes reported");
+        assert_eq!(rows[3].english().title, "1920 × 1080");
+        assert!(rows[3].english().state.is_empty());
+        assert_eq!(rows[4].english().state, "60 Hz");
+        assert_eq!(rows[4].english().detail, "Available on card0-eDP-1");
     }
 }

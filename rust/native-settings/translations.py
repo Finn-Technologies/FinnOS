@@ -12,6 +12,23 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Installed
+Ready
+Connected
+Unknown
+Charging
+Discharging
+Full
+Could not read the account list
+You
+On
+Off
+Wi-Fi adapter
+Devices
+Paired
+Brightness unavailable
+Done
+Back
 Keyboard layout
 Variant
 Refresh
@@ -65,6 +82,119 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Configured": ("Eingerichtet", "Yapılandırıldı"),
+    "Checking compatibility runtimes…": ("Laufzeitumgebungen werden geprüft…", "Çalışma ortamları denetleniyor…"),
+    "Darwin runtime · Mach-O, SwiftUI and AppKit": ("Darwin-Laufzeit · Mach-O, SwiftUI und AppKit", "Darwin ortamı · Mach-O, SwiftUI ve AppKit"),
+    "Engine found": ("Engine gefunden", "Motor bulundu"),
+    "Engine missing": ("Engine fehlt", "Motor eksik"),
+    "FUSE available": ("FUSE verfügbar", "FUSE kullanılabilir"),
+    "FUSE unavailable": ("FUSE nicht verfügbar", "FUSE kullanılamıyor"),
+    "No runtime information available": ("Keine Laufzeitinformationen verfügbar", "Çalışma ortamı bilgisi yok"),
+    "Not found": ("Nicht gefunden", "Bulunamadı"),
+    "Not on PATH": ("Nicht im PATH", "PATH içinde yok"),
+    "Not ready": ("Nicht bereit", "Hazır değil"),
+    "On PATH": ("Im PATH", "PATH içinde"),
+    "Open full compatibility settings": ("Alle Kompatibilitätseinstellungen öffnen", "Tüm uyumluluk ayarlarını aç"),
+    "OpenHarmony runtime · HAP and ArkUI": ("OpenHarmony-Laufzeit · HAP und ArkUI", "OpenHarmony ortamı · HAP ve ArkUI"),
+    "Prefix initialized": ("Präfix eingerichtet", "Ön ek hazır"),
+    "Prefix not ready": ("Präfix nicht bereit", "Ön ek hazır değil"),
+    "Runner found": ("Runner gefunden", "Çalıştırıcı bulundu"),
+    "Runner missing": ("Runner fehlt", "Çalıştırıcı eksik"),
+    "Sandboxed Linux desktop apps": ("Linux-Desktop-Apps in der Sandbox", "Yalıtılmış Linux masaüstü uygulamaları"),
+    "Support for mounting AppImage files": ("Einbinden von AppImage-Dateien", "AppImage dosyalarını bağlama desteği"),
+    "Wine executable check only": ("Nur Wine-Programmdatei geprüft", "Yalnızca Wine dosyası denetlendi"),
+    "Wine or Proton": ("Wine oder Proton", "Wine veya Proton"),
+    "X11 apps on the current Wayland session": ("X11-Apps in dieser Wayland-Sitzung", "Bu Wayland oturumundaki X11 uygulamaları"),
+    "apklayer · Android apps in Wayland windows": ("apklayer · Android-Apps in Wayland-Fenstern", "apklayer · Wayland pencerelerinde Android uygulamaları"),
+    "%1 available modes": ("%1 verfügbare Modi", "%1 kullanılabilir mod"),
+    "1 available mode": ("1 verfügbarer Modus", "1 kullanılabilir mod"),
+    "Available on %1": ("Verfügbar auf %1", "%1 üzerinde kullanılabilir"),
+    "Backlight setting": ("Hintergrundbeleuchtung", "Arka ışık ayarı"),
+    "Cannot read display connectors": ("Anzeigeanschlüsse nicht lesbar", "Ekran bağlantı noktaları okunamıyor"),
+    "Connection status unavailable": ("Verbindungsstatus nicht verfügbar", "Bağlantı durumu bilinmiyor"),
+    "Displays": ("Bildschirme", "Ekranlar"),
+    "No connected displays reported": ("Keine verbundenen Bildschirme gemeldet", "Bağlı ekran bildirilmedi"),
+    "No modes reported": ("Keine Modi gemeldet", "Mod bildirilmedi"),
+    "Open full display settings": ("Alle Anzeigeeinstellungen öffnen", "Tüm ekran ayarlarını aç"),
+    "Reading displays…": ("Bildschirme werden ausgelesen…", "Ekranlar okunuyor…"),
+    "Cannot list network interfaces": ("Netzwerkschnittstellen nicht verfügbar", "Ağ arayüzleri listelenemiyor"),
+    "Cannot read interface details": ("Schnittstellendaten nicht lesbar", "Arayüz bilgileri okunamıyor"),
+    "UP": ("Aktiv", "Etkin"),
+    "DOWN": ("Inaktiv", "Devre dışı"),
+    "UNKNOWN": ("Unbekannt", "Bilinmiyor"),
+    "No address assigned": ("Keine Adresse zugewiesen", "Adres atanmadı"),
+    "No non-loopback interfaces": ("Nur Loopback-Schnittstellen", "Geri döngü dışında arayüz yok"),
+    "Open full network settings": ("Alle Netzwerkeinstellungen öffnen", "Tüm ağ ayarlarını aç"),
+    "Reading network interfaces…": ("Netzwerkschnittstellen werden gelesen…", "Ağ arayüzleri okunuyor…"),
+    "%1 cycles": ("%1 Zyklen", "%1 döngü"),
+    "%1 of %2 Wh": ("%1 von %2 Wh", "%1 / %2 Wh"),
+    "1 cycle": ("1 Zyklus", "1 döngü"),
+    "Battery status unavailable": ("Akkustatus nicht verfügbar", "Pil durumu bilinmiyor"),
+    "No battery information reported": ("Keine Akkudaten gemeldet", "Pil bilgisi bildirilmedi"),
+    "Not charging": ("Lädt nicht", "Şarj olmuyor"),
+    "Open full power settings": ("Alle Energieeinstellungen öffnen", "Tüm güç ayarlarını aç"),
+    "Reading battery information…": ("Akkudaten werden gelesen…", "Pil bilgileri okunuyor…"),
+    "Admin group": ("Administratorgruppe", "Yönetici grubu"),
+    "Local": ("Lokal", "Yerel"),
+    "Managed": ("Verwaltet", "Yönetilen"),
+    "No local user accounts found": ("Keine lokalen Benutzerkonten gefunden", "Yerel kullanıcı hesabı bulunamadı"),
+    "Open full user settings": ("Alle Benutzereinstellungen öffnen", "Tüm kullanıcı ayarlarını aç"),
+    "Primary": ("Primär", "Birincil"),
+    "Reading users…": ("Konten werden gelesen…", "Kullanıcılar okunuyor…"),
+    "Change unconfirmed. Refresh to check.": ("Änderung unbestätigt. Bitte aktualisieren.", "Değişiklik doğrulanmadı. Tekrar yenileyin."),
+    "Could not change radio power": ("Funkstatus konnte nicht geändert werden", "Kablosuz durum değiştirilemedi"),
+    "Radio changed. Review the latest status.": ("Funkstatus geändert. Bitte erneut prüfen.", "Kablosuz durum değişti. Tekrar kontrol edin."),
+    "Checking radio power…": ("Funkstatus wird geprüft…", "Kablosuz durum denetleniyor…"),
+    "Could not finish reading this list": ("Liste nicht vollständig gelesen", "Liste okunamadı"),
+    "Turn on": ("Einschalten", "Aç"),
+    "Turn off": ("Ausschalten", "Kapat"),
+    "%1% signal": ("%1 % Signal", "Sinyal %%1"),
+    "Blocked": ("Blockiert", "Engellendi"),
+    "Cached": ("Im Cache", "Önbellekte"),
+    "Cached networks": ("Netzwerke im Cache", "Önbellekteki ağlar"),
+    "Invalid Wi-Fi response": ("Ungültige WLAN-Antwort", "Geçersiz Wi-Fi yanıtı"),
+    "NetworkManager radio": ("NetworkManager-Funkmodul", "NetworkManager kablosuz bağlantısı"),
+    "NetworkManager unavailable": ("NetworkManager nicht verfügbar", "NetworkManager kullanılamıyor"),
+    "No Wi-Fi adapter reported": ("Kein WLAN-Adapter gemeldet", "Wi-Fi bağdaştırıcısı bildirilmedi"),
+    "No named networks reported": ("Keine benannten Netzwerke gemeldet", "Adı olan bir ağ bildirilmedi"),
+    "No security reported": ("Keine Sicherheitsangabe", "Güvenlik bilgisi yok"),
+    "Open full Wi-Fi settings": ("Alle WLAN-Einstellungen öffnen", "Tüm Wi-Fi ayarlarını aç"),
+    "Profile  %1": ("Profil  %1", "Profil  %1"),
+    "Reading Wi-Fi status…": ("WLAN-Status wird gelesen…", "Wi-Fi durumu okunuyor…"),
+    "connected": ("Verbunden", "Bağlı"),
+    "disconnected": ("Getrennt", "Bağlı değil"),
+    "unavailable": ("Nicht verfügbar", "Kullanılamıyor"),
+    "unmanaged": ("Nicht verwaltet", "Yönetilmiyor"),
+    "Bluetooth controller unavailable": ("Bluetooth-Adapter nicht verfügbar", "Bluetooth denetleyicisi kullanılamıyor"),
+    "Bluetooth service unavailable": ("Bluetooth-Dienst nicht verfügbar", "Bluetooth servisi kullanılamıyor"),
+    "Default controller": ("Standardadapter", "Varsayılan denetleyici"),
+    "Invalid Bluetooth device list": ("Ungültige Bluetooth-Geräteliste", "Geçersiz Bluetooth cihaz listesi"),
+    "No Bluetooth controller reported": ("Kein Bluetooth-Adapter gemeldet", "Bluetooth denetleyicisi bildirilmedi"),
+    "No paired or connected devices reported": ("Keine gekoppelten oder verbundenen Geräte", "Eşleşmiş veya bağlı cihaz bildirilmedi"),
+    "Open full Bluetooth settings": ("Alle Bluetooth-Einstellungen öffnen", "Tüm Bluetooth ayarlarını aç"),
+    "Reading Bluetooth status…": ("Bluetooth-Status wird gelesen…", "Bluetooth durumu okunuyor…"),
+    "Unnamed device": ("Unbenanntes Gerät", "Adsız cihaz"),
+    "Reload": ("Neu laden", "Yenile"),
+    "Brightness…": ("Helligkeit…", "Parlaklık…"),
+    "Adjust the backlight for each device.": ("Helligkeit je Gerät anpassen.", "Her cihazın arka ışığını ayarlayın."),
+    "Invalid backlight response": ("Ungültige Helligkeitsangabe", "Geçersiz arka ışık yanıtı"),
+    "Backlight changed. Refresh and try again.": ("Beleuchtung geändert. Bitte aktualisieren.", "Arka ışık değişti. Yenileyip tekrar deneyin."),
+    "Cannot change brightness. Refresh to retry.": ("Änderung fehlgeschlagen. Bitte aktualisieren.", "Parlaklık değiştirilemedi. Tekrar yenileyin."),
+    "Level unconfirmed. Refresh to check.": ("Stufe unbestätigt. Bitte aktualisieren.", "Düzey doğrulanmadı. Yenileyip kontrol edin."),
+    "Backlight request interrupted": ("Helligkeitsanfrage unterbrochen", "Arka ışık isteği kesildi"),
+    "Setting brightness…": ("Helligkeit wird angepasst…", "Parlaklık ayarlanıyor…"),
+    "Reading backlights…": ("Beleuchtung wird ausgelesen…", "Arka ışıklar okunuyor…"),
+    "Scale preference   %1": ("Skalierung   %1", "Ölçek tercihi   %1"),
+    "Saving scale…": ("Skalierung wird gespeichert…", "Ölçek kaydediliyor…"),
+    "Reading display settings…": ("Anzeige wird ausgelesen…", "Ekran ayarları okunuyor…"),
+    "Scale unavailable": ("Skalierung nicht verfügbar", "Ölçek kullanılamıyor"),
+    "Scale change interrupted": ("Skalierung unterbrochen", "Ölçek değişikliği kesildi"),
+    "Changes apply immediately on supported desktops.": ("Gilt auf unterstützten Desktops sofort.", "Desteklenen masaüstlerinde hemen uygulanır."),
+    "Scale changed. Refresh and try again.": ("Skalierung geändert. Bitte aktualisieren.", "Ölçek değişti. Yenileyip tekrar deneyin."),
+    "Scale changed during save.": ("Skalierung beim Speichern geändert.", "Kaydederken ölçek değişti."),
+    "Invalid display scale": ("Ungültige Skalierung", "Geçersiz ekran ölçeği"),
+    "Missing display settings": ("Anzeigeeinstellungen fehlen", "Ekran ayarları eksik"),
+    "Unsupported scale": ("Nicht unterstützte Skalierung", "Desteklenmeyen ölçek"),
     "Cannot access pointer settings": ("Zeigereinstellungen nicht verfügbar", "İşaretçi ayarlarına erişilemiyor"),
     "Arabic": ("Arabisch", "Arapça"),
     "Canadian": ("Kanadisch", "Kanada"),

@@ -1,10 +1,14 @@
 //! Paginated lists. Each page owns its worker and snapshot.
+mod cell;
+use crate::i18n::Language;
 use crate::radio::{Kind, Power, Reading};
+pub use cell::Cell;
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
     Area, Frame,
 };
+use std::borrow::Cow;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const PREVIOUS: usize = 30;
@@ -17,10 +21,27 @@ const PAGE: usize = 4;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
 #[derive(Debug, PartialEq)]
-pub struct Row {
-    pub title: String,
-    pub state: String,
-    pub detail: String,
+pub struct Row<T = Cell> {
+    pub title: T,
+    pub state: T,
+    pub detail: T,
+}
+
+pub type Visible<'a> = Row<Cow<'a, str>>;
+
+impl Row {
+    pub fn visible(&self, labels: Language) -> Visible<'_> {
+        Row {
+            title: self.title.render(labels),
+            state: self.state.render(labels),
+            detail: self.detail.render(labels),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn english(&self) -> Visible<'_> {
+        self.visible(Language::English)
+    }
 }
 
 pub fn is_radio_target(id: usize) -> bool {
@@ -143,37 +164,52 @@ impl List {
         }
     }
 
-    pub fn paint(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
-        self.paint_with(f, i, left, width, busy, |f, row, Area(x, y, w, _)| {
-            let status = f.measure(&row.state, LABEL).min(w * 0.45);
-            f.label(
-                &row.title,
-                x + 10.,
-                y + 15.,
-                BODY,
-                w - status - 30.,
-                WINDOW_INK,
-            );
-            f.label(
-                &row.state,
-                x + w - status - 10.,
-                y + 15.,
-                LABEL,
-                status.ceil(),
-                WINDOW_CAPTION,
-            );
-            f.label(&row.detail, x + 10., y + 38., LABEL, w - 20., WINDOW_HINT);
-        });
-    }
-
-    pub fn paint_with(
+    pub fn paint(
         &mut self,
         f: &mut Frame,
         i: &mut Input,
         left: f32,
         width: f32,
         busy: bool,
-        draw: fn(&mut Frame, &Row, Area),
+        labels: Language,
+    ) {
+        self.paint_with(
+            f,
+            i,
+            (left, width),
+            busy,
+            labels,
+            |f, row, Area(x, y, w, _)| {
+                let status = f.measure(&row.state, LABEL).min(w * 0.45);
+                f.label(
+                    &row.title,
+                    x + 10.,
+                    y + 15.,
+                    BODY,
+                    w - status - 30.,
+                    WINDOW_INK,
+                );
+                f.label(
+                    &row.state,
+                    x + w - status - 10.,
+                    y + 15.,
+                    LABEL,
+                    status.ceil(),
+                    WINDOW_CAPTION,
+                );
+                f.label(&row.detail, x + 10., y + 38., LABEL, w - 20., WINDOW_HINT);
+            },
+        );
+    }
+
+    pub fn paint_with(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        (left, width): (f32, f32),
+        busy: bool,
+        labels: Language,
+        draw: fn(&mut Frame, &Visible, Area),
     ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
@@ -184,6 +220,7 @@ impl List {
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
             Some(Ok(rows)) => {
                 for (n, row) in rows.iter().skip(self.offset).take(PAGE).enumerate() {
+                    let row = &row.visible(labels);
                     let y = 64. + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
@@ -225,7 +262,7 @@ impl List {
                                     f,
                                     Area(x + w - 96., y + 10., 86., 34.),
                                     id,
-                                    if power.on { "Turn off" } else { "Turn on" },
+                                    labels.text(if power.on { "Turn off" } else { "Turn on" }),
                                     false,
                                 );
                             }
@@ -239,13 +276,18 @@ impl List {
         };
         if !message.is_empty() {
             f.card(Area(x, 64., w, 54.), false);
-            f.label(message, x + 10., 91., BODY, w - 20., WINDOW_HINT);
+            let (first, second) = crate::i18n::lines(f, labels.text(message), BODY, w - 20.);
+            let y = if second.is_some() { 81. } else { 91. };
+            f.label(first, x + 10., y, BODY, w - 20., WINDOW_HINT);
+            if let Some(second) = second {
+                f.label(second, x + 10., y + 20., BODY, w - 20., WINDOW_HINT);
+            }
         }
         if self.pending.is_none() {
             self.restore_switch = false;
         }
         if let Some(warning) = self.warning {
-            f.label(warning, x + 4., 414., LABEL, w - 8., DANGER);
+            f.label(labels.text(warning), x + 4., 414., LABEL, w - 8., DANGER);
         }
         let cell = (w - 12.) / 3.;
         for (index, (id, label, enabled)) in [
@@ -261,13 +303,19 @@ impl List {
                     f,
                     Area(x + index as f32 * (cell + 6.), 310., cell, 34.),
                     id,
-                    label,
+                    labels.text(label),
                     false,
                 );
             }
         }
         if !busy {
-            i.button(f, Area(x, 355., w, 36.), MORE, self.source.more, false);
+            i.button(
+                f,
+                Area(x, 355., w, 36.),
+                MORE,
+                labels.text(self.source.more),
+                false,
+            );
         }
     }
 }
@@ -295,7 +343,14 @@ mod tests {
             let mut input = Input::default();
             let mut paint = |list: &mut List, busy| {
                 input.chrome(&mut frame, width);
-                list.paint(&mut frame, &mut input, left, width - left, busy);
+                list.paint(
+                    &mut frame,
+                    &mut input,
+                    left,
+                    width - left,
+                    busy,
+                    Language::German,
+                );
                 input.hit(width - 50., 92.)
             };
             assert_eq!(paint(&mut list, false), Action::None);
@@ -323,7 +378,7 @@ mod tests {
         let mut net = List::new(crate::network::SOURCE);
         net.data = Some(Ok((0..5)
             .map(|id| Row {
-                title: format!("eth{id}"),
+                title: format!("eth{id}").into(),
                 state: "UP".into(),
                 detail: "192.0.2.1/24".into(),
             })
@@ -331,7 +386,7 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut i = Input::default();
-        net.paint(&mut f, &mut i, 0., 360., false);
+        net.paint(&mut f, &mut i, 0., 360., false, Language::German);
         assert_eq!(i.hit(40., 325.), Action::None);
         assert_eq!(i.hit(180., 325.), Action::Control(NEXT));
         net.key(NamedKey::PageDown);
@@ -343,7 +398,7 @@ mod tests {
         net.pending = Some(rx);
         net.data = None;
         let mut i = Input::default();
-        net.paint(&mut f, &mut i, 0., 360., true);
+        net.paint(&mut f, &mut i, 0., 360., true, Language::Turkish);
         assert_eq!(i.hit(300., 325.), Action::None);
         assert_eq!(i.hit(180., 370.), Action::None);
         drop(tx);

@@ -1,0 +1,89 @@
+//! Retain the source of each field until paint. A live language switch
+//! never has to run the device helpers again or interpret a name as UI copy.
+use crate::i18n::Language;
+use std::borrow::Cow;
+
+#[derive(Debug, PartialEq)]
+pub enum Cell {
+    Literal(String),
+    Label(&'static str),
+    Format(&'static str, String),
+    Percent(u32),
+    Measures(&'static str, Vec<f64>),
+    Joined(&'static str, Vec<Cell>),
+}
+
+impl From<String> for Cell {
+    fn from(value: String) -> Self {
+        Self::Literal(value)
+    }
+}
+
+impl From<&'static str> for Cell {
+    fn from(key: &'static str) -> Self {
+        Self::Label(key)
+    }
+}
+
+impl Cell {
+    pub fn render(&self, lang: Language) -> Cow<'_, str> {
+        match self {
+            Self::Literal(value) => Cow::Borrowed(value),
+            Self::Label(key) => Cow::Borrowed(lang.text(key)),
+            Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
+            Self::Percent(level) => Cow::Owned(lang.percent(level)),
+            Self::Measures(key, values) => {
+                let mut result = lang.text(key).to_owned();
+                for (n, value) in values.iter().enumerate() {
+                    let mut number = format!("{value:.1}");
+                    if lang != Language::English {
+                        number = number.replace('.', ",");
+                    }
+                    result = result.replace(&format!("%{}", n + 1), &number);
+                }
+                Cow::Owned(result)
+            }
+            Self::Joined(sep, parts) => {
+                let mut result = String::new();
+                for (n, part) in parts.iter().enumerate() {
+                    if n > 0 {
+                        result.push_str(sep);
+                    }
+                    result.push_str(&part.render(lang));
+                }
+                Cow::Owned(result)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translate_only_the_message_around_the_data() {
+        let name = String::from("Display");
+        let detail = Cell::Joined(
+            " · ",
+            vec![
+                name.clone().into(),
+                Cell::Label("Display"),
+                Cell::Format("Available on %1", "Display %1".to_owned()),
+                Cell::Percent(37),
+            ],
+        );
+        assert_eq!(
+            detail.render(Language::English),
+            "Display · Display · Available on Display %1 · 37%"
+        );
+        assert_eq!(
+            detail.render(Language::German),
+            "Display · Anzeige · Verfügbar auf Display %1 · 37\u{a0}%"
+        );
+        assert_eq!(
+            detail.render(Language::Turkish),
+            "Display · Ekran · Display %1 üzerinde kullanılabilir · %37"
+        );
+    }
+}

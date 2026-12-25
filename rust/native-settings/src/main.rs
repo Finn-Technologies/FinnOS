@@ -597,10 +597,11 @@ impl Client for Settings {
                 self.history.paint(f, i, w, busy);
             }
             let page = self.page;
+            let labels = self.labels;
             if page == DISPLAY {
                 if !editing {
                     if let Some(list) = self.list() {
-                        list.paint(f, i, sidebar, w - sidebar, busy);
+                        list.paint(f, i, sidebar, w - sidebar, busy, labels);
                     }
                 }
                 #[cfg(feature = "sdk-preferences")]
@@ -612,17 +613,19 @@ impl Client for Settings {
                         } else {
                             0.
                         };
-                        self.scale.paint(f, i, sidebar, width - other, busy);
+                        self.scale
+                            .paint(f, i, sidebar, width - other, busy, self.labels);
                     }
                     if !self.scale.visible {
-                        self.brightness.paint(f, i, sidebar, width, busy);
+                        self.brightness
+                            .paint(f, i, sidebar, width, busy, self.labels);
                     }
                 }
             } else if let Some(list) = self.list() {
                 if page == USERS {
-                    list.paint_with(f, i, sidebar, w - sidebar, busy, users::paint);
+                    list.paint_with(f, i, (sidebar, w - sidebar), busy, labels, users::paint);
                 } else {
-                    list.paint(f, i, sidebar, w - sidebar, busy);
+                    list.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
             } else if self.page == GENERAL {
                 general::paint(

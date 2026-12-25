@@ -377,7 +377,10 @@ DRM connectors and available resolutions. Refresh rates appear only with
 timing data. The order of available modes cannot establish the active
 resolution or scale. The native page never applies a mode. Use the full
 Settings button for mode changes. Network and Display share
-paginated cards, Page Up, Page Down and F5 for a fresh snapshot.
+paginated cards, Page Up, Page Down and F5 for a fresh snapshot. A
+language change redraws the same page from the current snapshot, without
+starting a new query. Interface names, addresses, connector names and
+reported device identifiers keep their original spelling.
 
 **Brightness** appears beside the scale button in the integrated build
 when `brightnessctl` reports adjustable backlights. The helper runs as
@@ -386,8 +389,9 @@ backlight class. It never selects keyboard LEDs. Release to apply a
 change or press Escape during the drag to cancel. Left and Right step
 by about 5%. Home and End choose the minimum and maximum. The lower
 limit is 1% rounded to the device range, with at least one raw step.
-Displayed percentages use the reported levels and maximum. Check the
-actual device for minimum visible brightness.
+Displayed percentages use the reported levels and maximum. Done returns
+to the list. In compact German windows the refresh button reads “Neu laden”.
+Check the actual device for minimum visible brightness.
 
 Settings checks the name, value and maximum immediately before a write
 and reads the result back. A stale value, removal, failed command or
@@ -492,12 +496,17 @@ and physical input on an installed desktop.
 The integrated review client uses the user's saved language, then the
 session language. English, German and Turkish cover the window title,
 sidebar, destination titles, search, General, About, Language & Keyboard,
-Mouse & Touchpad and the main Appearance controls. Other languages fall
+Mouse & Touchpad, Display, Network, Wi-Fi, Bluetooth, Users, Power,
+Compatibility and the main Appearance controls. Other languages fall
 back to English. Changing the user locale while Settings is open refreshes
-labels and the window title. The app ID,
-current page, history, input and focus stay in place. Localized names and
+labels and the window title. The app ID, current page, history, input
+and focus stay in place when their targets still exist. Localized names and
 selected control labels are searchable alongside English aliases. Turkish
-search accepts dotted and dotless I. Device names and route keys stay intact.
+search accepts dotted and dotless I. The device lists distinguish message
+keys from names and numeric readings when collecting the data. Only
+the labels and displayed values follow the locale. Battery decimals,
+display percentages and pointer speeds can use local conventions without
+changing saved numbers, raw device levels, command arguments or route keys.
 The independent build pinned to the earlier SDK uses the process language
 at startup. Snapshot mode stays in English.
 
@@ -507,6 +516,21 @@ without `--check`. The script keeps native-only copy separate. Verify with
 `python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
 both themes. It replaces the private locale file during a search, then
 checks the same window and page through German, Turkish and fallback.
+It also supplies a private `ip` fixture with five interfaces. The last
+one is named `Display`. The test checks that its name stays intact as
+the state and address message change, and that the helper ran only once.
+All 24 captures matched between x86_64 and emulated AArch64 at 1× light
+and 2× dark. With a simulated five-panel inventory, all 34 brightness
+captures matched in German at 1× light and Turkish at 2× dark. All 40
+radio captures and eight compact Sway display captures also matched.
+The 28 backlight calls, 78 radio calls and 16 launch arguments matched
+the earlier English fixtures. The scale editor produced 33 matching
+preference files across the three languages, including the stale edit
+retry. The fixture compares the label and changed percentage separately
+so that shorter translations cannot mask a completed refresh. To repeat the
+device checks, set `LANG=de_DE.UTF-8` or `LANG=tr_TR.UTF-8` for the
+individual review commands. Unknown service responses and system errors
+can still appear in the original language.
 Check the installed session's system locale defaults and localized output
 on actual hardware. Review the new wording with native speakers and finish
 the individual panes, errors and number formatting before cutover.

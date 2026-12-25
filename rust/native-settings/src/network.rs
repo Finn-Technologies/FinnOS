@@ -21,9 +21,14 @@ fn parse(text: &str) -> Snapshot {
             continue;
         }
         let row = |address: Option<String>| Row {
-            title: name.to_owned(),
-            state: state.to_owned(),
-            detail: address.unwrap_or_else(|| "No address assigned".into()),
+            title: name.to_owned().into(),
+            state: match state {
+                "UP" => "UP".into(),
+                "DOWN" => "DOWN".into(),
+                "UNKNOWN" => "UNKNOWN".into(),
+                other => other.to_owned().into(),
+            },
+            detail: address.map_or_else(|| "No address assigned".into(), Into::into),
         };
         let before = rows.len();
         // ip may print route metrics between addresses.
@@ -63,9 +68,9 @@ mod tests {
     fn addresses_and_link_state_are_independent() {
         let rows=parse("lo UNKNOWN 127.0.0.1/8 ::1/128\neth0 UP 192.0.2.1/24 metric 200 2001:db8::1/64\nwlan0 DOWN\n").unwrap();
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1].detail, "2001:db8::1/64");
-        assert_eq!(rows[2].detail, "No address assigned");
-        assert_eq!(rows[2].state, "DOWN");
+        assert_eq!(rows[1].english().detail, "2001:db8::1/64");
+        assert_eq!(rows[2].english().detail, "No address assigned");
+        assert_eq!(rows[2].english().state, "DOWN");
         assert!(parse("lo UNKNOWN ::1/128").unwrap().is_empty());
         for text in [
             "eth0",

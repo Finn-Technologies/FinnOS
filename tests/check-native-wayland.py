@@ -944,6 +944,21 @@ def translation_fixture(client, desktop, env, root, pause, changed):
     locale = root / ".config/finn/locale.conf"
     prefs = locale.with_name("settings")
     original = prefs.read_bytes()
+    helpers = root / "network-fixture"
+    helpers.mkdir()
+    ip = helpers / "ip"
+    calls = helpers / "calls"
+    ip.write_text(f"#!{sys.executable}\n" + r"""
+import pathlib, sys
+if sys.argv[1:] != ["-brief", "address", "show"]:
+    sys.exit(2)
+with pathlib.Path(__file__).with_name("calls").open("a") as log:
+    print("read", file=log)
+for n in range(4):
+    print(f"eth{n} UP 192.0.2.{n + 1}/24")
+print("Display DOWN")
+""")
+    ip.chmod(0o700)
 
     def switch(code, title):
         temporary = locale.with_suffix(".new")
@@ -981,7 +996,7 @@ def translation_fixture(client, desktop, env, root, pause, changed):
         return ready
 
     page = (508, 252, 1000, 510)
-    with process([client, "--page=general"], dict(env, LANG="C")) as settings:
+    with process([client, "--page=general"], dict(env, LANG="C", PATH=str(helpers))) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, title="Settings", focused=True)
         pause(1)
         desktop.capture("english-general", presented("en"))
@@ -1004,13 +1019,43 @@ def translation_fixture(client, desktop, env, root, pause, changed):
             raise RuntimeError("English query opened a different page")
         switch("fr_FR", "Settings")
         desktop.capture("fallback", presented("en"))
+        # Page two contains a single interface whose raw name is also a
+        # catalog key. Only its state and explanatory text may change.
+        desktop.act(key("Ctrl+F"), enter("network"), key("Enter"))
+
+        def network(data, first):
+            with Image.open(io.BytesIO(data)) as frame:
+                def ink(rect):
+                    lo, hi = frame.crop(rect).convert("L").getextrema()
+                    return hi - lo > 85
+                return (ink((513, 235, 567, 254))
+                        and ink((513, 295, 567, 314)) == first
+                        and ink((727, 481, 801, 505)) == first
+                        and ink((547, 481, 632, 505)) != first)
+
+        desktop.capture("network-first", lambda data: network(data, True))
+        desktop.act(key("PageDown"))
+        previous = desktop.capture("network-second", lambda data: network(data, False))
+        for code, title, language in (("de_DE", "Einstellungen", "de"),
+                                      ("tr_TR", "Ayarlar", "tr")):
+            switch(code, title)
+            state = changed(previous, (933, 235, 1019, 257), 2)
+            detail = changed(previous, (512, 258, 696, 279), 2)
+            current = desktop.capture("network-" + language, lambda data:
+                                      presented(language)(data) and network(data, False)
+                                      and state(data) and detail(data))
+            if changed(previous, (512, 235, 604, 255), 1)(current):
+                raise RuntimeError("Translation changed a literal interface name")
+            previous = current
+        if calls.read_text().splitlines() != ["read"]:
+            raise RuntimeError("Changing language queried network interfaces again")
         if prefs.read_bytes() != original:
             raise RuntimeError("Translation changed unrelated preferences")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings failed during translation review")
         wait_until(lambda: not desktop.windows(), "Translated window leaked")
-    print("Verified live German and Turkish titles, search, focus, English aliases and fallback")
+    print("Verified live translations, search, focus, fallback and paged network identity")
 
 
 def language_editor(client, desktop, env, root, dark, changed):
@@ -1268,8 +1313,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         desktop.capture("scale-display", overview)
         desktop.act(click(742, 586))
-        initial = desktop.capture("scale-presets", lambda data: selected(data, 100))
-        loading = changed(initial, (502, 262, 615, 282), 1)
+        desktop.capture("scale-presets", lambda data: selected(data, 100))
         before = prefs.stat()
         desktop.act(click(*centers[100]))
         pause(0.3)
@@ -1277,6 +1321,12 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
             raise RuntimeError("Current preset rewrote the file")
         for percent in (125, 150, 175, 200, 225, 250, 275, 300, 75, 100):
             choose(percent, f"scale-{percent}")
+        # Compare just the start of the localized preference label. A
+        # short translation can put the changing number inside a wider
+        # crop. Use the settled 100% frame after the grid has opened.
+        initial = (desktop.destination / "scale-100.jpg").read_bytes()
+        loading = changed(initial, (502, 262, 563, 282), 1)
+        value_changed = changed(initial, (563, 262, 730, 282), 1)
         custom = keep + "scale=1.30\n"
         prefs.write_text(custom)
         desktop.act(click(*centers[200]))
@@ -1286,8 +1336,8 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         if prefs.read_text() != custom:
             raise RuntimeError("A stale or disabled preset overwrote a custom scale")
         desktop.act(dict(action="key", chord="F5"))
-        desktop.capture("scale-custom", lambda data: not loading(data) and selected(data, None)
-                        and not conflict(data))
+        desktop.capture("scale-custom", lambda data: not loading(data) and value_changed(data)
+                        and selected(data, None) and not conflict(data))
         choose(125, "scale-retry")
         desktop.act(dict(action="key", chord="Ctrl+["))
         desktop.capture("scale-return", overview)

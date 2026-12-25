@@ -150,7 +150,8 @@ Run `python3 check-native-wayland.py bin translations --translation-fixture`
 to switch a single Settings window between English, German and Turkish.
 This checks the translated window title, search focus across a locale
 change, matching English aliases and the unsupported-language fallback.
-The fixture changes only the locale file in its own temporary home.
+It also checks a private network inventory across two language switches.
+The temporary home supplies the locale file and a test ip helper.
 
 To review the wallpaper chooser, use the original three WebP files and
 the dwebp command. Run

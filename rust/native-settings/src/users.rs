@@ -1,5 +1,5 @@
 //! Public account information only. Management stays in the installed app.
-use crate::details::{Row, Source};
+use crate::details::{Cell, Row, Source, Visible};
 use finn_native::{tokens::*, Area, Frame};
 use finn_system::accounts::{
     parse_accounts_from_texts, AccountPolicy, DEFAULT_GROUP_PATH, DEFAULT_PASSWD_PATH,
@@ -107,11 +107,14 @@ fn rows(
             if a.is_primary {
                 parts.push("Primary");
             }
-            let state = if current { "You" } else { "" }.to_owned();
+            let state = if current { "You" } else { "" };
+            let detail = std::iter::once(Cell::Literal(a.username))
+                .chain(parts.into_iter().map(Cell::Label))
+                .collect();
             Some(Row {
-                title,
-                state,
-                detail: format!("{} · {}", a.username, parts.join(" · ")),
+                title: title.into(),
+                state: state.into(),
+                detail: Cell::Joined(" · ", detail),
             })
         })
         .collect()
@@ -126,7 +129,7 @@ fn monogram(name: &str) -> String {
         .collect()
 }
 
-pub fn paint(f: &mut Frame, row: &Row, Area(x, y, w, _): Area) {
+pub fn paint(f: &mut Frame, row: &Visible, Area(x, y, w, _): Area) {
     // Keep other users' profile directories private. The monogram is
     // derived from the displayed name, independent of any avatar file.
     let text = monogram(&row.title);
@@ -172,25 +175,48 @@ mod tests {
     }
 
     #[test]
+    fn account_names_remain_verbatim_while_roles_follow_the_window() {
+        let entries = rows(
+            "Local:x:1100:1100:Unknown:/home/Local:/bin/bash\n",
+            None,
+            None,
+            "",
+            1100,
+        );
+        let row = entries[0].visible(crate::i18n::Language::German);
+        assert_eq!(row.title, "Unknown");
+        assert_eq!(row.detail, "Local · Lokal");
+        assert_eq!(row.state, "Du");
+    }
+
+    #[test]
     fn current_first_and_group_labels_are_positive_evidence_only() {
         let groups = "wheel:x:200:\nsudo:x:300:lee\n";
         let list = rows(USERS, Some(groups), Some("sam\n"), "", 2010);
         assert_eq!(list.len(), 2);
         assert_eq!(
-            (list[0].title.as_str(), list[0].state.as_str()),
+            (
+                list[0].english().title.as_ref(),
+                list[0].english().state.as_ref()
+            ),
             ("Lee", "You")
         );
-        assert_eq!(list[0].detail, "lee · Managed · Admin group");
-        assert_eq!(list[1].title, "Sam");
-        assert_eq!(list[1].detail, "sam · Local · Admin group · Primary");
+        assert_eq!(list[0].english().detail, "lee · Managed · Admin group");
+        assert_eq!(list[1].english().title, "Sam");
+        assert_eq!(
+            list[1].english().detail,
+            "sam · Local · Admin group · Primary"
+        );
         let unknown = rows(USERS, None, None, "", 1000);
         assert_eq!(unknown.len(), 3);
-        assert_eq!(unknown[0].state, "You");
-        assert!(unknown.iter().all(|row| !row.detail.contains("Admin")));
+        assert_eq!(unknown[0].english().state, "You");
+        assert!(unknown
+            .iter()
+            .all(|row| !row.english().detail.contains("Admin")));
         let duplicate = format!("{USERS}another:x:1100:100::/home/a:/bin/bash\n");
         assert!(rows(&duplicate, None, None, "", 1100)
             .iter()
-            .all(|r| r.state.is_empty()));
+            .all(|r| r.english().state.is_empty()));
     }
 
     #[test]

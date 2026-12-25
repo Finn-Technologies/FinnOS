@@ -1,6 +1,6 @@
 //! Prefer the session's runtime checks. An executable on PATH alone is
 //! insufficient evidence of a working engine, setup or application.
-use super::details::{Row, Source};
+use super::details::{Cell, Row, Source};
 use finn_native::compatibility::{status, Status};
 use rustix::fs::{access, Access};
 use std::{env, ffi::OsStr};
@@ -36,10 +36,10 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
         Some(false) => "Not on PATH",
         None => "Unknown",
     };
-    let row = |title: &str, state: &str, detail: &str| Row {
+    let row = |title: &'static str, state: &'static str, detail: Cell| Row {
         title: title.into(),
         state: state.into(),
-        detail: detail.into(),
+        detail,
     };
     let flatpak = match report.flatpak {
         Some(true) => "Installed",
@@ -76,27 +76,35 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
         });
     }
     let android = match report.android {
-        Some(true) => "Set up",
+        Some(true) => "Configured",
         Some(false) => "Not ready",
         None => discovery(&["apklayer"]),
     };
     let mut entries = vec![
-        row("Linux Flatpak", flatpak, "Sandboxed Linux desktop apps"),
-        row("Windows", wine, &windows.join(" · ")),
+        row(
+            "Linux Flatpak",
+            flatpak,
+            "Sandboxed Linux desktop apps".into(),
+        ),
+        row(
+            "Windows",
+            wine,
+            Cell::Joined(" · ", windows.into_iter().map(Cell::Label).collect()),
+        ),
         row(
             "Android",
             android,
-            "apklayer · Android apps in Wayland windows",
+            "apklayer · Android apps in Wayland windows".into(),
         ),
         row(
             "macOS",
             discovery(&["finn-darwin"]),
-            "Darwin runtime · Mach-O, SwiftUI and AppKit",
+            "Darwin runtime · Mach-O, SwiftUI and AppKit".into(),
         ),
         row(
             "OpenHarmony",
             discovery(&["finn-ohos"]),
-            "OpenHarmony runtime · HAP and ArkUI",
+            "OpenHarmony runtime · HAP and ArkUI".into(),
         ),
     ];
     if let Some(fuse) = report.appimage_fuse {
@@ -107,14 +115,14 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
             } else {
                 "FUSE unavailable"
             },
-            "Support for mounting AppImage files",
+            "Support for mounting AppImage files".into(),
         ));
     }
     if let Some(ready) = report.xwayland {
         entries.push(row(
             "Xwayland",
             if ready { "Ready" } else { "Not ready" },
-            "X11 apps on the current Wayland session",
+            "X11 apps on the current Wayland session".into(),
         ));
     }
     entries
@@ -142,9 +150,9 @@ mod tests {
         symlink(&file, dir.join("finn-ohos")).unwrap();
         let entries = rows(Status::default(), paths);
         assert_eq!(entries.len(), 5);
-        assert_eq!(entries[1].state, "On PATH");
-        assert_eq!(entries[2].state, "Not on PATH");
-        assert_eq!(entries[4].state, "On PATH");
+        assert_eq!(entries[1].english().state, "On PATH");
+        assert_eq!(entries[2].english().state, "Not on PATH");
+        assert_eq!(entries[4].english().state, "On PATH");
         assert_eq!(present(Some(OsStr::new(".::test")), &["wine64"]), None);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -152,7 +160,7 @@ mod tests {
     #[test]
     fn no_session_does_not_imply_missing_runtimes() {
         let entries = rows(Status::default(), None);
-        assert!(entries.iter().all(|r| r.state == "Unknown"));
+        assert!(entries.iter().all(|r| r.english().state == "Unknown"));
         let data = Status {
             wine: Some(true),
             runner: Some(false),
@@ -164,15 +172,15 @@ mod tests {
         };
         let entries = rows(data, None);
         assert_eq!(entries.len(), 7);
-        assert_eq!(entries[0].state, "Not found");
-        assert_eq!(entries[1].state, "Engine found");
+        assert_eq!(entries[0].english().state, "Not found");
+        assert_eq!(entries[1].english().state, "Engine found");
         assert_eq!(
-            entries[1].detail,
+            entries[1].english().detail,
             "Wine or Proton · Runner missing · Prefix not ready"
         );
-        assert_eq!(entries[2].state, "Not ready");
-        assert_eq!(entries[3].state, "Unknown");
-        assert_eq!(entries[5].state, "FUSE unavailable");
-        assert_eq!(entries[6].state, "Ready");
+        assert_eq!(entries[2].english().state, "Not ready");
+        assert_eq!(entries[3].english().state, "Unknown");
+        assert_eq!(entries[5].english().state, "FUSE unavailable");
+        assert_eq!(entries[6].english().state, "Ready");
     }
 }

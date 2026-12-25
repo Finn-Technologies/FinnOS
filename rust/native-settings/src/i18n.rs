@@ -50,6 +50,16 @@ impl Language {
         }
     }
 
+    /// Visible percentages only. Stored values and commands use their
+    /// documented wire formats regardless of the display language.
+    pub fn percent(self, value: impl std::fmt::Display) -> String {
+        match self {
+            Self::English => format!("{value}%"),
+            Self::German => format!("{value}\u{a0}%"),
+            Self::Turkish => format!("%{value}"),
+        }
+    }
+
     // Only generated memory figures use these suffixes. Do not translate
     // arbitrary substrings in strings such as the operating system name.
     pub fn capacity(self, detail: &str) -> String {
@@ -106,7 +116,6 @@ pub fn normalized(text: &str) -> String {
 
 /// Fit a translated control name without moving its input area. Prefer
 /// an intact phrase, then split on a space or keep a hyphen on line one.
-#[cfg(feature = "sdk-preferences")]
 pub fn lines<'a>(
     frame: &finn_native::Frame,
     text: &'a str,

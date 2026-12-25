@@ -1,6 +1,6 @@
 //! Adjust only named backlights. Keep the kernel inventory available even
 //! when the unprivileged brightness helper cannot report a usable level.
-use crate::probe;
+use crate::{i18n::Language, probe};
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
@@ -276,7 +276,15 @@ impl Panel {
         true
     }
 
-    pub fn paint(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - SP_6;
         let active = !busy && !self.pending();
@@ -286,14 +294,14 @@ impl Panel {
                     f,
                     Area(x + w - 121., 402., 121., 36.),
                     OPEN,
-                    "Brightness…",
+                    labels.text("Brightness…"),
                     false,
                     active,
                 );
             }
             return;
         }
-        f.label("Brightness", x, 78., SECTION, w, WINDOW_INK);
+        f.label(labels.text("Brightness"), x, 78., SECTION, w, WINDOW_INK);
         let status = if self.pending() {
             if self.restore.is_some() {
                 "Setting brightness…"
@@ -305,7 +313,7 @@ impl Panel {
                 .unwrap_or("Adjust the backlight for each device.")
         };
         f.label(
-            status,
+            labels.text(status),
             x,
             106.,
             LABEL,
@@ -337,7 +345,7 @@ impl Panel {
             } else {
                 light.value
             };
-            let label = format!("{}%", light.percent(level));
+            let label = labels.percent(light.percent(level));
             let tw = f.measure(&label, LABEL);
             f.label(
                 &label,
@@ -352,15 +360,20 @@ impl Panel {
             self.restore = None;
         }
         let cell = (w - 18.) / 4.;
+        let reload = if f.measure(labels.text("Refresh"), LABEL) <= cell - 8. {
+            "Refresh"
+        } else {
+            "Reload"
+        };
         for (n, (id, title, enabled)) in [
-            (CLOSE, "Back", !busy),
+            (CLOSE, "Done", !busy),
             (PREV, "Previous", active && self.offset > 0),
             (
                 NEXT,
                 "Next",
                 active && self.offset + PAGE < self.lights.len(),
             ),
-            (REFRESH, "Refresh", active),
+            (REFRESH, reload, active),
         ]
         .into_iter()
         .enumerate()
@@ -370,7 +383,7 @@ impl Panel {
                     f,
                     Area(x + (cell + 6.) * n as f32, 397., cell, 36.),
                     id,
-                    title,
+                    labels.text(title),
                     false,
                 );
             }
@@ -443,7 +456,7 @@ mod tests {
         let mut r = Renderer::new().unwrap();
         let mut input = Input::default();
         let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
-        panel.paint(&mut f, &mut input, 0., 360., false);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::English);
         assert_eq!(input.hit(290., 420.), Action::None);
         panel.lights = (0..6)
             .map(|n| Light {
@@ -452,12 +465,12 @@ mod tests {
                 max: if n == 1 { 1 } else { 2 },
             })
             .collect();
-        panel.paint(&mut f, &mut input, 0., 360., false);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
         assert_eq!(input.hit(290., 420.), Action::Control(OPEN));
         assert!(panel.slider(FIRST).is_none());
         panel.visible = true;
         input.chrome(&mut f, 360.);
-        panel.paint(&mut f, &mut input, 0., 360., false);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
         assert_eq!(input.hit(180., 164.), Action::Control(FIRST));
         assert_eq!(input.hit(180., 229.), Action::None);
         assert!(panel.slider(FIRST + PAGE).is_none());
@@ -471,7 +484,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         panel.pending = Some(rx);
         input.chrome(&mut f, 360.);
-        panel.paint(&mut f, &mut input, 0., 360., false);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::Turkish);
         assert_eq!(input.hit(180., 164.), Action::None);
         assert!(panel.slider(FIRST + PAGE).is_none());
         drop(tx);

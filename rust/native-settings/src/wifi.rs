@@ -1,6 +1,6 @@
 //! NetworkManager adapters and cached observations. Never prompt or request a scan.
 use crate::{
-    details::{Reader, Row, Snapshot, Source},
+    details::{Cell, Reader, Row, Snapshot, Source},
     probe,
     radio::{Kind, Power, Scan},
 };
@@ -47,12 +47,18 @@ fn adapters(text: &str) -> Snapshot {
             return Err(INVALID);
         }
         rows.push(Row {
-            title,
-            state,
+            title: title.into(),
+            state: match state.as_str() {
+                "connected" => "connected".into(),
+                "disconnected" => "disconnected".into(),
+                "unavailable" => "unavailable".into(),
+                "unmanaged" => "unmanaged".into(),
+                _ => state.into(),
+            },
             detail: if profile.is_empty() || profile == "--" {
                 "Wi-Fi adapter".into()
             } else {
-                format!("Profile  {profile}")
+                Cell::Format("Profile  %1", profile)
             },
         });
     }
@@ -87,13 +93,19 @@ fn networks(text: &str) -> Snapshot {
         .map(|((title, security), (active, signal))| {
             let status = if active { "Connected" } else { "Cached" };
             Row {
-                title,
-                state: format!("{signal}% signal"),
-                detail: if security.is_empty() || security == "--" {
-                    format!("{status}  ·  No security reported")
-                } else {
-                    format!("{status}  ·  {security}")
-                },
+                title: title.into(),
+                state: Cell::Format("%1% signal", signal.to_string()),
+                detail: Cell::Joined(
+                    "  ·  ",
+                    vec![
+                        status.into(),
+                        if security.is_empty() || security == "--" {
+                            "No security reported".into()
+                        } else {
+                            security.into()
+                        },
+                    ],
+                ),
             }
         })
         .collect())
@@ -110,7 +122,13 @@ fn status(rows: &[Row], response: &str) -> (&'static str, Option<Power>) {
         "disabled:enabled" | "disabled:disabled" => return ("Blocked", None),
         _ => return ("Unknown", None),
     };
-    let mut adapters: Vec<_> = rows.iter().map(|row| row.title.clone()).collect();
+    let mut adapters = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Cell::Literal(name) = &row.title else {
+            return ("Unknown", None);
+        };
+        adapters.push(name.clone());
+    }
     adapters.sort();
     if adapters.is_empty() || adapters.windows(2).any(|w| w[0] == w[1]) {
         return ("Unknown", None);
@@ -160,7 +178,10 @@ pub fn current() -> Option<Power> {
 
 pub fn snapshot() -> Scan {
     let (mut rows, power) = radio()?;
-    if rows.first().is_some_and(|row| row.state == "On") {
+    if rows
+        .first()
+        .is_some_and(|row| row.state == Cell::Label("On"))
+    {
         let list = nm(&[
             "-t",
             "-f",
@@ -176,7 +197,7 @@ pub fn snapshot() -> Scan {
             Ok(items) if !items.is_empty() => rows.extend(items),
             result => rows.push(Row {
                 title: "Cached networks".into(),
-                state: String::new(),
+                state: "".into(),
                 detail: result.err().unwrap_or("No named networks reported").into(),
             }),
         }
@@ -193,9 +214,31 @@ mod tests {
         let rows =
             adapters("en1:ethernet:connected:Work\nwlan0:wifi:connected:My\\:Wi\\\\Fi\n").unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].detail, "Profile  My:Wi\\Fi");
+        assert_eq!(rows[0].english().detail, "Profile  My:Wi\\Fi");
         assert!(adapters("p2p0:wifi-p2p:disconnected:").unwrap().is_empty());
         assert!(adapters("wlan0:wifi:broken").is_err());
+    }
+
+    #[test]
+    fn device_names_and_profiles_are_not_messages_or_command_arguments() {
+        use crate::i18n::Language;
+        let rows = adapters("Power:wifi:connected:Settings %1").unwrap();
+        let before = status(&rows, "enabled:enabled").1.unwrap();
+        assert_eq!(before.adapters, ["Power"]);
+        let german = rows[0].visible(Language::German);
+        assert_eq!(german.title, "Power");
+        assert_eq!(german.state, "Verbunden");
+        assert_eq!(german.detail, "Profil  Settings %1");
+        let turkish = rows[0].visible(Language::Turkish);
+        assert_eq!(turkish.title, "Power");
+        assert_eq!(turkish.state, "Bağlı");
+        assert_eq!(turkish.detail, "Profil  Settings %1");
+        assert_eq!(status(&rows, "enabled:enabled").1, Some(before));
+        let networks = networks("*:Display:42:Unknown").unwrap();
+        let network = networks[0].visible(Language::Turkish);
+        assert_eq!(network.title, "Display");
+        assert_eq!(network.state, "Sinyal %42");
+        assert_eq!(network.detail, "Bağlı  ·  Unknown");
     }
 
     #[test]
@@ -222,7 +265,7 @@ mod tests {
             assert_eq!(status(&rows, response), ("Unknown", None));
         }
         assert!(status(&[], "enabled:enabled").1.is_none());
-        rows[1].title = "wlan1".into();
+        rows[1].title = Cell::Literal("wlan1".into());
         assert!(status(&rows, "enabled:enabled").1.is_none());
     }
 
@@ -231,10 +274,10 @@ mod tests {
         let rows =
             networks(":Lab:91:WPA2\n*:Lab:45:WPA2\n:Lab:87:\n::75:WPA3\n:A\\:B:94:WPA3").unwrap();
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].state, "45% signal");
-        assert_eq!(rows[0].detail, "Connected  ·  WPA2");
-        assert_eq!(rows[1].title, "A:B");
-        assert_eq!(rows[2].detail, "Cached  ·  No security reported");
+        assert_eq!(rows[0].english().state, "45% signal");
+        assert_eq!(rows[0].english().detail, "Connected  ·  WPA2");
+        assert_eq!(rows[1].english().title, "A:B");
+        assert_eq!(rows[2].english().detail, "Cached  ·  No security reported");
         for text in [
             ":A:101:",
             "?:name:0:",
