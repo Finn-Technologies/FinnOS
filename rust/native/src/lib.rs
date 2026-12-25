@@ -1,5 +1,6 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
 #![deny(unsafe_code)]
+pub mod compatibility;
 pub mod preferences;
 mod schedule;
 #[cfg(target_os = "linux")]

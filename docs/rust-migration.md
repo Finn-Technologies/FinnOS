@@ -243,8 +243,9 @@ opening a window or contacting the session. The Linux review bundle enables
 the integrated preference controls. To build these directly, add
 `--features finn-settings-native/sdk-preferences` to the workspace build.
 Leave the feature off for a standalone export against SDK `ccb9753`,
-which predates the controls. That build delegates Language & Keyboard
-and Mouse & Touchpad to the existing Settings app.
+which predates the controls and runtime query. That build delegates
+Language & Keyboard, Mouse & Touchpad and Compatibility to the existing
+Settings app.
 
 Build the review executables and `finn-session-rs` from the same checkout.
 Run the private broker test as a regular user.
@@ -346,6 +347,28 @@ layout list, filtered selection, saved layout, variants and saved Turkish F.
 Verify live keymap changes, translated desktop content, keyboard lighting
 and physical input on an installed desktop. Native UI translation remains
 open.
+
+### Compatibility
+
+General → Compatibility (`--page=compat`) uses the integrated SDK's
+read-only `COMPAT.STATUS` request. The installed session reports the
+Windows engine, runner and prefix separately. It also reports Flatpak,
+Android setup, AppImage FUSE support and Xwayland readiness. The page
+discards paths and free-form diagnostics. A failed or unsupported request
+leaves those flags unknown.
+
+“On PATH” means an executable was found in an absolute search directory.
+Settings uses that check for the Darwin and OpenHarmony tools and as a
+fallback with the Rust broker. The page never runs a candidate. Page Down
+shows additional entries and F5 repeats the checks. Use full Settings
+for the installed runtime details.
+
+The broker review includes a private reply fixture, a refresh with an
+unsupported command and an executable that must stay unopened. A separate
+check built the installed C++ reply function on each target and replayed
+its output to the matching client on a private socket. This covers the
+wire format. Real runtime setup and application launches still need an
+installed system.
 
 ### Users
 

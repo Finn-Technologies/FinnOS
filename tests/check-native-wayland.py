@@ -358,6 +358,46 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             return titles == [i < rows for i in range(4)] and buttons == [previous, following, True]
         return visible
 
+    def check_compatibility():
+        # The Rust broker cannot answer COMPAT.STATUS yet. Exercise the
+        # installed protocol and its unsupported-command fallback privately.
+        endpoint = root / "compat.sock"
+        runtime = root / "fixtures/finn-ohos"
+        marker = root / "unexpected-runtime"
+        runtime.write_text(f"#!{sys.executable}\nfrom pathlib import Path\n"
+                           f"Path({str(marker)!r}).touch()\n")
+        runtime.chmod(0o700)
+        test_env = dict(clients, FINN_SESSION_SOCK=str(endpoint))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(endpoint))
+            listener.listen(1)
+            listener.settimeout(30)
+
+            def respond(reply):
+                channel, _ = listener.accept()
+                with channel:
+                    channel.settimeout(5)
+                    if channel.makefile("rb").readline(128) != b"COMPAT.STATUS\n":
+                        raise RuntimeError("Unexpected compatibility request")
+                    channel.sendall(reply)
+
+            with process([client, "--page=compat"], test_env) as settings:
+                respond(b"OK arch=x86_64|flatpak=1|wine=1|prefix_ready=0|finn_win=1|"
+                        b"android=0|appimage_fuse=1|xwayland=0\n")
+                desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+                desktop.capture("fixture-compat", device_page(4, following=True))
+                desktop.act(key("PageDown"))
+                desktop.capture("fixture-compat-next", device_page(3, previous=True))
+                desktop.act(key("F5"))
+                respond(b"ERR unknown command\n")
+                desktop.capture("fixture-compat-path", device_page(4, following=True))
+                desktop.act(key("PageDown"))
+                desktop.capture("fixture-compat-path-next", device_page(1, previous=True))
+                desktop.act(click(1020, 186))
+                if settings.wait(timeout=30) or marker.exists():
+                    raise RuntimeError("Runtime inspection failed or executed a candidate")
+                wait_until(lambda: not desktop.windows(), "Compatibility surface leaked")
+
     with process([broker, "--socket", env["FINN_SESSION_SOCK"], "--registry", registry,
                   "--installed", marker], env):
         wait_until(lambda: Path(env["FINN_SESSION_SOCK"]).is_socket(), "No private user broker")
@@ -449,7 +489,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     check_mouse()
                 else:
                     desktop.act(click(650, y))
-                    if page in ("users", "language") and page in native:
+                    if page in ("users", "language", "compat") and page in native:
                         wait_until(list_actions, f"{page} did not finish loading")
                         desktop.act(key("F5"))
                         pause(0.4)
@@ -457,7 +497,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         desktop.act(click(720, 539))
                 received(page)
                 pause(1.3)
-                if page in ("mouse", "users", "language") and page in native:
+                if page in ("mouse", "users", "language", "compat") and page in native:
                     desktop.act(key("Ctrl+["))
                     wait_until(lambda: not left_general(desktop.screenshot()), "Missing General")
             desktop.act(click(650, 465))
@@ -496,6 +536,8 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         for page in ("keyboard", "privacy"):
             subprocess.run([client, "--page=" + page], env=env, timeout=20, check=True)
             received(page)
+        if "compat" in native:
+            check_compatibility()
         for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"]):
             if not subprocess.run([client, *invalid], env=env, timeout=20,
                                   stderr=subprocess.PIPE).returncode:

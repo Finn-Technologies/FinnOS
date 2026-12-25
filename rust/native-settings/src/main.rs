@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod appearance;
 mod bluetooth;
+#[cfg(feature = "sdk-preferences")]
+mod compatibility;
 mod details;
 mod display;
 mod facts;
@@ -63,6 +65,8 @@ const LANGUAGE: usize = 8;
 const MOUSE: usize = 9;
 const USERS: usize = 10;
 const POWER: usize = 12;
+#[cfg(feature = "sdk-preferences")]
+const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
 
 fn source(page: usize) -> Option<details::Source> {
@@ -72,6 +76,8 @@ fn source(page: usize) -> Option<details::Source> {
         NETWORK => network::SOURCE,
         DISPLAY => display::SOURCE,
         USERS => users::SOURCE,
+        #[cfg(feature = "sdk-preferences")]
+        COMPAT => compatibility::SOURCE,
         POWER => power::SOURCE,
         _ => return None,
     })
@@ -209,6 +215,7 @@ impl Settings {
                 "general" => "hostname device",
                 "power" => "battery charging energy",
                 "users" => "accounts profile",
+                "compat" => "runtime windows linux android wine flatpak macos darwin openharmony appimage xwayland",
                 "language" => "layout region locale variant",
                 "mouse" => "pointer trackpad",
                 _ => "",

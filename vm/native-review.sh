@@ -85,6 +85,8 @@ helpers. Captures named `fixture-*` are not measurements of real devices.
 This build enables the integrated SDK preferences. The routing check also
 exercises Mouse & Touchpad saves and retries after a conflicting edit.
 It checks the Users controls without saving the account list.
+Compatibility uses a separate private socket to check session flags,
+paging and executable discovery when the broker lacks that command.
 Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 
 ```sh
