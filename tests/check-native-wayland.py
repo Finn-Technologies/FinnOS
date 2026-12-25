@@ -399,7 +399,112 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         (desktop.destination / "launches.json").write_text(json.dumps(expected, indent=2))
 
 
-def review(bin_dir, destination, dark, root, scale, settle, broker=None):
+def sound_fixture(client, desktop, env, root, pause):
+    """Test routing and mutations with a private wpctl fixture, never the host service."""
+    from PIL import Image
+
+    directory = root / "audio"
+    directory.mkdir()
+    state = directory / "devices.json"
+    calls = directory / "calls"
+    state.write_text(json.dumps(dict(active=11, volume=95, muted=False,
+                                     names={"11": "Test speakers", "22": "Test headphones"})))
+    calls.touch()
+    helper = directory / "wpctl"
+    helper.write_text(f"#!{sys.executable}\n" + r'''
+import json, pathlib, sys
+root = pathlib.Path(__file__).parent
+path = root / "devices.json"
+data = json.loads(path.read_text())
+args = sys.argv[1:]
+active = str(data["active"])
+if args == ["status"]:
+    print("Audio\n ├─ Sinks:")
+    for number, name in data["names"].items():
+        print(" │", "*" if number == active else " ", number + ".", name)
+    print(" ├─ Sources:\n │  30. Test microphone")
+elif args == ["get-volume", active]:
+    print("Volume:", data["volume"] / 100, "[MUTED]" if data["muted"] else "")
+elif args == ["set-default", "22"]:
+    data["active"] = 22
+elif args == ["set-volume", "--limit", "1.0", active, "5%+"]:
+    data["volume"] = min(100, data["volume"] + 5)
+elif args == ["set-volume", active, "5%-"]:
+    data["volume"] -= 5
+elif args == ["set-mute", active, "toggle"]:
+    data["muted"] = not data["muted"]
+else:
+    with (root / "calls").open("a") as log:
+        print("unexpected", *args, file=log)
+    sys.exit(1)
+if args[0].startswith("set-"):
+    path.write_text(json.dumps(data))
+with (root / "calls").open("a") as log:
+    print(*args, file=log)
+''')
+    helper.chmod(0o700)
+    isolated = dict(env, PATH=str(directory), PIPEWIRE_RUNTIME_DIR=str(root),
+                    PIPEWIRE_REMOTE="private-test", PULSE_SERVER="unix:" + str(root / "no-pulse"))
+
+    def count():
+        return calls.read_text().count("get-volume ")
+
+    def has_ink(data, rect):
+        with Image.open(io.BytesIO(data)) as image:
+            low, high = image.crop(rect).convert("L").getextrema()
+            return high - low > 100
+
+    change = (942, 415, 1008, 441)
+    message = (504, 570, 850, 596)
+
+    def ready(name, before, can_change=True):
+        wait_until(lambda: count() > before, f"No fixture readback for {name}")
+        pause(1.2)
+        desktop.capture("fixture-" + name, lambda data: has_ink(data, change) == can_change)
+
+    def choose(name):
+        desktop.act(click(972, 428))
+        desktop.capture("fixture-" + name, lambda data: not has_ink(data, change)
+                        and has_ink(data, (505, 260, 1024, 355)))
+
+    with process([client, "--page=sound"], isolated) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        ready("audio", 0)
+        choose("outputs")
+        for name, x, y in (("headphones", 725, 334), ("limit", 700, 473),
+                           ("mute", 832, 473), ("lower", 570, 473)):
+            before = count()
+            desktop.act(click(x, y))
+            ready(name, before)
+        data = json.loads(state.read_text())
+        if (data["active"], data["volume"], data["muted"]) != (22, 95, True):
+            raise RuntimeError("Unexpected fixture output, volume or mute")
+        choose("new-default")
+        # Simulate unplug and id reuse after the picker was drawn.
+        data["names"]["11"] = "Replacement output"
+        state.write_text(json.dumps(data))
+        before = count()
+        desktop.act(click(725, 286))
+        ready("stale-output", before)
+        desktop.capture("fixture-stale-warning", lambda image: has_ink(image, message))
+        del data["names"]["11"]
+        state.write_text(json.dumps(data))
+        before = count()
+        desktop.act(dict(action="key", chord="F5"))
+        ready("unplug", before, can_change=False)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Sound fixture client exited abnormally")
+    actual = calls.read_text().splitlines()
+    mutations = [s for s in actual if not s.startswith(("status", "get-volume "))]
+    if mutations != ["set-default 22", "set-volume --limit 1.0 22 5%+",
+                     "set-mute 22 toggle", "set-volume 22 5%-"]:
+        raise RuntimeError(f"Unexpected audio commands: {actual}")
+    (desktop.destination / "audio-commands.txt").write_text(calls.read_text())
+    print("Verified output switch, volume, mute, hot-unplug and id reuse with a private fixture")
+
+
+def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -438,6 +543,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None):
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if audio:
+            return sound_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if broker:
             return settings_routes(broker, bin_dir / "finn-settings-native", desktop, env,
                                    root, pause, changed)
@@ -545,6 +652,8 @@ if __name__ == "__main__":
                         help="run a separate offscreen disconnect test with a built Qt finn-comp")
     parser.add_argument("--session-broker", type=Path,
                         help="check Settings routes with a private finn-session-rs and test registry")
+    parser.add_argument("--sound-fixture", action="store_true",
+                        help="exercise output switching with simulated WirePlumber devices")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -553,6 +662,8 @@ if __name__ == "__main__":
         parser.error("Use an unprivileged Linux review account")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
+    if args.sound_fixture and (args.qt_compositor or args.session_broker):
+        parser.error("--sound-fixture runs separately from the Qt and broker reviews")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
             if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
@@ -564,4 +675,4 @@ if __name__ == "__main__":
                 parser.error("Specify a capture directory or --qt-compositor")
             args.output.mkdir(parents=True, exist_ok=True)
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
-                   args.session_broker.resolve() if args.session_broker else None)
+                   args.session_broker.resolve() if args.session_broker else None, args.sound_fixture)

@@ -288,7 +288,23 @@ Battery changes, adapter events and sleep require hardware.
 ### Sound
 
 - [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five system sound rows in frame 71:54 are unavailable until an interface sound service and sound set ship. No preference writes are made by these rows.
-- [ ] Verify device switching, hotplug, physical output levels and the full Settings handoff. The current native client reads levels on entry, after its own changes and on explicit refresh.
+- [x] When WirePlumber reports other audio sinks, Change opens the output
+  picker. The current output cannot be selected again. Page Up, Page Down,
+  Escape and F5 are available. The client rechecks the name, numeric ID
+  and default flag before acting on a listed output, then reads back the
+  default and its volume. An unrecognized status format leaves only
+  the previous default-volume path. No source, video or placeholder
+  output is offered in the picker.
+- [x] Run `python3 tests/check-native-wayland.py BIN_DIR build/audio --sound-fixture`
+  to drive the picker, 100% cap, mute, volume reduction, replacement of a
+  device under the same ID and removal. This mode isolates the PipeWire
+  runtime, supplies a temporary `wpctl` and checks the command sequence.
+  The captures and command list describe simulated devices.
+- [ ] Check live WirePlumber versions, hotplug during a change, physical
+  output levels and the installed handoff. The client reads on entry,
+  after a change and on explicit refresh. Devices can change between
+  calls. The ID and name check cannot identify a replacement with the
+  exact same name and ID or make the sequence atomic.
 
 ### Keyboard and history
 

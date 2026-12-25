@@ -427,7 +427,7 @@ impl Client for Settings {
                 return;
             }
         }
-        if self.page == SOUND && id > MENU && id != sound::MORE {
+        if self.page == SOUND && id > MENU && id != sound::MORE && self.pending.is_none() {
             self.audio.activate(id);
             return;
         }
@@ -503,6 +503,13 @@ impl Client for Settings {
                 self.search.edit(key, i);
             }
             return;
+        }
+        if self.page == SOUND && !self.menu && self.pending.is_none() {
+            if let Key::Named(k) = key {
+                if self.audio.key(*k) {
+                    return;
+                }
+            }
         }
         match key {
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))

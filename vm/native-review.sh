@@ -83,6 +83,10 @@ helpers. Captures named `fixture-*` are not measurements of real devices.
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
 ```
 
+Exercise the output picker, mute, volume and hotplug handling against
+temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
+That command supplies an isolated substitute for wpctl and records its calls.
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.
