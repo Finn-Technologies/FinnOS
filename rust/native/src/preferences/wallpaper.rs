@@ -26,7 +26,7 @@ impl Picture {
         let info = path.symlink_metadata().ok()?;
         let name = path.to_str()?;
         let suffix = path.extension()?;
-        let extension = ["webp", "png", "jpg", "jpeg"]
+        let extension = ["webp", "png", "jpg", "jpeg", "bmp"]
             .into_iter()
             .find(|ext| suffix.eq_ignore_ascii_case(ext))?;
         if !info.is_file()

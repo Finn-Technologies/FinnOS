@@ -17,7 +17,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("About this device", "Über dieses Gerät", "Bu aygıt hakkında"),
     ("Accent color", "Akzentfarbe", "Vurgu rengi"),
     ("Add", "Hinzufügen", "Ekle"),
-    ("Add a PNG, JPEG or WebP from a local folder.", "PNG, JPEG oder WebP aus einem Ordner hinzufügen.", "Yerel klasörden PNG, JPEG veya WebP ekleyin."),
+    ("Add a PNG, JPEG, WebP or BMP from a local folder.", "PNG, JPEG, WebP oder BMP aus einem Ordner hinzufügen.", "Yerel klasörden PNG, JPEG, WebP veya BMP ekleyin."),
     ("Adjust the backlight for each device.", "Helligkeit je Gerät anpassen.", "Her cihazın arka ışığını ayarlayın."),
     ("Admin group", "Administratorgruppe", "Yönetici grubu"),
     ("Alert sound", "Signalton", "Uyarı sesi"),

@@ -1464,11 +1464,11 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
-def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False):
+def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False, bitmaps=False):
     """Drive a private photo picker. No real user folders are consulted."""
     import shutil
     from PIL import Image
-    if not shutil.which("dwebp", path=env["PATH"]):
+    if not bitmaps and not shutil.which("dwebp", path=env["PATH"]):
         raise RuntimeError("Photo review needs dwebp on PATH")
     if formats and not shutil.which("cwebp", path=env["PATH"]):
         raise RuntimeError("PNG and JPEG review needs cwebp on PATH")
@@ -1489,19 +1489,35 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
             Image.new("RGB", (270, 480), color).save(path, "JPEG", quality=95, progressive=True)
         elif suffix == ".png":
             Image.new("RGBA", (640, 340), (*color, 255)).save(path, "PNG")
+        elif suffix == ".bmp":
+            # Odd-width BGR rows need padding. The alternate BGRX samples
+            # are top-down and have arbitrary values in their unused byte.
+            top_down = path.parent == downloads or path.stem == "1"
+            mode = "RGBA" if top_down else "RGB"
+            image = Image.new(mode, (643, 335), (*color, 48))
+            image.paste(tuple(255 - c for c in color), (0, 168, 643, 335))
+            if top_down:
+                image = image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+            image.save(path, "BMP")
+            if top_down:
+                with path.open("r+b") as output:
+                    output.seek(22)
+                    output.write((-image.height).to_bytes(4, "little", signed=True))
         else:
             Image.new("RGB", (270, 480), color).save(path, "WEBP", lossless=True)
         os.utime(path, (100, 100))
         return path.read_bytes()
 
-    ext = "jpg" if formats else "webp"
+    ext = "bmp" if bitmaps else "jpg" if formats else "webp"
     original = gallery / f"Göl.{ext}"
     keep = sample(original, sea)
     occupied = gallery / f"Göl-2.{ext}"
     occupied.symlink_to(original)
-    source = downloads / (f"Göl.{ext.upper()}" if formats else original.name)
+    source = downloads / (f"Göl.{ext.upper()}" if formats or bitmaps else original.name)
     sample(source, gold)
     suffixes = ("PNG", "webp", "JPEG", "png") if formats else ("webp",) * 4
+    if bitmaps:
+        suffixes = ("BMP", "bmp", "BmP", "bmp")
     for idx, color in enumerate((red, sea, gold, violet)):
         sample(pictures / f"{idx}.{suffixes[idx]}", color)
     if formats:
@@ -1509,8 +1525,13 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
             invalid = pictures / name
             invalid.write_bytes(data)
             os.utime(invalid, (100, 100))
-    sample(pictures / ".private.webp", moss)
-    (pictures / "00.webp").symlink_to(source)
+    if bitmaps:
+        (pictures / "4.bmp").write_bytes(keep[:-1])
+        Image.new("P", (11, 9)).save(pictures / "5.bmp", "BMP")
+        for name in ("4.bmp", "5.bmp"):
+            os.utime(pictures / name, (100, 100))
+    sample(pictures / f".private.{ext}", moss)
+    (pictures / f"00.{ext}").symlink_to(source)
     prefs = root / ".config/finn/settings"
     initial = (f"dark={int(dark)}\ncustom=retained\nwallpaper={original}\n"
                "lock_wallpaper=/previous.webp\ndim_wallpaper_in_dark_mode=1\n")
@@ -1518,8 +1539,12 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
 
     def tile(data, color, x=585):
         with Image.open(io.BytesIO(data)) as frame:
-            actual = frame.convert("RGB").getpixel((x, 360))
-            return all(abs(a - b) < 12 for a, b in zip(actual, color))
+            rgb = frame.convert("RGB")
+            def matches(y, expected):
+                return all(abs(a - b) < 12 for a, b in zip(rgb.getpixel((x, y)), expected))
+            if bitmaps:
+                return matches(342, color) and matches(380, (255 - c for c in color))
+            return matches(360, color)
 
     def unchanged(content):
         if prefs.read_text() != content or set(gallery.iterdir()) != {original, occupied}:
@@ -1531,7 +1556,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.act(click(765, 290))
         desktop.still(name + "-downloads", lambda d: tile(d, color) and not enabled(d))
         desktop.act(click(585, 360), click(765, 506))
-        desktop.still(name + "-selected", lambda d: tile(d, color) and enabled(d))
+        desktop.still(name + "-selected",
+                      lambda d: tile(d, color) and enabled(d) and lock_focus(d))
 
     def save_conflict(name, content):
         desktop.act(click(915, 596), dict(action="pointer", x=755, y=242))
@@ -1558,11 +1584,14 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.act(click(934, 596))
         first = desktop.still("library", lambda d: tile(d, sea))
         enabled = changed(first, (790, 582, 1004, 606), 38)
+        # The photo enables Import first. A subsequent frame moves focus
+        # from Downloads to the Lock Screen target. Check its outer ring.
+        lock_focus = changed(first, (695, 494, 835, 496), 40)
         desktop.act(click(993, 506), click(863, 244))
         desktop.still("pictures", lambda d: tile(d, red) and tile(d, gold, 940) and not enabled(d))
         desktop.act(dict(action="key", chord="End"))
         desktop.still("pictures-last", lambda d: tile(d, violet))
-        if formats:
+        if formats or bitmaps:
             for col in (765, 940):
                 desktop.act(click(col, 360), click(915, 596))
                 pause(0.4)
@@ -1622,6 +1651,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
     print("Verified user locations, paging, cancel, conflicts, collision handling and private copies")
     if formats:
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
+    if bitmaps:
+        print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
 def security_editor(client, desktop, env, root, dark, pause):
@@ -1993,7 +2024,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False):
+           security=False, bitmaps=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -2044,9 +2075,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
-        if photos or formats:
+        if photos or formats or bitmaps:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
-                                    root, dark, pause, changed, formats)
+                                    root, dark, pause, changed, formats, bitmaps)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -2205,6 +2236,8 @@ if __name__ == "__main__":
                         help="check private WebP imports from temporary XDG photo folders")
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
+    parser.add_argument("--bitmap-formats", action="store_true",
+                        help="check 24-bit and 32-bit BMP thumbnails and private imports")
     parser.add_argument("--security-editor", action="store_true",
                         help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -2223,7 +2256,7 @@ if __name__ == "__main__":
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
-                     args.security_editor))) > 1:
+                     args.security_editor, args.bitmap_formats))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2240,4 +2273,4 @@ if __name__ == "__main__":
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
-                   args.photo_formats, args.security_editor)
+                   args.photo_formats, args.security_editor, args.bitmap_formats)

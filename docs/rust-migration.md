@@ -1141,7 +1141,7 @@ presentation latency and sustained frame rate still need measurement.
   the separate lock wallpaper so it follows future desktop changes.
   Dimming can be saved separately. Escape discards the draft. Refresh
   or F5 reloads the saved preferences after a concurrent change.
-  The chooser reads installed and imported WebP, PNG and JPEG files,
+  The chooser reads installed and imported WebP, PNG, JPEG and BMP files,
   three per page.
   Each directory is limited to 64 regular images up to 32 MiB each
   from its first 1,024 entries. If the active desktop or lock image
@@ -1227,6 +1227,28 @@ presentation latency and sustained frame rate still need measurement.
   serializers checked 26 saved settings files from the mixed gallery,
   compact windows and WebP reviews. The packaged x86_64 review passed
   the mixed gallery test.
+- [x] For Windows bitmaps run
+  `python3 tests/check-native-wayland.py BIN_DIR build/bitmaps --bitmap-formats`
+  with Pillow. Repeat in a fresh directory with `--dark --scale 2`.
+  The SDK reads uncompressed 24-bit BGR and 32-bit BGRX files with a
+  40-byte information header. It checks row padding, file length and
+  dimensions, then averages one scanline at a time into the preview.
+  Top-down and bottom-up files use the same crop. No external converter
+  is needed. The original is copied unchanged. Palettes, compression,
+  bitfields, extended headers and truncated files remain unavailable.
+  The Qt 6.8.2 image reader on x86_64 and emulated AArch64 agreed on
+  the row order and opaque colour values of eight sample files, including
+  32-bit images with different reserved byte values.
+  In the first Turkish 2× run one frame still showed focus on Downloads.
+  Waiting for the lock target's focus ring gave 52 matching BMP frames
+  across the German 1× and Turkish 2× reviews. All 26 German mixed-format
+  frames also matched across targets and against the previous x86_64
+  release. Both C++ readers and serializers accepted the 16 preference
+  files from the final runs, including the extracted x86_64 review bundle.
+  Both Qt image readers failed to load a static AVIF that Pillow decoded
+  successfully. Neither listed AVIF as supported. Leave that import
+  disabled until the installed desktop and lock screen can display it.
+  Check colour profiles and physical outputs separately.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run

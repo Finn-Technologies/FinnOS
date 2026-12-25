@@ -118,6 +118,13 @@ fn helper(error: io::Error, missing: &'static str) -> &'static str {
 pub(super) fn decode(picture: &Picture) -> Result<Thumbnail, &'static str> {
     let mut file = open_picture(picture).map_err(|_| INVALID)?;
     let ext = picture.extension();
+    if ext == "bmp" {
+        let thumbnail = Thumbnail::bmp(io::BufReader::new(&file)).ok_or(INVALID)?;
+        if !picture.matches_file(&file) || !picture.unchanged() {
+            return Err(INVALID);
+        }
+        return Ok(thumbnail);
+    }
     let limit = if ext == "webp" { 30 } else { PREFIX_LIMIT };
     let mut header = Vec::new();
     file.by_ref()

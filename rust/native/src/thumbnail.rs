@@ -1,4 +1,5 @@
 //! Bounded preview images. Decode off the event loop and reuse the result.
+mod bmp;
 use super::{Area, Frame};
 use resvg::tiny_skia::{FillRule, FilterQuality, Paint, Pattern, Pixmap, SpreadMode, Transform};
 

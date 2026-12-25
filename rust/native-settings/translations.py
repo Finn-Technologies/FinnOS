@@ -125,7 +125,7 @@ NATIVE = {
     "Cannot create wallpaper library.": ("Bilderordner konnte nicht erstellt werden.", "Duvar kâğıdı klasörü oluşturulamadı."),
     "Import saves a copy and applies it.": ("Das Bild wird kopiert und als Hintergrund festgelegt.", "Resim kopyalanır ve duvar kâğıdı olarak uygulanır."),
     "Choose another folder or open full Settings.": ("Anderen Ordner wählen oder Einstellungen öffnen.", "Başka bir klasör seçin veya tam Ayarlar’ı açın."),
-    "Add a PNG, JPEG or WebP from a local folder.": ("PNG, JPEG oder WebP aus einem Ordner hinzufügen.", "Yerel klasörden PNG, JPEG veya WebP ekleyin."),
+    "Add a PNG, JPEG, WebP or BMP from a local folder.": ("PNG, JPEG, WebP oder BMP aus einem Ordner hinzufügen.", "Yerel klasörden PNG, JPEG, WebP veya BMP ekleyin."),
     "Wallpaper changed. Refresh and try again.": ("Hintergrund geändert. Aktualisieren und erneut versuchen.", "Duvar kâğıdı değişti. Yenileyip tekrar deneyin."),
     "Schedule changed. Refresh and try again.": ("Zeitplan geändert. Aktualisieren und erneut versuchen.", "Zamanlama değişti. Yenileyip tekrar deneyin."),
     "Picture changed. Refresh and try again.": ("Bild geändert. Aktualisieren und erneut versuchen.", "Resim değişti. Yenileyip tekrar deneyin."),

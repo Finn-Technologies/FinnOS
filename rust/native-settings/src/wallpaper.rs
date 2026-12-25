@@ -465,7 +465,7 @@ impl Editor {
                 labels.text(if picking {
                     "Choose another folder or open full Settings."
                 } else {
-                    "Add a PNG, JPEG or WebP from a local folder."
+                    "Add a PNG, JPEG, WebP or BMP from a local folder."
                 }),
                 x + SP_3,
                 222.,

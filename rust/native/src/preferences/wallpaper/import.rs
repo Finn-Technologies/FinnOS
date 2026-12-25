@@ -133,7 +133,8 @@ mod tests {
         let root = sandbox("formats");
         let dir = root.join("library");
         fs::create_dir(&dir).unwrap();
-        for suffix in ["JpG", "JPEG", "pNg", "WebP"] {
+        let suffixes = ["JpG", "JPEG", "pNg", "WebP", "BmP"];
+        for suffix in suffixes {
             let source = root.join(format!("Göl.{suffix}"));
             fs::write(&source, suffix).unwrap();
             let picture = Picture::inspect(source.clone(), false).unwrap();
@@ -149,8 +150,8 @@ mod tests {
             }
         }
         fs::write(root.join("unknown.png.txt"), b"ignore").unwrap();
-        assert_eq!(Picture::in_folder(&root).unwrap().len(), 4);
-        assert_eq!(Picture::in_folder(&dir).unwrap().len(), 8);
+        assert_eq!(Picture::in_folder(&root).unwrap().len(), suffixes.len());
+        assert_eq!(Picture::in_folder(&dir).unwrap().len(), 2 * suffixes.len());
         fs::remove_dir_all(root).unwrap();
     }
 
