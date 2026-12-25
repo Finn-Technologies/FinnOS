@@ -85,6 +85,9 @@ On Linux it starts a second shell, checks shared zoom, switches tabs,
 cancels Close All and verifies that closing a tab ends only that shell.
 It opens a split, checks pointer focus and PTY sizes, then verifies that
 the same shell returns after hiding the split and cancelling window close.
+The menu regression needs VTE 0.76 or newer. It tests Shift+F10 and
+Escape with a raw foreground reader, verifies plain F10, then uses a
+secondary click and keyboard navigation to start another shell.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 
 For the separate Qt disconnect regression, supply a locally built Qt

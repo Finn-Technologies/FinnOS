@@ -245,7 +245,7 @@ unsafe extern "C" fn completed(
     }
 }
 
-fn start(panel: &Panel, status: &Label, size: &gtk::Adjustment) -> Result<Widget, String> {
+fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Widget, String> {
     let api = VTE
         .get_or_init(Api::load)
         .as_ref()
@@ -315,6 +315,10 @@ fn start(panel: &Panel, status: &Label, size: &gtk::Adjustment) -> Result<Widget
             widget.grab_focus();
         });
     }
+    let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size);
+    panel.add(&toolbar);
+    panel.pack_start(&terminal, true, true, 0);
+    context_actions(&terminal, tabs, &copy, &paste, &select_all, &clear);
     // Share sensitivity and behavior with the toolbar. Ctrl+C belongs to the job.
     terminal.connect_key_press_event({
         let paste = paste.clone();
@@ -332,8 +336,6 @@ fn start(panel: &Panel, status: &Label, size: &gtk::Adjustment) -> Result<Widget
             glib::Propagation::Stop
         }
     });
-    panel.add(&View::toolbar(api, &terminal, &bar, size));
-    panel.pack_start(&terminal, true, true, 0);
     let exited = Rc::new(Cell::new(false));
     terminal.connect_local("child-exited", false, {
         let label = status.clone();
@@ -461,7 +463,7 @@ impl View {
         terminal: &Widget,
         bar: &Panel,
         size: &gtk::Adjustment,
-    ) -> gtk::Overlay {
+    ) -> (gtk::Overlay, Button) {
         let view = Rc::new(Self {
             pixels: Cell::new(DEFAULT_PX),
             smaller: Button::with_label("−"),
@@ -533,6 +535,7 @@ impl View {
                 terminal.grab_focus();
             });
         }
+        let clear = view.clear.clone();
         terminal.connect_key_press_event(move |_, event| {
             let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
             let Some(action) = ViewAction::key(event.keyval(), modifiers) else {
@@ -544,7 +547,7 @@ impl View {
             }
             glib::Propagation::Stop
         });
-        toolbar
+        (toolbar, clear)
     }
 }
 
@@ -616,6 +619,181 @@ fn preserve_foreground_job_shortcuts() {
     assert_eq!(clipboard_action(constants::D, both), None);
 }
 
+fn context_key(key: gtk::gdk::keys::Key, mods: gtk::gdk::ModifierType) -> bool {
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    (key == k::Menu && mods.is_empty()) || (key == k::F10 && mods == Mod::SHIFT_MASK)
+}
+
+#[test]
+fn menu_shortcuts_preserve_foreground_function_keys() {
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    assert!(context_key(k::Menu, Mod::empty()));
+    assert!(context_key(k::F10, Mod::SHIFT_MASK));
+    assert!(!context_key(k::F10, Mod::empty()));
+    assert!(!context_key(k::F10, Mod::SHIFT_MASK | Mod::CONTROL_MASK));
+    assert!(!context_key(k::F9, Mod::SHIFT_MASK));
+    assert!(!context_key(k::Menu, Mod::MOD1_MASK));
+}
+
+fn navigate_menu(
+    tabs: &Tabs,
+    rows: &Panel,
+    key: gtk::gdk::keys::Key,
+    mods: gtk::gdk::ModifierType,
+) -> glib::Propagation {
+    use gtk::gdk::keys::constants as k;
+    if !mods.is_empty() {
+        return glib::Propagation::Proceed;
+    }
+    let items: Vec<_> = rows
+        .children()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<Button>().ok())
+        .filter(WidgetExt::is_sensitive)
+        .collect();
+    let count = items.len();
+    if count == 0 {
+        return glib::Propagation::Proceed;
+    }
+    let index = items.iter().position(WidgetExt::is_focus).unwrap_or(0);
+    match key {
+        k::Down | k::KP_Down => items[(index + 1) % count].grab_focus(),
+        k::Up | k::KP_Up => items[(index + count - 1) % count].grab_focus(),
+        k::Home => items[0].grab_focus(),
+        k::End => items[count - 1].grab_focus(),
+        k::Return | k::KP_Enter => items[index].emit_clicked(),
+        k::Escape => tabs.dismiss_menu(),
+        _ => return glib::Propagation::Proceed,
+    }
+    glib::Propagation::Stop
+}
+
+fn context_actions(
+    terminal: &Widget,
+    tabs: &Rc<Tabs>,
+    copy: &Button,
+    paste: &Button,
+    select_all: &Button,
+    clear: &Button,
+) {
+    // A GtkPopover uses a Wayland subsurface. Keep the actions in
+    // the existing window even on seats without wl_subcompositor.
+    let rows = Panel::new(Orientation::Vertical, 2);
+    rows.set_halign(gtk::Align::Start);
+    rows.set_valign(gtk::Align::Start);
+    finn_ui::style(&rows, "card");
+    let item = |name: &str, hint: &str| {
+        let row = Panel::new(Orientation::Horizontal, 20);
+        let label = Label::new(Some(name));
+        label.set_xalign(0.);
+        let shortcut = Label::new(Some(hint));
+        finn_ui::style(&shortcut, "caption");
+        row.pack_start(&label, true, true, 0);
+        row.add(&shortcut);
+        let button = Button::new();
+        button.set_relief(gtk::ReliefStyle::None);
+        button.add(&row);
+        let weak = Rc::downgrade(tabs);
+        button.connect_clicked(move |_| {
+            if let Some(tabs) = weak.upgrade() {
+                tabs.dismiss_menu();
+            }
+        });
+        rows.add(&button);
+        (button, label)
+    };
+    let action = |source: &Button, hint: &str| {
+        let (button, _) = item(&source.label().unwrap_or_default(), hint);
+        source
+            .bind_property("sensitive", &button, "sensitive")
+            .sync_create()
+            .build();
+        let source = source.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(source) = source.upgrade().filter(|source| source.is_sensitive()) {
+                source.emit_clicked();
+            }
+        });
+    };
+    action(copy, "Ctrl+Shift+C");
+    action(paste, "Ctrl+Shift+V");
+    action(select_all, "Ctrl+Shift+A");
+    rows.add(&gtk::Separator::new(Orientation::Horizontal));
+    let (new_tab, _) = item("New Tab", "Ctrl+Shift+T");
+    let owner = Rc::downgrade(tabs);
+    new_tab.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.add();
+        }
+    });
+    let (split, split_text) = item("Split Pane", "Ctrl+Shift+D");
+    let owner = Rc::downgrade(tabs);
+    split.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.toggle_split();
+        }
+    });
+    rows.add(&gtk::Separator::new(Orientation::Horizontal));
+    action(clear, "Ctrl+Shift+K");
+    rows.show_all();
+
+    let owner = Rc::downgrade(tabs);
+    let open = move |widget: &Widget, at: Option<(f64, f64)>| {
+        let Some(tabs) = owner.upgrade().filter(|tabs| !tabs.confirm.is_visible()) else {
+            return;
+        };
+        let point = at.map(|(x, y)| (x as i32, y as i32)).and_then(|(x, y)| {
+            tabs.menu
+                .parent()
+                .and_then(|overlay| widget.translate_coordinates(&overlay, x, y))
+        });
+        let visible = tabs.hide.label();
+        split_text.set_text(if tabs.side.is_visible() {
+            visible.as_deref().unwrap_or("Hide Split")
+        } else if tabs.side.n_pages() > 0 {
+            "Show Split"
+        } else {
+            "Split Pane"
+        });
+        widget.grab_focus();
+        tabs.show_menu(&rows, point);
+    };
+    // Consume the keyboard request before VTE can also encode it as a
+    // function key and write it to the foreground job.
+    terminal.connect_key_press_event({
+        let open = open.clone();
+        move |widget, event| {
+            let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+            if context_key(event.keyval(), mods) {
+                open(widget, None);
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+    });
+    if glib::subclass::SignalId::lookup("setup-context-menu", terminal.type_()).is_some() {
+        // VTE 0.76+ decides whether the foreground job owns this click.
+        // Its second emission, on dismissal, has a null VteEventContext.
+        terminal.connect_local("setup-context-menu", false, move |args| {
+            let widget = args[0].get::<Widget>().ok()?;
+            // Inspect nullness only. The boxed context belongs to VTE
+            // and is valid only for this signal emission.
+            let context =
+                unsafe { glib::gobject_ffi::g_value_peek_pointer(args[1].to_glib_none().0) };
+            if !context.is_null() {
+                open(&widget, gtk::current_event().and_then(|e| e.coords()));
+            }
+            None
+        });
+    } else {
+        terminal.connect_popup_menu(move |widget| {
+            open(widget, None);
+            true
+        });
+    }
+}
+
 struct Tab {
     terminal: Option<Widget>,
     close: Button,
@@ -633,6 +811,9 @@ struct Tabs {
     hide: Button,
     next_id: Cell<u64>,
     size: gtk::Adjustment,
+    menu: gtk::EventBox,
+    menu_scroll: gtk::ScrolledWindow,
+    menu_view: gtk::Viewport,
     confirm: Panel,
     message: Label,
     cancel: Button,
@@ -657,6 +838,44 @@ fn tab_title(title: Option<&str>, number: u64) -> String {
 }
 
 impl Tabs {
+    fn show_menu(&self, rows: &Panel, point: Option<(i32, i32)>) {
+        if self.menu.is_visible() {
+            return;
+        }
+        let area = self.pair.allocation();
+        self.menu_view.add(rows);
+        rows.set_focus_vadjustment(&self.menu_scroll.vadjustment());
+        let width = rows.preferred_width().1.min(area.width());
+        let height = rows.preferred_height().1.min(area.height());
+        let left = area.width() - width;
+        let top = area.height() - height;
+        let (x, y) = point
+            .map(|(x, y)| ((x + 8).clamp(0, left), (y - height / 2).clamp(0, top)))
+            .unwrap_or((left / 2, top / 2));
+        self.menu_scroll.set_margin_start(x);
+        self.menu_scroll.set_margin_top(y);
+        self.menu_scroll.set_size_request(width, height);
+        self.menu_scroll.vadjustment().set_value(0.);
+        self.pair.set_sensitive(false);
+        self.menu.show();
+        if let Some(first) = rows
+            .children()
+            .into_iter()
+            .find(|w| w.is::<Button>() && w.is_sensitive())
+        {
+            first.grab_focus();
+        }
+    }
+
+    fn dismiss_menu(&self) {
+        if let Some(rows) = self.menu_view.child() {
+            self.menu.hide();
+            self.menu_view.remove(&rows);
+            self.pair.set_sensitive(true);
+            self.restore_focus();
+        }
+    }
+
     fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Widget>) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
@@ -693,7 +912,7 @@ impl Tabs {
             row.add_widget(&title);
             row.add_widget(&add);
         }
-        let terminal = match start(&pane, &status, &self.size) {
+        let terminal = match start(&pane, &status, self) {
             Ok(terminal) => {
                 if terminal.find_property("window-title").is_some() {
                     terminal.connect_notify_local(Some("window-title"), move |w, _| {
@@ -898,6 +1117,10 @@ impl Tabs {
     fn cancel_close(&self) {
         self.confirm.hide();
         self.pair.set_sensitive(true);
+        self.restore_focus();
+    }
+
+    fn restore_focus(&self) {
         if self.side_active.get() && self.side.is_visible() {
             self.focus_side();
         } else {
@@ -906,6 +1129,7 @@ impl Tabs {
     }
 
     fn request_close(&self) -> glib::Propagation {
+        self.dismiss_menu();
         let count = self.book.n_pages() + self.side.n_pages();
         if self.force_close.get() || count <= 1 {
             return glib::Propagation::Proceed;
@@ -931,6 +1155,9 @@ impl Tabs {
         code: u16,
     ) -> glib::Propagation {
         use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+        if let Some(rows) = self.menu_view.child().and_downcast::<Panel>() {
+            return navigate_menu(self, &rows, key, mods);
+        }
         if self.confirm.is_visible() {
             if key == k::Escape {
                 self.cancel_close();
@@ -1002,6 +1229,19 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     pair.pack1(&book, true, false);
     pair.pack2(&side, true, true);
     overlay.add(&pair);
+    let menu = gtk::EventBox::new();
+    menu.set_visible_window(false);
+    let menu_scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    menu_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    menu_scroll.set_halign(gtk::Align::Start);
+    menu_scroll.set_valign(gtk::Align::Start);
+    let menu_view = gtk::Viewport::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    menu_view.set_shadow_type(gtk::ShadowType::None);
+    menu_scroll.add(&menu_view);
+    menu.add(&menu_scroll);
+    menu_scroll.show_all();
+    menu.set_no_show_all(true);
+    overlay.add_overlay(&menu);
 
     let confirm = Panel::new(Orientation::Vertical, 12);
     confirm.set_halign(gtk::Align::Center);
@@ -1030,6 +1270,9 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         book: book.clone(),
         tabs: RefCell::new(Vec::new()),
         pair: pair.clone(),
+        menu: menu.clone(),
+        menu_scroll,
+        menu_view,
         side,
         side_terminal: RefCell::new(None),
         side_active: Cell::new(false),
@@ -1043,6 +1286,13 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         cancel: cancel.clone(),
         force_close: Cell::new(false),
         held: Cell::new(None),
+    });
+    let owner = Rc::downgrade(&tabs);
+    menu.connect_button_press_event(move |_, _| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.dismiss_menu();
+        }
+        glib::Propagation::Stop
     });
     for button in [&split, &hide] {
         let owner = Rc::downgrade(&tabs);
@@ -1126,6 +1376,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         window.connect_focus_out_event(move |_, _| {
             if let Some(tabs) = owner.upgrade() {
                 tabs.held.set(None);
+                tabs.dismiss_menu();
             }
             glib::Propagation::Proceed
         });

@@ -267,6 +267,14 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
                      f"Missing shell identifier at {name}")
         return int(path.read_text())
 
+    def close_sheet(name):
+        # Leave the title-bar button immediately. Hovering it opens a GTK
+        # tooltip (xdg_popup), unsupported by the Rust review compositor.
+        desktop.act(click(x + window["width"] - 30, y + 27),
+                    dict(action="pointer", x=x + 100, y=y + 190))
+        pause(0.5)
+        capture(name)
+
     original = shell("first-tab")
     shortcut("Ctrl+Shift+T")
     second = shell("second-tab")
@@ -282,12 +290,7 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     shortcut("Ctrl+PageDown")
     if shell("next-tab") != second:
         raise RuntimeError("Switching to the next tab lost the second shell")
-    # Leave the title-bar button immediately. Hovering it opens a GTK
-    # tooltip (xdg_popup), unsupported by the Rust review compositor.
-    desktop.act(click(x + window["width"] - 30, y + 27),
-                dict(action="pointer", x=x + 100, y=y + 190))
-    pause(0.5)
-    capture("confirm-close")
+    close_sheet("confirm-close")
     # Closing a tab must be blocked until the user dismisses the sheet.
     shortcut("Ctrl+Shift+W")
     shortcut("Escape")
@@ -314,10 +317,7 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     shortcut("Ctrl+Shift+D")
     if size("split-hidden") != normal:
         raise RuntimeError("Hiding the split did not restore the first PTY")
-    desktop.act(click(x + window["width"] - 30, y + 27),
-                dict(action="pointer", x=x + 100, y=y + 190))
-    pause(0.5)
-    capture("confirm-hidden")
+    close_sheet("confirm-hidden")
     shortcut("Escape")
     if shell("hidden-cancel") != original:
         raise RuntimeError("Close confirmation lost the first shell")
@@ -330,6 +330,34 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     if shell("split-closed") != original or size("split-restored") != normal:
         raise RuntimeError("Closing an ended split disturbed the primary shell")
     print("Verified split PTYs, pointer focus, hide, cancellation, restoration and shell exit")
+
+    # Shift+F10 must not also send its escape sequence. The next plain
+    # F10 should be the only input reaching the raw foreground process.
+    command("stty raw -echo && touch vte-menu-ready && dd bs=1 count=5 of=vte-f10 2>/dev/null"
+            " && stty sane && touch vte-menu-done")
+    wait_checked(lambda: (root / "vte-menu-ready").exists(), "Menu key reader did not start")
+    shortcut("Shift+F10")
+    capture("menu-keyboard")
+    shortcut("Escape")
+    shortcut("F10")
+    wait_checked(lambda: (root / "vte-menu-done").exists(), "Plain F10 did not reach the job")
+    if (root / "vte-f10").read_bytes() != b"\033[21~":
+        raise RuntimeError("The menu shortcut leaked input to the foreground job")
+    # Without a selection the first active row is Paste. Move through
+    # Select All to New Tab, skipping the separator.
+    desktop.act(dict(action="pointer", x=x + 134, y=y + 234, button="right"))
+    pause(0.6)
+    desktop.act(dict(action="key", chord="Down"), dict(action="key", chord="Down"))
+    pause(0.3)
+    capture("menu-new-tab")
+    shortcut("Enter")
+    extra = shell("menu-shell")
+    if extra == original:
+        raise RuntimeError("The Terminal context menu did not start a new tab")
+    shortcut("Ctrl+Shift+W")
+    if shell("menu-original") != original:
+        raise RuntimeError("Closing a menu-created tab did not restore the original shell")
+    print("Verified Terminal context menu, foreground F10 and keyboard activation")
 
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
@@ -984,7 +1012,7 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check Terminal colors, zoom, Clear, tabs and split, saving evidence in a new directory",
+        help="check Terminal colors, zoom, Clear, tabs, split and menu, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",

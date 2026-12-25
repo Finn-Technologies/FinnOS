@@ -223,6 +223,27 @@ multi-output moves, touch input and hardware presentation separately.
   PTY dimensions, pointer focus, hiding, close cancellation and exit.
   Input focus follows the VTE map event. Requesting it before the new
   pane was realized could trigger a GTK critical on key release.
+- [x] Menu or Shift+F10 opens the GTK Terminal actions for the focused
+  pane. VTE 0.76 and later also signal when a secondary click should
+  open the menu. Copy, Paste, Select All and Clear reuse the toolbar
+  controls. New Tab and Split work from either pane. The available
+  split action reflects whether a second shell is visible, hidden or
+  ended. Arrows, Home, End, Enter and Escape work in the menu. Clicking
+  outside dismisses it. In a 360×260 window the menu scrolls to keep
+  the focused action visible. Older VTE's keyboard fallback needs a
+  separate run. Assistant actions are still pending.
+
+  The actions share the existing window. An earlier GtkPopover trial
+  used a Wayland subsurface on Sway. On the Rust review compositor,
+  which lacks `wl_subcompositor`, the GTK client received signal 11
+  when opening that popover on x86_64 and emulated AArch64. This client
+  failure was separate from the installed ARM compositor fault.
+  `--terminal-controls` now opens and dismisses the menu with a raw
+  foreground reader, checks that only plain F10 reaches it, then opens
+  a new tab using a secondary click and the keyboard. On Sway, VTE 0.80
+  also passed a secondary-button press and release through to a program
+  that requested SGR mouse reporting. Both architectures produced the
+  same event bytes and copied the selected output to `wl-paste`.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the
