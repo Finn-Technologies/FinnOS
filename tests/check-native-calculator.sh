@@ -82,10 +82,14 @@ wait_for_width 380
 wtype '1/0' -k Return
 expect_copy 'Cannot divide by zero'
 grim "$dest/error.png"
-wtype '9-2' -k Return
+# Holding Return evaluates once. A separate press still repeats the operation.
+wtype '9-2' -P Return -s 1400 -p Return
 expect_copy 7
 wtype -k Return
 expect_copy 5
+wtype -k Escape '12345' -P BackSpace -s 1400 -p BackSpace
+expect_copy 0
+echo 'Verified one activation per held Return and repeated Backspace'
 wtype -k Escape '12345' -k Left -M shift -k Left -k Left -m shift
 expect_copy 34
 grim "$dest/selection.png"
@@ -168,6 +172,32 @@ PY
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
+        wtype -M ctrl -k f -m ctrl -s 250 appearance -k Return -s 1400
+        swaymsg -q seat seat0 cursor set 990 250
+        swaymsg -q seat seat0 cursor press button1
+        swaymsg -q seat seat0 cursor release button1
+        swaymsg -q seat seat0 cursor set 160 120
+        for _ in {1..60}; do
+            if grep -qx 'high_contrast=1' "$prefs"; then break; fi
+            sleep .1
+        done
+        grep -qx 'high_contrast=1' "$prefs"
+        sleep 1.2
+        wtype -P space -s 1800 -p space &
+        held=$!
+        for _ in {1..60}; do
+            if grep -qx 'high_contrast=0' "$prefs"; then break; fi
+            sleep .05
+        done
+        # Keep the first replacement inode open to detect further saves,
+        # including an even number of accidental toggles.
+        exec {saved}<"$prefs"
+        grep -qx 'high_contrast=0' <&"$saved"
+        wait "$held"
+        sleep .8
+        [[ $prefs -ef /proc/$$/fd/$saved ]] || { echo 'Switch repeated while held' >&2; exit 1; }
+        exec {saved}<&-
+        echo 'Verified a held Space saves the Settings switch exactly once'
         cp "$prefs" "$runtime/before"
         wtype -M ctrl -k f -m ctrl -s 150 mouse -k Return -s 1500
         region="978,275 42x22"

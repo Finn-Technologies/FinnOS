@@ -60,6 +60,9 @@ also checks wheel navigation with a private Wi-Fi fixture and exercises
 pointer speed preview, cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing
 in the Settings search field using a separate clipboard reader.
+Leave key repeat enabled on the private seat. The test holds Return and
+Backspace in Calculator and Space on the Settings contrast switch. Each
+activation should occur once while deletion repeats.
 
 ```sh
 bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native

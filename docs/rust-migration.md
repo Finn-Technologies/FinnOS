@@ -544,6 +544,17 @@ devices with the installed compositor.
 
 ### Keyboard and history
 
+- [x] In the integrated SDK a held Enter, Escape, F5, dedicated history
+  key or character shortcut runs once per press. Holding Space activates
+  a control once and still repeats in registered text fields. Navigation,
+  slider arrows, typing and deletion continue to repeat. Separate Return
+  presses still repeat Calculator's last operation. Run
+  `bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  on a private headless Sway seat with key repeat enabled. The check
+  holds Return and Backspace in Calculator and Space in Appearance.
+  It pins the first replacement file long enough to catch a second save.
+  Standalone builds still pinned to the older SDK lack the repeat guard.
+
 - [x] Settings keeps up to 32 native page visits in each window. Back and
   Forward appear beside the window controls after the first page change.
   Ctrl+[ and Ctrl+] (or the corresponding Super shortcuts) and dedicated

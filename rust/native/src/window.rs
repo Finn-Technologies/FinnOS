@@ -170,6 +170,23 @@ pub struct Input {
     last_step: Option<Instant>,
 }
 impl Input {
+    // A compositor may repeat the key after the first activation has
+    // changed pages or replaced a switch with its opposite action.
+    fn accepts_repeat(&self, key: &Key) -> bool {
+        match key {
+            Key::Named(
+                NamedKey::Enter
+                | NamedKey::Escape
+                | NamedKey::F5
+                | NamedKey::BrowserBack
+                | NamedKey::BrowserForward,
+            ) => false,
+            Key::Named(NamedKey::Space) => !self.shortcut && self.fields.contains(self.focus),
+            Key::Character(_) => !self.shortcut,
+            _ => true,
+        }
+    }
+
     pub fn can_copy(&self) -> bool {
         self.clipboard_available
     }
@@ -1097,6 +1114,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 return;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                if event.repeat && !i.accepts_repeat(&event.logical_key) {
+                    return;
+                }
                 self.scroll = PageScroll::default();
                 if i.fields.dragging.is_some() {
                     i.pressed = Action::None;
@@ -1208,6 +1228,47 @@ mod tests {
         assert_eq!(i.pressed, Action::None);
         assert_eq!(i.slider_fraction(34), None);
         assert_eq!(i.hit(139., 90.), Action::None);
+    }
+
+    #[test]
+    fn key_repeat_distinguishes_text_navigation_and_single_press_actions() {
+        let mut input = Input::default();
+        let mut r = Renderer::new().unwrap();
+        let f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        input.register_text(
+            Area(0., 0., 180., 30.),
+            5,
+            TextLine::new(&f, 10., BODY, "Words", 0..5),
+        );
+        for focus in [Action::None, Action::Control(5), Action::Control(6)] {
+            input.focus = focus;
+            for shortcut in [true, false] {
+                input.shortcut = shortcut;
+                for key in [
+                    NamedKey::Enter,
+                    NamedKey::Escape,
+                    NamedKey::F5,
+                    NamedKey::BrowserBack,
+                    NamedKey::BrowserForward,
+                ] {
+                    assert!(!input.accepts_repeat(&Key::Named(key)));
+                }
+                for key in [
+                    NamedKey::ArrowRight,
+                    NamedKey::Backspace,
+                    NamedKey::Delete,
+                    NamedKey::PageDown,
+                    NamedKey::Tab,
+                ] {
+                    assert!(input.accepts_repeat(&Key::Named(key)));
+                }
+                assert_eq!(
+                    input.accepts_repeat(&Key::Named(NamedKey::Space)),
+                    !shortcut && focus == Action::Control(5)
+                );
+                assert_eq!(input.accepts_repeat(&Key::Character("v".into())), !shortcut);
+            }
+        }
     }
 
     #[test]
