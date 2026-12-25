@@ -108,7 +108,8 @@ saved preferences and recovery from another writer's edit.
 
 Run `python3 check-native-wayland.py bin idle --security-editor` to check
 General → Security in a temporary home. Select each interval, including
-Never, cancel a draft and check stale edits and saved values. For the
+Never, cancel a draft and check stale edits and saved values. The test
+also checks the keyboard focus outlines on Save and Cancel. For the
 interactive review, Change opens the wallpaper chooser on Lock Screen.
 The private compositor cannot verify installed session locking or resume.
 

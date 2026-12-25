@@ -1626,7 +1626,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
 
 def security_editor(client, desktop, env, root, dark, pause):
     """Use a private preferences file. The headless session has no idle timer."""
-    from PIL import Image
+    from PIL import Image, ImageChops, ImageStat
 
     prefs = root / ".config/finn/settings"
     keep = (f"dark={int(dark)}\n# keep\ntext_scale=1.15\nlock_wallpaper=/pictures/Lake.webp\n"
@@ -1677,7 +1677,16 @@ def security_editor(client, desktop, env, root, dark, pause):
 
     def draft(minutes, name):
         desktop.act(click(centers[minutes], 357))
-        desktop.still(name, selected(minutes, True))
+        return desktop.still(name, selected(minutes, True))
+
+    def focus_change(before, after, x):
+        # Two logical pixels immediately above the button, away from
+        # the caption and from the pointer over the selected timeout.
+        box = (x - 84, 574, x + 84, 576)
+        with Image.open(io.BytesIO(before)) as a, Image.open(io.BytesIO(after)) as b:
+            difference = ImageChops.difference(a.crop(box), b.crop(box)).convert("L")
+            return [ImageStat.Stat(difference.crop((0, y, difference.width, y + 1))).mean[0]
+                    for y in range(difference.height)]
 
     with process([client, "--page=general"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -1685,7 +1694,17 @@ def security_editor(client, desktop, env, root, dark, pause):
         start = prefs.stat().st_mtime_ns
         enter(7, "custom")
         desktop.act(click(909, 594))  # disabled
-        draft(0, "cancel-draft")
+        original = draft(0, "cancel-draft")
+        desktop.act(dict(action="key", chord="Shift+Tab"))
+        # An unchanged frame can still be the previous focus when a
+        # large buffer or an emulated client takes longer to repaint.
+        ready = selected(0, True)
+        desktop.still("focus-save", lambda data: ready(data) and
+                      min(focus_change(original, data, 900)) >= 18)
+        desktop.act(dict(action="key", chord="Shift+Tab"))
+        desktop.still("focus-cancel", lambda data: ready(data) and
+                      min(focus_change(original, data, 630)) >= 18 and
+                      max(focus_change(original, data, 900)) <= 6)
         desktop.act(click(965, 492))  # wallpaper navigation disabled during a draft
         pause(0.3)
         desktop.still("no-navigation", selected(0, True))

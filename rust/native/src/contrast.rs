@@ -59,6 +59,19 @@ pub(super) fn focus(accent: Pair, dark: bool) -> Pair {
     }
 }
 
+pub(super) fn ring(accent: Pair, dark: bool) -> Pair {
+    // A custom swatch can blend into the surrounding window even in
+    // normal mode. Adjust only this outline, never the user's fill.
+    if [SURFACE_CANVAS, GLASS, SURFACE_INPUT]
+        .iter()
+        .any(|p| ratio(accent.channel(dark), p.channel(dark)) < 3.)
+    {
+        ON
+    } else {
+        accent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +114,18 @@ mod tests {
             .0,
             0xfffefefe
         );
+    }
+
+    #[test]
+    fn focus_ring_keeps_contrast_with_light_and_dark_surfaces() {
+        for dark in [true, false] {
+            for swatch in [ACCENT, FILL, PAPER, TEXT, SUCCESS, DANGER, SURFACE_CANVAS] {
+                let outline = ring(swatch, dark).channel(dark);
+                for surface in [SURFACE_CANVAS, GLASS, SURFACE_INPUT] {
+                    assert!(ratio(outline, surface.channel(dark)) >= 3.);
+                }
+            }
+        }
     }
 
     #[test]

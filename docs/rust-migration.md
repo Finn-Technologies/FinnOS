@@ -1042,6 +1042,30 @@ presentation latency and sustained frame rate still need measurement.
   the exposed percent key and then the exposed Settings search field.
   Check the active window after each click and after closing Settings.
 
+- [x] SDK buttons follow the two logical pixel outline in
+  `src/ui/qml/controls/FinnFocusRing.qml`. A primary button uses a
+  thin inner edge in its label color so the ring stays distinct from
+  its fill. If a custom accent blends into a normal window surface, the
+  outline uses the SDK's on color. The stored accent and hit box stay
+  unchanged. Disabled buttons have no ring. The hover-in and press-in
+  durations control focus arrival and departure. Reduced motion snaps
+  immediately. The scheduler compares the floating-point opacity that
+  the renderer uses, including the last step before it goes idle.
+
+  Repeat `--security-editor` in both appearances. It uses Shift+Tab to
+  move focus to Save and then Cancel. It checks both rows of the outer
+  edge and verifies that the old outline disappeared. The original
+  button edge failed this check. Unit tests cover 1×, 1.25× and 2×,
+  custom accents, high contrast, disabled controls, interrupted fades,
+  window deactivation and the last frame.
+
+  All 48 German 1× and Turkish 2× frame pairs matched across x86_64
+  and emulated AArch64. In 360×480 Sway windows, Save lost its ring
+  while Calculator had focus and recovered it when Settings regained
+  focus. Tab traversal returned to the same pixels. All 11 compact
+  captures matched. The offscreen Qt regression also delivered callbacks
+  at all ten scales and a fresh frame after 18 paired disconnects on
+  x86_64 and eight on emulated AArch64.
 
 ### Appearance and scaling
 

@@ -1,7 +1,7 @@
 //! Event-driven redraws with smooth hover/press transitions and idle suppression.
 mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
-use resvg::tiny_skia::Pixmap;
+use resvg::tiny_skia::{Paint, Pixmap, Stroke};
 #[cfg(not(target_os = "linux"))]
 use softbuffer::{Context, Surface};
 use std::{
@@ -43,6 +43,40 @@ fn accent_ink(background: u32) -> Pair {
         Pair(WINDOW_INK.0, WINDOW_INK.0)
     } else {
         FILL
+    }
+}
+
+impl Frame<'_> {
+    fn button_ring(&mut self, area: Area, primary: Option<Pair>, opacity: f32) {
+        if opacity <= 0.01 {
+            return;
+        }
+        // FinnFocusRing.qml paints a two-pixel outer border. Keep the
+        // original hit box. Separate a primary fill from a matching ring
+        // with the same contrasting ink as its label.
+        let Area(x, y, w, h) = area;
+        let ring = super::contrast::ring(self.theme.focus(), self.theme.dark);
+        let mut stroke = |outset: f32, width: f32, color: Pair| {
+            let outline = Area(x - outset, y - outset, w + 2. * outset, h + 2. * outset);
+            let mut paint = Paint::default();
+            let mut color = self.theme.color(color);
+            color.set_alpha(opacity);
+            paint.set_color(color);
+            self.pixels.stroke_path(
+                &outline.path(R_SM + outset),
+                &paint,
+                &Stroke {
+                    width,
+                    ..Stroke::default()
+                },
+                self.transform(),
+                None,
+            );
+        };
+        stroke(1., 2., ring);
+        if let Some(ink) = primary {
+            stroke(-0.5, 1., ink);
+        }
     }
 }
 
@@ -111,13 +145,17 @@ impl Transition {
 struct ControlMotion {
     hover: Transition,
     press: Transition,
+    ring: Transition,
 }
 impl ControlMotion {
     fn is_active(&self) -> bool {
-        self.hover.is_active() || self.press.is_active()
+        self.hover.is_active() || self.press.is_active() || self.ring.is_active()
     }
     fn is_idle(&self) -> bool {
-        !self.is_active() && self.hover.value <= 1e-4 && self.press.value <= 1e-4
+        !self.is_active()
+            && self.hover.value <= 1e-4
+            && self.press.value <= 1e-4
+            && self.ring.value <= 1e-4
     }
     fn highlight(&self, dark: bool) -> Option<Pair> {
         if self.hover.value <= 1e-4 && self.press.value <= 1e-4 {
@@ -127,8 +165,13 @@ impl ControlMotion {
         let pair = base.lerp(SURFACE_PRESSED, self.press.value);
         ((pair.channel(dark) >> 24) != 0).then_some(pair)
     }
-    fn visible_argb(&self, dark: bool) -> Option<u32> {
-        self.highlight(dark).map(|pair| pair.channel(dark))
+    fn visible(&self, dark: bool) -> (Option<u32>, f32) {
+        // Highlight colors are byte channels, but the stroke takes a
+        // float. Rounding early can suppress the final fully opaque frame.
+        (
+            self.highlight(dark).map(|pair| pair.channel(dark)),
+            self.ring.value,
+        )
     }
 }
 
@@ -160,12 +203,15 @@ pub struct Input {
     pending_paste: Option<(usize, usize)>,
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
+    buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
     sliding: Option<(usize, f32)>,
     motions: Vec<(Action, ControlMotion)>,
     tracked_hover: Action,
     tracked_pressed: Action,
+    tracked_focus: Action,
+    inactive: bool,
     dark: bool,
     last_step: Option<Instant>,
 }
@@ -306,7 +352,43 @@ impl Input {
     pub fn has_active_transitions(&self) -> bool {
         self.motions.iter().any(|(_, m)| m.is_active())
     }
-    /// Updates hover/press transition targets from self.hover and self.pressed.
+    fn visible_focus(&self) -> Action {
+        if self.inactive {
+            Action::None
+        } else {
+            self.focus
+        }
+    }
+    fn ensure_motion(&mut self, action: Action) -> &mut ControlMotion {
+        let index = self
+            .motions
+            .iter()
+            .position(|(a, _)| *a == action)
+            .unwrap_or_else(|| {
+                self.motions.push((action, ControlMotion::default()));
+                self.motions.len() - 1
+            });
+        &mut self.motions[index].1
+    }
+    fn ring_opacity(&mut self, action: Action) -> f32 {
+        let focus = self.visible_focus();
+        if focus == self.tracked_focus {
+            if let Some((_, motion)) = self.motions.iter().find(|(a, _)| *a == action) {
+                if motion.ring.is_active() || motion.ring.value > 0. {
+                    return motion.ring.value;
+                }
+            }
+        }
+        // A newly restored control or a direct render may have no
+        // previous frame. Don't restart its visible ring on the next tick.
+        if focus == action {
+            self.ensure_motion(action).ring.snap(1.);
+            1.
+        } else {
+            0.
+        }
+    }
+    /// Update hover, press and button focus transitions.
     /// Returns true when any control highlight changes immediately.
     pub fn sync_transitions(&mut self, now: Instant, theme: Theme) -> bool {
         let mut visual_changed = self.step_transitions(now, theme);
@@ -315,19 +397,14 @@ impl Input {
         let active_press =
             (self.hover.is_interactive() && self.pressed == self.hover).then_some(self.pressed);
 
-        if let Some(action) = active_hover {
-            if !self.motions.iter().any(|(a, _)| *a == action) {
-                self.motions.push((action, ControlMotion::default()));
-            }
-        }
-        if let Some(action) = active_press {
-            if !self.motions.iter().any(|(a, _)| *a == action) {
-                self.motions.push((action, ControlMotion::default()));
-            }
+        let active_focus = self.visible_focus();
+        let ring = self.buttons.contains(&active_focus).then_some(active_focus);
+        for action in [active_hover, active_press, ring].into_iter().flatten() {
+            self.ensure_motion(action);
         }
 
         for (action, motion) in &mut self.motions {
-            let before = motion.visible_argb(theme.dark);
+            let before = motion.visible(theme.dark);
             let hover_target = if active_hover == Some(*action) {
                 1.0
             } else {
@@ -356,7 +433,12 @@ impl Input {
                 .press
                 .retarget(press_target, press_dur, theme.reduced);
 
-            if motion.visible_argb(theme.dark) != before {
+            if ring == Some(*action) {
+                motion.ring.retarget(1., MOTION_HOVER_IN, theme.reduced);
+            } else {
+                motion.ring.retarget(0., MOTION_PRESS_IN, theme.reduced);
+            }
+            if motion.visible(theme.dark) != before {
                 visual_changed = true;
             }
         }
@@ -364,10 +446,11 @@ impl Input {
         self.motions.retain(|(_, m)| !m.is_idle());
         self.tracked_hover = self.hover;
         self.tracked_pressed = self.pressed;
+        self.tracked_focus = active_focus;
         self.last_step = self.has_active_transitions().then_some(now);
         visual_changed
     }
-    /// Advances in-flight hover/press transitions to now.
+    /// Advances in-flight hover, press and focus transitions to now.
     /// Returns true when any control highlight changes.
     pub fn step_transitions(&mut self, now: Instant, theme: Theme) -> bool {
         self.dark = theme.dark;
@@ -380,10 +463,11 @@ impl Input {
         });
         let mut visual_changed = false;
         for (_, motion) in &mut self.motions {
-            let before = motion.visible_argb(theme.dark);
+            let before = motion.visible(theme.dark);
             motion.hover.advance(dt, theme.reduced);
             motion.press.advance(dt, theme.reduced);
-            if motion.visible_argb(theme.dark) != before {
+            motion.ring.advance(dt, theme.reduced);
+            if motion.visible(theme.dark) != before {
                 visual_changed = true;
             }
         }
@@ -497,16 +581,16 @@ impl Input {
         let action = Action::Control(id);
         if enabled {
             self.register(area, action);
+            self.buttons.push(action);
         }
-        let edge = if enabled && self.focus == action {
-            f.theme.focus()
-        } else {
-            HAIR_SOFT
-        };
         let fill = if emphasis { f.theme.focus() } else { TILE };
-        f.rect(area, R_SM, fill, Some(edge));
+        f.rect(area, R_SM, fill, Some(HAIR_SOFT));
         if let Some(fill) = self.highlight(action).filter(|_| enabled) {
             f.rect(area, R_SM, fill, None)
+        }
+        let primary_ink = emphasis.then(|| accent_ink(fill.channel(f.theme.dark)));
+        if enabled {
+            f.button_ring(area, primary_ink, self.ring_opacity(action));
         }
         let size = if caption.chars().count() == 1 {
             SECTION
@@ -522,8 +606,8 @@ impl Input {
             area.1 + area.3 * 0.5,
             size,
             area.2 - 8.,
-            if emphasis {
-                accent_ink(fill.channel(f.theme.dark))
+            if let Some(ink) = primary_ink {
+                ink
             } else if !enabled {
                 WINDOW_CAPTION
             } else {
@@ -533,6 +617,7 @@ impl Input {
     }
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
         self.targets.clear();
+        self.buttons.clear();
         self.sliders.clear();
         self.fields.clear();
         self.register(Area(0., 0., width, 54.), Action::Drag);
@@ -798,7 +883,13 @@ impl<C: Client> App<C> {
             return Ok(());
         };
         let now = Instant::now();
-        let _ = self.input.step_transitions(now, self.theme);
+        // Keyboard traversal and client shortcuts can both move focus
+        // without a pointer event. Retarget against the previous layout.
+        if self.input.visible_focus() != self.input.tracked_focus {
+            let _ = self.input.sync_transitions(now, self.theme);
+        } else {
+            let _ = self.input.step_transitions(now, self.theme);
+        }
         let surface_scale = win.scale_factor() as f32;
         self.fit = layout_fit(w.get(), h.get(), surface_scale);
         let scale = surface_scale * self.fit;
@@ -989,6 +1080,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 // Ignore pointer presses between configure and repaint. The
                 // old hit targets may now be under entirely different controls.
                 i.targets.clear();
+                i.buttons.clear();
                 i.sliders.clear();
                 i.fields.clear();
                 i.fields.cancel();
@@ -1023,6 +1115,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme) || dragging
             }
             WindowEvent::Focused(false) => {
+                i.inactive = true;
                 self.scroll = PageScroll::default();
                 i.fields.cancel();
                 self.modified = false;
@@ -1031,6 +1124,10 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
                 i.sync_transitions(now, theme) || cancelled
+            }
+            WindowEvent::Focused(true) => {
+                i.inactive = false;
+                i.sync_transitions(now, theme)
             }
             WindowEvent::CursorLeft { .. } => {
                 self.scroll = PageScroll::default();
@@ -1539,6 +1636,138 @@ mod tests {
         let b_after = input.highlight(b).map_or(0, |p| p.0);
         assert!(a_after < a_peak);
         assert!(b_after > 0);
+    }
+
+    #[test]
+    fn button_focus_fades_reverses_and_respects_an_inactive_window() {
+        let a = Action::Control(1);
+        let b = Action::Control(2);
+        let mut input = Input {
+            buttons: vec![a, b],
+            focus: a,
+            ..Input::default()
+        };
+        let theme = Theme::default();
+        let reduced = Theme {
+            reduced: true,
+            ..theme
+        };
+        let start = Instant::now();
+        assert!(!input.sync_transitions(start, theme));
+        assert!(input.has_active_transitions());
+        assert_eq!(input.ring_opacity(a), 0.);
+        let half = start + MOTION_HOVER_IN / 2;
+        assert!(input.step_transitions(half, theme));
+        let visible = input.ring_opacity(a);
+        assert!(visible > 0. && visible < 1.);
+        input.focus = b;
+        input.sync_transitions(half, theme);
+        assert_eq!(input.ring_opacity(a), visible);
+        assert_eq!(input.ring_opacity(b), 0.);
+        let later = half + MOTION_PRESS_IN / 3;
+        assert!(input.step_transitions(later, theme));
+        assert!(input.ring_opacity(a) < visible && input.ring_opacity(b) > 0.);
+        assert!(input.sync_transitions(later, reduced));
+        assert!(!input.has_active_transitions());
+        assert_eq!(input.ring_opacity(a), 0.);
+        assert_eq!(input.ring_opacity(b), 1.);
+        input.inactive = true;
+        assert!(input.sync_transitions(later, reduced));
+        assert_eq!(input.ring_opacity(b), 0.);
+        assert_eq!(input.focus, b);
+        input.inactive = false;
+        input.sync_transitions(later, theme);
+        assert!(input.step_transitions(later + MOTION_HOVER_IN, theme));
+        assert_eq!(input.ring_opacity(b), 1.);
+        assert!(!input.has_active_transitions());
+        input.focus = Action::None;
+        let end = later + MOTION_HOVER_IN;
+        input.sync_transitions(end, theme);
+        assert!(input.step_transitions(end + MOTION_PRESS_IN, theme));
+        assert_eq!(input.ring_opacity(b), 0.);
+        assert!(input.motions.is_empty());
+    }
+
+    #[test]
+    fn last_fraction_of_ring_opacity_requests_a_present_before_idle() {
+        let action = Action::Control(7);
+        let mut input = Input {
+            buttons: vec![action],
+            focus: action,
+            ..Input::default()
+        };
+        let start = Instant::now();
+        let theme = Theme::default();
+        input.sync_transitions(start, theme);
+        // Cubic easing is already above 254.5/255 after 90% of the time.
+        // The renderer still sees a fractional alpha at that point.
+        assert!(input.step_transitions(start + MOTION_HOVER_IN * 9 / 10, theme));
+        assert!(input.ring_opacity(action) < 1.);
+        assert!(input.step_transitions(start + MOTION_HOVER_IN, theme));
+        assert_eq!(input.ring_opacity(action), 1.);
+        assert!(!input.has_active_transitions());
+    }
+
+    #[test]
+    fn rings_are_outside_button_hits_and_disabled_buttons_never_keep_one() {
+        let mut renderer = Renderer::new().unwrap();
+        let area = Area(12., 64., 108., 32.);
+        let focused = Action::Control(12);
+        for scale in [1., 1.25, 2.] {
+            for (dark, high_contrast, accent) in [
+                (false, false, None),
+                (true, false, None),
+                (false, false, Some(FILL.0)),
+                (true, false, Some(WINDOW_INK.0)),
+                (false, true, Some(FILL.0)),
+                (true, true, Some(WINDOW_INK.0)),
+            ] {
+                let theme = Theme {
+                    dark,
+                    high_contrast,
+                    accent,
+                    ..Theme::default()
+                };
+                let mut input = Input {
+                    focus: focused,
+                    ..Input::default()
+                };
+                let mut draw = |input: &mut Input, enabled: bool, primary: bool| {
+                    let mut f = renderer
+                        .frame((132. * scale) as u32, (108. * scale) as u32, scale, theme)
+                        .unwrap();
+                    f.pixels.fill(theme.color(SURFACE_CANVAS));
+                    input.chrome(&mut f, 132.);
+                    input.button_enabled(&mut f, area, 12, "Save", primary, enabled);
+                    let sample = |y: f32| {
+                        f.pixels
+                            .pixel((34. * scale) as u32, (y * scale) as u32)
+                            .unwrap()
+                    };
+                    [sample(60.), sample(63.), sample(64.), sample(70.)]
+                };
+                for primary in [false, true] {
+                    let [surface, ring, edge, inside] = draw(&mut input, true, primary);
+                    assert_eq!(input.hit(34., 63.), Action::None);
+                    assert_eq!(input.hit(34., 64.), focused);
+                    assert_ne!(surface, ring);
+                    if primary {
+                        assert_ne!(edge, inside);
+                    }
+                    input.sync_transitions(Instant::now(), theme);
+                    assert_eq!(input.ring_opacity(focused), 1.);
+                    assert!(!input.has_active_transitions());
+                    // The ordinary hairline also covers part of the first
+                    // outside pixel. Compare with the same disabled button.
+                    let disabled = draw(&mut input, false, primary);
+                    assert_ne!(disabled[1], ring);
+                    assert_eq!(disabled, draw(&mut Input::default(), false, primary));
+                    assert_eq!(input.hit(34., 64.), Action::None);
+                    input.prune_missing_targets();
+                    assert!(input.motions.is_empty());
+                }
+            }
+        }
     }
 
     #[test]
