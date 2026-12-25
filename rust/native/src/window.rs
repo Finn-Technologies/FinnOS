@@ -1,4 +1,5 @@
 //! Event-driven redraws with smooth hover/press transitions and idle suppression.
+mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
 use resvg::tiny_skia::Pixmap;
 #[cfg(not(target_os = "linux"))]
@@ -8,13 +9,14 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+pub use text::{TextLine, TextSelection};
 pub use winit::keyboard::{Key, NamedKey};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{ResizeDirection, Window, WindowId},
+    window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
 const FRAME_STEP: Duration = Duration::from_millis(16);
@@ -154,6 +156,7 @@ pub struct Input {
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
     sliders: Vec<(usize, Area)>,
+    fields: text::Fields,
     sliding: Option<(usize, f32)>,
     motions: Vec<(Action, ControlMotion)>,
     tracked_hover: Action,
@@ -368,6 +371,14 @@ impl Input {
     }
     fn prune_missing_targets(&mut self) {
         if self
+            .fields
+            .dragging
+            .is_some_and(|(id, _)| !self.fields.contains(Action::Control(id)))
+        {
+            self.fields.cancel();
+            self.pressed = Action::None;
+        }
+        if self
             .sliding
             .is_some_and(|(id, _)| !self.sliders.iter().any(|(s, _)| *s == id))
         {
@@ -478,6 +489,7 @@ impl Input {
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
         self.targets.clear();
         self.sliders.clear();
+        self.fields.clear();
         self.register(Area(0., 0., width, 54.), Action::Drag);
         let x = width - 94.;
         f.card(Area(x, 6., 88., 28.), false);
@@ -508,6 +520,7 @@ pub trait Client {
         false
     }
     fn paste(&mut self, _control: usize, _text: &str) {}
+    fn select_text(&mut self, _control: usize, _selection: TextSelection) {}
     fn initial_size(&self) -> (u32, u32) {
         (800, 500)
     }
@@ -768,6 +781,11 @@ impl<C: Client> App<C> {
         // A filter or resize can move a target without a pointer event.
         let hover = self.input.hit(self.cursor.0, self.cursor.1);
         if self.input.hover != hover {
+            win.set_cursor(if self.input.fields.contains(hover) {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Default
+            });
             self.input.hover = hover;
             if self.input.sync_transitions(now, self.theme) {
                 self.request_redraw(win);
@@ -907,6 +925,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.scroll = PageScroll::default();
+                i.fields.cancel();
                 i.sliding = None;
                 i.pressed = Action::None;
                 let _ = i.sync_transitions(now, theme);
@@ -915,16 +934,28 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
                 self.cursor = (p.x, p.y);
-                let dragging = i.slide(p.x);
+                let mut dragging = i.slide(p.x);
+                if let Some((id, selection)) = i.fields.drag(p.x) {
+                    self.client.select_text(id, selection);
+                    dragging = true;
+                }
                 let next = i.hit(p.x, p.y);
                 if !dragging && next == i.hover {
                     return;
+                }
+                if next != i.hover {
+                    win.set_cursor(if i.fields.contains(next) {
+                        CursorIcon::Text
+                    } else {
+                        CursorIcon::Default
+                    });
                 }
                 i.hover = next;
                 i.sync_transitions(now, theme) || dragging
             }
             WindowEvent::Focused(false) => {
                 self.scroll = PageScroll::default();
+                i.fields.cancel();
                 self.modified = false;
                 i.shift = false;
                 i.shortcut = false;
@@ -934,6 +965,8 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::CursorLeft { .. } => {
                 self.scroll = PageScroll::default();
+                i.fields.cancel();
+                win.set_cursor(CursorIcon::Default);
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.pressed = Action::None;
@@ -967,6 +1000,13 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 i.pressed = i.hover;
+                if let Some((id, selection)) = i.fields.press(i.pressed, self.cursor, i.shift, now)
+                {
+                    i.focus = i.pressed;
+                    self.client.select_text(id, selection);
+                    self.request_redraw(&win);
+                    return;
+                }
                 let sliding = i.slide(self.cursor.0);
                 if i.pressed == Action::Drag {
                     let _ = win.drag_window();
@@ -981,7 +1021,9 @@ impl<C: Client> ApplicationHandler for App<C> {
             } => {
                 let pressed = std::mem::take(&mut i.pressed);
                 let mut changed = i.sync_transitions(now, theme);
-                if pressed == i.hover || i.sliding.is_some() {
+                if i.fields.dragging.take().is_some() {
+                    changed = true;
+                } else if pressed == i.hover || i.sliding.is_some() {
                     match pressed {
                         Action::Close => {
                             events.exit();
@@ -1015,6 +1057,10 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 self.scroll = PageScroll::default();
+                if i.fields.dragging.is_some() {
+                    i.pressed = Action::None;
+                }
+                i.fields.cancel();
                 match event.logical_key {
                     Key::Named(NamedKey::Escape) if i.sliding.is_some() => {
                         i.sliding = None;

@@ -205,6 +205,21 @@ impl Page {
         }
     }
 
+    pub fn select_text(&mut self, control: usize, selection: finn_native::window::TextSelection) {
+        if self.pending() {
+            return;
+        }
+        match control {
+            TEST if !self.editing() => self.sample.select(selection),
+            FILTER => {
+                if let Some(picker) = self.picker.as_mut() {
+                    picker.query.select(selection);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn paste(&mut self, control: usize, text: &str) {
         if self.pending() {
             return;

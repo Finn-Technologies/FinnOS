@@ -451,6 +451,17 @@ devices with the installed compositor.
   search text. Without one, Cut preserves it. The clipboard test uses an
   independent Wayland reader to check both the cut suffix and the remaining
   query, then checks that the offer disappears on exit.
+- [x] Use Ctrl+Left or Ctrl+Right to cross a word, with Shift to extend
+  a selection. Ctrl+Backspace and Ctrl+Delete remove the selection or
+  one word. The integrated SDK maps pointer positions to the visible
+  portion of the shaped line. Click to place the caret, Shift-click or
+  drag to extend, double-click a word or triple-click the whole field.
+  The keyboard sample and language filter use the same editing controls.
+  Clicking the filter keeps it active. Enter chooses the first result.
+  The Sway check uses an independent reader to verify a multibyte word,
+  replacement, reverse drag and keyboard editing. The pinned SDK has
+  keyboard editing only. Word boundaries use letters, numbers and
+  underscores. Mixed-direction layout and text composition remain open.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK only requests bytes on the shortcut, on a single seat. It waits

@@ -58,6 +58,8 @@ uses a C11 compiler, Sway with its virtual pointer protocol, wtype, grim
 and wl-paste in a new headless session. The optional Settings argument
 also checks wheel navigation with a private Wi-Fi fixture and exercises
 pointer speed preview, cancellation and release under a temporary home.
+It also checks double-click selection, reverse dragging and word editing
+in the Settings search field using a separate clipboard reader.
 
 ```sh
 bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native

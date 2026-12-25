@@ -1,0 +1,262 @@
+//! Map logical pointer coordinates to the UTF-8 positions of a painted line.
+//! Only advances and byte offsets survive the frame.
+use super::{Action, Area, Frame, Input};
+use rustybuzz::UnicodeBuffer;
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextSelection {
+    Place(usize),
+    Extend(usize),
+    Word(usize),
+    All,
+}
+
+#[derive(Debug)]
+pub struct TextLine {
+    stops: Vec<(usize, f32)>,
+    len: usize,
+}
+
+impl TextLine {
+    /// Positions follow shaped glyphs, including kerning. Adjacent glyphs
+    /// in one cluster share the advance. Split a ligature into equal stops
+    /// for editors which allow movement by individual Unicode scalars.
+    pub fn new(frame: &Frame, x: f32, size: f32, text: &str, visible: Range<usize>) -> Self {
+        let face = &frame.renderer.face;
+        let factor = size / face.units_per_em() as f32;
+        let mut buffer = UnicodeBuffer::new();
+        let shown = &text[visible.clone()];
+        buffer.push_str(shown);
+        buffer.guess_segment_properties();
+        let rtl = buffer.direction() == rustybuzz::Direction::RightToLeft;
+        let glyphs = rustybuzz::shape(face, &[], buffer);
+        let mut advances = vec![0.; shown.len() + 1];
+        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            advances[info.cluster as usize] += pos.x_advance as f32 * factor;
+        }
+        let mut stops = Vec::with_capacity(shown.len() + 1);
+        let mut offset = if rtl {
+            x + advances.iter().sum::<f32>()
+        } else {
+            x
+        };
+        let mut chars = shown.char_indices().peekable();
+        while let Some((start, _)) = chars.next() {
+            let advance = advances[start] * if rtl { -1. } else { 1. };
+            let first = stops.len();
+            stops.push((visible.start + start, offset));
+            while let Some((at, _)) = chars.next_if(|(i, _)| advances[*i] == 0.) {
+                stops.push((visible.start + at, offset));
+            }
+            let count = stops.len() - first;
+            for (n, (_, pos)) in stops[first..].iter_mut().enumerate() {
+                *pos += advance * n as f32 / count as f32;
+            }
+            offset += advance;
+        }
+        stops.push((visible.end, offset));
+        if rtl {
+            stops.reverse();
+        }
+        Self {
+            stops,
+            len: text.len(),
+        }
+    }
+
+    pub fn edge(&self, at: usize) -> f32 {
+        self.stops
+            .iter()
+            .min_by_key(|(byte, _)| byte.abs_diff(at))
+            .unwrap()
+            .1
+    }
+
+    fn hit(&self, x: f32, word: bool) -> usize {
+        for pair in self.stops.windows(2) {
+            let [(a, left), (b, right)] = [pair[0], pair[1]];
+            if word && x < right {
+                return a.min(b);
+            }
+            if !word && x < (left + right) * 0.5 {
+                return a;
+            }
+        }
+        self.stops.last().unwrap().0
+    }
+
+    fn drag(&self, x: f32, area: Area) -> usize {
+        // Drag past the field to include text scrolled out of view.
+        let rtl = self.stops[0].0 > self.stops.last().unwrap().0;
+        if x < area.0 {
+            if rtl {
+                self.len
+            } else {
+                0
+            }
+        } else if x >= area.0 + area.2 {
+            if rtl {
+                0
+            } else {
+                self.len
+            }
+        } else {
+            self.hit(x, false)
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Fields {
+    rows: Vec<(usize, Area, TextLine)>,
+    click: Option<(usize, (f32, f32), Instant, u8)>,
+    pub(super) dragging: Option<(usize, usize)>,
+}
+
+impl Fields {
+    pub(super) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub(super) fn contains(&self, action: Action) -> bool {
+        self.rows
+            .iter()
+            .any(|(id, _, _)| Action::Control(*id) == action)
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.dragging = None;
+        self.click = None;
+    }
+
+    pub(super) fn press(
+        &mut self,
+        action: Action,
+        at: (f32, f32),
+        shift: bool,
+        now: Instant,
+    ) -> Option<(usize, TextSelection)> {
+        let last = self.click.take();
+        self.dragging = None;
+        let (id, _, line) = self
+            .rows
+            .iter()
+            .find(|(id, _, _)| Action::Control(*id) == action)?;
+        let count = last
+            .filter(|&(last_id, prev, time, clicks)| {
+                !shift
+                    && last_id == *id
+                    && clicks < 3
+                    && (at.0 - prev.0).hypot(at.1 - prev.1) <= 4.
+                    && now.saturating_duration_since(time) <= Duration::from_millis(400)
+            })
+            .map_or(1, |(_, _, _, count)| count + 1);
+        if !shift {
+            self.click = Some((*id, at, now, count));
+        }
+        let pos = line.hit(at.0, false);
+        self.dragging = Some((*id, pos));
+        Some((
+            *id,
+            match count {
+                3 => TextSelection::All,
+                2 => TextSelection::Word(line.hit(at.0, true)),
+                _ if shift => TextSelection::Extend(pos),
+                _ => TextSelection::Place(pos),
+            },
+        ))
+    }
+
+    pub(super) fn drag(&mut self, x: f32) -> Option<(usize, TextSelection)> {
+        let (id, previous) = self.dragging?;
+        let (_, area, line) = self.rows.iter().find(|(target, _, _)| *target == id)?;
+        let pos = line.drag(x, *area);
+        if pos == previous {
+            return None;
+        }
+        self.click = None;
+        self.dragging = Some((id, pos));
+        Some((id, TextSelection::Extend(pos)))
+    }
+}
+
+impl Input {
+    /// Text fields capture the press for selection instead of activating
+    /// the default action (such as choosing a search result) on release.
+    pub fn register_text(&mut self, area: Area, id: usize, line: TextLine) {
+        self.register(area, Action::Control(id));
+        self.fields.rows.push((id, area, line));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{tokens::LABEL, Renderer, Theme};
+
+    #[test]
+    fn hit_tests_use_utf8_offsets_at_every_scale() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let frame = renderer.frame(480, 240, scale, Theme::default()).unwrap();
+            let s = "offİce Écran";
+            let line = TextLine::new(&frame, 44., LABEL, s, 0..s.len());
+            for (i, _) in s.char_indices() {
+                assert_eq!(line.hit(line.edge(i), false), i);
+            }
+            assert!((line.edge(s.len()) - 44. - frame.measure(s, LABEL)).abs() < 0.01);
+            let line = TextLine::new(&frame, 44., LABEL, s, 3..7);
+            assert_eq!(line.hit(0., false), 3);
+            assert_eq!(line.hit(150., false), 7);
+            assert_eq!(line.drag(150., Area(40., 10., 60., 20.)), s.len());
+            assert_eq!(line.drag(32., Area(40., 10., 60., 20.)), 0);
+            let empty = TextLine::new(&frame, 44., LABEL, "", 0..0);
+            assert_eq!(empty.hit(80., false), 0);
+        }
+    }
+
+    #[test]
+    fn click_count_is_local_and_drag_expires_when_field_disappears() {
+        let mut input = Input::default();
+        let area = Area(0., 0., 90., 20.);
+        let now = Instant::now();
+        for id in [2, 3] {
+            input.register_text(
+                area,
+                id,
+                TextLine {
+                    stops: vec![(0, 10.), (2, 22.)],
+                    len: 2,
+                },
+            );
+        }
+        let action = Action::Control(2);
+        for sel in [
+            TextSelection::Place(2),
+            TextSelection::Word(0),
+            TextSelection::All,
+        ] {
+            assert_eq!(
+                input.fields.press(action, (19., 10.), false, now),
+                Some((2, sel))
+            );
+        }
+        assert_eq!(
+            input
+                .fields
+                .press(Action::Control(3), (19., 10.), true, now),
+            Some((3, TextSelection::Extend(2)))
+        );
+        assert_eq!(input.fields.drag(6.), Some((3, TextSelection::Extend(0))));
+        assert!(input.fields.drag(7.).is_none());
+        input.pressed = Action::Control(3);
+        input.fields.clear();
+        input.prune_missing_targets();
+        assert_eq!(input.pressed, Action::None);
+        assert!(input.fields.dragging.is_none());
+    }
+}

@@ -394,6 +394,15 @@ impl Client for Settings {
         true
     }
     #[cfg(feature = "sdk-preferences")]
+    fn select_text(&mut self, control: usize, selection: window::TextSelection) {
+        if control == SEARCH {
+            self.search.select(selection);
+        } else if self.page == LANGUAGE && self.pending.is_none() {
+            self.menu = false;
+            self.language.select_text(control, selection);
+        }
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn paste(&mut self, control: usize, text: &str) {
         if control == SEARCH {
             self.search.paste(text);

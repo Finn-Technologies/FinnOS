@@ -1,10 +1,16 @@
 //! Single-line Settings search. Both ends of the selection are UTF-8 boundaries.
 use super::{Action, Area, Frame, Input, Key, NamedKey, SEARCH};
 use finn_native::tokens::*;
+#[cfg(feature = "sdk-preferences")]
+use finn_native::window::{TextLine, TextSelection};
 use std::ops::Range;
 
 pub const CLEAR: usize = super::MENU + 1;
 const LIMIT: usize = 128;
+
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
 
 #[derive(Default)]
 pub struct Search {
@@ -38,6 +44,66 @@ impl Search {
         }
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn select(&mut self, selection: TextSelection) {
+        // Pointer offsets refer to the last paint. A queued keystroke may
+        // already have replaced a multibyte character at that position.
+        let at = match selection {
+            TextSelection::All => return self.select_all(),
+            TextSelection::Place(at) | TextSelection::Extend(at) | TextSelection::Word(at) => at,
+        };
+        if !self.text.is_char_boundary(at) {
+            return;
+        }
+        if matches!(selection, TextSelection::Word(_)) {
+            let Some((start, c)) = self.text[at..]
+                .chars()
+                .next()
+                .map(|c| (at, c))
+                .or_else(|| self.text.char_indices().next_back())
+            else {
+                return;
+            };
+            let same = |ch: &char| (word(*ch), ch.is_whitespace()) == (word(c), c.is_whitespace());
+            self.anchor = self.text[..start]
+                .char_indices()
+                .rev()
+                .take_while(|(_, ch)| same(ch))
+                .last()
+                .map_or(start, |(n, _)| n);
+            self.caret = start
+                + self.text[start..]
+                    .chars()
+                    .take_while(same)
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+        } else {
+            self.move_to(at, matches!(selection, TextSelection::Extend(_)));
+        }
+    }
+
+    fn word_edge(&self, left: bool) -> usize {
+        fn distance(chars: impl Iterator<Item = char>) -> usize {
+            let mut letters = false;
+            chars
+                .take_while(|c| {
+                    if word(*c) {
+                        letters = true;
+                        true
+                    } else {
+                        !letters
+                    }
+                })
+                .map(char::len_utf8)
+                .sum::<usize>()
+        }
+        if left {
+            self.caret - distance(self.text[..self.caret].chars().rev())
+        } else {
+            self.caret + distance(self.text[self.caret..].chars())
+        }
+    }
+
     fn replace(&mut self, insert: &str) {
         let range = self.range();
         if insert.len() > LIMIT - (self.text.len() - range.len())
@@ -59,6 +125,24 @@ impl Search {
 
     pub fn edit(&mut self, key: &Key, input: &mut Input) {
         if input.shortcut {
+            if let Key::Named(
+                k @ (NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::Backspace
+                | NamedKey::Delete),
+            ) = key
+            {
+                let edge = self.word_edge(matches!(k, NamedKey::ArrowLeft | NamedKey::Backspace));
+                if matches!(k, NamedKey::Backspace | NamedKey::Delete) {
+                    if self.range().is_empty() {
+                        self.anchor = edge;
+                    }
+                    self.replace("");
+                } else {
+                    self.move_to(edge, input.shift);
+                }
+                return;
+            }
             if let Key::Character(c) = key {
                 match c.to_ascii_lowercase().as_str() {
                     "a" => self.select_all(),
@@ -171,15 +255,27 @@ impl Search {
                 WINDOW_DIVIDER
             }),
         );
+        #[cfg(not(feature = "sdk-preferences"))]
         i.register(field, Action::Control(id));
         if find {
             f.icon("Search2", left + 5., center - 10.);
         }
         let x = left + if find { 35. } else { SP_3 };
         if self.text.is_empty() {
+            #[cfg(feature = "sdk-preferences")]
+            i.register_text(field, id, TextLine::new(f, x, LABEL, "", 0..0));
             f.label(hint, x, center, LABEL, left + width - x - 8., WINDOW_HINT);
         } else {
             let clear = Area(field.0 + width - 28., center - 12., 24., 24.);
+            let available = (clear.0 - x - SP_1).max(0.);
+            let visible = self.visible(f, available);
+            #[cfg(feature = "sdk-preferences")]
+            let (start, end) = {
+                let line = TextLine::new(f, x, LABEL, &self.text, visible.clone());
+                let edges = (line.edge(self.range().start), line.edge(self.range().end));
+                i.register_text(field, id, line);
+                edges
+            };
             let action = Action::Control(clear_id);
             i.register(clear, action);
             f.rect(
@@ -189,15 +285,16 @@ impl Search {
                 (i.focus == action).then_some(f.theme.focus()),
             );
             f.icon("X", clear.0 + 2., clear.1 + 2.);
-            let available = (clear.0 - x - SP_1).max(0.);
-            let visible = self.visible(f, available);
+            #[cfg(not(feature = "sdk-preferences"))]
             let edge = |pos: usize| {
                 x + f.measure(
                     &self.text[visible.start..pos.clamp(visible.start, visible.end)],
                     LABEL,
                 )
             };
-            let (left, right) = (edge(self.range().start), edge(self.range().end));
+            #[cfg(not(feature = "sdk-preferences"))]
+            let (start, end) = (edge(self.range().start), edge(self.range().end));
+            let (left, right) = (start.min(end), start.max(end));
             if focused && right > left {
                 f.rect(
                     Area(left, center - 9., right - left, 18.),
@@ -280,6 +377,45 @@ mod tests {
         search.replace(&"a".repeat(LIMIT));
         search.replace("z");
         assert_eq!(search.text().len(), LIMIT);
+    }
+
+    #[test]
+    fn word_shortcuts_cross_separators_and_respect_selection() {
+        let mut field = Search::default();
+        let mut input = Input::default();
+        input.shortcut = true;
+        field.replace("Été   şehir");
+        input.shift = true;
+        field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        assert_eq!(&field.text[field.range()], "şehir");
+        input.shift = false;
+        field.edit(&Key::Named(NamedKey::Delete), &mut input);
+        assert_eq!(field.text(), "Été   ");
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "");
+        field.replace("a-b c");
+        field.move_to(1, false);
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn pointer_selection_keeps_the_anchor_and_rejects_stale_offsets() {
+        let mut field = Search::default();
+        field.replace("Türkçe Q");
+        field.select(TextSelection::Word(3));
+        assert_eq!(&field.text[field.range()], "Türkçe");
+        field.select(TextSelection::Place(2));
+        field.select(TextSelection::Place(55));
+        assert_eq!(&field.text[field.range()], "Türkçe");
+        field.select(TextSelection::Place(8));
+        field.select(TextSelection::Extend(1));
+        assert_eq!(&field.text[field.range()], "ürkçe");
+        field.replace("ee");
+        assert_eq!(field.text(), "Tee Q");
+        field.select(TextSelection::All);
+        assert_eq!(&field.text[field.range()], "Tee Q");
     }
 
     #[test]

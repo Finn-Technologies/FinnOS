@@ -197,5 +197,33 @@ PY
         grep -qx 'pointer_speed=3\.00' "$prefs"
         grep -qx 'custom=retained' "$prefs"
         echo 'Verified slider preview, cancellation and clamped save on release'
+
+        # The sidebar field starts its text at x=287 on this output.
+        wtype -M ctrl -k f -m ctrl -s 300 'café nord 42' -s 600
+        click_text() {
+            swaymsg -q seat seat0 cursor press button1
+            swaymsg -q seat seat0 cursor release button1
+        }
+        swaymsg -q seat seat0 cursor set 298 245
+        click_text
+        click_text
+        expect_copy 'café'
+        grim -g '252,230 226x30' "$dest/word.png"
+        wtype 'ice' -s 500
+        swaymsg -q seat seat0 cursor set 414 245
+        swaymsg -q seat seat0 cursor press button1
+        echo select >&"${POINTER[1]}"
+        read -r -t 5 -u "${POINTER[0]}" moved
+        [[ $moved == MOVED ]]
+        swaymsg -q seat seat0 cursor release button1
+        expect_copy 'ice nord 42'
+        grim -g '252,230 226x30' "$dest/line.png"
+        click_text
+        wtype 'a' -k End -M ctrl -M shift -k Left -m shift -m ctrl
+        expect_copy '42'
+        wtype -M ctrl -k BackSpace -k a -m ctrl
+        expect_copy 'aice nord '
+        grep -qx 'custom=retained' "$prefs"
+        echo 'Verified pointer word selection, reverse drag, insertion and keyboard word editing'
     fi
 fi
