@@ -1,0 +1,152 @@
+//! Localize application copy only. Page keys, protocol arguments and
+//! names supplied by the machine or the user must stay unchanged.
+mod messages;
+use messages::LABELS;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    English,
+    German,
+    Turkish,
+}
+
+impl Language {
+    fn from_code(code: &str) -> Self {
+        match code.split(['_', '-', '.', '@']).next().unwrap_or("") {
+            s if s.eq_ignore_ascii_case("de") => Self::German,
+            s if s.eq_ignore_ascii_case("tr") => Self::Turkish,
+            _ => Self::English,
+        }
+    }
+
+    pub fn session() -> Self {
+        ["LANG", "LC_ALL", "LC_MESSAGES"]
+            .into_iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .map_or(Self::English, |value| Self::from_code(&value))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn desktop() -> std::io::Result<Self> {
+        let locale = finn_native::preferences::language::Locale::load()?;
+        Ok(locale
+            .preference()
+            .map_or_else(Self::session, Self::from_code))
+    }
+
+    pub fn text(self, source: &'static str) -> &'static str {
+        if self == Self::English {
+            return source;
+        }
+        let Ok(index) = LABELS.binary_search_by_key(&source, |row| row.0) else {
+            return source;
+        };
+        match self {
+            Self::German => LABELS[index].1,
+            Self::Turkish => LABELS[index].2,
+            Self::English => source,
+        }
+    }
+
+    // Only generated memory figures use these suffixes. Do not translate
+    // arbitrary substrings in strings such as the operating system name.
+    pub fn capacity(self, detail: &str) -> String {
+        for (suffix, format) in [(" available", "%1 available"), (" free", "%1 free")] {
+            if let Some(value) = detail.strip_suffix(suffix) {
+                return self.text(format).replace("%1", value);
+            }
+        }
+        detail.to_owned()
+    }
+
+    pub fn matches(self, label: &'static str, key: &str, query: &str) -> bool {
+        if self == Self::English {
+            return false;
+        }
+        if normalized(self.text(label)).contains(query) {
+            return true;
+        }
+        let terms: &[&str] = match key {
+            "sound" => &["Output device", "Mute"],
+            "displays" => &["Brightness", "Size of text and apps"],
+            "appearance" => &[
+                "Light",
+                "Dark",
+                "High contrast",
+                "Wallpaper",
+                "Motion",
+                "Accent color",
+                "Eye Care",
+            ],
+            "about" => &["Storage", "Memory", "About this device"],
+            "power" => &["Battery"],
+            "general" => &["Hostname"],
+            "mouse" => &["Mouse speed", "Natural scrolling"],
+            "language" => &["System language"],
+            _ => &[],
+        };
+        query.chars().nth(1).is_some()
+            && terms
+                .iter()
+                .any(|term| normalized(self.text(term)).starts_with(query))
+    }
+}
+
+pub fn normalized(text: &str) -> String {
+    // Turkish dotted capital I lowercases to i + combining dot in Unicode.
+    // Keep both physical keyboard spellings searchable.
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !matches!(c, '-' | ' ' | '&' | '\u{307}'))
+        .map(|c| if c == 'ı' { 'i' } else { c })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PAGES;
+
+    #[test]
+    fn regional_codes_use_existing_finnui_titles_and_unknown_languages_fall_back() {
+        for (code, expected) in [
+            ("de_DE.UTF-8", "Einstellungen"),
+            ("de_AT@euro", "Einstellungen"),
+            ("tr-TR", "Ayarlar"),
+            ("TR_tr.utf8", "Ayarlar"),
+            ("C", "Settings"),
+            ("fr_FR", "Settings"),
+            ("trick", "Settings"),
+        ] {
+            assert_eq!(Language::from_code(code).text("Settings"), expected);
+        }
+        assert_eq!(Language::German.text("Unknown message"), "Unknown message");
+        assert_eq!(Language::German.capacity("8 GiB free"), "8 GiB frei");
+        assert_eq!(Language::Turkish.capacity("1 GiB available"), "1 GiB boş");
+        assert_eq!(
+            Language::English.capacity("2 GiB available"),
+            "2 GiB available"
+        );
+    }
+
+    #[test]
+    fn catalogs_are_sorted_complete_and_searchable() {
+        assert!(LABELS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for &(source, german, turkish) in LABELS {
+            assert!(!german.is_empty() && !turkish.is_empty());
+            assert_eq!(Language::German.text(source), german);
+            assert_eq!(Language::Turkish.text(source), turkish);
+        }
+        for &(label, key, ..) in &PAGES {
+            assert!(LABELS.iter().any(|row| row.0 == label), "{label}");
+            for lang in [Language::German, Language::Turkish] {
+                assert!(lang.matches(label, key, &normalized(lang.text(label))));
+            }
+        }
+        assert_eq!(normalized("DİL ve KLAVYE"), normalized("Dil ve Klavye"));
+        assert_eq!(normalized("HAKKINDA"), normalized("Hakkında"));
+        assert_eq!(normalized("Wi-Fi"), "wifi");
+    }
+}

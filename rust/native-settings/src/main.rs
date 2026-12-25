@@ -12,6 +12,7 @@ mod details;
 mod display;
 mod facts;
 mod general;
+mod i18n;
 #[cfg(feature = "sdk-preferences")]
 mod language;
 #[cfg(feature = "sdk-preferences")]
@@ -172,6 +173,9 @@ enum Operation {
 }
 
 struct Settings {
+    labels: i18n::Language,
+    #[cfg(feature = "sdk-preferences")]
+    next_language_check: Option<std::time::Instant>,
     facts: Facts,
     page: usize,
     history: navigation::History,
@@ -191,7 +195,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     wallpaper: Option<wallpaper::Editor>,
     lists: [Option<details::List>; PAGES.len()],
-    hostname: String,
+    hostname: Option<String>,
     search: search::Search,
     appearance_focus: Option<usize>,
     menu: bool,
@@ -202,6 +206,9 @@ struct Settings {
 impl Settings {
     fn new() -> Self {
         Self {
+            labels: i18n::Language::English,
+            #[cfg(feature = "sdk-preferences")]
+            next_language_check: None,
             facts: Facts::read(),
             page: ABOUT,
             history: navigation::History::default(),
@@ -221,7 +228,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             wallpaper: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
-            hostname: String::new(),
+            hostname: None,
             search: search::Search::default(),
             appearance_focus: None,
             menu: false,
@@ -230,14 +237,38 @@ impl Settings {
             error: None,
         }
     }
+    fn desktop() -> Self {
+        let mut settings = Self::new();
+        settings.labels = i18n::Language::session();
+        #[cfg(feature = "sdk-preferences")]
+        {
+            settings.next_language_check = Some(std::time::Instant::now());
+            settings.refresh_language();
+        }
+        settings
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    fn refresh_language(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        if self.next_language_check.is_none_or(|next| next > now) {
+            return false;
+        }
+        self.next_language_check = Some(now + std::time::Duration::from_millis(500));
+        let Ok(labels) = i18n::Language::desktop() else {
+            // Retain the last good locale while a file is unreadable.
+            return false;
+        };
+        let changed = labels != self.labels;
+        self.labels = labels;
+        changed
+    }
+
     fn matches(&self, id: usize) -> bool {
         PAGES.get(id).is_some_and(|(label, key, ..)| {
-            let q = self
-                .search
-                .text()
-                .to_lowercase()
-                .replace(['-', ' ', '&'], "");
-            if id > ABOUT && q.len() < 2 {
+            let q = i18n::normalized(self.search.text());
+            let multi = q.chars().nth(1).is_some();
+            if id > ABOUT && !multi {
                 return false;
             }
             let related = match *key {
@@ -257,12 +288,10 @@ impl Settings {
                 "mouse" => "pointer trackpad",
                 _ => "",
             };
-            label
-                .to_lowercase()
-                .replace(['-', ' ', '&'], "")
-                .contains(&q)
+            i18n::normalized(label).contains(&q)
                 || key.contains(&q)
-                || (q.len() >= 2 && related.split_whitespace().any(|s| s.starts_with(&q)))
+                || (multi && related.split_whitespace().any(|s| s.starts_with(&q)))
+                || self.labels.matches(label, key, &q)
         })
     }
     fn list(&mut self) -> Option<&mut details::List> {
@@ -310,7 +339,7 @@ impl Settings {
     }
     fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
         let width = sidebar - 2. * SP_3;
-        self.search.paint(f, i, width);
+        self.search.paint(f, i, width, self.labels);
         let mut y = 114.;
         for (id, &(name, _, icon, color)) in PAGES.iter().enumerate() {
             if !self.matches(id) {
@@ -338,11 +367,25 @@ impl Settings {
             }
             f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
             f.icon(icon, 19.5, y + 7.5);
-            f.label(name, 53., y + 18., BODY, width - 50., WINDOW_INK);
+            f.label(
+                self.labels.text(name),
+                53.,
+                y + 18.,
+                BODY,
+                width - 50.,
+                WINDOW_INK,
+            );
             y += 41.;
         }
         if y == 114. {
-            f.label("No results", SP_3, y + 16., BODY, width, WINDOW_CAPTION);
+            f.label(
+                self.labels.text("No results"),
+                SP_3,
+                y + 16.,
+                BODY,
+                width,
+                WINDOW_CAPTION,
+            );
         }
     }
     fn about(&self, f: &mut Frame, left: f32, width: f32) {
@@ -402,11 +445,23 @@ impl Settings {
                 (x, y)
             };
             f.card(Area(x, y, col, 70.), false);
-            f.label(title, x + 10., y + 16., LABEL, col - 20., WINDOW_CAPTION);
+            f.label(
+                self.labels.text(title),
+                x + 10.,
+                y + 16.,
+                LABEL,
+                col - 20.,
+                WINDOW_CAPTION,
+            );
+            let value = if value == "Unavailable" {
+                self.labels.text("Unavailable")
+            } else {
+                value
+            };
             let len = f.label(value, x + 10., y + 53., BODY, col - 20., WINDOW_INK);
             if !detail.is_empty() {
                 f.label(
-                    detail,
+                    &self.labels.capacity(detail),
                     x + 14. + len,
                     y + 53.,
                     BODY,
@@ -418,6 +473,11 @@ impl Settings {
     }
 }
 impl Client for Settings {
+    #[cfg(feature = "sdk-preferences")]
+    fn window_title(&self) -> Option<&'static str> {
+        Some(self.labels.text("Settings"))
+    }
+
     #[cfg(feature = "sdk-preferences")]
     fn work_pending(&self) -> bool {
         self.pending.is_some()
@@ -482,7 +542,7 @@ impl Client for Settings {
         i.chrome(f, w);
         if show_nav {
             f.label(
-                "Settings",
+                self.labels.text("Settings"),
                 SP_3,
                 43.,
                 SECTION,
@@ -492,7 +552,9 @@ impl Client for Settings {
             self.sidebar(f, i, if compact { w } else { sidebar });
         }
         if compact && !self.menu {
-            let area = Area(8., 6., 104., 28.);
+            let title = format!("‹ {}", self.labels.text("Settings"));
+            let width = (f.measure(&title, BODY).ceil() + 20.).clamp(104., 174.);
+            let area = Area(8., 6., width, 28.);
             i.register(area, Action::Control(MENU));
             f.rect(
                 area,
@@ -504,15 +566,15 @@ impl Client for Settings {
                     HAIR_SOFT
                 }),
             );
-            f.label("‹ Settings", 18., 20., BODY, 90., WINDOW_INK);
+            f.label(&title, 18., 20., BODY, width - 14., WINDOW_INK);
         }
         if !compact || !self.menu {
             f.label(
-                if self.page == ABOUT {
+                self.labels.text(if self.page == ABOUT {
                     "About this device"
                 } else {
                     PAGES[self.page].0
-                },
+                }),
                 sidebar + SP_3,
                 if compact { 49. } else { 43. },
                 SECTION,
@@ -559,7 +621,15 @@ impl Client for Settings {
                     list.paint(f, i, sidebar, w - sidebar, busy);
                 }
             } else if self.page == GENERAL {
-                general::paint(f, i, sidebar, w - sidebar, busy, &self.hostname);
+                general::paint(
+                    f,
+                    i,
+                    sidebar,
+                    w - sidebar,
+                    busy,
+                    self.hostname.as_deref(),
+                    self.labels,
+                );
             } else if self.page == APPEARANCE {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &mut self.schedules {
@@ -568,7 +638,7 @@ impl Client for Settings {
                     editor.paint(f, i, sidebar, w - sidebar, busy);
                 }
                 if !editing {
-                    appearance::paint(f, i, sidebar, w - sidebar, busy);
+                    appearance::paint(f, i, sidebar, w - sidebar, busy, self.labels);
                 }
             } else if self.page == SOUND {
                 self.audio
@@ -586,16 +656,14 @@ impl Client for Settings {
                 self.about(f, sidebar, w - sidebar);
             }
         }
-        if let Some(msg) =
-            self.error
-                .as_deref()
-                .or(self.pending.as_ref().map(|_| match self.operation {
-                    Operation::SaveAppearance => "Saving appearance…",
-                    Operation::OpenSettings => "Opening Settings…",
-                    #[cfg(feature = "sdk-preferences")]
-                    Operation::OpenAssistant => "Opening FinnIntelligence…",
-                }))
-        {
+        if let Some(msg) = self.error.as_deref().or(self.pending.as_ref().map(|_| {
+            self.labels.text(match self.operation {
+                Operation::SaveAppearance => "Saving appearance…",
+                Operation::OpenSettings => "Opening Settings…",
+                #[cfg(feature = "sdk-preferences")]
+                Operation::OpenAssistant => "Opening FinnIntelligence…",
+            })
+        })) {
             let (x, y) = if compact && self.menu {
                 (120., 43.)
             } else {
@@ -805,6 +873,7 @@ impl Client for Settings {
         let mut device_changed = self.audio.poll();
         #[cfg(feature = "sdk-preferences")]
         {
+            device_changed |= self.refresh_language();
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |= self.brightness.poll() && self.page == DISPLAY;
@@ -1018,11 +1087,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Start::Version => println!("finn-settings-native {}", env!("CARGO_PKG_VERSION")),
         Start::Native(page) => {
-            let mut settings = Settings::new();
+            let mut settings = Settings::desktop();
             if page != ABOUT {
                 settings.open(page);
             }
-            return window::run("Settings", settings);
+            return window::run(settings.labels.text("Settings"), settings);
         }
         Start::Snapshot(output, dark) => {
             let mut renderer = Renderer::new()?;
@@ -1175,6 +1244,52 @@ mod tests {
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
     }
+    #[test]
+    fn translated_search_preserves_english_aliases_and_fixed_page_keys() {
+        use i18n::Language::{German, Turkish};
+        for (labels, query, page) in [
+            (German, "über", ABOUT),
+            (German, "WLAN", WIFI),
+            (German, "Helligkeit", DISPLAY),
+            (German, "Darstellung", APPEARANCE),
+            (German, "Sprache", LANGUAGE),
+            (Turkish, "HAKKINDA", ABOUT),
+            (Turkish, "DİL VE KLAVYE", LANGUAGE),
+            (Turkish, "Görünüm", APPEARANCE),
+            (Turkish, "Ağ", NETWORK),
+            (Turkish, "Yazılım", 14),
+            (Turkish, "high contrast", APPEARANCE),
+            (German, "About", ABOUT),
+        ] {
+            let mut s = Settings::new();
+            s.labels = labels;
+            let mut input = Input::default();
+            s.key(&Key::Character(query.into()), &mut input);
+            assert!(s.matches(page), "{query}");
+            s.key(&Key::Named(NamedKey::ArrowDown), &mut input);
+            assert_eq!(input.focus, Action::Control(page), "{query}");
+            assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn compact_localized_menu_and_history_remain_separate() {
+        let mut r = Renderer::new().unwrap();
+        for labels in [i18n::Language::German, i18n::Language::Turkish] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            s.activate(GENERAL, &mut i);
+            s.labels = labels;
+            let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, 360., 480.);
+            assert_eq!(i.hit(18., 20.), Action::Control(MENU));
+            assert_eq!(i.hit(210., 20.), Action::Control(navigation::BACK));
+            assert_eq!(i.hit(340., 20.), Action::Close);
+            assert_eq!(s.page, GENERAL);
+            assert!(s.pending.is_none());
+        }
+    }
+
     #[test]
     fn keyboard_uses_current_results_before_repaint_and_clear_restores_all_pages() {
         let mut s = Settings::new();

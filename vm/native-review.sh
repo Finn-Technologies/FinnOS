@@ -145,6 +145,12 @@ exercise language and keyboard preferences in a temporary home. The host
 needs the de_DE.UTF-8 locale, xkbcli and Turkish F layout data. The test
 reads back both files. Verify live keymap switching on a real desktop.
 
+Run `python3 check-native-wayland.py bin translations --translation-fixture`
+to switch a single Settings window between English, German and Turkish.
+This checks the translated window title, search focus across a locale
+change, matching English aliases and the unsupported-language fallback.
+The fixture changes only the locale file in its own temporary home.
+
 To review the wallpaper chooser, use the original three WebP files and
 the dwebp command. Run
 `python3 check-native-wayland.py bin gallery --wallpaper-editor /path/to/FinnOS/assets/wallpaper`.

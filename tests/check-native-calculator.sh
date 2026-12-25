@@ -20,7 +20,7 @@ cleanup() {
     rm -rf "$runtime"
 }
 trap cleanup EXIT
-printf '%s\n' 'xwayland disable' 'output * resolution 1280x832' 'default_border none' 'for_window [title="^(Calculator|Settings)$"] floating enable, move position center' > "$runtime/config"
+printf '%s\n' 'xwayland disable' 'output * resolution 1280x832' 'default_border none' 'for_window [app_id="^finn-(calculator|settings)-native$"] floating enable, move position center' > "$runtime/config"
 sway -c "$runtime/config" >"$dest/sway.log" 2>&1 &
 server=$!
 for _ in {1..100}; do

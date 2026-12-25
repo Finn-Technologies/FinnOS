@@ -934,6 +934,85 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified schedule validation, save, cancel, conflicts, refresh and Eye Care override")
 
 
+def translation_fixture(client, desktop, env, root, pause, changed):
+    """Change only the private desktop's language. Check titles and actual page repaint."""
+    from PIL import Image
+
+    if "language" not in subprocess.check_output(
+            [client, "--list-native-pages"], env=env, text=True).splitlines():
+        raise RuntimeError("Build Settings with sdk-preferences")
+    locale = root / ".config/finn/locale.conf"
+    prefs = locale.with_name("settings")
+    original = prefs.read_bytes()
+
+    def switch(code, title):
+        temporary = locale.with_suffix(".new")
+        temporary.write_text(f'LANG="{code}.UTF-8"\nLC_ALL={code}.UTF-8\n')
+        temporary.replace(locale)
+        desktop.expect(title=title, app="finn-settings-native", focused=True)
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def enter(text):
+        return dict(action="type", text=text)
+
+    # The compositor can observe set_title before the corresponding commit.
+    # Confirm the distinct Fixel label widths and presence of the query's
+    # clear control. Ignore hover animation and the insertion point.
+    def presented(language, searching=False):
+        def ready(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                def ink(rect):
+                    lo, hi = frame.crop(rect).convert("L").getextrema()
+                    return hi - lo > 85
+
+                if not ink((252, 200, 298, 218)):
+                    return False
+                actual = ("de" if ink((327, 200, 360, 218))
+                          else "en" if ink((308, 200, 316, 218)) else "tr")
+                clear = ink((455, 238, 472, 251))
+                bottom_badge = ink((267, 606, 278, 621))
+                # A single "d" has a clear control too. Wait for the
+                # upright stroke in the last letter of "darstel".
+                if searching and not ink((325, 239, 328, 252)):
+                    return False
+                return actual == language and clear == searching and bottom_badge != searching
+        return ready
+
+    page = (508, 252, 1000, 510)
+    with process([client, "--page=general"], dict(env, LANG="C")) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, title="Settings", focused=True)
+        pause(1)
+        desktop.capture("english-general", presented("en"))
+        desktop.act(key("Ctrl+F"), enter("darstel"))
+        desktop.capture("english-query", presented("en", searching=True))
+        switch("de_DE", "Einstellungen")
+        german = desktop.capture("german-query", presented("de", searching=True))
+        # Finish the same query without refocusing or replacing its prefix.
+        desktop.act(enter("lung"), key("Enter"))
+        different = changed(german, page, 5)
+        desktop.capture("german-appearance", lambda data: presented("de")(data) and different(data))
+        switch("tr_TR", "Ayarlar")
+        turkish = desktop.capture("turkish-appearance", presented("tr"))
+        desktop.act(key("Ctrl+F"), enter("genel"), key("Enter"))
+        general = desktop.capture("turkish-general", changed(turkish, page, 5))
+        # English queries remain usable on a translated desktop.
+        desktop.act(key("Ctrl+F"), enter("appearance"), key("Enter"))
+        again = desktop.capture("english-alias", changed(general, page, 5))
+        if changed(turkish, page, 1)(again):
+            raise RuntimeError("English query opened a different page")
+        switch("fr_FR", "Settings")
+        desktop.capture("fallback", presented("en"))
+        if prefs.read_bytes() != original:
+            raise RuntimeError("Translation changed unrelated preferences")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings failed during translation review")
+        wait_until(lambda: not desktop.windows(), "Translated window leaked")
+    print("Verified live German and Turkish titles, search, focus, English aliases and fallback")
+
+
 def language_editor(client, desktop, env, root, dark, changed):
     """Exercise real locale and XKB helpers with a temporary home and no system writes."""
     from PIL import Image
@@ -1384,7 +1463,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
-           radios=False, brightness=False):
+           radios=False, brightness=False, translations=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1423,6 +1502,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if translations:
+            return translation_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, changed)
         if brightness:
             return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if radios:
@@ -1577,6 +1658,8 @@ if __name__ == "__main__":
                         help="exercise the integrated Appearance editor with private settings")
     parser.add_argument("--language-editor", action="store_true",
                         help="exercise user locale and XKB preferences in a temporary home")
+    parser.add_argument("--translation-fixture", action="store_true",
+                        help="exercise live German, Turkish and English Settings in a temporary home")
     parser.add_argument("--scale-editor", action="store_true",
                         help="exercise desktop scale preferences in a temporary home")
     parser.add_argument("--contrast-fixture", action="store_true",
@@ -1597,7 +1680,8 @@ if __name__ == "__main__":
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
-                     args.session_broker, args.radio_fixture, args.brightness_fixture))) > 1:
+                     args.session_broker, args.radio_fixture, args.brightness_fixture,
+                     args.translation_fixture))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1613,4 +1697,4 @@ if __name__ == "__main__":
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
-                   args.brightness_fixture)
+                   args.brightness_fixture, args.translation_fixture)

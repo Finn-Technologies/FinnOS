@@ -659,10 +659,11 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 [settings_bin], dict(env, WAYLAND_DEBUG="client"), stderr=log
             ):
                 wait_checked(
-                    lambda: any(w["title"] == "Settings" and w["focused"] for w in desktop.windows()),
+                    lambda: any(w["app"] == "finn-settings-native" and w["focused"]
+                                for w in desktop.windows()),
                     "Settings did not receive focus",
                 )
-                settings_id = next(w["id"] for w in desktop.windows() if w["title"] == "Settings")
+                settings_id = next(w["id"] for w in desktop.windows() if w["app"] == "finn-settings-native")
                 pause(0.8)
                 desktop.act(dict(action="key", chord="Ctrl+F"), dict(action="type", text="volumex"))
                 for select_chord, transfer, expected in (

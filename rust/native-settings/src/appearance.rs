@@ -32,7 +32,14 @@ pub fn preference(id: usize) -> Option<Preference> {
     })
 }
 
-pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+pub fn paint(
+    f: &mut Frame,
+    i: &mut Input,
+    left: f32,
+    width: f32,
+    busy: bool,
+    language: crate::i18n::Language,
+) {
     let x = left + SP_3;
     let w = width - 2. * SP_3;
     let button = (w - 30.) / 2.;
@@ -47,7 +54,14 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
         ),
     ] {
         f.card(Area(x, y, w, 90.), false);
-        f.label(title, x + SP_3, y + 20., LABEL, w - 24., WINDOW_CAPTION);
+        f.label(
+            language.text(title),
+            x + SP_3,
+            y + 20.,
+            LABEL,
+            w - 24.,
+            WINDOW_CAPTION,
+        );
         #[cfg(feature = "sdk-preferences")]
         if first == LIGHT {
             // Encode the requested value, so a second click on a stale
@@ -68,12 +82,13 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
                 f,
                 Area(x + w - 196., y + 2., 196., 36.),
                 id,
-                "High contrast",
+                language.text("High contrast"),
                 on,
                 !busy,
             );
         }
         for (index, label) in labels.into_iter().enumerate() {
+            let label = language.text(label);
             let a = Area(
                 x + SP_3 + index as f32 * (button + 6.),
                 y + 40.,
@@ -98,7 +113,11 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
     let accent = f.theme.accent.unwrap_or(ACCENT.0);
     f.card(Area(x, 264., w, 90.), false);
     f.label(
-        &format!("Accent color   #{:06X}", accent & 0xffffff),
+        &format!(
+            "{}   #{:06X}",
+            language.text("Accent color"),
+            accent & 0xffffff
+        ),
         x + SP_3,
         284.,
         LABEL,
@@ -133,7 +152,7 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
             f,
             Area(x, 368., w, 36.),
             MORE,
-            "Open full appearance settings",
+            language.text("Open full appearance settings"),
             false,
         );
         #[cfg(feature = "sdk-preferences")]
@@ -143,10 +162,12 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
                 f,
                 Area(x, 412., schedule, 36.),
                 crate::schedules::OPEN,
-                if schedule < 208. {
-                    "Schedules…"
+                if schedule < 208.
+                    || f.measure(language.text("Eye Care and Dark Mode…"), LABEL) > schedule - 8.
+                {
+                    language.text("Schedules…")
                 } else {
-                    "Eye Care and Dark Mode…"
+                    language.text("Eye Care and Dark Mode…")
                 },
                 false,
             );
@@ -154,7 +175,7 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
                 f,
                 Area(x + schedule + SP_2, 412., w - schedule - SP_2, 36.),
                 crate::wallpaper::OPEN,
-                "Wallpaper…",
+                &format!("{}…", language.text("Wallpaper")),
                 false,
             );
         }

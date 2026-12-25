@@ -16,19 +16,34 @@ pub fn target(id: usize) -> Option<usize> {
     (index < PAGES.len() - ABOUT - 1).then(|| ABOUT + 1 + index)
 }
 
-pub fn hostname() -> String {
+pub fn hostname() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|text| text.trim().to_owned())
         .filter(|value| !value.is_empty() && value != "(none)")
-        .unwrap_or_else(|| "Unavailable".into())
 }
 
-pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool, name: &str) {
+pub fn paint(
+    f: &mut Frame,
+    i: &mut Input,
+    left: f32,
+    width: f32,
+    busy: bool,
+    name: Option<&str>,
+    language: crate::i18n::Language,
+) {
     let x = left + SP_3;
     let w = width - 2. * SP_3;
     f.card(Area(x, 64., w, 54.), false);
-    f.label("Hostname", x + SP_3, 79., LABEL, w - SP_6, WINDOW_CAPTION);
+    f.label(
+        language.text("Hostname"),
+        x + SP_3,
+        79.,
+        LABEL,
+        w - SP_6,
+        WINDOW_CAPTION,
+    );
+    let name = name.unwrap_or_else(|| language.text("Unavailable"));
     f.label(name, x + SP_3, 101., BODY, w - SP_6, WINDOW_INK);
 
     let items = &PAGES[ABOUT + 1..];
@@ -54,7 +69,7 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool, na
             }
         }
         let ink = if busy { WINDOW_CAPTION } else { WINDOW_INK };
-        f.label(title, x + SP_3, y + 19., BODY, w - 48., ink);
+        f.label(language.text(title), x + SP_3, y + 19., BODY, w - 48., ink);
         f.label("›", x + w - 23., y + 19., SECTION, 20., WINDOW_CAPTION);
         y += row_height;
     }
@@ -63,7 +78,7 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool, na
             f,
             Area(x, y + SP_3, w, 36.),
             MORE,
-            "Open full general settings",
+            language.text("Open full general settings"),
             false,
         );
     }
@@ -89,7 +104,8 @@ mod tests {
                     left,
                     width,
                     busy,
-                    &"long-name-".repeat(15),
+                    Some(&"long-name-".repeat(15)),
+                    crate::i18n::Language::English,
                 );
                 for (index, page) in (ABOUT + 1..PAGES.len()).enumerate() {
                     let hit = i.hit(left + 30., 147. + index as f32 * 38.);

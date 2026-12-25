@@ -252,8 +252,8 @@ multi-output moves, touch input and hardware presentation separately.
   mode stays isolated from the session.
 - [ ] The installed ARM64 Display handoff passed earlier. Recheck the other
   pages in a real session. Keep the existing app registered while any route
-  delegates to it. Additional pages, translation, assistive technology and
-  content scrolling remain open.
+  delegates to it. Additional pages, full translation coverage, assistive
+  technology and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
 ### Text rendering
@@ -479,8 +479,30 @@ Readback matched on both. In a separate headless Sway check the two
 clients produced identical 360×480 dark captures of the overview,
 layout list, filtered selection, saved layout, variants and saved Turkish F.
 Verify live keymap changes, translated desktop content, keyboard lighting
-and physical input on an installed desktop. Native UI translation remains
-open.
+and physical input on an installed desktop.
+
+### Settings translation
+
+The integrated review client uses the user's saved language, then the
+session language. English, German and Turkish cover the window title,
+sidebar, destination titles, search, General, About and the main Appearance
+controls. Other languages fall back to English. Changing the user locale
+while Settings is open refreshes labels and the window title. The app ID,
+current page, history, input and focus stay in place. Localized names and
+selected control labels are searchable alongside English aliases. Turkish
+search accepts dotted and dotless I. Device names and route keys stay intact.
+The independent build pinned to the earlier SDK uses the process language
+at startup. Snapshot mode stays in English.
+
+Run `python3 rust/native-settings/translations.py --check` to compare the
+exported table with FinnUI's German and Turkish catalogs. Regenerate it
+without `--check`. The script keeps native-only copy separate. Verify with
+`python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
+both themes. It replaces the private locale file during a search, then
+checks the same window and page through German, Turkish and fallback.
+Check the installed session's system locale defaults and localized output
+on actual hardware. Review the new wording with native speakers and finish
+the individual panes, errors and number formatting before cutover.
 
 ### Compatibility
 

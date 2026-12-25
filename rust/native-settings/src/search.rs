@@ -222,13 +222,13 @@ impl Search {
         left..boundaries[start + last - 1]
     }
 
-    pub fn paint(&self, f: &mut Frame, i: &mut Input, width: f32) {
+    pub fn paint(&self, f: &mut Frame, i: &mut Input, width: f32, language: crate::i18n::Language) {
         self.field(
             f,
             i,
             Area(SP_3, 64., width, 30.),
             (SEARCH, CLEAR),
-            "Search anything",
+            language.text("Search anything"),
             true,
         );
     }
@@ -440,7 +440,7 @@ mod tests {
                 assert!(visible.start <= caret && caret <= visible.end);
                 assert!(f.measure(&search.text()[visible], LABEL) <= 98.);
             }
-            search.paint(&mut f, &mut input, 170.);
+            search.paint(&mut f, &mut input, 170., crate::i18n::Language::English);
             assert_eq!(input.hit(166., 79.), Action::Control(CLEAR));
             assert_eq!(input.hit(95., 79.), Action::Control(SEARCH));
         }

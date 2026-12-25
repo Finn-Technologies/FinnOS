@@ -558,6 +558,11 @@ impl Input {
 }
 
 pub trait Client {
+    /// The window's localized title may change while its app ID stays fixed.
+    fn window_title(&self) -> Option<&'static str> {
+        None
+    }
+
     fn wants_clipboard(&self) -> bool {
         false
     }
@@ -913,6 +918,10 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             if polled || theme_changed {
                 if let Some(w) = self.window.clone() {
+                    if let Some(title) = self.client.window_title().filter(|&s| s != self.title) {
+                        self.title = title;
+                        w.set_title(title);
+                    }
                     self.request_redraw(&w);
                 }
             }
