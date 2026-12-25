@@ -504,6 +504,17 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   independent wl-paste read 14, 81 and the divide-by-zero error from the
   private clipboard. The GTK-free client needs a compositor with Wayland
   data-device support for Copy. No clipboard access is implied by a screenshot.
+- [x] Vertical wheel steps and accumulated touchpad movement use the
+  native clients' existing Page Up and Page Down actions. The SDK ignores
+  modified, horizontal and title-bar scrolling. A reversal, interruption
+  or pause clears partial movement. This is paging. Continuous scrolling
+  on long pages and physical input-device checks are still open.
+  Pass the native Settings executable as a third argument to
+  `tests/check-native-calculator.sh` to include Wi-Fi fixture pages.
+  A C11 helper keeps Sway's virtual pointer active and sends wheel and
+  finger axis frames. Calculator's wheel and finger results and Settings'
+  wheel results matched their keyboard page crops byte for byte on
+  x86_64 and emulated AArch64. The host runs Sway and the helper.
 - [ ] The older combined desktop preview still provides an editable GTK
   entry with text selection. The installed Qt client has a separate arithmetic
   engine with immediate execution and different operation semantics. Cover both

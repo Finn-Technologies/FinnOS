@@ -3,6 +3,8 @@
 set -euo pipefail
 bin=$(realpath "${1:?path to calculator binary}")
 dest=${2:?capture directory}
+settings=${3:-}
+if [[ -n $settings ]]; then settings=$(realpath "$settings"); fi
 mkdir -p "$dest"
 for tool in sway swaymsg wtype wl-paste grim timeout; do command -v "$tool" >/dev/null; done
 runtime=$(mktemp -d)
@@ -10,13 +12,14 @@ export XDG_RUNTIME_DIR="$runtime" HOME="$runtime" WLR_BACKENDS=headless WLR_REND
 unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
 cleanup() {
     if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
+    if [[ -n ${pointer:-} ]]; then kill "$pointer" 2>/dev/null || true; fi
     if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || true; fi
     if [[ -n ${keyboard:-} ]]; then kill "$keyboard" 2>/dev/null || true; fi
     wait || true
     rm -rf "$runtime"
 }
 trap cleanup EXIT
-printf '%s\n' 'xwayland disable' 'output * resolution 1280x832' 'default_border none' 'for_window [title="^Calculator$"] floating enable, move position center' > "$runtime/config"
+printf '%s\n' 'xwayland disable' 'output * resolution 1280x832' 'default_border none' 'for_window [title="^(Calculator|Settings)$"] floating enable, move position center' > "$runtime/config"
 sway -c "$runtime/config" >"$dest/sway.log" 2>&1 &
 server=$!
 for _ in {1..100}; do
@@ -27,6 +30,13 @@ for _ in {1..100}; do
 done
 [[ -S ${wayland[0]} && -S ${ipc[0]} ]]
 export WAYLAND_DISPLAY="${wayland[0]}" SWAYSOCK="${ipc[0]}"
+# Sway without input devices otherwise advertises a keyboard-only seat,
+# even when it accepts requests for pointer events through swaymsg.
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror "$(dirname "$0")/clipboard-reader.c" -o "$runtime/seat"
+coproc POINTER { exec "$runtime/seat" --headless-pointer; }
+pointer=$POINTER_PID
+read -r -t 10 -u "${POINTER[0]}" ready
+[[ $ready == READY ]]
 "$bin" >"$dest/client.log" 2>&1 &
 client=$!
 wait_for_width() {
@@ -40,7 +50,7 @@ def matches(n):
 sys.exit(not matches(json.load(sys.stdin)))' "$client" "$1"; then return; fi
         sleep .1
     done
-    echo "Missing focused calculator of width $1" >&2
+    echo "Missing focused client of width $1" >&2
     exit 1
 }
 expect_copy() {
@@ -84,3 +94,72 @@ wtype -M ctrl -k a -m ctrl -M ctrl -k x -m ctrl
 expect_copy 0
 echo 'Verified keyboard selection, replacement and cut'
 echo 'Verified arithmetic, copy, scientific resize, recovery after error and repeated equals'
+
+# Compare only the history text. Keep the cursor between the paging
+# buttons so pointer feedback and the blinking caret stay out of the crop.
+read -r x y < <(swaymsg -rt get_tree | python3 -c '
+import json,sys
+def visit(node):
+    if node.get("pid") == int(sys.argv[1]) and node.get("focused"):
+        print(node["rect"]["x"], node["rect"]["y"])
+    for child in node["nodes"] + node["floating_nodes"]:
+        visit(child)
+visit(json.load(sys.stdin))' "$client")
+swaymsg -q seat seat0 cursor set "$((x + 329))" "$((y + 260))"
+region="$((x + 18)),$((y + 212)) 272x96"
+wait_region() {
+    local capture="$dest/$1.png" baseline="$dest/$2.png" comparison="$3"
+    for _ in {1..35}; do
+        grim -g "$region" "$capture"
+        if cmp -s "$capture" "$baseline"; then
+            if [[ $comparison == same ]]; then return; fi
+        elif [[ $comparison == different ]]; then
+            return
+        fi
+        sleep .1
+    done
+    echo "Unexpected page after $1" >&2
+    exit 1
+}
+wtype -k Page_Up -s 350
+grim -g "$region" "$dest/newest.png"
+wtype -k Page_Down
+wait_region older newest different
+echo up >&"${POINTER[1]}"
+wait_region wheel-up newest same
+echo down >&"${POINTER[1]}"
+wait_region wheel-down older same
+echo finger >&"${POINTER[1]}"
+wait_region finger-up newest same
+echo 'Verified wheel and touchpad pages match keyboard history'
+
+if [[ -n $settings ]]; then
+    kill "$client"
+    wait "$client" || true
+    python3 -B - "$(dirname "$0")/check-native-wayland.py" "$settings" >"$dest/settings.log" 2>&1 <<'PY' &
+import os, runpy, sys
+from pathlib import Path
+fixture = runpy.run_path(sys.argv[1])["radio_fixtures"]
+env, _ = fixture(Path(os.environ["HOME"]), os.environ)
+os.execve(sys.argv[2], [sys.argv[2], "--page=wifi"], env)
+PY
+    client=$!
+    wait_for_width 800
+    for _ in {1..100}; do
+        if grep -qs -- '--rescan no' "$runtime/fixtures/calls"; then break; fi
+        sleep .1
+    done
+    grep -q -- '--rescan no' "$runtime/fixtures/calls"
+    # Sway centers the 800×500 Settings window at (240,166).
+    swaymsg -q seat seat0 cursor set 700 330
+    region="502,230 526x236"
+    wtype -s 1400 -k Page_Up -s 350
+    grim -g "$region" "$dest/wifi-first.png"
+    wtype -k Page_Down
+    wait_region wifi-second wifi-first different
+    echo up >&"${POINTER[1]}"
+    wait_region wifi-up wifi-first same
+    echo down >&"${POINTER[1]}"
+    wait_region wifi-down wifi-second same
+    echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
+fi

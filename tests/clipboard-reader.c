@@ -53,6 +53,7 @@ struct client {
     uint32_t xdg_name, xdg_ver, xdg_id;
     uint32_t seat_name, seat_ver, seat_id;
     uint32_t ddm_name, ddm_ver, ddm_id;
+    uint32_t virtual_pointer_name, virtual_pointer_ver;
 
     uint32_t surface_id;
     uint32_t xdg_surface_id;
@@ -539,6 +540,9 @@ static void dispatch_message(struct client *c, uint32_t obj_id, uint16_t opcode,
         } else if (strcmp(iface, "wl_data_device_manager") == 0) {
             c->ddm_name = name;
             c->ddm_ver = ver;
+        } else if (strcmp(iface, "zwlr_virtual_pointer_manager_v1") == 0) {
+            c->virtual_pointer_name = name;
+            c->virtual_pointer_ver = ver;
         }
         return;
     }
@@ -1121,16 +1125,58 @@ static bool handle_command_line(struct client *c, char *line) {
     return true;
 }
 
+/* The calculator review uses a private headless Sway seat. The virtual
+ * pointer keeps wl_pointer advertised even without a physical device. */
+static void headless_pointer(struct client *c) {
+    const char *backend = getenv("WLR_BACKENDS");
+    if (!backend || strcmp(backend, "headless") != 0 || !c->virtual_pointer_name) {
+        die("headless seat needs a virtual pointer manager");
+    }
+    uint32_t manager = bind_global(c, c->virtual_pointer_name, "zwlr_virtual_pointer_manager_v1",
+                                   c->virtual_pointer_ver, 1);
+    uint32_t pointer = alloc_id(c);
+    struct wire_buf wb;
+    wb_init(&wb, manager, 0); /* create_virtual_pointer */
+    wb_u32(&wb, 0); /* compositor chooses the seat */
+    wb_u32(&wb, pointer);
+    wb_send(c, &wb, NULL, 0);
+    wl_roundtrip(c);
+    puts("READY");
+    fflush(stdout);
+    char cmd[16];
+    while (fgets(cmd, sizeof(cmd), stdin)) {
+        bool wheel = strcmp(cmd, "up\n") == 0 || strcmp(cmd, "down\n") == 0;
+        if (!wheel && strcmp(cmd, "finger\n") != 0) die("unknown scroll step");
+        int step = strcmp(cmd, "down\n") == 0 ? 1 : -1;
+        int frames = wheel ? 1 : 4;
+        for (int frame = 0; frame < frames; frame++) {
+            wb_init(&wb, pointer, 5); /* axis_source */
+            wb_u32(&wb, wheel ? 0 : 1);
+            wb_send(c, &wb, NULL, 0);
+            wb_init(&wb, pointer, wheel ? 7 : 3); /* axis_discrete or axis */
+            wb_u32(&wb, (uint32_t)monotonic_ms());
+            wb_u32(&wb, 0); /* vertical */
+            wb_u32(&wb, (uint32_t)(step * (wheel ? 15 : 24) * 256));
+            if (wheel) wb_u32(&wb, (uint32_t)step);
+            wb_send(c, &wb, NULL, 0);
+            wb_init(&wb, pointer, 4); /* frame */
+            wb_send(c, &wb, NULL, 0);
+            wl_roundtrip(c);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
+    bool pointer_only = argc == 2 && strcmp(argv[1], "--headless-pointer") == 0;
     const char *title = "Clipboard Reader";
     const char *app_id = "finn-clipboard-reader";
-    for (int i = 1; i < argc; i++) {
+    for (int i = 1; !pointer_only && i < argc; i++) {
         if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
             title = argv[++i];
         } else if (strcmp(argv[i], "--app-id") == 0 && i + 1 < argc) {
             app_id = argv[++i];
         } else {
-            fprintf(stderr, "Usage: %s [--title TITLE] [--app-id ID]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--title TITLE] [--app-id ID] | --headless-pointer\n", argv[0]);
             return 2;
         }
     }
@@ -1148,6 +1194,12 @@ int main(int argc, char **argv) {
     wb_u32(&wb, c.reg_id);
     wb_send(&c, &wb, NULL, 0);
     wl_roundtrip(&c);
+
+    if (pointer_only) {
+        headless_pointer(&c);
+        close(c.fd);
+        return 0;
+    }
 
     if (!c.compositor_name || !c.shm_name || !c.xdg_name || !c.seat_name || !c.ddm_name) {
         die("compositor missing required Wayland globals");

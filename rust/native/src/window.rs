@@ -12,7 +12,7 @@ pub use winit::keyboard::{Key, NamedKey};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, MouseButton, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{ResizeDirection, Window, WindowId},
 };
@@ -381,8 +381,69 @@ pub trait Client {
     fn paint(&mut self, frame: &mut Frame, input: &mut Input, w: f32, h: f32);
     fn activate(&mut self, control: usize, input: &mut Input);
     fn key(&mut self, key: &Key, input: &mut Input);
+    /// Paged clients share Page Up/Down behavior with the wheel. A client
+    /// with independent scroll regions can route the logical position itself.
+    fn scroll_page(&mut self, _at: (f32, f32), page: NamedKey, input: &mut Input) {
+        self.key(&Key::Named(page), input);
+    }
     fn poll(&mut self) -> bool {
         false
+    }
+}
+
+#[derive(Default)]
+struct PageScroll {
+    amount: f64,
+    last: Option<Instant>,
+}
+
+impl PageScroll {
+    fn update(
+        &mut self,
+        now: Instant,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        scale: f64,
+    ) -> Option<NamedKey> {
+        // Wheel devices need not send an end event. Keep small movements
+        // together only during one continuous gesture in a single direction.
+        if phase != TouchPhase::Moved
+            || self
+                .last
+                .is_some_and(|t| now.saturating_duration_since(t) > Duration::from_millis(300))
+        {
+            *self = Self::default();
+        }
+        if matches!(phase, TouchPhase::Cancelled | TouchPhase::Ended) {
+            return None;
+        }
+        let (dx, dy) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
+            MouseScrollDelta::PixelDelta(p) if scale.is_finite() && scale > 0. => {
+                let pixels = 80. * scale;
+                (p.x / pixels, p.y / pixels)
+            }
+            _ => return None,
+        };
+        if !dx.is_finite() || !dy.is_finite() || dx.abs() >= dy.abs() {
+            *self = Self::default();
+            return None;
+        }
+        if self.amount.signum() != dy.signum() {
+            self.amount = 0.;
+        }
+        self.last = Some(now);
+        self.amount += dy;
+        if self.amount.abs() < 1. {
+            return None;
+        }
+        // A coalesced event must not jump past pages that were never shown.
+        self.amount = self.amount.fract();
+        Some(if dy > 0. {
+            NamedKey::PageUp
+        } else {
+            NamedKey::PageDown
+        })
     }
 }
 #[derive(Debug)]
@@ -447,6 +508,8 @@ struct App<C> {
     surface_size: (u32, u32),
     pixels: Option<Pixmap>,
     cursor: (f32, f32),
+    scroll: PageScroll,
+    modified: bool,
     theme: Theme,
     scheduler: FrameScheduler,
     error: Option<Box<dyn Error>>,
@@ -465,6 +528,8 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         surface_size: (0, 0),
         pixels: None,
         cursor: (-1., -1.),
+        scroll: PageScroll::default(),
+        modified: false,
         theme: Theme::load(),
         scheduler: FrameScheduler::new(now),
         error: None,
@@ -662,6 +727,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 return;
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.scroll = PageScroll::default();
                 i.pressed = Action::None;
                 let _ = i.sync_transitions(now, theme);
                 true
@@ -677,22 +743,41 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme)
             }
             WindowEvent::Focused(false) => {
+                self.scroll = PageScroll::default();
+                self.modified = false;
                 i.shift = false;
                 i.shortcut = false;
                 i.pressed = Action::None;
                 i.sync_transitions(now, theme)
             }
             WindowEvent::CursorLeft { .. } => {
+                self.scroll = PageScroll::default();
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.pressed = Action::None;
                 i.sync_transitions(now, theme)
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                if self.modified
+                    || i.pressed != Action::None
+                    || self.cursor.0 < 0.
+                    || self.cursor.1 < 54.
+                {
+                    self.scroll = PageScroll::default();
+                    return;
+                }
+                let Some(key) = self.scroll.update(now, delta, phase, win.scale_factor()) else {
+                    return;
+                };
+                self.client.scroll_page(self.cursor, key, i);
+                true
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state: ElementState::Pressed,
                 ..
             } => {
+                self.scroll = PageScroll::default();
                 let size = win.inner_size().to_logical::<f32>(win.scale_factor());
                 if self.cursor.0 > size.width - 12. && self.cursor.1 > size.height - 12. {
                     let _ = win.drag_resize_window(ResizeDirection::SouthEast);
@@ -737,11 +822,14 @@ impl<C: Client> ApplicationHandler for App<C> {
                 changed
             }
             WindowEvent::ModifiersChanged(s) => {
+                self.scroll = PageScroll::default();
+                self.modified = !s.state().is_empty();
                 i.shift = s.state().shift_key();
                 i.shortcut = s.state().control_key() || s.state().super_key();
                 return;
             }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                self.scroll = PageScroll::default();
                 match event.logical_key {
                     Key::Named(NamedKey::Tab) => {
                         let prev = i.focus;
@@ -786,6 +874,52 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_selects_one_page_per_vertical_step() {
+        let mut scroll = PageScroll::default();
+        let mut step = |x, y| {
+            scroll.update(
+                Instant::now(),
+                MouseScrollDelta::LineDelta(x, y),
+                TouchPhase::Moved,
+                1.,
+            )
+        };
+        assert_eq!(step(0., -1.), Some(NamedKey::PageDown));
+        assert_eq!(step(0., 4.), Some(NamedKey::PageUp));
+        assert_eq!(step(1., 0.), None);
+        assert_eq!(step(1., -0.5), None);
+        assert_eq!(step(0., f32::NAN), None);
+        assert_eq!(step(0., -0.5), None);
+        assert_eq!(step(0., 0.5), None);
+        assert_eq!(step(0., 0.5), Some(NamedKey::PageUp));
+    }
+
+    #[test]
+    fn touchpad_accumulates_logical_distance_only_within_a_gesture() {
+        use TouchPhase::*;
+        let now = Instant::now();
+        for scale in [1., 1.25, 2.] {
+            let mut scroll = PageScroll::default();
+            let mut step = |ms, y, phase| {
+                scroll.update(
+                    now + Duration::from_millis(ms),
+                    MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0., y * scale)),
+                    phase,
+                    scale,
+                )
+            };
+            assert_eq!(step(0, -60., Started), None);
+            assert_eq!(step(5, -20., Moved), Some(NamedKey::PageDown));
+            assert_eq!(step(10, -60., Moved), None);
+            assert_eq!(step(15, 0., Ended), None);
+            assert_eq!(step(20, -30., Moved), None);
+            assert_eq!(step(500, -60., Moved), None);
+            assert_eq!(step(510, 0., Cancelled), None);
+            assert_eq!(step(520, -30., Moved), None);
+        }
+    }
 
     #[test]
     fn themed_buttons_use_contrasting_ink_in_both_modes() {

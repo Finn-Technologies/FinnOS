@@ -53,10 +53,12 @@ python3 bench-native-windows.py bin --cycles 30
 Append `--scale 2` to both Wayland commands for a 2560×1664 virtual display.
 On slow emulated CPUs add `--settle 6` to allow for software rendering.
 Both modes normalize the JPEGs to 1280×832. The optional clipboard test
-uses Sway, wtype, grim and wl-paste in a new headless session.
+uses a C11 compiler, Sway with its virtual pointer protocol, wtype, grim
+and wl-paste in a new headless session. The optional Settings argument
+also checks wheel navigation with a private Wi-Fi fixture.
 
 ```sh
-bash check-native-calculator.sh bin/finn-calculator-native clipboard
+bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native
 ```
 
 To test Calculator and Settings clipboard ownership and transfers in the software compositor
