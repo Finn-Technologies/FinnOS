@@ -74,6 +74,14 @@ client receives a frame callback. It does not connect to an installed seat.
 python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 30
 ```
 
+To check page routing, supply a matching build of the Rust session broker.
+This mode uses a temporary registry and records launch arguments without
+opening installed apps.
+
+```sh
+python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
+```
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.

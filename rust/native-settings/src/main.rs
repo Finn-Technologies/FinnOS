@@ -32,6 +32,82 @@ const SOUND: usize = 6;
 const ABOUT: usize = 7;
 const MENU: usize = SEARCH + 1;
 
+fn is_native(page: usize) -> bool {
+    matches!(page, NETWORK | ABOUT | SOUND | APPEARANCE)
+}
+
+// Keep the existing Settings registration until every destination is native.
+// Only forward known page keys, never a raw argument from the command line.
+fn launch_full(page: &str) -> std::io::Result<()> {
+    finn_session_client::launch("settings", Some(&format!("--page={page}")))
+}
+
+#[derive(Debug, PartialEq)]
+enum Start {
+    Native(usize),
+    Full(&'static str),
+    Snapshot(String, bool),
+    Version,
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static str> {
+    let Some(first) = args.next() else {
+        return Ok(Start::Native(ABOUT));
+    };
+    let start = match first.as_str() {
+        "--version" => Start::Version,
+        "--snapshot" => {
+            let path = args
+                .next()
+                .filter(|s| !s.is_empty())
+                .ok_or("Missing PNG path")?;
+            let dark = match args.next().as_deref() {
+                None => false,
+                Some("--dark") => true,
+                _ => return Err("Expected --snapshot OUTPUT.png [--dark]"),
+            };
+            Start::Snapshot(path, dark)
+        }
+        arg => {
+            let key = match arg {
+                "--page" | "-p" => args.next().ok_or("Missing page key")?,
+                _ => arg
+                    .strip_prefix("--page=")
+                    .ok_or("Expected --page=KEY or --snapshot OUTPUT.png [--dark]")?
+                    .to_owned(),
+            };
+            let key = key.trim().to_ascii_lowercase();
+            if let Some(id) = PAGES.iter().position(|p| p.1 == key) {
+                if is_native(id) {
+                    Start::Native(id)
+                } else {
+                    Start::Full(PAGES[id].1)
+                }
+            } else {
+                let page = [
+                    "language",
+                    "keyboard",
+                    "mouse",
+                    "users",
+                    "deepsystem",
+                    "power",
+                    "updates",
+                    "privacy",
+                    "compat",
+                ]
+                .into_iter()
+                .find(|&page| page == key)
+                .ok_or("Unknown Settings page")?;
+                Start::Full(page)
+            }
+        }
+    };
+    if args.next().is_some() {
+        return Err("Unexpected extra argument");
+    }
+    Ok(start)
+}
+
 struct Settings {
     facts: Facts,
     page: usize,
@@ -62,6 +138,17 @@ impl Settings {
             let q = self.query.to_lowercase().replace('-', "");
             label.to_lowercase().replace('-', "").contains(&q) || key.contains(&q)
         })
+    }
+    fn open(&mut self, page: usize) {
+        self.page = page;
+        self.menu = false;
+        self.query.clear();
+        match page {
+            NETWORK => self.network.refresh(),
+            SOUND => self.audio.refresh(),
+            ABOUT => self.facts = Facts::read(),
+            _ => {}
+        }
     }
     fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
         let width = sidebar - 2. * SP_3;
@@ -324,17 +411,8 @@ impl Client for Settings {
             return;
         }
         self.error = None;
-        if matches!(id, NETWORK | ABOUT | SOUND | APPEARANCE) && !more {
-            self.page = id;
-            self.menu = false;
-            self.query.clear();
-            if id == NETWORK {
-                self.network.refresh()
-            } else if id == SOUND {
-                self.audio.refresh()
-            } else if id == ABOUT {
-                self.facts = Facts::read();
-            }
+        if is_native(id) && !more {
+            self.open(id);
             i.focus = Action::None;
             return;
         }
@@ -342,10 +420,7 @@ impl Client for Settings {
         self.pending = Some(rx);
         let page = PAGES[if more { self.page } else { id }].1;
         std::thread::spawn(move || {
-            let _ = tx.send(
-                finn_session_client::launch("settings", Some(&format!("--page={page}")))
-                    .map_err(|e| format!("Cannot open Settings — {e}")),
-            );
+            let _ = tx.send(launch_full(page).map_err(|e| format!("Cannot open Settings — {e}")));
         });
     }
     fn poll(&mut self) -> bool {
@@ -404,35 +479,77 @@ impl Client for Settings {
     }
 }
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
-    let mut settings = Settings::new();
-    if let Some(arg) = args.next() {
-        if arg != "--snapshot" {
-            return Err("Expected --snapshot OUTPUT.png [--dark]".into());
+    match parse_args(std::env::args().skip(1))? {
+        Start::Full(page) => launch_full(page)?,
+        Start::Version => println!("finn-settings-native {}", env!("CARGO_PKG_VERSION")),
+        Start::Native(page) => {
+            let mut settings = Settings::new();
+            if page != ABOUT {
+                settings.open(page);
+            }
+            return window::run("Settings", settings);
         }
-        let output = args.next().ok_or("Missing PNG path")?;
-        let mut renderer = Renderer::new()?;
-        let mut f = renderer
-            .frame(
-                800,
-                500,
-                1.,
-                Theme {
-                    dark: args.any(|s| s == "--dark"),
-                    ..Default::default()
-                },
-            )
-            .ok_or("Cannot allocate frame")?;
-        settings.paint(&mut f, &mut Input::default(), 800., 500.);
-        f.pixels.save_png(output)?;
-        return Ok(());
+        Start::Snapshot(output, dark) => {
+            let mut renderer = Renderer::new()?;
+            let mut f = renderer
+                .frame(
+                    800,
+                    500,
+                    1.,
+                    Theme {
+                        dark,
+                        ..Default::default()
+                    },
+                )
+                .ok_or("Cannot allocate frame")?;
+            Settings::new().paint(&mut f, &mut Input::default(), 800., 500.);
+            f.pixels.save_png(output)?;
+        }
     }
-    window::run("Settings", settings)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn start(args: &[&str]) -> Result<Start, &'static str> {
+        parse_args(args.iter().map(|s| s.to_string()))
+    }
+    #[test]
+    fn launch_routes_are_normalized_and_keep_unported_pages() {
+        assert_eq!(start(&[]), Ok(Start::Native(ABOUT)));
+        assert_eq!(start(&["--page", " Sound "]), Ok(Start::Native(SOUND)));
+        assert_eq!(start(&["-p", "APPEARANCE"]), Ok(Start::Native(APPEARANCE)));
+        for (id, page) in PAGES.iter().enumerate() {
+            let route = if is_native(id) {
+                Start::Native(id)
+            } else {
+                Start::Full(page.1)
+            };
+            assert_eq!(start(&[&format!("--page={}", page.1)]), Ok(route));
+        }
+        assert_eq!(start(&["--page=keyboard"]), Ok(Start::Full("keyboard")));
+        assert_eq!(
+            start(&["--snapshot", "a.png", "--dark"]),
+            Ok(Start::Snapshot("a.png".into(), true))
+        );
+    }
+    #[test]
+    fn invalid_options_never_reach_the_session_or_write_a_snapshot() {
+        for invalid in [
+            &["--page"][..],
+            &["--page="],
+            &["--page=missing"],
+            &["--page=wifi\nsound"],
+            &["--page=wifi", "--page=sound"],
+            &["--dark"],
+            &["--snapshot"],
+            &["--snapshot", "image", "--page=wifi"],
+            &["--snapshot", "image", "--dark", "--bad"],
+        ] {
+            assert!(start(invalid).is_err(), "{invalid:?}");
+        }
+    }
     #[test]
     fn layout_scales_once_and_uses_matching_hit_targets() {
         let mut r = Renderer::new().unwrap();

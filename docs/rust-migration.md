@@ -203,8 +203,37 @@ needed to investigate the separate server failure.
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [ ] About, Sound, Network and Appearance have native views. Four sidebar destinations and the full Network, Sound and Appearance buttons request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [x] About, Sound, Network and Appearance open natively with `--page=KEY`,
+  `--page KEY` or `-p KEY`. For other known destinations the review client
+  asks the session to launch the registered Settings with a single normalized
+  argument. Unknown pages and extra arguments fail before dispatch. Snapshot
+  mode stays isolated from the session.
+- [ ] The installed ARM64 Display handoff passed earlier. Recheck the other
+  pages in a real session. Keep the existing app registered while any route
+  delegates to it. Additional pages, translation, assistive technology, font
+  fallback and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
+
+### Settings routing
+
+Build the review executables and `finn-session-rs` from the same checkout.
+Run the private broker test as a regular user.
+
+```sh
+cargo build --locked --manifest-path rust/Cargo.toml -p finn-session-client --bin finn-session-rs
+python3 tests/check-native-wayland.py rust/target/release build/routes \
+    --session-broker rust/target/debug/finn-session-rs
+```
+
+The Rust compositor and MCP drive the sidebar, search and full-settings
+buttons. A temporary registry points to an argument recorder. It checks
+the missing-app error, keyboard retry, four sidebar destinations, three
+full-settings buttons, nine other page keys and invalid arguments.
+The resulting `launches.json` and screenshots cover dispatch only. They
+cannot verify which page a running copy of the installed app displays.
+The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
+and AArch64 under QEMU user mode at 1× light. The recorder ran on the
+host. Both clients, MCP, compositor and broker used target builds.
 
 ### Sound
 

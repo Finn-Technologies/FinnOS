@@ -11,6 +11,7 @@ import re
 import select
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -204,7 +205,102 @@ def qt_disconnects(compositor, bin_dir, root, cycles):
         print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
 
 
-def review(bin_dir, destination, dark, root, scale, settle):
+def settings_routes(broker, client, desktop, env, root, pause, changed):
+    """Exercise the real user broker, dispatching only to a private argv recorder."""
+    from PIL import Image
+
+    marker = root / "installed"
+    registry = root / "registry"
+    recorder = root / "record.py"
+    output = root / "received"
+    recorder.write_text(
+        "import json, pathlib, sys\n"
+        "with pathlib.Path(__file__).with_name('received').open('a') as log:\n"
+        "    print(json.dumps(sys.argv[1:]), file=log)\n"
+    )
+    registry.write_text(f'settings|Settings|settings.svg|"{sys.executable}" "{recorder}"|Settings\n')
+    output.touch()
+    expected = []
+
+    def received(page):
+        expected.append(["--page=" + page])
+
+        def check():
+            rows = [json.loads(line) for line in output.read_text().splitlines()]
+            if rows != expected[:len(rows)]:
+                raise RuntimeError(f"Unexpected launch arguments: {rows}")
+            return rows == expected
+
+        wait_until(check, f"Missing Settings request for {page}")
+        print(f"Received --page={page}", flush=True)
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    with process([broker, "--socket", env["FINN_SESSION_SOCK"], "--registry", registry,
+                  "--installed", marker], env):
+        wait_until(lambda: Path(env["FINN_SESSION_SOCK"]).is_socket(), "No private user broker")
+        with process([client, "--page=about"], env) as settings:
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            pause(0.6)
+            about = desktop.capture("route-about")
+            # The app is absent initially. Confirm the error and retry in the
+            # same window after changing only the private installed marker.
+            desktop.act(click(320, 298))
+            pause(1.3)
+            footer = (502, 640, 1028, 664)
+
+            def error_visible(data):
+                with Image.open(io.BytesIO(data)) as frame:
+                    pixels = frame.crop(footer).convert("RGB")
+                    values = (pixels.getpixel((x, y)) for y in range(pixels.height)
+                              for x in range(pixels.width))
+                    return sum(r - max(g, b) > 35 for r, g, b in values) > 30
+
+            desktop.capture("route-unavailable", error_visible)
+            if output.stat().st_size:
+                raise RuntimeError("Uninstalled app received a launch request")
+            marker.write_text("settings\n")
+            desktop.act(key("Ctrl+F"), dict(action="type", text="wifi"), key("Enter"))
+            received("wifi")
+            pause(1.3)
+            desktop.act(key("Escape"))
+            has_message = changed(about, footer, 0.5)
+            desktop.capture("route-retry", lambda data: not has_message(data))
+            pause(0.4)
+            for page, y in (("bluetooth", 339), ("general", 436), ("displays", 518)):
+                desktop.act(click(320, y))
+                received(page)
+                pause(1.3)
+            desktop.act(click(1020, 186))
+            if settings.wait(timeout=30):
+                raise RuntimeError("Settings failed during sidebar routing")
+            wait_until(lambda: not desktop.windows(), "Settings route surface leaked")
+        for page, y in (("network", 539), ("appearance", 552), ("sound", 539)):
+            with process([client, "--page=" + page], env) as settings:
+                desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+                pause(1.3)
+                desktop.capture("route-" + page)
+                desktop.act(click(720, y))
+                received(page)
+                desktop.act(click(1020, 186))
+                if settings.wait(timeout=30):
+                    raise RuntimeError(f"Settings failed on {page}")
+                wait_until(lambda: not desktop.windows(), f"Surface leaked on {page}")
+        for page in ("language", "mouse", "users", "deepsystem", "power", "keyboard",
+                     "privacy", "compat", "updates"):
+            subprocess.run([client, "--page=" + page], env=env, timeout=20, check=True)
+            received(page)
+        for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"]):
+            if not subprocess.run([client, *invalid], env=env, timeout=20,
+                                  stderr=subprocess.PIPE).returncode:
+                raise RuntimeError("Bad Settings arguments accepted")
+        if [json.loads(line) for line in output.read_text().splitlines()] != expected:
+            raise RuntimeError("Extra Settings launch request")
+        (desktop.destination / "launches.json").write_text(json.dumps(expected, indent=2))
+
+
+def review(bin_dir, destination, dark, root, scale, settle, broker=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -229,8 +325,11 @@ def review(bin_dir, destination, dark, root, scale, settle):
     marker.write_text(f"review\n{os.getuid()}\n")
     path = root / "wayland"
     env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
+               XDG_CONFIG_HOME=str(root / ".config"), XDG_CACHE_HOME=str(root / ".cache"),
                FINN_SESSION_SOCK=str(root / "session.sock"),
                WAYLAND_DISPLAY=str(path), FINN_WAYLAND_SOCK=str(path))
+    for key in ("WAYLAND_SOCKET", "DISPLAY", "NOTIFY_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
+        env.pop(key, None)
     server = [bin_dir / "finn-comp-rs", "--headless", "--socket", path,
               "--state-dir", root, "--login-marker", marker, "--width", str(1280 * scale),
               "--height", str(832 * scale), "--scale", str(scale), "--dark" if dark else "--light"]
@@ -240,6 +339,9 @@ def review(bin_dir, destination, dark, root, scale, settle):
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if broker:
+            return settings_routes(broker, bin_dir / "finn-settings-native", desktop, env,
+                                   root, pause, changed)
         rest = desktop.capture("wallpaper")
         settings = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
         normal = dict(x=240, y=166, width=800, height=500, maximized=False, minimized=False)
@@ -342,6 +444,8 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
     parser.add_argument("--qt-compositor", type=Path,
                         help="run a separate offscreen disconnect test with a built Qt finn-comp")
+    parser.add_argument("--session-broker", type=Path,
+                        help="check Settings routes with a private finn-session-rs and test registry")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -352,7 +456,7 @@ if __name__ == "__main__":
         parser.error("--cycles requires --qt-compositor and a positive count")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
-            if args.output or args.dark or args.scale != 1 or args.settle:
+            if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
                 parser.error("Capture options cannot be combined with --qt-compositor")
             qt_disconnects(args.qt_compositor.resolve(), args.bin_dir.resolve(),
                            Path(runtime), args.cycles or 10)
@@ -360,4 +464,5 @@ if __name__ == "__main__":
             if not args.output:
                 parser.error("Specify a capture directory or --qt-compositor")
             args.output.mkdir(parents=True, exist_ok=True)
-            review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle)
+            review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
+                   args.session_broker.resolve() if args.session_broker else None)
