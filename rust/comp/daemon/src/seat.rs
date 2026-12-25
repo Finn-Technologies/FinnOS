@@ -2,7 +2,6 @@
 use super::{ClientConn, CompositorState, ObjKind, WireBuf};
 use finn_comp_core::{SceneLayer, Target};
 use std::os::fd::AsRawFd;
-use std::sync::OnceLock;
 
 pub(super) enum Action {
     Pointer(i32, i32, u32, i32),
@@ -14,16 +13,21 @@ pub(super) struct Request {
     pub action: Action,
 }
 
-// The virtual seat currently uses evdev with the US keymap. Do not advertise a
-// keyboard if the guest cannot compile its installed XKB definitions.
-pub(super) fn keymap() -> Option<&'static [u8]> {
-    static KEYMAP: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    KEYMAP
+// A process may host multiple test displays. Never reuse another seat's map.
+pub(crate) fn keymap(state: &CompositorState) -> Option<&[u8]> {
+    state
+        .keymap
         .get_or_init(|| {
-            let output = std::process::Command::new("xkbcli")
-                .args(["compile-keymap", "--layout", "us"])
-                .output()
-                .ok()?;
+            let mut cmd = std::process::Command::new("xkbcli");
+            cmd.args(["compile-keymap", "--layout", &state.keyboard_layout])
+                .env_remove("XKB_DEFAULT_VARIANT")
+                .env_remove("XKB_DEFAULT_OPTIONS")
+                .env_remove("XKB_DEFAULT_MODEL")
+                .env_remove("XKB_DEFAULT_RULES");
+            if !state.keyboard_variant.is_empty() {
+                cmd.args(["--variant", &state.keyboard_variant]);
+            }
+            let output = cmd.output().ok()?;
             if !output.status.success() || !output.stdout.starts_with(b"xkb_keymap") {
                 return None;
             }
@@ -35,8 +39,8 @@ pub(super) fn keymap() -> Option<&'static [u8]> {
 }
 
 impl ClientConn {
-    pub(super) fn bind_keyboard(&mut self, id: u32, version: u32) {
-        let Some(map) = keymap() else {
+    pub(super) fn bind_keyboard(&mut self, id: u32, version: u32, state: &CompositorState) {
+        let Some(map) = keymap(state) else {
             return self.send_error(id, 0, "XKB keymap unavailable");
         };
         let Ok(fd) = super::create_memfd(map) else {

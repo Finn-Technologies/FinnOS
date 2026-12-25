@@ -14,6 +14,7 @@
 mod selection;
 #[path = "seat.rs"]
 mod seat;
+pub(crate) use seat::keymap;
 
 use crate::{blur_cache::BlurCache, state::CompositorState};
 use finn_comp_core::{Rect, SceneLayer};
@@ -496,7 +497,7 @@ fn dispatch_message(
                 }
                 (GLOBAL_SEAT, "wl_seat") => {
                     let mut cap = WireBuf::new(new_id, 0); // capabilities: pointer | keyboard
-                    cap.u32(if seat::keymap().is_some() { 3 } else { 1 });
+                    cap.u32(if seat::keymap(state).is_some() { 3 } else { 1 });
                     conn.send(cap.finish(), &[]);
                     if _ver >= 2 {
                     let mut nm = WireBuf::new(new_id, 1); // name
@@ -552,7 +553,7 @@ fn dispatch_message(
         }
         ObjKind::Seat(version) if opcode == 1 => {
             if let Some(id) = r.u32() {
-                conn.bind_keyboard(id, version);
+                conn.bind_keyboard(id, version, state);
             }
         }
         ObjKind::Pointer(_, _) if opcode == 1 => {
@@ -1000,8 +1001,9 @@ fn handle_finn_desktop(
     match op {
         OP_CHECK => {
             let mut kb = WireBuf::new(obj_id, 2); // keyboard
-            kb.string(&state.keyboard_layout);
-            kb.string(&state.keyboard_variant);
+            let available = seat::keymap(state).is_some();
+            kb.string(if available { &state.keyboard_layout } else { "" });
+            kb.string(if available { &state.keyboard_variant } else { "" });
             conn.send(kb.finish(), &[]);
             send_done(conn, "", ow, oh, cur_d);
         }

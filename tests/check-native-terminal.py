@@ -38,7 +38,7 @@ def verify_trace(trace):
         raise RuntimeError(f"Missing Wayland seat trace entries: {', '.join(missing)}\n{trace}")
 
 
-def smoke(bin_dir, root, test_bin, vte_lib_dir, settle):
+def smoke(bin_dir, root, test_bin, vte_lib_dir, settle, layout):
     os.chmod(root, 0o700)
     marker = root / "login-user"
     marker.write_text(f"review\n{os.getuid()}\n")
@@ -65,6 +65,7 @@ def smoke(bin_dir, root, test_bin, vte_lib_dir, settle):
     server_cmd = [
         bin_dir / "finn-comp-rs",
         "--headless",
+        "--layout", layout,
         "--socket",
         path,
         "--state-dir",
@@ -173,7 +174,7 @@ def smoke(bin_dir, root, test_bin, vte_lib_dir, settle):
         wait_until(lambda: not desktop.windows(), "Client surface leaked after close")
         err_fh.flush()
         verify_trace(client_err.read_text(errors="replace"))
-    print("Verified GTK Wayland seat, keyboard keymap, and real shell input sentinel")
+    print(f"Verified GTK Wayland seat, {layout} keyboard keymap, and real shell input sentinel")
 
 
 if __name__ == "__main__":
@@ -181,6 +182,7 @@ if __name__ == "__main__":
     parser.add_argument("bin_dir", type=Path, help="directory containing finn-comp-rs, finn-mcp, and finn-desktop-rs")
     parser.add_argument("--test-bin", type=Path, default=None, help="optional finn-desktop-rs test binary to run terminal::launch_shell")
     parser.add_argument("--vte-lib-dir", type=Path, default=None, help="optional directory containing libvte-2.91.so.0")
+    parser.add_argument("--layout", default="us")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds before typing on slow emulators")
     args = parser.parse_args()
@@ -193,4 +195,5 @@ if __name__ == "__main__":
             args.test_bin.resolve() if args.test_bin else None,
             args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
             args.settle,
+            args.layout,
         )

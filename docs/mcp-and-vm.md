@@ -166,3 +166,18 @@ Save work and reboot. From a signed-in desktop, check the Wayland section
 of `eglinfo -B` for VirGL and run `vkcube --wsi wayland --c 60` to verify
 presentation on Venus. If the display fails, remove the override over SSH,
 run `sudo systemctl daemon-reload` and reboot.
+
+### Virtual keyboard layouts
+
+The Linux Rust compositor accepts a single XKB layout and optional variant,
+for example `finn-comp-rs --headless --layout de --variant nodeadkeys`.
+It requires xkbcli and the matching keyboard definitions. An explicitly
+requested map that cannot compile stops startup. Without options the virtual
+seat requests US and offers only a pointer if the keyboard is unavailable.
+
+The Rust MCP client resolves character keys using the layout and variant
+returned by the unlocked compositor. For nondefault maps it loads libxkbcommon
+and looks up unmodified, Shift, AltGr and Shift+AltGr keys before sending the
+batch. It rejects unmappable text. Compose sequences, IMEs, multiple active
+groups and live keymap changes are still unsupported. For a live VTE check,
+run `tests/check-native-terminal.py` with Python and add `--layout de`.

@@ -10,6 +10,9 @@
 //! Speaks `finn_desktop_v1` directly over the Wayland UNIX socket via
 //! `finn_tools_rs::wayland_desktop` (zero C headers) and `finn-session-client`.
 
+#[path = "finn_mcp/keyboard.rs"]
+mod keyboard;
+
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use finn_tools_rs::wayland_desktop::{
@@ -631,7 +634,7 @@ fn ascii_us_evdev(c: char) -> Option<(i32, i32)> {
     Some((code, shift))
 }
 
-fn parse_chord(chord: &str) -> Result<(i32, i32), String> {
+fn parse_chord(chord: &str, codes: Option<&keyboard::Codes>) -> Result<(i32, i32), String> {
     let lower = chord.to_ascii_lowercase();
     let mut parts: Vec<&str> = lower.split('+').collect();
     let key = parts.pop().unwrap_or("");
@@ -648,10 +651,14 @@ fn parse_chord(chord: &str) -> Result<(i32, i32), String> {
     if let Some(code) = named_key_code(key) {
         return Ok((code, mods));
     }
-    if key.len() == 1 {
+    if key.chars().count() == 1 {
         let ch = key.chars().next().unwrap();
-        if let Some((code, s)) = ascii_us_evdev(ch) {
-            return Ok((code, mods | s));
+        if !ch.is_control() {
+            // Syntax validation precedes the authorized OP_CHECK request.
+            let Some(keys) = codes else { return Ok((0, mods)) };
+            if let Some(&(code, s)) = keys.get(&ch) {
+                return Ok((code, mods | s));
+            }
         }
     }
     Err(format!("Unknown key '{key}'"))
@@ -708,13 +715,15 @@ fn validate_tool_call(name: &str, args: &Value) -> Result<(), String> {
                         "key" => {
                             let chord = step.get("chord").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 512)
                                 .ok_or("Invalid chord")?;
-                            parse_chord(chord)?;
+                            parse_chord(chord, None)?;
                         }
                         "type" => {
                             let text = step.get("text").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 512)
                                 .ok_or("Invalid text")?;
                             for ch in text.chars() {
-                                ascii_us_evdev(ch).ok_or_else(|| format!("Unsupported character '{ch}'"))?;
+                                if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                                    return Err("Unsupported control character".into());
+                                }
                             }
                         }
                         "wait" => {
@@ -869,6 +878,24 @@ impl Server {
                     .filter(|s| !s.is_empty() && s.len() <= 64)
                     .ok_or("Invalid steps batch")?;
                 let check = self.ensure_desktop()?.perform(OP_CHECK, 0, 0, 0, 0)?;
+                let keys = if steps.iter().any(|step| matches!(step["action"].as_str(), Some("key" | "type"))) {
+                    keyboard::codes(&check.layout, &check.variant)?
+                } else {
+                    BTreeMap::new()
+                };
+                for step in steps {
+                    match step["action"].as_str() {
+                        Some("key") => { parse_chord(step["chord"].as_str().ok_or("missing chord")?, Some(&keys))?; }
+                        Some("type") => {
+                            for ch in step["text"].as_str().ok_or("missing text")?.chars() {
+                                if !keys.contains_key(&ch) {
+                                    return Err(format!("Unsupported character '{ch}'"));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 let mut total_wait = 0u64;
                 for step in steps {
                     let act = step.get("action").and_then(|v| v.as_str()).unwrap_or("");
@@ -895,14 +922,13 @@ impl Server {
                         }
                         "key" => {
                             let chord = step["chord"].as_str().ok_or("missing chord")?;
-                            let (code, mods) = parse_chord(chord)?;
+                            let (code, mods) = parse_chord(chord, Some(&keys))?;
                             self.ensure_desktop()?.perform(OP_KEY, code, mods, 0, 0)?;
                         }
                         "type" => {
                             let text = step["text"].as_str().ok_or("missing text")?;
                             for ch in text.chars() {
-                                let (code, mods) = ascii_us_evdev(ch)
-                                    .ok_or_else(|| format!("Unsupported character '{ch}'"))?;
+                                let (code, mods) = keys[&ch];
                                 self.ensure_desktop()?.perform(OP_KEY, code, mods, 0, 0)?;
                             }
                         }
@@ -1051,10 +1077,11 @@ mod tests {
 
     #[test]
     fn parse_chord_handles_mods_and_named_keys() {
-        assert_eq!(parse_chord("Ctrl+A").unwrap(), (30, 2));
-        assert_eq!(parse_chord("Enter").unwrap(), (28, 0));
-        assert_eq!(parse_chord("Shift+F5").unwrap(), (63, 1));
-        assert!(parse_chord("Bogus+A").is_err());
+        let keys = keyboard::codes("us", "").unwrap();
+        assert_eq!(parse_chord("Ctrl+A", Some(&keys)).unwrap(), (30, 2));
+        assert_eq!(parse_chord("Enter", Some(&keys)).unwrap(), (28, 0));
+        assert_eq!(parse_chord("Shift+F5", Some(&keys)).unwrap(), (63, 1));
+        assert!(parse_chord("Bogus+A", Some(&keys)).is_err());
     }
 
     #[test]

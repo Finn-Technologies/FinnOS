@@ -47,3 +47,6 @@ path = "src/bin/finn-update.rs"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["webp"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xkbcommon-dl = "0.4"

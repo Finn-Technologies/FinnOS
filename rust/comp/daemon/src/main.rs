@@ -54,6 +54,8 @@ fn main() -> io::Result<()> {
     let mut reduced_motion = false;
     let mut headless = false;
     let mut want_drm = false;
+    let mut layout = None;
+    let mut variant = None;
 
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
@@ -62,7 +64,7 @@ fn main() -> io::Result<()> {
             "-h" | "--help" => {
                 println!(
                     "usage: finn-comp-rs [--socket PATH] [--state-dir DIR] [--login-marker PATH] \
-                     [--width N] [--height N] [--scale N] [--light|--dark] [--reduced-motion] [--headless]"
+                     [--layout NAME] [--variant NAME] [--width N] [--height N] [--scale N] [--light|--dark] [--reduced-motion] [--headless]"
                 );
                 return Ok(());
             }
@@ -85,29 +87,43 @@ fn main() -> io::Result<()> {
             "--login-marker" => {
                 i += 1;
                 login_marker = PathBuf::from(args.get(i).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "--login-marker requires a path")
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "--login-marker requires a path",
+                    )
                 })?);
             }
             "--width" => {
                 i += 1;
-                width = args
-                    .get(i)
-                    .and_then(|s| s.parse().ok())
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid --width"))?;
+                width = args.get(i).and_then(|s| s.parse().ok()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid --width")
+                })?;
             }
             "--height" => {
                 i += 1;
-                height = args
-                    .get(i)
-                    .and_then(|s| s.parse().ok())
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid --height"))?;
+                height = args.get(i).and_then(|s| s.parse().ok()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid --height")
+                })?;
             }
             "--scale" => {
                 i += 1;
-                scale = args
-                    .get(i)
-                    .and_then(|s| s.parse().ok())
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid --scale"))?;
+                scale = args.get(i).and_then(|s| s.parse().ok()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid --scale")
+                })?;
+            }
+            "--layout" | "--variant" => {
+                let name = args
+                    .get(i + 1)
+                    .filter(|s| valid_xkb_name(s))
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, format!("invalid {}", args[i]))
+                    })?;
+                if args[i] == "--layout" {
+                    layout = Some(name.clone());
+                } else {
+                    variant = Some(name.clone());
+                }
+                i += 1;
             }
             "--light" => dark = false,
             "--dark" => dark = true,
@@ -143,7 +159,36 @@ fn main() -> io::Result<()> {
         dark,
         reduced_motion,
     );
+    if layout.is_some() || variant.is_some() {
+        if let Some(name) = layout {
+            state.keyboard_layout = name;
+        }
+        state.keyboard_variant = variant.unwrap_or_default();
+        if wayland::keymap(&state).is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "xkbcli could not compile the requested keyboard layout and variant",
+            ));
+        }
+    }
     let mut blur_cache = BlurCache::with_wallpaper(64, wallpaper::desktop);
     let socket = wayland::bind_wayland_socket(&socket_path)?;
     wayland::run_server(socket, &mut state, &mut blur_cache, &SHUTDOWN)
+}
+
+fn valid_xkb_name(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+#[test]
+fn accepts_single_xkb_names_only() {
+    for name in ["de", "nodeadkeys", "dvorak-intl", "altgr_weur"] {
+        assert!(valid_xkb_name(name));
+    }
+    for name in ["", "--help", "../us", "us,de", "us+de", "de(nodeadkeys)"] {
+        assert!(!valid_xkb_name(name));
+    }
 }
