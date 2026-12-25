@@ -112,6 +112,27 @@ needed to investigate the separate server failure.
   `python3 tests/check-native-terminal.py BIN_DIR --test-bin DESKTOP_TEST_BIN`.
   Use the executable from `cargo test --locked -p finn-desktop-rs --no-run`
   and optionally `--vte-lib-dir DIR` for an extracted VTE runtime.
+- [x] The GTK terminal preview enables Copy for a selection and Paste
+  for a running shell. Ctrl+Shift+A selects output. Ctrl+Shift+C and
+  Ctrl+Shift+V use the same controls as the toolbar. On VTE 0.70 or
+  newer the client offers selected text without GTK's clipboard-storage
+  hint. In the earlier copy path GTK offered `SAVE_TARGETS` on an
+  already-used source and the Rust compositor disconnected the terminal.
+  Older VTE retains its original copy path and needs a separate check.
+- [x] Run `tests/check-native-clipboard.py BIN_DIR --terminal-bin DESKTOP
+  --require-terminal` on a private seat. Calculator's offer survives
+  Copy without a selection. Ctrl+C interrupts a foreground job. After
+  shell exit the preview sends no paste request and the independent reader
+  receives selected output until the window closes. These checks passed
+  on x86_64 and on AArch64 under QEMU user mode with GTK 3 and VTE 0.80.
+  The shell and independent reader ran on the host. This exercises the
+  desktop preview only. The separate production Terminal remains in place.
+- [ ] Reconcile the existing standalone System UI lockfile before export.
+  At `daab4de` with SDK `d496f1f`, Cargo 1.101 rejects the unchanged
+  workspace with `--frozen`. An offline resolution in a disposable copy
+  removed unused bitflags 1.3.2 and added no packages. The preview built
+  with this resolution and the updated terminal module. Neither checkout
+  needs a lockfile change to run the integrated preview.
 - [x] Forward the requested MIME type and pipe to the live source. Require
   a focused, authorized recipient and a current offer. Reject stale serials
   and retire ownership on disconnect, lock or logout. The ARM64 daemon

@@ -5,12 +5,16 @@ use gtk::{
 };
 use libloading::Library;
 use std::{
+    cell::Cell,
     ffi::{c_char, c_int, c_void, CStr, CString},
     ptr,
+    rc::Rc,
     sync::OnceLock,
 };
 
 type Terminal = *mut gtk::ffi::GtkWidget;
+type SelectedText = unsafe extern "C" fn(Terminal, c_int) -> *mut c_char;
+const VTE_FORMAT_TEXT: c_int = 1;
 type Completion = unsafe extern "C" fn(Terminal, c_int, *mut glib::ffi::GError, *mut c_void);
 type Spawn = unsafe extern "C" fn(
     Terminal,
@@ -33,7 +37,10 @@ struct Api {
     shell: unsafe extern "C" fn() -> *mut c_char,
     spawn: Spawn,
     copy: unsafe extern "C" fn(Terminal, c_int),
+    selected_text: Option<SelectedText>,
     paste: unsafe extern "C" fn(Terminal),
+    select_all: unsafe extern "C" fn(Terminal),
+    has_selection: unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean,
     _library: Library,
 }
 
@@ -47,10 +54,40 @@ impl Api {
                 shell: *lib.get(b"vte_get_user_shell\0")?,
                 spawn: *lib.get(b"vte_terminal_spawn_async\0")?,
                 copy: *lib.get(b"vte_terminal_copy_clipboard_format\0")?,
+                // Older GTK 3 distributions predate this VTE 0.70 API.
+                selected_text: lib
+                    .get(b"vte_terminal_get_text_selected\0")
+                    .ok()
+                    .map(|f| *f),
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
+                select_all: *lib.get(b"vte_terminal_select_all\0")?,
+                has_selection: *lib.get(b"vte_terminal_get_has_selection\0")?,
                 _library: lib,
             })
         }
+    }
+
+    unsafe fn offer_selection(&self, terminal: Terminal) -> bool {
+        let Some(read) = self.selected_text else {
+            unsafe { (self.copy)(terminal, VTE_FORMAT_TEXT) };
+            return true;
+        };
+        // VTE returns newly allocated UTF-8, or null for an empty selection.
+        let raw = unsafe { read(terminal, VTE_FORMAT_TEXT) };
+        if raw.is_null() {
+            return false;
+        }
+        let text: glib::GString = unsafe { from_glib_full(raw) };
+        // The GTK persistence hint appends SAVE_TARGETS to a source already
+        // in use. Offer the immutable text once, without requesting storage.
+        let targets = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+            .map(|name| gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 0));
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_with_data(
+            &targets,
+            move |_, selection, _| {
+                selection.set_text(&text);
+            },
+        )
     }
 }
 
@@ -59,6 +96,8 @@ static VTE: OnceLock<Result<Api, libloading::Error>> = OnceLock::new();
 
 struct Launch {
     status: Label,
+    paste: Button,
+    exited: Rc<Cell<bool>>,
     shell: CString,
     argv: [*mut c_char; 2],
 }
@@ -71,13 +110,14 @@ unsafe extern "C" fn completed(
 ) {
     // VTE calls the completion exactly once, with a null widget if it was destroyed.
     let launch = unsafe { Box::from_raw(data.cast::<Launch>()) };
-    if terminal.is_null() {
+    if terminal.is_null() || launch.exited.get() {
         return;
     }
     if !error.is_null() {
         let text = unsafe { CStr::from_ptr((*error).message) }.to_string_lossy();
         launch.status.set_text(&text);
     } else {
+        launch.paste.set_sensitive(true);
         launch.status.set_text(&launch.shell.to_string_lossy());
     }
 }
@@ -107,45 +147,79 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
         }
         from_glib_none(raw)
     };
-    // VTE can bind Shift+Insert to the primary selection. Use the same
-    // regular clipboard as the toolbar, leaving Ctrl+C for the foreground job.
-    terminal.connect_key_press_event(move |widget, event| {
-        use gtk::gdk::{keys::constants, ModifierType as Mod};
-        let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
-        if modifiers != (Mod::CONTROL_MASK | Mod::SHIFT_MASK) {
-            return glib::Propagation::Proceed;
+    let copy = Button::with_label("Copy");
+    let paste = Button::with_label("Paste");
+    let select_all = Button::with_label("Select All");
+    copy.set_sensitive(false);
+    paste.set_sensitive(false);
+    terminal.connect_local("selection-changed", false, {
+        let copy = copy.clone();
+        let widget = terminal.downgrade();
+        move |_| {
+            if let Some(widget) = widget.upgrade() {
+                // The weak reference always refers to the VTE instance above.
+                copy.set_sensitive(unsafe { (api.has_selection)(widget.as_ptr()) != 0 });
+            }
+            None
         }
-        // SAFETY: this handler is connected only to the VTE widget created above.
-        match event.keyval() {
-            constants::V | constants::v => unsafe { (api.paste)(widget.as_ptr()) },
-            constants::C | constants::c => unsafe { (api.copy)(widget.as_ptr(), 1) },
-            _ => return glib::Propagation::Proceed,
-        }
-        glib::Propagation::Stop
     });
     let bar = Panel::new(Orientation::Horizontal, 6);
-    for title in ["Copy", "Paste"] {
-        let button = Button::with_label(title);
-        bar.add(&button);
-        let widget = terminal.clone();
-        button.connect_clicked(move |_| {
-            // The signal holds the same VTE widget returned by api.new.
+    for (button, shortcut, action) in [
+        (&copy, "Ctrl+Shift+C", ClipboardAction::Copy),
+        (&paste, "Ctrl+Shift+V", ClipboardAction::Paste),
+        (&select_all, "Ctrl+Shift+A", ClipboardAction::SelectAll),
+    ] {
+        button.set_tooltip_text(Some(shortcut));
+        bar.add(button);
+        let widget = terminal.downgrade();
+        let label = status.clone();
+        button.connect_clicked(move |button| {
+            let Some(widget) = widget.upgrade().filter(|_| button.is_sensitive()) else {
+                return;
+            };
+            // The signal refers only to the VTE instance returned by api.new.
             unsafe {
-                if title == "Copy" {
-                    (api.copy)(widget.as_ptr(), 1)
-                } else {
-                    (api.paste)(widget.as_ptr())
+                match action {
+                    ClipboardAction::Copy => {
+                        if !api.offer_selection(widget.as_ptr()) {
+                            label.set_text("Cannot offer the selected terminal text");
+                        }
+                    }
+                    ClipboardAction::Paste => (api.paste)(widget.as_ptr()),
+                    ClipboardAction::SelectAll => (api.select_all)(widget.as_ptr()),
                 }
             }
             widget.grab_focus();
         });
     }
+    // Share sensitivity and behavior with the toolbar. Ctrl+C belongs to the job.
+    terminal.connect_key_press_event({
+        let paste = paste.clone();
+        move |_, event| {
+            let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
+            let button = match clipboard_action(event.keyval(), modifiers) {
+                Some(ClipboardAction::Copy) => &copy,
+                Some(ClipboardAction::Paste) => &paste,
+                Some(ClipboardAction::SelectAll) => &select_all,
+                None => return glib::Propagation::Proceed,
+            };
+            if button.is_sensitive() {
+                button.emit_clicked();
+            }
+            glib::Propagation::Stop
+        }
+    });
     panel.add(&bar);
     panel.pack_start(&terminal, true, true, 0);
+    let exited = Rc::new(Cell::new(false));
     terminal.connect_local("child-exited", false, {
         let label = status.clone();
+        let paste = paste.clone();
+        let exited = exited.clone();
         move |args| {
             use std::os::unix::process::ExitStatusExt;
+            exited.set(true);
+            paste.set_sensitive(false);
             let text = match args.get(1).and_then(|v| v.get::<i32>().ok()) {
                 Some(raw) => format!("Shell ended ({})", std::process::ExitStatus::from_raw(raw)),
                 None => "Shell ended".to_string(),
@@ -159,6 +233,8 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
     });
     let launch = Box::new(Launch {
         status: status.clone(),
+        paste,
+        exited,
         argv: [shell.as_ptr().cast_mut(), ptr::null_mut()],
         shell,
     });
@@ -183,6 +259,46 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClipboardAction {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+fn clipboard_action(
+    key: gtk::gdk::keys::Key,
+    modifiers: gtk::gdk::ModifierType,
+) -> Option<ClipboardAction> {
+    use gtk::gdk::{keys::constants, ModifierType as Mod};
+    if modifiers != (Mod::CONTROL_MASK | Mod::SHIFT_MASK) {
+        return None;
+    }
+    match key {
+        constants::C | constants::c => Some(ClipboardAction::Copy),
+        constants::V | constants::v => Some(ClipboardAction::Paste),
+        constants::A | constants::a => Some(ClipboardAction::SelectAll),
+        _ => None,
+    }
+}
+
+#[test]
+fn preserve_foreground_job_shortcuts() {
+    use gtk::gdk::{keys::constants, ModifierType as Mod};
+    let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
+    for (key, expected) in [
+        (constants::c, ClipboardAction::Copy),
+        (constants::V, ClipboardAction::Paste),
+        (constants::a, ClipboardAction::SelectAll),
+    ] {
+        assert_eq!(clipboard_action(key, both), Some(expected));
+        for mask in [Mod::CONTROL_MASK, Mod::SHIFT_MASK, both | Mod::MOD1_MASK] {
+            assert_eq!(clipboard_action(key, mask), None);
+        }
+    }
+    assert_eq!(clipboard_action(constants::D, both), None);
 }
 
 pub fn page() -> Panel {
@@ -232,6 +348,10 @@ fn launch_shell() {
     window.set_default_size(800, 500);
     let panel = page();
     let status = panel.children()[0].clone().downcast::<Label>().unwrap();
+    let bar = panel.children()[1].clone().downcast::<Panel>().unwrap();
+    let buttons = bar.children();
+    assert_eq!(buttons.len(), 3);
+    assert!(!buttons[0].is_sensitive() && !buttons[1].is_sensitive());
     window.add(&panel);
     window.show_all();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -240,6 +360,8 @@ fn launch_shell() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(status.text().starts_with('/'), "{}", status.text());
+    assert!(!buttons[0].is_sensitive());
+    assert!(buttons[1].is_sensitive() && buttons[2].is_sensitive());
 
     if let Some(sentinel) = std::env::var_os("FINN_TERMINAL_SENTINEL") {
         let path = std::path::PathBuf::from(sentinel);
@@ -256,7 +378,10 @@ fn launch_shell() {
         assert_eq!(content.trim(), "finn-seat-ok");
         if let Ok(expected) = std::env::var("FINN_TERMINAL_EXPECT_COPY") {
             let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
-            assert_eq!(clipboard.wait_for_text().as_deref(), Some(expected.as_str()));
+            assert_eq!(
+                clipboard.wait_for_text().as_deref(),
+                Some(expected.as_str())
+            );
         }
     }
 

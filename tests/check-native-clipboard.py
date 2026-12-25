@@ -473,6 +473,13 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
 
             wait_checked(shell_ready, "GTK VTE shell did not become ready for input")
 
+            # With no selection, Copy must leave Calculator's offer alone.
+            offers = count_in(term_err, ".set_selection(")
+            desktop.act(dict(action="key", chord="Ctrl+Shift+C"))
+            pause(0.3)
+            if count_in(term_err, ".set_selection(") != offers:
+                raise RuntimeError("VTE published an empty selection")
+
             term_receives = count_in(term_err, ".receive(")
             calc_sends = count_in(calc_log, ".send(")
             desktop.act(
@@ -496,6 +503,46 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 "Focused GTK VTE did not receive pasted Calculator value '14'",
             )
 
+            # Keep Ctrl+C available to the shell. Print a value that does
+            # not occur literally in the input, so echo alone cannot pass.
+            desktop.act(
+                dict(action="type", text="sh -c 'touch vte-job && exec cat'"),
+                dict(action="key", chord="Enter"),
+            )
+            wait_checked(lambda: (root / "vte-job").is_file(), "Foreground job missing")
+            desktop.act(
+                dict(action="key", chord="Ctrl+C"),
+                dict(action="wait", ms=200),
+                dict(action="type", text="printf 'vte-%s-ok\\n' selected && touch vte-output"),
+                dict(action="key", chord="Enter"),
+            )
+            wait_checked(lambda: (root / "vte-output").is_file(), "Ctrl+C did not interrupt cat")
+            desktop.act(
+                dict(action="type", text="touch vte-ended && exit"),
+                dict(action="key", chord="Enter"),
+            )
+            wait_checked(lambda: (root / "vte-ended").is_file(), "Shell exit command missing")
+            pause(0.8)
+            # Output remains selectable, but a dead PTY must not request
+            # clipboard contents from a still-running application.
+            receives = count_in(term_err, ".receive(")
+            desktop.act(dict(action="key", chord="Ctrl+Shift+V"))
+            pause(0.3)
+            if count_in(term_err, ".receive(") != receives:
+                raise RuntimeError("GTK VTE requested a paste after shell exit")
+            desktop.act(
+                dict(action="key", chord="Ctrl+Shift+A"),
+                dict(action="key", chord="Ctrl+Shift+C"),
+            )
+            wait_checked(lambda: count_in(term_err, ".set_selection(") > offers,
+                         "GTK VTE did not offer the selected output")
+            focus_window(reader_id, READER_TITLE)
+            wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
+                         "Reader did not receive the terminal offer")
+            if b"vte-selected-ok" not in reader.read():
+                raise RuntimeError("Reader could not find the printed output in VTE's selection")
+            print("Verified foreground interrupt, disabled Paste after exit and VTE Copy to reader")
+
             term.terminate()
             term.wait(timeout=10)
             wait_checked(
@@ -504,6 +551,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             )
             term_err_fh.flush()
             verify_trace(term_err.read_text(errors="replace"))
+            wait_checked(lambda: reader.status()["offer"] == 0,
+                         "Terminal clipboard ownership survived exit")
             vte_verified = True
 
         # Stage 5a: Scientific mode Copy + session lock revocation cleanup.
