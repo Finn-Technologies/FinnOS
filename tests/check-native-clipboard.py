@@ -256,6 +256,49 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
         raise RuntimeError("Clear changed the PTY size")
     print("Verified zoom, reset and visible clear with a live foreground shell")
 
+    def shortcut(chord):
+        desktop.act(dict(action="key", chord=chord))
+        pause(0.5)
+
+    def shell(name):
+        path = root / name
+        command(f"echo $$ > {name}")
+        wait_checked(lambda: path.is_file() and path.read_text().strip().isdigit(),
+                     f"Missing shell identifier at {name}")
+        return int(path.read_text())
+
+    original = shell("first-tab")
+    shortcut("Ctrl+Shift+T")
+    second = shell("second-tab")
+    if original == second:
+        raise RuntimeError("New tab did not start its own shell")
+    command(r"printf '\033]2;Editor\007'")
+    if size("tab-zoom", "Ctrl+=", 3) != large:
+        raise RuntimeError("The second tab did not respond to zoom")
+    capture("two-tabs")
+    shortcut("Ctrl+PageUp")
+    if shell("previous-tab") != original or size("tab-shared") != large:
+        raise RuntimeError("The first tab lost its shell or shared text size")
+    shortcut("Ctrl+PageDown")
+    if shell("next-tab") != second:
+        raise RuntimeError("Switching to the next tab lost the second shell")
+    # Leave the title-bar button immediately. Hovering it opens a GTK
+    # tooltip (xdg_popup), unsupported by the Rust review compositor.
+    desktop.act(click(x + window["width"] - 30, y + 27),
+                dict(action="pointer", x=x + 100, y=y + 190))
+    pause(0.5)
+    capture("confirm-close")
+    # Closing a tab must be blocked until the user dismisses the sheet.
+    shortcut("Ctrl+Shift+W")
+    shortcut("Escape")
+    if shell("cancel-close") != second:
+        raise RuntimeError("Cancelling Close All did not restore the active shell")
+    shortcut("Ctrl+Shift+W")
+    if shell("remaining-tab") != original or size("tab-restored", "Ctrl+0") != normal:
+        raise RuntimeError("Closing the second tab lost the first shell or text size")
+    wait_checked(lambda: not Path(f"/proc/{second}").exists(), "Closed tab shell still running")
+    print("Verified independent tabs, shared zoom, input focus, close cancellation and shell exit")
+
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
                      settings_paste=False, terminal_controls=None):
@@ -909,7 +952,7 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check live Terminal colors, zoom and Clear, saving evidence in a new directory",
+        help="check live Terminal colors, zoom, Clear and tabs, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",

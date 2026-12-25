@@ -184,6 +184,31 @@ multi-output moves, touch input and hardware presentation separately.
   and restored frames were identical. Only the blinking cursor differed
   in the seventh. Shared window controls and the production terminal
   were unchanged.
+- [x] The GTK preview opens a separate VTE and login shell for each
+  tab. Use + or Ctrl+Shift+T, Ctrl+PageUp and Ctrl+PageDown, and
+  × or Ctrl+Shift+W. A tab uses the shell's title when available and
+  a numbered fallback otherwise. Titles are bounded plain text.
+  Shell exit and launch errors stay on the affected page. Closing the
+  window with multiple tabs requires confirmation. Escape or Cancel
+  restores input to the current shell. Text size is shared, and opening
+  another tab leaves the first PTY's dimensions unchanged.
+
+  `--terminal-controls` checks distinct shell PIDs, the PTY grid,
+  foreground input after tab changes, confirmation cancellation and
+  removal of the closed tab's shell on Linux. In a separate Sway test,
+  x86_64 and emulated AArch64 clients handled the pointer controls,
+  held shortcuts and explicit Close All at 360×480 and 800×500.
+  Of 28 paired captures, 22 matched exactly and six differed at the
+  blinking cursor. These checks use temporary shell homes and a host
+  shell. They do not test an installed user profile or session restore.
+- [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
+  the pointer over the GTK window's Close button after cancelling the
+  confirmation, wait for a tooltip and press a key. GTK destroys the
+  popup and the compositor disconnects it with `invalid object`.
+  The clipboard test moves off the button after clicking. On Sway,
+  both clients received popup configuration and dismissed the tooltip
+  without losing the active shell. Keep hover and popup testing on a
+  compositor with popup support until fixed.
 - [ ] Reconcile the existing standalone System UI lockfile before export.
   At `daab4de` with SDK `d496f1f`, Cargo 1.101 rejects the unchanged
   workspace with `--frozen`. An offline resolution in a disposable copy

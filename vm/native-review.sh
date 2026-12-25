@@ -81,6 +81,8 @@ With a GTK desktop build, Pillow, stty and dd, run
 This saves PTY sizes and private display captures in a new directory.
 It checks live theme and selection colors, a program's true-color output,
 zoom and reset. A raw foreground reader verifies Clear sends no input.
+On Linux it starts a second shell, checks shared zoom, switches tabs,
+cancels Close All and verifies that closing a tab ends only that shell.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 
 For the separate Qt disconnect regression, supply a locally built Qt

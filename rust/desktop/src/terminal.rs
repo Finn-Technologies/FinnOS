@@ -6,7 +6,7 @@ use gtk::{
 };
 use libloading::Library;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{c_char, c_int, c_void, CStr, CString},
     ptr,
     rc::Rc,
@@ -245,7 +245,7 @@ unsafe extern "C" fn completed(
     }
 }
 
-fn start(panel: &Panel, status: &Label) -> Result<(), String> {
+fn start(panel: &Panel, status: &Label, size: &gtk::Adjustment) -> Result<Widget, String> {
     let api = VTE
         .get_or_init(Api::load)
         .as_ref()
@@ -332,7 +332,7 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
             glib::Propagation::Stop
         }
     });
-    panel.add(&View::toolbar(api, &terminal, &bar));
+    panel.add(&View::toolbar(api, &terminal, &bar, size));
     panel.pack_start(&terminal, true, true, 0);
     let exited = Rc::new(Cell::new(false));
     terminal.connect_local("child-exited", false, {
@@ -383,7 +383,7 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
             data.cast(),
         );
     }
-    Ok(())
+    Ok(terminal)
 }
 
 // TerminalApp.qml starts at 13 and caps zoom at 24. The Qt view clamps
@@ -456,7 +456,12 @@ impl View {
         self.reset.set_sensitive(px != DEFAULT_PX);
     }
 
-    fn toolbar(api: &'static Api, terminal: &Widget, bar: &Panel) -> gtk::Overlay {
+    fn toolbar(
+        api: &'static Api,
+        terminal: &Widget,
+        bar: &Panel,
+        size: &gtk::Adjustment,
+    ) -> gtk::Overlay {
         let view = Rc::new(Self {
             pixels: Cell::new(DEFAULT_PX),
             smaller: Button::with_label("−"),
@@ -476,7 +481,20 @@ impl View {
         zoom.set_halign(gtk::Align::End);
         zoom.set_valign(gtk::Align::Center);
         toolbar.add_overlay(&zoom);
-        view.resize(api, terminal, DEFAULT_PX);
+        view.resize(api, terminal, size.value() as i32);
+        let widget = terminal.downgrade();
+        let owner = Rc::downgrade(&view);
+        let handler = Cell::new(Some(size.connect_value_changed(move |size| {
+            if let (Some(widget), Some(view)) = (widget.upgrade(), owner.upgrade()) {
+                view.resize(api, &widget, size.value() as i32);
+            }
+        })));
+        let adjustment = size.clone();
+        terminal.connect_destroy(move |_| {
+            if let Some(id) = handler.take() {
+                adjustment.disconnect(id);
+            }
+        });
         zoom.show_all();
         let needed = zoom.preferred_width().1 + 6;
         zoom.set_no_show_all(true);
@@ -492,6 +510,7 @@ impl View {
         ] {
             let button = view.button(action);
             button.set_tooltip_text(Some(hint));
+            let size = size.clone();
             let widget = terminal.downgrade();
             let owner = Rc::downgrade(&view);
             button.connect_clicked(move |button| {
@@ -509,7 +528,7 @@ impl View {
                         (api.feed)(terminal.as_ptr(), data.as_ptr().cast(), data.len() as isize)
                     };
                 } else {
-                    view.resize(api, &terminal, action.size(view.pixels.get()));
+                    size.set_value(f64::from(action.size(view.pixels.get())));
                 }
                 terminal.grab_focus();
             });
@@ -597,16 +616,353 @@ fn preserve_foreground_job_shortcuts() {
     assert_eq!(clipboard_action(constants::D, both), None);
 }
 
-pub fn page() -> Panel {
-    let panel = Panel::new(Orientation::Vertical, 6);
-    let status = Label::new(Some("Starting shell…"));
-    status.set_line_wrap(true);
-    status.set_xalign(0.);
-    panel.add(&status);
-    if let Err(message) = start(&panel, &status) {
-        status.set_text(&message)
+struct Tab {
+    terminal: Option<Widget>,
+    close: Button,
+}
+
+struct Tabs {
+    book: gtk::Notebook,
+    tabs: RefCell<Vec<Tab>>,
+    next_id: Cell<u64>,
+    size: gtk::Adjustment,
+    confirm: Panel,
+    message: Label,
+    cancel: Button,
+    force_close: Cell<bool>,
+    held: Cell<Option<u16>>,
+}
+
+fn tab_title(title: Option<&str>, number: u64) -> String {
+    let title = title
+        .unwrap_or("")
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(120)
+        .collect::<String>();
+    if title.trim().is_empty() {
+        format!("Shell {number}")
+    } else {
+        title.trim().to_owned()
     }
-    panel
+}
+
+impl Tabs {
+    fn add(self: &Rc<Self>) {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        let pane = Panel::new(Orientation::Vertical, 6);
+        let label = Panel::new(Orientation::Horizontal, 6);
+        let title = Label::new(Some(&tab_title(None, id)));
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // Scrollable notebooks allocate the minimum width, which for an
+        // ellipsized label defaults to just the ellipsis.
+        title.set_width_chars(8);
+        title.set_max_width_chars(16);
+        title.set_xalign(0.);
+        label.add(&title);
+        let status = Label::new(Some("Starting shell…"));
+        status.set_no_show_all(true);
+        status.show();
+        status.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        status.connect_label_notify({
+            let label = label.downgrade();
+            move |s| {
+                let text = s.text();
+                s.set_visible(!text.starts_with('/'));
+                s.set_tooltip_text(Some(&text));
+                if let Some(label) = label.upgrade() {
+                    label.set_tooltip_text(Some(&text));
+                }
+            }
+        });
+        finn_ui::style(&status, "caption");
+        let close = Button::with_label("×");
+        close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
+        close.set_no_show_all(true);
+        label.add(&close);
+        // Hiding the last close button should not resize the PTY or
+        // reflow the foreground job when opening and closing tabs.
+        if let Some(add) = self.book.action_widget(gtk::PackType::End) {
+            let row = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+            row.add_widget(&title);
+            row.add_widget(&add);
+        }
+        let book = Rc::downgrade(self);
+        let child = pane.downgrade();
+        close.connect_clicked(move |_| {
+            if let (Some(tabs), Some(pane)) = (book.upgrade(), child.upgrade()) {
+                if let Some(index) = tabs.book.page_num(&pane) {
+                    tabs.close_tab(index);
+                }
+            }
+        });
+
+        let terminal = match start(&pane, &status, &self.size) {
+            Ok(terminal) => {
+                if terminal.find_property("window-title").is_some() {
+                    terminal.connect_notify_local(Some("window-title"), move |w, _| {
+                        let text = w.property::<Option<String>>("window-title");
+                        let text = tab_title(text.as_deref(), id);
+                        title.set_text(&text);
+                        title.set_tooltip_text(Some(&text));
+                    });
+                }
+                Some(terminal)
+            }
+            Err(message) => {
+                status.set_text("Unavailable");
+                let error = Label::new(Some(&message));
+                error.set_line_wrap(true);
+                pane.add(&error);
+                None
+            }
+        };
+        pane.add(&status);
+        self.tabs.borrow_mut().push(Tab { terminal, close });
+        label.show_all();
+        pane.show_all();
+        let at = self.book.append_page(&pane, Some(&label));
+        self.update_close_buttons();
+        self.book.set_current_page(Some(at));
+        self.focus();
+    }
+
+    fn update_close_buttons(&self) {
+        let multiple = self.book.n_pages() > 1;
+        for tab in self.tabs.borrow().iter() {
+            tab.close.set_visible(multiple);
+        }
+    }
+
+    fn close_tab(&self, index: u32) {
+        if self.book.n_pages() == 1 {
+            if let Some(window) = self.book.toplevel().and_downcast::<gtk::Window>() {
+                window.close();
+            }
+        } else if index < self.book.n_pages() {
+            self.tabs.borrow_mut().remove(index as usize);
+            self.book.remove_page(Some(index));
+            self.update_close_buttons();
+            self.focus();
+        }
+    }
+
+    fn focus(&self) {
+        if self.confirm.is_visible() {
+            self.cancel.grab_focus();
+        } else if let Some(index) = self.book.current_page() {
+            let widget = self
+                .tabs
+                .borrow()
+                .get(index as usize)
+                .and_then(|tab| tab.terminal.clone());
+            if let Some(term) = widget {
+                term.grab_focus();
+            }
+        }
+    }
+
+    fn cancel_close(&self) {
+        self.confirm.hide();
+        self.book.set_sensitive(true);
+        self.focus();
+    }
+
+    fn request_close(&self) -> glib::Propagation {
+        let count = self.book.n_pages();
+        if self.force_close.get() || count <= 1 {
+            return glib::Propagation::Proceed;
+        }
+        self.message
+            .set_text(&format!("{count} terminal sessions will be closed."));
+        self.book.set_sensitive(false);
+        self.confirm.show();
+        self.cancel.grab_focus();
+        glib::Propagation::Stop
+    }
+
+    fn key(
+        self: &Rc<Self>,
+        key: gtk::gdk::keys::Key,
+        mods: gtk::gdk::ModifierType,
+        code: u16,
+    ) -> glib::Propagation {
+        use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+        if self.confirm.is_visible() {
+            if key == k::Escape {
+                self.cancel_close();
+                return glib::Propagation::Stop;
+            }
+            return glib::Propagation::Proceed;
+        }
+        let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
+        // Holding one shortcut must never close a series of shells or
+        // launch an unbounded series of new ones.
+        if self.held.get() == Some(code) {
+            return glib::Propagation::Stop;
+        }
+        if matches!(key, k::T | k::t | k::W | k::w) && mods == both {
+            self.held.set(Some(code));
+        }
+        match key {
+            k::T | k::t if mods == both => self.add(),
+            k::W | k::w if mods == both => {
+                if let Some(index) = self.book.current_page() {
+                    self.close_tab(index);
+                }
+            }
+            k::Page_Up | k::Page_Down if mods == Mod::CONTROL_MASK && self.book.n_pages() > 1 => {
+                let count = self.book.n_pages();
+                let current = self.book.current_page().unwrap_or(0);
+                let next = if key == k::Page_Down {
+                    current + 1
+                } else {
+                    current + count - 1
+                };
+                self.book.set_current_page(Some(next % count));
+                self.focus();
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }
+}
+
+fn sessions() -> (Panel, Rc<Tabs>) {
+    let root = Panel::new(Orientation::Vertical, 0);
+    let overlay = gtk::Overlay::new();
+    root.pack_start(&overlay, true, true, 0);
+    let book = gtk::Notebook::new();
+    book.set_scrollable(true);
+    book.set_show_border(false);
+    let add = Button::with_label("+");
+    add.set_tooltip_text(Some("New tab (Ctrl+Shift+T)"));
+    book.set_action_widget(&add, gtk::PackType::End);
+    add.show();
+    overlay.add(&book);
+
+    let confirm = Panel::new(Orientation::Vertical, 12);
+    confirm.set_halign(gtk::Align::Center);
+    confirm.set_valign(gtk::Align::Center);
+    finn_ui::style(&confirm, "card");
+    let heading = Label::new(Some("Close Terminal?"));
+    finn_ui::style(&heading, "heading");
+    confirm.add(&heading);
+    let message = Label::new(None);
+    message.set_line_wrap(true);
+    message.set_max_width_chars(30);
+    confirm.add(&message);
+    let actions = Panel::new(Orientation::Horizontal, 8);
+    let cancel = Button::with_label("Cancel");
+    let close = Button::with_label("Close All");
+    finn_ui::style(&close, "destructive-action");
+    actions.add(&cancel);
+    actions.add(&close);
+    actions.set_halign(gtk::Align::End);
+    confirm.add(&actions);
+    confirm.show_all();
+    confirm.set_no_show_all(true);
+    confirm.hide();
+    overlay.add_overlay(&confirm);
+    let tabs = Rc::new(Tabs {
+        book: book.clone(),
+        tabs: RefCell::new(Vec::new()),
+        next_id: Cell::new(1),
+        size: gtk::Adjustment::new(DEFAULT_PX.into(), MIN_PX.into(), MAX_PX.into(), 1., 1., 0.),
+        confirm,
+        message,
+        cancel: cancel.clone(),
+        force_close: Cell::new(false),
+        held: Cell::new(None),
+    });
+    let owner = Rc::downgrade(&tabs);
+    add.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.add();
+        }
+    });
+    let owner = Rc::downgrade(&tabs);
+    cancel.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.cancel_close();
+        }
+    });
+    let owner = Rc::downgrade(&tabs);
+    close.connect_clicked(move |button| {
+        if let (Some(tabs), Some(window)) = (
+            owner.upgrade(),
+            button.toplevel().and_downcast::<gtk::Window>(),
+        ) {
+            tabs.force_close.set(true);
+            window.close();
+        }
+    });
+    let owner = Rc::downgrade(&tabs);
+    book.connect_switch_page(move |_, _, _| {
+        // GTK finishes mapping and changing focus after the switch signal.
+        let owner = owner.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(tabs) = owner.upgrade() {
+                tabs.focus();
+            }
+        });
+    });
+    let active = tabs.clone();
+    let connected = Cell::new(false);
+    root.connect_realize(move |panel| {
+        let Some(window) = panel.toplevel().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        if connected.replace(true) {
+            return;
+        }
+        let owner = Rc::downgrade(&active);
+        window.connect_delete_event(move |_, _| {
+            owner
+                .upgrade()
+                .map_or(glib::Propagation::Proceed, |tabs| tabs.request_close())
+        });
+        let owner = Rc::downgrade(&active);
+        window.connect_key_press_event(move |_, event| {
+            let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+            owner.upgrade().map_or(glib::Propagation::Proceed, |tabs| {
+                tabs.key(event.keyval(), mods, event.hardware_keycode())
+            })
+        });
+        let owner = Rc::downgrade(&active);
+        window.connect_key_release_event(move |_, event| {
+            if let Some(tabs) = owner.upgrade() {
+                if tabs.held.get() == Some(event.hardware_keycode()) {
+                    tabs.held.set(None);
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        let owner = Rc::downgrade(&active);
+        window.connect_focus_out_event(move |_, _| {
+            if let Some(tabs) = owner.upgrade() {
+                tabs.held.set(None);
+            }
+            glib::Propagation::Proceed
+        });
+    });
+    tabs.add();
+    (root, tabs)
+}
+
+pub fn page() -> Panel {
+    sessions().0
+}
+
+#[test]
+fn tab_titles_are_plain_bounded_text_with_a_local_fallback() {
+    assert_eq!(tab_title(None, 3), "Shell 3");
+    assert_eq!(tab_title(Some(" \t "), 4), "Shell 4");
+    assert_eq!(tab_title(Some("Şehir\u{202e}\n"), 2), "Şehir");
+    assert_eq!(tab_title(Some(&"α".repeat(300)), 1).chars().count(), 120);
 }
 
 #[test]
@@ -642,9 +998,15 @@ fn launch_shell() {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_title("Terminal");
     window.set_default_size(800, 500);
-    let panel = page();
-    let status = panel.children()[0].clone().downcast::<Label>().unwrap();
-    let toolbar = panel.children()[1]
+    let (panel, tabs) = sessions();
+    let pane = tabs
+        .book
+        .nth_page(Some(0))
+        .unwrap()
+        .downcast::<Panel>()
+        .unwrap();
+    let status = pane.children()[2].clone().downcast::<Label>().unwrap();
+    let toolbar = pane.children()[0]
         .clone()
         .downcast::<gtk::Overlay>()
         .unwrap();
