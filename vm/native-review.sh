@@ -32,7 +32,8 @@ for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
         exit 1
     fi
 done
-install -m644 LICENSE NOTICE CREDITS rust/Cargo.lock tests/check-native-{captures,wayland,terminal,clipboard}.py tests/clipboard-reader.c \
+install -m644 LICENSE NOTICE CREDITS rust/native/LICENSE-UNICODE rust/Cargo.lock \
+    tests/check-native-{captures,wayland,terminal,clipboard}.py tests/clipboard-reader.c \
     tests/check-native-calculator.sh tests/bench-native-windows.py "$stage/"
 cat >"$stage/README.md" <<'GUIDE'
 # Native Wayland review
@@ -68,7 +69,8 @@ With Noto Sans CJK and Arabic installed, prefix the command below with
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It reads back a selected accent, flag and joined emoji after editing.
-The check uses the clipboard even if the font lacks an emoji glyph.
+With Noto Color Emoji installed, inspect the flag and joined glyph in
+`clipboard/grapheme-joined.png`. Clipboard checks also work without this font.
 The fixture uses fixed samples on its private seat and never grabs the keyboard.
 
 ```sh
@@ -202,7 +204,7 @@ Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.
 GUIDE
-(cd "$stage" && LC_ALL=C sha256sum bin/* *.c *.py *.sh *.md LICENSE NOTICE CREDITS Cargo.lock >SHA256SUMS)
+(cd "$stage" && LC_ALL=C sha256sum bin/* *.c *.py *.sh *.md LICENSE LICENSE-UNICODE NOTICE CREDITS Cargo.lock >SHA256SUMS)
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
     -C "$work" -cf - "$name" | gzip -n -1 >"$work/$name.tar.gz"
 mv "$work/$name.tar.gz" "$dest/"

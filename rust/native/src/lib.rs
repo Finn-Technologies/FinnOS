@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 pub mod compatibility;
 mod contrast;
+mod emoji;
 mod font;
 pub mod grapheme;
 pub mod preferences;
@@ -201,6 +202,7 @@ pub struct Renderer {
     face: Face<'static>,
     icons: HashMap<&'static str, usvg::Tree>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
+    emoji: emoji::Cache,
 }
 impl Renderer {
     pub fn new() -> Result<Self, String> {
@@ -244,6 +246,7 @@ impl Renderer {
             face,
             icons,
             glyphs: HashMap::new(),
+            emoji: emoji::Cache::default(),
         })
     }
     pub fn frame(
@@ -426,7 +429,11 @@ impl Frame<'_> {
             if max_width < size {
                 return 0.;
             }
-            let end = line.prefix(size, max_width - size);
+            let prefix = line.prefix(size, max_width - size);
+            let end = grapheme::boundaries(text)
+                .take_while(|&at| at <= prefix)
+                .last()
+                .unwrap_or(0);
             line = font::shape(face, &format!("{}…", &text[..end]));
         }
         let mut paint = Paint::default();
@@ -438,28 +445,42 @@ impl Frame<'_> {
             let glyphs = run.glyphs;
             for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
                 let id = info.glyph_id as u16;
-                // A long session can encounter many thousands of CJK outlines.
-                if self.renderer.glyphs.len() >= 4096 {
-                    self.renderer.glyphs.clear();
-                }
-                let path = self
-                    .renderer
-                    .glyphs
-                    .entry((run.font.name, id))
-                    .or_insert_with(|| {
-                        let mut outline = Outline::default();
-                        face.outline_glyph(rustybuzz::ttf_parser::GlyphId(id), &mut outline)?;
-                        outline.0.finish()
-                    });
                 let tx = x + dx + pos.x_offset as f32 * factor;
                 let ty = base - pos.y_offset as f32 * factor;
-                // Measurement sums font units before scaling. Do not clip a
-                // fitting label on accumulated subpixel rounding error.
+                // Do not clip a fitting label on accumulated subpixel rounding error.
                 let next = dx + pos.x_advance as f32 * factor;
                 if truncated && next > max_width {
                     break 'runs;
                 }
                 dx = next;
+                let (name, face, id, factor) = if run.font.name == font::EMOJI {
+                    if pos.x_advance == 0
+                        || self.renderer.emoji.paint(
+                            &mut self.pixels,
+                            face,
+                            id,
+                            size * self.scale,
+                            (tx * self.scale, ty * self.scale),
+                            self.theme.color(color).alpha(),
+                        )
+                    {
+                        continue;
+                    }
+                    // Even a corrupt bitmap leaves a visible placeholder.
+                    let primary = &self.renderer.face;
+                    ("Fixel", primary, 0, size / primary.units_per_em() as f32)
+                } else {
+                    (run.font.name, face, id, factor)
+                };
+                // A long session can encounter many thousands of CJK outlines.
+                if self.renderer.glyphs.len() >= 4096 {
+                    self.renderer.glyphs.clear();
+                }
+                let path = self.renderer.glyphs.entry((name, id)).or_insert_with(|| {
+                    let mut outline = Outline::default();
+                    face.outline_glyph(rustybuzz::ttf_parser::GlyphId(id), &mut outline)?;
+                    outline.0.finish()
+                });
                 if let Some(path) = path {
                     let t = Transform::from_scale(factor, -factor)
                         .post_translate(tx, ty)

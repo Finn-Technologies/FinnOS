@@ -2,6 +2,29 @@
 //! The editor and shaped hit tests must agree on the same UTF-8 boundaries.
 mod properties;
 
+/// Text and emoji selectors take precedence over the default presentation.
+pub(crate) fn emoji_presentation(cluster: &str) -> bool {
+    !cluster.contains('\u{fe0e}') && may_have_emoji(cluster)
+}
+
+pub(crate) fn may_have_emoji(text: &str) -> bool {
+    use properties::EMOJI_PRESENTATION;
+    if text.is_ascii() {
+        return false;
+    }
+    if text.contains(['\u{fe0f}', '\u{20e3}']) {
+        return true;
+    }
+    // A modifier can select emoji presentation for a text-default base.
+    text.chars().any(|ch| {
+        let n = ch as u32;
+        n >= EMOJI_PRESENTATION[0].0
+            && EMOJI_PRESENTATION
+                .get(EMOJI_PRESENTATION.partition_point(|&(_, end)| end < n))
+                .is_some_and(|&(start, _)| n >= start)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Class {
     Other,

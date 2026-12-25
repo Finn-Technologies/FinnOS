@@ -3,6 +3,8 @@
 use rustybuzz::{script, Direction, Face, GlyphBuffer, UnicodeBuffer};
 use std::{fs, io::Read, path::Path, sync::OnceLock};
 
+pub(crate) const EMOJI: &str = "NotoColorEmoji.ttf";
+
 #[derive(Clone, Copy)]
 pub(crate) struct Font<'a> {
     pub name: &'static str,
@@ -24,7 +26,12 @@ pub(crate) struct Line<'a> {
 // Never take a file name or search path from the text being displayed.
 fn read_font(name: &str) -> Option<Vec<u8>> {
     let root = Path::new(env!("kFontDir")).parent()?;
-    let cap = if name.ends_with(".ttc") { 24 } else { 2 } * 1024 * 1024;
+    let cap = if name.ends_with(".ttc") || name == EMOJI {
+        24
+    } else {
+        2
+    } * 1024
+        * 1024;
     for dir in ["noto", "noto-cjk", "truetype/noto", "opentype/noto"] {
         let path = root.join(dir).join(name);
         let Ok(meta) = path.metadata() else { continue };
@@ -79,7 +86,7 @@ fn installed(
 // Each expansion owns one bounded, process-wide, immutable backing store.
 // Only the families needed by the current text are opened and parsed.
 macro_rules! noto {
-    ($name:literal) => {{
+    ($name:expr) => {{
         static DATA: OnceLock<Option<Vec<u8>>> = OnceLock::new();
         static FACE: OnceLock<Option<Face<'static>>> = OnceLock::new();
         installed($name, &DATA, &FACE)
@@ -136,6 +143,29 @@ fn fallback(text: &str) -> Option<Font<'static>> {
         .or_else(|| noto!("NotoSansMath-Regular.ttf").filter(covers))
 }
 
+fn color_emoji(text: &str) -> Option<Font<'static>> {
+    if !crate::grapheme::emoji_presentation(text) {
+        return None;
+    }
+    let font = noto!(EMOJI)?;
+    let glyphs = rustybuzz::shape(font.face, &[], buffer(text));
+    let mut visible = false;
+    for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+        if info.glyph_id == 0 {
+            return None;
+        }
+        if pos.x_advance != 0 {
+            let id = rustybuzz::ttf_parser::GlyphId(info.glyph_id as u16);
+            let image = font.face.glyph_raster_image(id, u16::MAX)?;
+            if !crate::emoji::supported(&image) {
+                return None;
+            }
+            visible = true;
+        }
+    }
+    visible.then_some(font)
+}
+
 pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
     let font = Font {
         name: "Fixel",
@@ -145,7 +175,7 @@ pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
     let rtl = buf.direction() == Direction::RightToLeft;
     let glyphs = rustybuzz::shape(face, &[], buf);
     let infos = glyphs.glyph_infos();
-    if infos.iter().all(|g| g.glyph_id != 0) {
+    if infos.iter().all(|g| g.glyph_id != 0) && !crate::grapheme::may_have_emoji(text) {
         return Line {
             runs: vec![Run {
                 font,
@@ -175,8 +205,11 @@ pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
     let mut spans: Vec<(usize, Font)> = Vec::new();
     for pair in clusters.windows(2) {
         let (start, missing) = pair[0];
-        let chosen = if missing {
-            fallback(&text[start..pair[1].0]).unwrap_or_else(|| {
+        let cluster = &text[start..pair[1].0];
+        let chosen = if let Some(emoji) = color_emoji(cluster) {
+            emoji
+        } else if missing {
+            fallback(cluster).unwrap_or_else(|| {
                 // Report once without logging a search query or device name.
                 use std::{io::Write, sync::Once};
                 static WARNING: Once = Once::new();

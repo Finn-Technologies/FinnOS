@@ -14,7 +14,7 @@ PROPERTIES = {
 TARGET = Path(__file__).parent / "src/grapheme/properties.rs"
 
 
-def properties(root):
+def properties(root, emoji):
     # Coalesce identical adjacent categories. In 15.1 the linker and
     # combining classes of InCB are subsets of GCB=Extend or GCB=ZWJ.
     values = [None] * 0x110000
@@ -29,8 +29,15 @@ def properties(root):
             span, prop, *fields = [s.strip() for s in row.split(";")]
             if path == "DerivedCoreProperties.txt" and prop != "InCB":
                 continue
-            if path.startswith("emoji/") and prop != "Extended_Pictographic":
-                continue
+            if path.startswith("emoji/"):
+                if prop == "Emoji_Presentation":
+                    ends = span.split("..")
+                    start, last = int(ends[0], 16), int(ends[-1], 16)
+                    if emoji and emoji[-1][1] + 1 == start:
+                        start = emoji.pop()[0]
+                    emoji.append((start, last))
+                if prop != "Extended_Pictographic":
+                    continue
             if prop in ("LV", "LVT"):  # computed from the Hangul syllable index
                 continue
             ends = span.split("..")
@@ -65,13 +72,18 @@ def generate(root):
         "pub(super) const RANGES: &[(u32, u32, Class)] = &[",
     ]
     line = "   "
-    for first, last, prop in properties(root):
+    emoji = []
+    for first, last, prop in properties(root, emoji):
         entry = f" (0x{first:X}, 0x{last:X}, {prop}),"
         if len(line + entry) > 100:
             rows.append(line)
             line = "   "
         line += entry
-    return "\n".join([*rows, line, "];", ""])
+    rows.extend([line, "];", "", "#[rustfmt::skip]",
+                 "pub(super) const EMOJI_PRESENTATION: &[(u32, u32)] = &["])
+    for i in range(0, len(emoji), 4):
+        rows.append("    " + " ".join(f"(0x{a:X}, 0x{b:X})," for a, b in emoji[i:i+4]))
+    return "\n".join([*rows, "];", ""])
 
 
 def main():

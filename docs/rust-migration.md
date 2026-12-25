@@ -363,7 +363,7 @@ multi-output moves, touch input and hardware presentation separately.
 
 ### Text rendering
 
-- [x] The integrated native SDK keeps Fixel Display for existing glyphs.
+- [x] The integrated native SDK keeps Fixel Display for existing text glyphs.
   It looks up missing clusters in the installed Noto families, including
   Arabic, Hebrew, Indic scripts, CJK, math and symbols. Neighbours using
   the same face are reshaped together. Measurement, ellipses, painting
@@ -374,6 +374,14 @@ multi-output moves, touch input and hardware presentation separately.
   family or unsupported character falls back to the visible Fixel placeholder.
   The client reports missing coverage once without logging the label contents.
   The outline cache holds at most 4,096 entries.
+- [x] The SDK uses the installed Noto Color Emoji bitmap strikes for
+  emoji presentation. A text selector keeps the outline font. A modifier
+  can select colour even if the base symbol normally displays as text.
+  Small labels average premultiplied pixels to keep fine detail. The SDK
+  checks font and PNG dimensions before decoding and caches at most 64
+  scaled glyphs, each up to 256×256. Fonts still load only on demand.
+  Unsupported images retain the existing outline fallback. Noto Color Emoji is
+  provided by both image package lists.
 - [x] The integrated SDK and Settings use Unicode 15.1 extended grapheme
   boundaries for hit testing, selection, horizontal scrolling, movement
   and deletion. A shaped ligature can still contain several editing stops.
@@ -381,16 +389,26 @@ multi-output moves, touch input and hardware presentation separately.
   This controls editing even when an emoji has no installed glyph.
   The pinned standalone Settings build still uses Unicode scalar offsets.
 - Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native -- --include-ignored`
-  with Noto Sans, math, symbols and CJK present and Unicode 15.1 data at
+  with Noto Sans, math, symbols, CJK and Noto Color Emoji (Emoji 15.1 or
+  newer) present and Unicode 15.1 data at
   `/usr/share/unicode` (or set `FINN_UCD_DIR`). The conformance test checks
   all 1,187 lines of the official grapheme test cases. Verify the generated
   ranges with `python3 rust/native/grapheme_tables.py /usr/share/unicode --check`.
+  The emoji check shapes all 3,773 fully qualified sequences from
+  `emoji/emoji-test.txt` as individual glyphs and checks example pixels,
+  bounds and advances at 1×, 1.25× and 2×. Use `FINN_TEST_IME=1` on Sway
+  to inspect the flag and joined emoji in the actual search field.
   Normal builds use the checked-in ranges and require no external data. Run
   `FINN_TEST_NOTO=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
   for an independent CJK selection and Arabic caret check on Sway.
+  On Linux with both flags enabled, all 40 German captures matched
+  between x86_64 and emulated AArch64. The extracted x86_64 review
+  archive matched all 40 Turkish captures from the AArch64 build.
+  Clipboard offers can precede presentation. Wait for the selection
+  or switch to settle before comparing those frames.
 - [ ] Check font coverage and regional forms in the installed images.
   Complete mixed-direction layout and selection, installed
-  input methods and colour emoji remain open. Standalone clients still use their
+  input methods and other colour font formats remain open. Standalone clients still use their
   previous SDK revision.
 
 ### Settings routing

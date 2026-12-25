@@ -253,6 +253,31 @@ PY
         # a delayed frame can otherwise leave the old hit map in place.
         expect_copy 'café nord 42'
         wait_region search-loaded search-empty different
+        # A clipboard transfer can finish while the previous selection
+        # is still on screen. Wait for the field to settle before keeping
+        # a frame, including on slower emulated clients.
+        region="252,230 226x30"
+        capture_change() {
+            local capture="$dest/$1.png" stable=0
+            local sample="$runtime/sample.png"
+            grim -g "$region" "$capture"
+            for _ in {1..35}; do
+                sleep .2
+                grim -g "$region" "$sample"
+                if cmp -s "$capture" "$sample"; then
+                    stable=$((stable + 1))
+                    if ((stable >= 3)) && ! cmp -s "$capture" "$dest/$2.png"; then
+                        return
+                    fi
+                else
+                    stable=0
+                    mv "$sample" "$capture"
+                fi
+            done
+            echo "Region did not settle after $1" >&2
+            exit 1
+        }
+        grim -g "$region" "$dest/search-all.png"
         click_text() {
             swaymsg -q seat seat0 cursor press button1
             swaymsg -q seat seat0 cursor release button1
@@ -261,7 +286,7 @@ PY
         click_text
         click_text
         expect_copy 'café'
-        grim -g '252,230 226x30' "$dest/word.png"
+        capture_change word search-all
         wtype 'ice' -s 500
         swaymsg -q seat seat0 cursor set 414 245
         swaymsg -q seat seat0 cursor press button1
@@ -270,7 +295,7 @@ PY
         [[ $moved == MOVED ]]
         swaymsg -q seat seat0 cursor release button1
         expect_copy 'ice nord 42'
-        grim -g '252,230 226x30' "$dest/line.png"
+        capture_change line word
         click_text
         wtype 'a' -k End -M ctrl -M shift -k Left -m shift -m ctrl
         expect_copy '42'
@@ -301,7 +326,7 @@ PY
             region="252,230 226x30"
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
             expect_copy Bird
-            grim -g "$region" "$dest/ime-selected.png"
+            capture_change ime-selected line
             input_step preview ACTIVE
             wait_region ime-preview ime-selected different
             input_step clear ACTIVE
@@ -329,13 +354,13 @@ PY
             input_step clusters ACTIVE
             wtype -s 950 -k Left -M shift -k Left -m shift
             expect_copy '👩🏽‍💻'
-            grim -g "$region" "$dest/grapheme-joined.png"
+            capture_change grapheme-joined ime-commit
             wtype -k BackSpace -M shift -k Left -m shift
             expect_copy '🇹🇷'
-            grim -g "$region" "$dest/grapheme-flag.png"
+            capture_change grapheme-flag grapheme-joined
             wtype -k Left -k Delete -M shift -k Left -m shift
             expect_copy $'e\u0301'
-            grim -g "$region" "$dest/grapheme-accent.png"
+            capture_change grapheme-accent grapheme-flag
             wtype -k Right -k BackSpace -M ctrl -k a -m ctrl
             expect_copy 'aZ'
             echo 'Verified grapheme selection and deletion of joined emoji, flags and accents'
@@ -365,7 +390,7 @@ PY
         grep -qx 'custom=retained' "$prefs"
         # The file can be visible before Settings has presented the new
         # position. Wait for the track to change and Refresh to return.
-        wait_region fitted-switch-off fitted-switch-on different
+        capture_change fitted-switch-off fitted-switch-on
         region="20,300 45x15"
         wait_region fitted-ready fitted-refresh same
         grim "$dest/fitted-mouse.png"
