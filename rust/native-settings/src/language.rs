@@ -1,7 +1,7 @@
 //! Preferences are per user. A saved keymap is separate from the
 //! compositor's active keymap, so keep the layout test in this window.
 mod catalog;
-use super::search::Search;
+use super::search::{edits_text, Search};
 use crate::i18n::{normalized, Language};
 use catalog::{Choice, Field, Snapshot};
 use finn_native::{
@@ -393,22 +393,6 @@ impl Page {
             },
         );
     }
-}
-
-fn edits_text(key: &Key) -> bool {
-    matches!(
-        key,
-        Key::Character(_)
-            | Key::Named(
-                NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::Space
-                    | NamedKey::Home
-                    | NamedKey::End
-                    | NamedKey::Backspace
-                    | NamedKey::Delete
-            )
-    )
 }
 
 fn row(f: &mut Frame, input: &mut Input, area: Area, id: Option<usize>, selected: bool) {

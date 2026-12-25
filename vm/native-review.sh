@@ -120,6 +120,13 @@ also checks the keyboard focus outlines on Save and Cancel. For the
 interactive review, Change opens the wallpaper chooser on Lock Screen.
 The private compositor cannot verify installed session locking or resume.
 
+Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
+with the trusted FinnOS user helper. The check uses a temporary home,
+a separate proxy directory and synthetic interface data. It exercises
+validation, private file creation, conflicts, readback and clearing
+without making a network request. Interactive proxy changes affect
+future sign-ins.
+
 Run `python3 check-native-wayland.py bin backlights --brightness-fixture`
 to review five simulated backlights. This test supplies a private
 brightnessctl helper. In an interactive session the Display page offers

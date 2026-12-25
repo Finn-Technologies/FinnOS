@@ -524,6 +524,44 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+**Network → Proxy** is available with `sdk-preferences`. Use Off or
+Manual, then Apply. The editor uses the existing `finn-proxy` helper
+as the signed-in user. Its environment file affects new desktop sessions.
+It does not alter the running session, change NetworkManager settings or
+test connectivity. An empty HTTPS field uses the HTTP address. HTTP,
+HTTPS and SOCKS5 URLs accept a host, an optional port and an optional
+trailing slash. Use brackets around an IPv6 address in a URL. Bypass
+accepts comma-separated hosts, domains, IP addresses and CIDRs.
+Spaces around entries are removed. Each field is limited to 128 bytes.
+Credentials, paths and shell expressions are unsupported.
+
+Use Escape or Back to discard a draft. Refresh or F5 rereads the file.
+The editor checks the helper's full `get --dry-run` output. It leaves
+nonprivate files, links, additional keys, conflicting values and
+unrepresentable configurations untouched. An unsupported configuration
+is never populated into the fields. The editor rechecks the values and
+file identity before calling the helper, then confirms the result by
+reading it back. This cannot exclude a race with another writer between
+the preflight check and the helper's write. A failed confirmation
+requires Refresh. The client never displays raw helper diagnostics.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/proxy --proxy-editor tools/finn-proxy`.
+Use a new directory to repeat with `--dark --scale 2`. The test uses
+temporary user and proxy directories, a synthetic interface, reserved
+example addresses and the real helper. It checks private permissions,
+draft cancellation, invalid input, HTTP fallback, bypass rules, stale
+edits, an unchanged file after a reported success, clearing and a
+custom file. Check the login environment and actual proxy connectivity
+separately in a disposable installed session.
+In German at 1× and Turkish at 2×, the x86_64 and emulated AArch64
+reviews matched all 44 proxy captures. A separate 360×480 Sway review
+pasted and extended the HTTP address, copied the selection, entered
+a comma-separated bypass list and verified the saved private file.
+All 16 compact captures matched. Moving the pointer clear of changing
+controls and waiting for presentation also gave 21 matching captures
+in the language and keyboard regression. The extracted x86_64 review
+bundle passed both the proxy and language checks.
+
 **Brightness** appears beside the scale button in the integrated build
 when `brightnessctl` reports adjustable backlights. The helper runs as
 the signed-in user. Each slider targets one literal device in the
@@ -930,7 +968,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG and JPEG selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, BMP, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy login behavior, VPN, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

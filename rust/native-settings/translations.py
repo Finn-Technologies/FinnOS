@@ -12,6 +12,16 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Proxy
+Applies to new sessions.
+Manual
+HTTP proxy
+HTTPS proxy
+Bypass for
+Apply
+Applying…
+Enter the HTTP proxy.
+The proxy helper is missing.
 Security
 Never
 Auto-lock after inactivity
@@ -112,6 +122,18 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Proxy mode": ("Proxy-Modus", "Proxy modu"),
+    "Apply to clear the FinnOS proxy.": ("Zum Entfernen des FinnOS-Proxys anwenden.", "FinnOS proxy ayarını kaldırmak için uygulayın."),
+    "Cannot read proxy settings.": ("Proxy-Einstellungen nicht lesbar.", "Proxy ayarları okunamadı."),
+    "Use full Settings for this proxy configuration.": ("Diese Proxy-Konfiguration in den vollständigen Einstellungen bearbeiten.", "Bu proxy yapılandırması için tam Ayarlar uygulamasını kullanın."),
+    "Proxy settings changed. Refresh to check.": ("Proxy-Einstellungen geändert. Bitte aktualisieren.", "Proxy ayarları değişti. Kontrol etmek için yenileyin."),
+    "Cannot confirm proxy settings. Refresh to check.": ("Proxy-Einstellungen nicht bestätigt. Bitte aktualisieren.", "Proxy ayarları doğrulanmadı. Kontrol etmek için yenileyin."),
+    "Enter a proxy URL without credentials, paths or spaces.": ("Proxy-URL ohne Anmeldedaten, Pfade oder Leerzeichen eingeben.", "Kimlik bilgisi, yol veya boşluk içermeyen bir proxy adresi girin."),
+    "Use comma-separated hosts, domains or CIDRs.": ("Hosts, Domains oder CIDR-Netze mit Kommas trennen.", "Ana bilgisayarları, alan adlarını veya CIDR bloklarını virgülle ayırın."),
+    "Use HTTP proxy": ("HTTP-Proxy verwenden", "HTTP proxy kullan"),
+    "Saved. Sign in again to use these settings.": ("Gespeichert. Zum Anwenden erneut anmelden.", "Kaydedildi. Uygulamak için yeniden oturum açın."),
+    "Use HTTP, HTTPS or SOCKS5 without credentials.": ("HTTP, HTTPS oder SOCKS5 ohne Anmeldedaten verwenden.", "Kimlik bilgisi olmadan HTTP, HTTPS veya SOCKS5 kullanın."),
+    "No manual proxy set here.": ("Hier ist kein manueller Proxy eingerichtet.", "Burada elle ayarlanmış proxy yok."),
     "%1 min": ("%1 Min.", "%1 dk."),
     "Auto-lock changed. Refresh and try again.": ("Sperrzeit geändert. Bitte aktualisieren.", "Kilit süresi değişti. Yenileyip tekrar deneyin."),
     "Cannot read auto-lock settings.": ("Sperreinstellungen nicht verfügbar.", "Kilit ayarları okunamadı."),

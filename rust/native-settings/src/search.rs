@@ -8,7 +8,24 @@ use finn_native::window::{TextLine, TextSelection};
 use std::ops::Range;
 
 pub const CLEAR: usize = super::MENU + 1;
-const LIMIT: usize = 128;
+pub(crate) const LIMIT: usize = 128;
+
+#[cfg(feature = "sdk-preferences")]
+pub fn edits_text(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Character(_)
+            | Key::Named(
+                NamedKey::ArrowLeft
+                    | NamedKey::ArrowRight
+                    | NamedKey::Space
+                    | NamedKey::Home
+                    | NamedKey::End
+                    | NamedKey::Backspace
+                    | NamedKey::Delete
+            )
+    )
+}
 
 // The pinned SDK predates grapheme and pointer APIs. Retain its scalar
 // editing behavior without a second copy of the Unicode tables.

@@ -134,6 +134,10 @@ class Desktop:
                     if step["action"] == "pointer" else step for step in steps]
         self.call("desktop_actions", steps=physical)
 
+    def form_action(self, *steps):
+        """Park over the Settings heading, outside controls that change below."""
+        self.act(*steps, dict(action="pointer", x=750, y=210))
+
 
 def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
@@ -1208,13 +1212,13 @@ def language_editor(client, desktop, env, root, dark, changed):
                 and ink(data, (513, 238, 672, 256)))
 
     def choose(name, y, word):
-        desktop.act(click(668, y))
-        options = desktop.capture(name + "-options",
-                                  lambda frame: not overview(frame) and
-                                  ink(frame, (575, 528, 682, 550)) and
-                                  ink(frame, (510, 302, 707, 325)))
+        desktop.form_action(click(668, y))
+        options = desktop.still(name + "-options",
+                                lambda frame: not overview(frame) and
+                                ink(frame, (575, 528, 682, 550)) and
+                                ink(frame, (510, 302, 707, 325)))
         desktop.act(dict(action="type", text=word), key("Enter"))
-        return desktop.capture(name + "-draft", changed(options, (799, 530, 1000, 549), 35))
+        return desktop.still(name + "-draft", changed(options, (799, 530, 1000, 549), 35))
 
     def submit(name, path, expected):
         desktop.act(key("Enter"))
@@ -1223,20 +1227,20 @@ def language_editor(client, desktop, env, root, dark, changed):
             desktop.expect(title="Einstellungen", app="finn-settings-native", focused=True)
         # An overview can arrive before the locale watcher has run. As in
         # the translation fixture, wait for the longer German sidebar title.
-        return desktop.capture(name + "-saved", lambda frame:
-                               overview(frame) and ink(frame, (327, 200, 360, 218)))
+        return desktop.still(name + "-saved", lambda frame:
+                             overview(frame) and ink(frame, (327, 200, 360, 218)))
 
     with process([client, "--page=language"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
-        desktop.capture("language", overview)
+        desktop.still("language", overview)
         # The test field must never redirect typing to sidebar search.
-        desktop.act(click(633, 437), dict(action="type", text="qwertz"))
+        desktop.form_action(click(633, 437), dict(action="type", text="qwertz"))
         # A final pixel of window animation also changes this area. Wait
         # for the sample's clear icon to appear and the hint to disappear.
-        typed = desktop.capture("layout-test", lambda frame:
-                                ink(frame, (1001, 428, 1023, 446)) and
-                                ink(frame, (514, 430, 561, 444)) and
-                                not ink(frame, (594, 429, 691, 445)))
+        typed = desktop.still("layout-test", lambda frame:
+                              ink(frame, (1001, 428, 1023, 446)) and
+                              ink(frame, (514, 430, 561, 444)) and
+                              not ink(frame, (594, 429, 691, 445)))
         if not all(ink(typed, (254, y, 284, y + 20)) for y in (330, 608)):
             raise RuntimeError("Keyboard sample filtered the sidebar")
         choose("language", 257, "ger")
@@ -1247,7 +1251,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         # Only the translated label "Französisch" can satisfy this query.
         choose("layout", 317, "franz")
         desktop.act(key("Escape"))
-        desktop.capture("layout-cancelled", overview)
+        desktop.still("layout-cancelled", overview)
         if prefs.read_text() != base:
             raise RuntimeError("Cancelled keyboard edit was saved")
         choose("layout-retry", 317, "turk")  # English lookup still works
@@ -1256,14 +1260,14 @@ def language_editor(client, desktop, env, root, dark, changed):
         draft = choose("variant", 377, "turk")
         external = standard.replace("kb_layout=tr", "kb_layout=de")
         prefs.write_text(external)
-        desktop.act(click(888, 539))
+        desktop.form_action(click(888, 539))
         warning = changed(draft, (505, 570, 797, 596), 2)
-        desktop.capture("layout-conflict", lambda frame: warning(frame) and
-                        ink(frame, (725, 603, 808, 629)))
+        desktop.still("layout-conflict", lambda frame: warning(frame) and
+                      ink(frame, (725, 603, 808, 629)))
         if prefs.read_text() != external:
             raise RuntimeError("A stale variant replaced a newer layout")
-        desktop.act(click(765, 616))
-        desktop.capture("layout-refreshed", overview)
+        desktop.form_action(click(765, 616))
+        desktop.still("layout-refreshed", overview)
         choose("layout-again", 317, "turk")
         submit("layout-again", prefs, standard)
         choose("variant-retry", 377, "turk")
@@ -1655,6 +1659,169 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
+def proxy_editor(client, desktop, env, root, helper, pause, changed):
+    """Exercise a local user helper without configuring the running session."""
+    from PIL import Image
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        raise RuntimeError("Pass the executable FinnOS tools/finn-proxy")
+    commands = root / "proxy-bin"
+    commands.mkdir()
+    directory = root / "proxy-config"
+    config = directory / "90-finn-proxy.conf"
+    log = root / "proxy-actions"
+    log.touch()
+    # Log verbs only. Never forward commands outside the fixture directory.
+    fixture = commands / "finn-proxy"
+    fixture.write_text("""#!/bin/sh
+set -eu
+test "$FINN_PROXY_DIR" = "$HOME/proxy-config"
+case "$1" in get|set|clear) ;; *) exit 1 ;; esac
+echo "$1" >>"$HOME/proxy-actions"
+case "$1" in
+    get) if test -e "$HOME/no-helper"; then exit 1; fi ;;
+    *) if test -e "$HOME/no-write"; then exit 0; fi ;;
+esac
+exec "$FINN_TEST_PROXY" "$@"
+""")
+    fixture.chmod(0o700)
+    ip = commands / "ip"
+    ip.write_text("#!/bin/sh\necho 'review0 UP 192.0.2.20/24'\n")
+    ip.chmod(0o700)
+    private = dict(env, PATH=str(commands) + os.pathsep + env["PATH"],
+                   FINN_PROXY_DIR=str(directory), FINN_TEST_PROXY=str(helper.resolve()))
+    prefs = root / ".config/finn/settings"
+    keep = prefs.read_bytes()
+
+    def writes():
+        return [line for line in log.read_text().splitlines() if line != "get"]
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def enter(text):
+        return dict(action="type", text=text)
+
+    def blue(rgb, x, y):
+        r, _, b = rgb.getpixel((x, y))
+        return b - r > 90
+
+    def page(manual, enabled):
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                rgb = frame.convert("RGB")
+                return (blue(rgb, 958, 292) == manual and blue(rgb, 862, 292) != manual
+                        and blue(rgb, 792, 589) == enabled)
+        return visible
+
+    def error(data, manual=False):
+        y = 515 if manual else 377
+        with Image.open(io.BytesIO(data)) as frame:
+            rgb = frame.crop((502, y - 14, 1016, y + 28)).convert("RGB")
+            return any(r - max(g, b) > 72 for r, g, b in
+                       (rgb.getpixel((x, y)) for y in range(rgb.height) for x in range(rgb.width)))
+
+    http = "http://gateway.invalid:8080"
+    https = "https://secure.invalid:8443"
+    bypass = "localhost,.local,192.0.2.0/24"
+
+    def saved(url, no=""):
+        lines = (f"http_proxy={http}\nhttps_proxy={url}\n"
+                 f"HTTP_PROXY={http}\nHTTPS_PROXY={url}\n")
+        if no:
+            lines += f"no_proxy={no}\nNO_PROXY={no}\n"
+        return lines
+
+    def check(content, expected):
+        if prefs.read_bytes() != keep or writes() != expected:
+            raise RuntimeError("Unexpected settings or proxy helper calls")
+        if content is None:
+            if config.exists() or directory.exists() and any(directory.iterdir()):
+                raise RuntimeError("Unexpected proxy files")
+        elif (config.is_symlink() or config.read_text() != content
+              or config.stat().st_mode & 0o777 != 0o600):
+            raise RuntimeError("Wrong proxy configuration or permissions")
+
+    with process([client, "--page=network"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(.6)
+        network = desktop.capture("network")
+        overview = changed(network, (512, 235, 902, 573), 4)
+        desktop.form_action(click(755, 584))
+        desktop.still("proxy-off", page(False, False))
+        desktop.form_action(click(969, 298))
+        desktop.still("proxy-empty", page(True, False))
+        desktop.act(enter("bad"))
+        desktop.still("proxy-invalid", lambda d: page(True, False)(d) and error(d, True))
+        desktop.form_action(click(897, 594), key("Ctrl+A"), enter(http))
+        desktop.still("proxy-draft", page(True, True))
+        desktop.act(key("Escape"))
+        desktop.still("proxy-cancel", lambda d: not overview(d))
+        check(None, [])
+        desktop.form_action(click(755, 584))
+        desktop.still("proxy-reopen", page(False, False))
+        desktop.form_action(click(969, 298), enter(http))
+        desktop.still("proxy-http", page(True, True))
+        desktop.form_action(click(897, 594))
+        wait_until(lambda: config.is_file(), "Missing manual proxy")
+        desktop.still("proxy-fallback", page(True, False))
+        check(saved(http), ["set"])
+        desktop.form_action(click(800, 411), key("Ctrl+A"), enter(https),
+                            click(800, 458), enter(bypass))
+        desktop.still("proxy-https", page(True, True))
+        # Never overwrite a concurrent change. Refresh must read it.
+        config.write_text(saved(https))
+        desktop.form_action(click(897, 594))
+        desktop.still("proxy-stale", error)
+        check(saved(https), ["set"])
+        desktop.act(key("F5"))
+        desktop.still("proxy-refreshed", page(True, False))
+        desktop.form_action(click(800, 458), enter(bypass))
+        desktop.still("proxy-bypass", page(True, True))
+        desktop.form_action(click(897, 594))
+        wait_until(lambda: config.read_text() == saved(https, bypass), "Missing bypass list")
+        desktop.still("proxy-saved", page(True, False))
+        check(saved(https, bypass), ["set", "set"])
+        # Simulate a helper that reports success without changing the file.
+        failure = root / "no-write"
+        failure.touch()
+        desktop.form_action(click(890, 298))
+        desktop.still("proxy-clear-draft", page(False, True))
+        desktop.form_action(click(897, 594))
+        desktop.still("proxy-unconfirmed", error)
+        check(saved(https, bypass), ["set", "set", "clear"])
+        failure.unlink()
+        desktop.act(key("F5"))
+        desktop.still("proxy-retry", page(True, False))
+        desktop.form_action(click(890, 298))
+        desktop.still("proxy-disable", page(False, True))
+        desktop.form_action(click(897, 594))
+        wait_until(lambda: not config.exists(), "Proxy was not cleared")
+        desktop.still("proxy-cleared", page(False, False))
+        expected = ["set", "set", "clear", "clear"]
+        check(None, expected)
+        custom = saved(http) + "EXTRA=preserve\n"
+        config.write_text(custom)
+        config.chmod(0o600)
+        desktop.act(key("F5"))
+        custom_frame = desktop.still("proxy-custom", error)
+        desktop.form_action(click(890, 298), click(897, 594))
+        pause(.2)
+        check(custom, expected)
+        (root / "no-helper").touch()
+        desktop.act(key("F5"))
+        pause(.3)
+        new_error = changed(custom_frame, (502, 362, 1016, 400), 1)
+        desktop.still("proxy-unavailable", lambda d: error(d) and new_error(d))
+        desktop.act(key("Ctrl+["))
+        desktop.still("proxy-back", lambda d: not overview(d))
+        check(custom, expected)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after testing the proxy")
+        wait_until(lambda: not desktop.windows(), "Proxy window leaked")
+    print("Verified proxy drafts, URL validation, HTTP fallback, bypass, conflicts, readback and clear")
+
+
 def security_editor(client, desktop, env, root, dark, pause):
     """Use a private preferences file. The headless session has no idle timer."""
     from PIL import Image, ImageChops, ImageStat
@@ -2024,7 +2191,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False, bitmaps=False):
+           security=False, bitmaps=False, proxy=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -2063,6 +2230,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if proxy:
+            return proxy_editor(bin_dir / "finn-settings-native", desktop, env, root,
+                                proxy, pause, changed)
         if security:
             return security_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause)
         if translations:
@@ -2240,6 +2410,8 @@ if __name__ == "__main__":
                         help="check 24-bit and 32-bit BMP thumbnails and private imports")
     parser.add_argument("--security-editor", action="store_true",
                         help="check auto-lock preferences and conflicts in a temporary home")
+    parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",
+                        help="exercise tools/finn-proxy in a temporary home without using a network")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -2256,7 +2428,7 @@ if __name__ == "__main__":
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
-                     args.security_editor, args.bitmap_formats))) > 1:
+                     args.security_editor, args.bitmap_formats, args.proxy_editor))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2273,4 +2445,4 @@ if __name__ == "__main__":
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
-                   args.photo_formats, args.security_editor, args.bitmap_formats)
+                   args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor)

@@ -21,6 +21,8 @@ mod navigation;
 mod network;
 mod power;
 mod probe;
+#[cfg(feature = "sdk-preferences")]
+mod proxy;
 mod radio;
 #[cfg(feature = "sdk-preferences")]
 mod scale;
@@ -191,6 +193,8 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveSecurity,
     #[cfg(feature = "sdk-preferences")]
+    SaveProxy,
+    #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
 }
 
@@ -218,6 +222,8 @@ struct Settings {
     wallpaper: Option<wallpaper::Editor>,
     #[cfg(feature = "sdk-preferences")]
     security: Option<security::Editor>,
+    #[cfg(feature = "sdk-preferences")]
+    proxy: Option<proxy::Editor>,
     lists: [Option<details::List>; PAGES.len()],
     hostname: Option<String>,
     search: search::Search,
@@ -253,6 +259,8 @@ impl Settings {
             wallpaper: None,
             #[cfg(feature = "sdk-preferences")]
             security: None,
+            #[cfg(feature = "sdk-preferences")]
+            proxy: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: None,
             search: search::Search::default(),
@@ -305,7 +313,7 @@ impl Settings {
                 "wifi" => "wireless wlan",
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
-                "network" => "ethernet ipaddress",
+                "network" => "ethernet ipaddress proxy http https socks5",
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
                 "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
                 "about" => "storage memory ram cpu gpu system",
@@ -337,6 +345,7 @@ impl Settings {
             self.schedules = None;
             self.wallpaper = None;
             self.security = None;
+            self.proxy = None;
             self.scale.visible = false;
             self.brightness.visible = false;
             self.language.leave();
@@ -519,6 +528,7 @@ impl Client for Settings {
             || self.scale.pending()
             || self.brightness.pending()
             || self.language.pending()
+            || self.proxy.as_ref().is_some_and(proxy::Editor::pending)
             || self.mouse.pending()
             || self
                 .security
@@ -547,6 +557,9 @@ impl Client for Settings {
     fn select_text(&mut self, control: usize, selection: window::TextSelection) {
         if control == SEARCH {
             self.search.select(selection);
+        } else if let Some(editor) = &mut self.proxy {
+            self.menu = false;
+            editor.select_text(control, selection);
         } else if self.page == LANGUAGE && self.pending.is_none() {
             self.menu = false;
             self.language.select_text(control, selection);
@@ -560,6 +573,12 @@ impl Client for Settings {
     fn paste(&mut self, control: usize, text: &str) {
         if control == SEARCH {
             self.search.paste(text);
+        } else if let Some(editor) = self
+            .proxy
+            .as_mut()
+            .filter(|_| !self.menu && self.pending.is_none())
+        {
+            editor.paste(control, text);
         } else if self.page == LANGUAGE && !self.menu && self.pending.is_none() {
             self.language.paste(control, text);
         }
@@ -627,6 +646,7 @@ impl Client for Settings {
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
             let editing = self.schedules.is_some()
+                || self.proxy.is_some()
                 || self.security.is_some()
                 || self.wallpaper.is_some()
                 || self.scale.visible
@@ -661,11 +681,20 @@ impl Client for Settings {
                             .paint(f, i, sidebar, width, busy, self.labels);
                     }
                 }
+            } else if page == NETWORK && editing {
+                #[cfg(feature = "sdk-preferences")]
+                if let Some(editor) = &self.proxy {
+                    editor.paint(f, i, sidebar, w - sidebar, busy, labels);
+                }
             } else if let Some(list) = self.list() {
                 if page == USERS {
                     list.paint_with(f, i, (sidebar, w - sidebar), busy, labels, users::paint);
                 } else {
                     list.paint(f, i, sidebar, w - sidebar, busy, labels);
+                    #[cfg(feature = "sdk-preferences")]
+                    if page == NETWORK && !busy {
+                        proxy::link(f, i, sidebar, w - sidebar, labels);
+                    }
                 }
             } else if self.page == GENERAL {
                 if !editing {
@@ -718,6 +747,8 @@ impl Client for Settings {
                 Operation::SaveAppearance => "Saving appearance…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveSecurity => return None, // shown in the editor
+                #[cfg(feature = "sdk-preferences")]
+                Operation::SaveProxy => return None,
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
@@ -743,6 +774,29 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == NETWORK
+            && self.pending.is_none()
+            && id > MENU
+            && id != search::CLEAR
+            && (id == proxy::OPEN || self.proxy.is_some())
+        {
+            self.menu = false;
+            self.error = None;
+            if matches!(id, navigation::BACK | proxy::CANCEL) {
+                self.proxy = None;
+                i.focus = Action::Control(proxy::OPEN);
+            } else if let Some(editor) = &mut self.proxy {
+                if let Some(result) = editor.activate(id, i) {
+                    self.operation = Operation::SaveProxy;
+                    self.pending = Some(result);
+                }
+            } else {
+                self.proxy = Some(proxy::Editor::open());
+                i.focus = Action::None;
+            }
+            return;
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == GENERAL && self.pending.is_none() && id > MENU && id != search::CLEAR {
             if let Some(editor) = &mut self.security {
@@ -974,6 +1028,9 @@ impl Client for Settings {
             device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |= self.brightness.poll() && self.page == DISPLAY;
             device_changed |= self.language.poll() && self.page == LANGUAGE;
+            if let Some(editor) = &mut self.proxy {
+                device_changed |= editor.poll();
+            }
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
             }
@@ -1011,6 +1068,12 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::SaveProxy {
+            if let Some(editor) = &mut self.proxy {
+                editor.finished(self.error.take());
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::OpenAssistant && self.error.is_some() {
             self.assistant.refresh();
         }
@@ -1021,6 +1084,21 @@ impl Client for Settings {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if let Some(editor) = &mut self.proxy {
+            if !self.menu
+                && self.pending.is_none()
+                && i.focus != Action::Control(SEARCH)
+                && !(i.shortcut && matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")))
+            {
+                if let Some(id) = editor.key(key, i) {
+                    return self.activate(id, i);
+                }
+                if !matches!(key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) {
+                    return;
+                }
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == LANGUAGE
