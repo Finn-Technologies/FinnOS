@@ -1,5 +1,25 @@
 # Rust migration and verification
 
+## Virtual seat and clipboard
+
+- [x] On ARM64 the GTK preview now binds a keyboard after the compositor
+  announces the data device manager before the seat. The isolated terminal
+  test treats GTK criticals as fatal, types a command into VTE, checks a
+  file created by that shell and reads Calculator's copied result (14)
+  through the GTK clipboard. Launch as the test user with
+  `python3 tests/check-native-terminal.py BIN_DIR --test-bin DESKTOP_TEST_BIN`.
+  Use the executable from `cargo test --locked -p finn-desktop-rs --no-run`
+  and optionally `--vte-lib-dir DIR` for an extracted VTE runtime.
+- [x] Forward the requested MIME type and pipe to the live source. Require
+  a focused, authorized recipient and a current offer. Reject stale serials
+  and retire ownership on disconnect, lock or logout. The ARM64 daemon
+  suite passed 22 tests. Drag-and-drop, primary selection, persistent
+  clipboard history and input methods remain outside this check.
+- [ ] The installed ARM compositor crashed again after the application sweep.
+  Core 459 faults during Qt posted event delivery. Core 23865 has no usable
+  symbolic caller. Neither trace establishes a root cause. Keep the installed
+  path and the virtual seat results separate.
+
 ## Native integration checkpoint
 
 - [x] Start `codex/native-integration` at upstream FinnOS `89bcde3`, including
@@ -92,7 +112,7 @@
 ### Keyboard and history
 
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
-- [ ] Check input method support and implement selection transfers in the Rust compositor.
+- [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 
 ## Firmware verification
 
@@ -121,7 +141,7 @@ No ownership changes were posted.
 
 | Surface | Evidence or dependency | Still required before changing production |
 | --- | --- | --- |
-| Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard and fractional scaling |
+| Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
 | Settings | Native About, Sound, Appearance and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
 | Calculator | Expression parser, repeated equals and read-only error history | Editable selection, keyboard layouts, immediate arithmetic, accessibility and localization |

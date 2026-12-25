@@ -6,10 +6,12 @@
 //! cleanly even on hosts lacking `libdrm-devel`, `libgbm-devel`,
 //! `libseat-devel`, or `libinput-devel`.
 //!
-//! Advertises: `wl_compositor`, `wl_shm`, `wl_seat`, `wl_output`,
+//! Advertises: `wl_data_device_manager`, `wl_compositor`, `wl_shm`, `wl_seat`, `wl_output`,
 //! `xdg_wm_base`, `zwlr_layer_shell_v1`, and `finn_desktop_v1` (matching
 //! `src/protocol/finn-desktop-v1.xml`).
 
+#[path = "selection.rs"]
+mod selection;
 #[path = "seat.rs"]
 mod seat;
 
@@ -43,10 +45,12 @@ const GLOBAL_XDG_WM_BASE: u32 = 5;
 const GLOBAL_LAYER_SHELL: u32 = 6;
 const GLOBAL_FINN_DESKTOP: u32 = 7;
 const GLOBAL_EFFECTS: u32 = 8;
+const GLOBAL_DATA: u32 = 9;
 
 const GLOBALS: &[(u32, &str, u32)] = &[
     (GLOBAL_COMPOSITOR, "wl_compositor", 5),
     (GLOBAL_SHM, "wl_shm", 1),
+    (GLOBAL_DATA, "wl_data_device_manager", 3),
     (GLOBAL_SEAT, "wl_seat", 7),
     (GLOBAL_OUTPUT, "wl_output", 3),
     (GLOBAL_XDG_WM_BASE, "xdg_wm_base", 2),
@@ -168,6 +172,7 @@ enum ObjKind {
     Shm,
     ShmPool(std::sync::Arc<fs::File>, u64),
     Buffer(crate::shm::Buffer),
+    Data(selection::Object),
     Seat(u32),
     Pointer(u32, Option<u32>),
     Keyboard(Option<u32>),
@@ -198,7 +203,8 @@ struct SurfaceState {
 }
 
 struct ClientConn {
-    stream: UnixStream,
+    stream: std::rc::Rc<UnixStream>,
+    selection: selection::Peer,
     peer_uid: u32,
     peer_pid: u32,
     rx_buf: Vec<u8>,
@@ -216,7 +222,8 @@ impl ClientConn {
         let mut objects = HashMap::new();
         objects.insert(1, ObjKind::Display);
         Ok(Self {
-            stream,
+            stream: std::rc::Rc::new(stream),
+            selection: selection::Peer::default(),
             peer_uid,
             peer_pid,
             rx_buf: Vec::new(),
@@ -275,7 +282,7 @@ impl ClientConn {
                     return false;
                 }
                 Ok((n, fds)) => {
-                    if self.rx_buf.len() + n > MAX_PENDING_BYTES {
+                    if self.rx_buf.len() + n > MAX_PENDING_BYTES || self.rx_fds.len() + fds.len() > 64 {
                         self.dead = true;
                         return false;
                     }
@@ -357,6 +364,9 @@ fn recv_with_fds(fd: RawFd, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)>
             cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
         }
     }
+    if msg.msg_flags & libc::MSG_CTRUNC != 0 {
+        return Err(Error::new(ErrorKind::InvalidData, "truncated descriptor list"));
+    }
     Ok((n as usize, fds))
 }
 
@@ -428,6 +438,7 @@ fn dispatch_message(
     payload: &[u8],
     state: &mut CompositorState,
     blur_cache: &mut BlurCache,
+    clipboard: &mut selection::Clipboard,
 ) {
     let Some(kind) = conn.objects.get(&obj_id).cloned() else {
         conn.send_error(obj_id, 0, "invalid object");
@@ -435,6 +446,7 @@ fn dispatch_message(
     };
     let mut r = WireReader::new(payload);
     match kind {
+        ObjKind::Data(data) => clipboard.request(conn, state, obj_id, data, opcode, &mut r),
         ObjKind::Display => match opcode {
             0 => {
                 // sync(callback)
@@ -466,7 +478,13 @@ fn dispatch_message(
                 conn.send_error(obj_id, 1, "malformed wl_registry.bind");
                 return;
             };
+            if !conn.valid_new_id(new_id) || !GLOBALS.iter().any(|&(n, i, v)| {
+                n == name && i == iface && (1..=v).contains(&_ver)
+            }) {
+                return conn.send_error(obj_id, 0, "invalid registry binding");
+            }
             let obj = match (name, iface) {
+                (GLOBAL_DATA, "wl_data_device_manager") => ObjKind::Data(selection::Object::Manager(_ver)),
                 (GLOBAL_COMPOSITOR, "wl_compositor") => ObjKind::Compositor,
                 (GLOBAL_SHM, "wl_shm") => {
                     for fmt in [0u32, 1u32] {
@@ -1055,6 +1073,7 @@ fn process_client(
     conn: &mut ClientConn,
     state: &mut CompositorState,
     blur_cache: &mut BlurCache,
+    clipboard: &mut selection::Clipboard,
 ) {
     if !conn.recv_available() {
         return;
@@ -1086,7 +1105,7 @@ fn process_client(
         }
         let payload = conn.rx_buf[8..size].to_vec();
         conn.rx_buf.drain(0..size);
-        dispatch_message(conn, obj_id, opcode, &payload, state, blur_cache);
+        dispatch_message(conn, obj_id, opcode, &payload, state, blur_cache, clipboard);
         if conn.dead {
             break;
         }
@@ -1146,6 +1165,7 @@ pub fn run_server(
     let _ = state.write_windows_tsv();
 
     let mut clients: Vec<ClientConn> = Vec::new();
+    let mut clipboard = selection::Clipboard::default();
     let mut animating = false;
     let epoch = Instant::now();
     let mut last_tick = epoch;
@@ -1199,7 +1219,7 @@ pub fn run_server(
 
         for (i, c) in clients.iter_mut().take(polled_clients).enumerate() {
             if (pfds[i + 1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
-                process_client(c, state, blur_cache);
+                process_client(c, state, blur_cache, &mut clipboard);
             }
         }
         let time = epoch.elapsed().as_millis() as u32;
@@ -1234,6 +1254,7 @@ pub fn run_server(
         changed |= state.poll_blur_rects();
         changed |= state.poll_window_commands();
         seat::sync_focus(&mut clients, state);
+        clipboard.sync(&mut clients, state);
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f64();
         last_tick = now;
@@ -1272,7 +1293,7 @@ mod tests {
         time::Duration,
     };
 
-    fn read_wire_msg(stream: &mut UnixStream, raw: &mut Vec<u8>, fds: &mut Vec<OwnedFd>) -> (u32, u16, Vec<u8>) {
+    pub(super) fn read_wire_msg(stream: &mut UnixStream, raw: &mut Vec<u8>, fds: &mut Vec<OwnedFd>) -> (u32, u16, Vec<u8>) {
         let mut tmp = [0u8; 4096];
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {

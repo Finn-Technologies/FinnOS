@@ -62,14 +62,20 @@ impl ClientConn {
 
     fn serial_event(&mut self, id: u32, opcode: u16, words: &[u32]) {
         let mut msg = WireBuf::new(id, opcode);
-        msg.u32(self.next_serial());
+        let serial = self.next_serial();
+        if matches!(self.objects.get(&id), Some(ObjKind::Keyboard(_)) if matches!(opcode, 1 | 3 | 4))
+            || matches!(self.objects.get(&id), Some(ObjKind::Pointer(..)) if opcode == 3)
+        {
+            self.selection.record(serial);
+        }
+        msg.u32(serial);
         for &word in words {
             msg.u32(word);
         }
         self.send(msg.finish(), &[]);
     }
 
-    fn surface_for(&self, window: Option<u64>) -> Option<u32> {
+    pub(super) fn surface_for(&self, window: Option<u64>) -> Option<u32> {
         let wid = window?;
         self.objects.iter().find_map(|(&id, object)| match object {
             ObjKind::Surface { window_id: Some(w) } if *w == wid => Some(id),
@@ -79,6 +85,7 @@ impl ClientConn {
 
     fn focus_keys(&mut self, window: Option<u64>) -> Vec<u32> {
         let target = self.surface_for(window);
+        self.selection.focus(target);
         let mut active = Vec::new();
         let mut changes = Vec::new();
         for (&id, object) in &mut self.objects {
@@ -161,7 +168,7 @@ impl ClientConn {
     }
 }
 
-fn focused(state: &CompositorState) -> Option<u64> {
+pub(super) fn focused(state: &CompositorState) -> Option<u64> {
     state
         .windows
         .iter()
@@ -178,7 +185,12 @@ fn focused(state: &CompositorState) -> Option<u64> {
 pub(super) fn sync_focus(clients: &mut [ClientConn], state: &CompositorState) {
     let focus = focused(state);
     for client in clients {
-        client.focus_keys(focus);
+        if state.desktop_protocol_allowed(client.peer_uid) {
+            client.focus_keys(focus);
+        } else {
+            client.focus_keys(None);
+            client.pointer(None, 0, 0, 0);
+        }
     }
 }
 
@@ -211,7 +223,9 @@ pub(super) fn route(
             }
             let mut delivered = false;
             for c in clients {
-                delivered |= c.pointer(target, button, scroll, time);
+                if state.desktop_protocol_allowed(c.peer_uid) {
+                    delivered |= c.pointer(target, button, scroll, time);
+                }
             }
             if !delivered && (button != 0 || scroll != 0) {
                 return "No pointer target";
@@ -221,6 +235,9 @@ pub(super) fn route(
             let focus = focused(state);
             let mut delivered = false;
             for c in clients {
+                if !state.desktop_protocol_allowed(c.peer_uid) {
+                    continue;
+                }
                 for id in c.focus_keys(focus) {
                     // XKB Shift, Control, Mod1, Mod4, Mod5 in the evdev map.
                     let mods = (mask & 1) | ((mask & 6) << 1) | ((mask & 24) << 3);
