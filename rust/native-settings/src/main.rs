@@ -6,6 +6,8 @@ mod details;
 mod display;
 mod facts;
 mod general;
+#[cfg(feature = "sdk-preferences")]
+mod mouse;
 mod navigation;
 mod network;
 mod power;
@@ -52,6 +54,7 @@ const APPEARANCE: usize = 4;
 const DISPLAY: usize = 5;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
+const MOUSE: usize = 9;
 const POWER: usize = 12;
 const MENU: usize = SEARCH + 1;
 
@@ -67,7 +70,9 @@ fn source(page: usize) -> Option<details::Source> {
 }
 
 fn is_native(page: usize) -> bool {
-    matches!(page, GENERAL | ABOUT | SOUND | APPEARANCE) || source(page).is_some()
+    matches!(page, GENERAL | ABOUT | SOUND | APPEARANCE)
+        || source(page).is_some()
+        || (cfg!(feature = "sdk-preferences") && page == MOUSE)
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -81,6 +86,7 @@ enum Start {
     Native(usize),
     Full(&'static str),
     Snapshot(String, bool),
+    NativePages,
     Version,
 }
 
@@ -90,6 +96,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
     };
     let start = match first.as_str() {
         "--version" => Start::Version,
+        "--list-native-pages" => Start::NativePages,
         "--snapshot" => {
             let path = args
                 .next()
@@ -137,6 +144,8 @@ struct Settings {
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
+    #[cfg(feature = "sdk-preferences")]
+    mouse: mouse::Page,
     lists: [Option<details::List>; PAGES.len()],
     hostname: String,
     search: search::Search,
@@ -152,6 +161,8 @@ impl Settings {
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
+            #[cfg(feature = "sdk-preferences")]
+            mouse: mouse::Page::default(),
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
             search: search::Search::default(),
@@ -205,6 +216,8 @@ impl Settings {
             list.refresh();
         }
         match page {
+            #[cfg(feature = "sdk-preferences")]
+            MOUSE => self.mouse.refresh(),
             SOUND => self.audio.refresh(),
             GENERAL => self.hostname = general::hostname(),
             ABOUT => self.facts = Facts::read(),
@@ -321,6 +334,14 @@ impl Settings {
     }
 }
 impl Client for Settings {
+    #[cfg(feature = "sdk-preferences")]
+    fn work_pending(&self) -> bool {
+        self.pending.is_some()
+            || self.mouse.pending()
+            || self.audio.pending()
+            || self.lists.iter().flatten().any(details::List::pending)
+    }
+
     fn wants_clipboard(&self) -> bool {
         true
     }
@@ -384,6 +405,9 @@ impl Client for Settings {
             } else if self.page == SOUND {
                 self.audio
                     .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            } else if self.page == MOUSE {
+                #[cfg(feature = "sdk-preferences")]
+                self.mouse.paint(f, i, sidebar, w - sidebar, busy);
             } else {
                 self.about(f, sidebar, w - sidebar);
             }
@@ -461,11 +485,18 @@ impl Client for Settings {
                 return;
             }
         }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == MOUSE && id > MENU && id != mouse::MORE && self.pending.is_none() {
+            self.mouse.activate(id, i);
+            return;
+        }
         let more = (self.list().is_some() && id == details::MORE)
             || matches!(
                 (self.page, id),
                 (GENERAL, general::MORE) | (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
             );
+        #[cfg(feature = "sdk-preferences")]
+        let more = more || (self.page == MOUSE && id == mouse::MORE);
         let link = if self.page == GENERAL {
             general::target(id)
         } else {
@@ -491,6 +522,10 @@ impl Client for Settings {
     }
     fn poll(&mut self) -> bool {
         let mut device_changed = self.audio.poll();
+        #[cfg(feature = "sdk-preferences")]
+        {
+            device_changed |= self.mouse.poll() && self.page == MOUSE;
+        }
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
                 device_changed |= list.poll() && index == self.page;
@@ -522,6 +557,14 @@ impl Client for Settings {
                 self.search.edit(key, i);
             }
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == MOUSE && !self.menu && self.pending.is_none() {
+            if let Key::Named(k) = key {
+                if self.mouse.key(*k, i) {
+                    return;
+                }
+            }
         }
         if self.page == SOUND && !self.menu && self.pending.is_none() {
             if let Key::Named(k) = key {
@@ -586,6 +629,13 @@ impl Client for Settings {
 fn main() -> Result<(), Box<dyn Error>> {
     match parse_args(std::env::args().skip(1))? {
         Start::Full(page) => launch_full(page)?,
+        Start::NativePages => {
+            for (page, (_, key, ..)) in PAGES.iter().enumerate() {
+                if is_native(page) {
+                    println!("{key}");
+                }
+            }
+        }
         Start::Version => println!("finn-settings-native {}", env!("CARGO_PKG_VERSION")),
         Start::Native(page) => {
             let mut settings = Settings::new();
@@ -622,6 +672,8 @@ mod tests {
     }
     #[test]
     fn launch_routes_are_normalized_and_keep_unported_pages() {
+        assert_eq!(start(&["--list-native-pages"]), Ok(Start::NativePages));
+        assert_eq!(is_native(MOUSE), cfg!(feature = "sdk-preferences"));
         assert_eq!(start(&[]), Ok(Start::Native(ABOUT)));
         assert_eq!(start(&["--page", " Sound "]), Ok(Start::Native(SOUND)));
         assert_eq!(start(&["-p", "APPEARANCE"]), Ok(Start::Native(APPEARANCE)));

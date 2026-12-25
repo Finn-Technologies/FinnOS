@@ -19,6 +19,7 @@ stage="$work/$name"
 mkdir -p "$stage/bin"
 target=${CARGO_TARGET_DIR:-"$PWD/rust/target"}
 cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
+    --features finn-settings-native/sdk-preferences \
     -p finn-comp-rs -p finn-tools-rs -p finn-settings-native -p finn-calculator-native \
     --bin finn-comp-rs --bin finn-mcp --bin finn-settings-native --bin finn-calculator-native
 for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
@@ -55,7 +56,8 @@ On slow emulated CPUs add `--settle 6` to allow for software rendering.
 Both modes normalize the JPEGs to 1280×832. The optional clipboard test
 uses a C11 compiler, Sway with its virtual pointer protocol, wtype, grim
 and wl-paste in a new headless session. The optional Settings argument
-also checks wheel navigation with a private Wi-Fi fixture.
+also checks wheel navigation with a private Wi-Fi fixture and exercises
+pointer speed preview, cancellation and release under a temporary home.
 
 ```sh
 bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native
@@ -80,6 +82,9 @@ To check page routing, supply a matching build of the Rust session broker.
 This mode uses a temporary registry and records launch arguments without
 opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
 helpers. Captures named `fixture-*` are not measurements of real devices.
+This build enables the integrated SDK preferences. The routing check also
+exercises Mouse & Touchpad saves and retries after a conflicting edit.
+Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 
 ```sh
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs

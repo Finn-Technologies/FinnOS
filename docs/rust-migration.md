@@ -238,6 +238,14 @@ needed to investigate the separate server failure.
 
 ### Settings routing
 
+Use `finn-settings-native --list-native-pages` to check a binary without
+opening a window or contacting the session. The Linux review bundle enables
+the integrated preference controls. To build these directly, add
+`--features finn-settings-native/sdk-preferences` to the workspace build.
+Leave the feature off for a standalone export against SDK `ccb9753`,
+which predates the controls. That build delegates Mouse & Touchpad to
+the existing Settings app.
+
 Build the review executables and `finn-session-rs` from the same checkout.
 Run the private broker test as a regular user.
 
@@ -249,10 +257,12 @@ python3 tests/check-native-wayland.py rust/target/release build/routes \
 
 The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
-the missing-app error, keyboard navigation, retry, six General links,
-eight full-settings buttons, two aliases and invalid arguments.
+the missing-app error, keyboard navigation, retry, General links,
+full-settings buttons, two aliases and invalid arguments.
 The test returns from Power to General and forward again by keyboard,
 checking page content and the exact launch list to catch replayed requests.
+The separate About and Sound history check compares the page title and
+left column. Available memory and disk space can change between visits.
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
@@ -307,6 +317,30 @@ library. Missing data never implies AC power or a full battery. Refresh
 with F5 or the button. Capacity, charge state, energy, power and cycle
 count depend on the device. The review host has no power supply class.
 Battery changes, adapter events and sleep require hardware.
+
+### Mouse & Touchpad
+
+With the integrated SDK preferences enabled, open General → Mouse & Touchpad
+or use `--page=mouse`. The four speed controls use the installed 25–300%
+range with 100% in the middle. Drag to preview and release to save.
+Escape cancels the drag. Use Left and Right for five percentage points,
+Home and End for the limits, and Space on either switch. F5 reloads.
+Settings displays the saved preferences independently of device presence.
+
+The SDK keeps the system file's values on the first user edit, since the
+installed reader subsequently uses the whole user file. A save checks
+the edited field against the latest data under a directory lock, retains
+unrelated lines, replaces the user file and reads the result back. A
+conflict disables editing until a refresh. Clients check for completed
+work at frame intervals only while a request is pending.
+
+The broker test uses a disposable home to check all six fields, stale
+edits, recovery and the link to full Settings. The optional Settings stage
+in `check-native-calculator.sh` uses Sway's virtual pointer to verify no
+write during a drag or after Escape, then a clamped save on release.
+Both checks passed on x86_64 and on AArch64 under QEMU user mode with
+host Sway. Verify speed, scrolling direction and tapping on actual
+devices with the installed compositor.
 
 ### Sound
 
@@ -382,7 +416,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, language, mouse, accounts, intelligence, wallpaper, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, pointer preferences, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, language, physical pointer testing, accounts, intelligence, wallpaper, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

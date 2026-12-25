@@ -9,6 +9,7 @@ mkdir -p "$dest"
 for tool in sway swaymsg wtype wl-paste grim timeout; do command -v "$tool" >/dev/null; done
 runtime=$(mktemp -d)
 export XDG_RUNTIME_DIR="$runtime" HOME="$runtime" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+export XDG_CONFIG_HOME="$runtime/.config" XDG_CACHE_HOME="$runtime/.cache"
 unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
 cleanup() {
     if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
@@ -162,4 +163,39 @@ PY
     echo down >&"${POINTER[1]}"
     wait_region wifi-down wifi-second same
     echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
+
+    if "$settings" --list-native-pages | grep -qx mouse; then
+        mkdir -p "$runtime/.config/finn"
+        prefs="$runtime/.config/finn/settings"
+        printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
+        cp "$prefs" "$runtime/before"
+        wtype -M ctrl -k f -m ctrl -s 150 mouse -k Return -s 1500
+        region="978,275 42x22"
+        swaymsg -q seat seat0 cursor set 826 286
+        grim -g "$region" "$dest/drag-start.png"
+        for action in cancel apply; do
+            swaymsg -q seat seat0 cursor set 826 286
+            swaymsg -q seat seat0 cursor press button1
+            # Keep the cursor out of the percentage crop.
+            echo drag >&"${POINTER[1]}"
+            wait_region "drag-$action" drag-start different
+            cmp "$prefs" "$runtime/before"
+            if [[ $action == cancel ]]; then
+                wtype -k Escape
+                wait_region drag-reverted drag-start same
+            fi
+            swaymsg -q seat seat0 cursor release button1
+            if [[ $action == cancel ]]; then
+                sleep .3
+                cmp "$prefs" "$runtime/before"
+            fi
+        done
+        for _ in {1..50}; do
+            if grep -qx 'pointer_speed=3\.00' "$prefs"; then break; fi
+            sleep .1
+        done
+        grep -qx 'pointer_speed=3\.00' "$prefs"
+        grep -qx 'custom=retained' "$prefs"
+        echo 'Verified slider preview, cancellation and clamped save on release'
+    fi
 fi

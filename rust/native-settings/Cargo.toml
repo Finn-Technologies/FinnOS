@@ -4,6 +4,10 @@ version = "0.0.4-dev"
 edition = "2021"
 publish = false
 
+[features]
+# The pinned standalone SDK predates the typed device preferences API.
+sdk-preferences = []
+
 [dependencies]
 finn-native = { path = "../native" }
 finn-system = { path = "../system" }

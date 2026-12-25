@@ -35,6 +35,11 @@ pub struct List {
 }
 
 impl List {
+    #[cfg(feature = "sdk-preferences")]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn new(source: Source) -> Self {
         Self {
             source,

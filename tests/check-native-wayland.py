@@ -246,6 +246,9 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
     """Exercise the real user broker, dispatching only to a private argv recorder."""
     from PIL import Image
 
+    native = subprocess.check_output([client, "--list-native-pages"], env=env,
+                                     text=True, timeout=20).splitlines()
+    (desktop.destination / "native-pages.txt").write_text("\n".join(native) + "\n")
     marker = root / "installed"
     registry = root / "registry"
     recorder = root / "record.py"
@@ -273,6 +276,71 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
 
     def key(chord):
         return dict(action="key", chord=chord)
+
+    def check_mouse():
+        prefs = root / ".config/finn/settings"
+        extra = "# preserve\ncustom=retained\ndark_schedule=0\n"
+        prefs.write_text(prefs.read_text() + extra + "pointer_speed=0.50\n"
+                         "trackpad_speed=0.85\nscroll_speed=1.00\nfinger_speed=1.00\n"
+                         "tap_to_click=1\nnatural_scroll=1\n")
+        desktop.act(click(650, 351))
+        # The first frame may still show General or a pending read.
+        def loaded(data):
+            with Image.open(io.BytesIO(data)) as image:
+                frame = image.convert("L")
+            for y in (286, 334, 382, 430):
+                low, high = frame.crop((707, y - 3, 739, y + 4)).getextrema()
+                if high - low < 45:
+                    return False
+            return True
+
+        start = desktop.capture("pointer-settings", loaded)
+        pending = changed(start, (502, 233, 706, 251), 1)
+        rows = dict(pointer_speed=286, trackpad_speed=334, scroll_speed=382,
+                    finger_speed=430, tap_to_click=487, natural_scroll=534)
+
+        def change(action, field, value):
+            y = rows[field]
+            updated = changed(desktop.screenshot(), (971, y - 12, 1018, y + 12), 1)
+            desktop.act(action)
+
+            def saved():
+                lines = prefs.read_text().splitlines()
+                if [s for s in lines if s.startswith(field + "=")] != [field + "=" + value]:
+                    return False
+                # A disk write can complete before the UI re-enables input.
+                frame = desktop.screenshot()
+                return not pending(frame) and updated(frame)
+
+            wait_until(saved, f"Missing preference {field}={value}")
+
+        change(click(826, 286), "pointer_speed", "1.00")
+        change(key("Right"), "pointer_speed", "1.05")
+        change(click(691, 334), "trackpad_speed", "0.25")
+        change(click(961, 382), "scroll_speed", "3.00")
+        change(click(691, 430), "finger_speed", "0.25")
+        change(key("End"), "finger_speed", "3.00")
+        change(key("Home"), "finger_speed", "0.25")
+        change(click(995, 487), "tap_to_click", "0")
+        change(click(995, 534), "natural_scroll", "0")
+        change(key("Space"), "natural_scroll", "1")
+        after = desktop.capture("pointer-adjusted", changed(start, (682, 260, 970, 454), 1))
+        if extra not in prefs.read_text():
+            raise RuntimeError("Pointer save lost unrelated settings")
+
+        # A concurrent change to the same slider must win over a stale edit.
+        external = prefs.read_text().replace("pointer_speed=1.05", "pointer_speed=0.65")
+        prefs.write_text(external)
+        desktop.act(click(960, 286))
+        pause(0.6)
+        desktop.capture("pointer-conflict", changed(after, (682, 260, 970, 454), 2))
+        if prefs.read_text() != external:
+            raise RuntimeError("Pointer control overwrote a concurrent edit")
+        desktop.act(key("F5"))
+        wait_until(lambda: loaded(desktop.screenshot()), "Pointer reload did not finish")
+        change(click(826, 286), "pointer_speed", "1.00")
+        desktop.capture("pointer-recovered")
+        desktop.act(click(755, 590))
 
     def device_page(rows, previous=False, following=False):
         # Distinguish pending probes and adjacent pages even if the title
@@ -360,9 +428,15 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             for page, y in (("language", 313), ("mouse", 351), ("users", 389),
                             ("deepsystem", 427), ("compat", 503), ("updates", 541),
                             ("general", 590)):
-                desktop.act(click(650, y))
+                if page == "mouse" and page in native:
+                    check_mouse()
+                else:
+                    desktop.act(click(650, y))
                 received(page)
                 pause(1.3)
+                if page == "mouse" and page in native:
+                    desktop.act(key("Ctrl+["))
+                    pause(0.5)
             desktop.act(click(650, 465))
             pause(1.3)
             # Keep the hovered Power row out of the General comparison.
@@ -571,10 +645,10 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         pause(1.3)
         detail = (502, 230, 1028, 390)
         sound = desktop.capture("sound", changed(about, detail, 2))
-        # The same process must present both prior pages, independently of
-        # the toolbar hover and sidebar transitions.
+        # The title and left column identify the page. About refreshes
+        # available RAM and disk space on the right every time it opens.
         for x, label, reference in ((890, "back", about), (922, "forward", sound)):
-            differs = changed(reference, detail, 1)
+            differs = changed(reference, (502, 195, 756, 390), 1)
             desktop.act(click(x, 186))
             pause(1.3)
             desktop.capture(label, lambda frame: not differs(frame))

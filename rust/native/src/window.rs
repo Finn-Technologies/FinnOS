@@ -151,6 +151,8 @@ pub struct Input {
     pending_copy: Option<String>,
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
+    sliders: Vec<(usize, Area)>,
+    sliding: Option<(usize, f32)>,
     motions: Vec<(Action, ControlMotion)>,
     tracked_hover: Action,
     tracked_pressed: Action,
@@ -179,6 +181,71 @@ impl Input {
     }
     pub fn register(&mut self, area: Area, action: Action) {
         self.targets.push((area, action))
+    }
+    /// Live fraction during a drag, including its release callback. Keyboard
+    /// actions do not inherit the pointer position from a previous drag.
+    pub fn slider_fraction(&self, id: usize) -> Option<f32> {
+        self.sliding
+            .filter(|(target, _)| *target == id)
+            .map(|(_, v)| v)
+    }
+    fn slide(&mut self, x: f32) -> bool {
+        let Action::Control(id) = self.pressed else {
+            return false;
+        };
+        let Some((_, a)) = self.sliders.iter().find(|(target, _)| *target == id) else {
+            return false;
+        };
+        if !x.is_finite() || a.2 <= 18. {
+            return false;
+        }
+        let value = ((x - a.0 - 9.) / (a.2 - 18.)).clamp(0., 1.);
+        self.sliding.replace((id, value)) != Some((id, value))
+    }
+    /// Register one keyboard target for the entire track. The caller paints
+    /// its label from the returned fraction and persists only on activation.
+    pub fn slider(
+        &mut self,
+        f: &mut Frame,
+        area: Area,
+        id: usize,
+        value: f32,
+        enabled: bool,
+    ) -> f32 {
+        let action = Action::Control(id);
+        if enabled {
+            self.register(area, action);
+            self.sliders.push((id, area));
+        }
+        let value = self
+            .slider_fraction(id)
+            .filter(|_| enabled)
+            .unwrap_or(value)
+            .clamp(0., 1.);
+        let x = area.0 + 9.;
+        let y = area.1 + area.3 * 0.5;
+        let width = (area.2 - 18.).max(0.);
+        let active = if enabled {
+            f.theme.focus()
+        } else {
+            WINDOW_HINT
+        };
+        if enabled && self.focus == action {
+            f.rect(area, R_SM, WINDOW_GLAZE, Some(active));
+        }
+        f.rect(Area(x, y - 2., width, 4.), R_PILL, TRACK, None);
+        f.rect(Area(x, y - 2., width * value, 4.), R_PILL, active, None);
+        let center = x + width * value;
+        if let Some(hover) = self.highlight(action).filter(|_| enabled) {
+            f.rect(Area(center - 13., y - 13., 26., 26.), R_PILL, hover, None);
+        }
+        f.rect(
+            Area(center - 9., y - 9., 18., 18.),
+            R_PILL,
+            KNOB,
+            Some(active),
+        );
+        value
     }
     pub fn highlight(&self, action: Action) -> Option<Pair> {
         if !action.is_interactive() {
@@ -288,6 +355,13 @@ impl Input {
         visual_changed
     }
     fn prune_missing_targets(&mut self) {
+        if self
+            .sliding
+            .is_some_and(|(id, _)| !self.sliders.iter().any(|(s, _)| *s == id))
+        {
+            self.sliding = None;
+            self.pressed = Action::None;
+        }
         self.motions
             .retain(|(action, _)| self.targets.iter().any(|(_, target)| target == action));
         if !self.has_active_transitions() {
@@ -349,6 +423,7 @@ impl Input {
     }
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
         self.targets.clear();
+        self.sliders.clear();
         self.register(Area(0., 0., width, 54.), Action::Drag);
         let x = width - 94.;
         f.card(Area(x, 6., 88., 28.), false);
@@ -387,6 +462,10 @@ pub trait Client {
         self.key(&Key::Named(page), input);
     }
     fn poll(&mut self) -> bool {
+        false
+    }
+    /// Request prompt completion checks only while waiting for background work.
+    fn work_pending(&self) -> bool {
         false
     }
 }
@@ -672,10 +751,11 @@ impl<C: Client> ApplicationHandler for App<C> {
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let now = Instant::now();
-        if now >= self.scheduler.next_check {
+        let due = now >= self.scheduler.next_check;
+        let polled = (due || self.client.work_pending()) && self.client.poll();
+        if due || polled {
             self.scheduler.next_check = now + POLL_INTERVAL;
             let theme = Theme::load();
-            let polled = self.client.poll();
             let theme_changed = theme != self.theme;
             if theme_changed {
                 self.theme = theme;
@@ -705,7 +785,12 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
             }
         }
-        events.set_control_flow(ControlFlow::WaitUntil(self.scheduler.next_wakeup()))
+        let wake = self.scheduler.next_wakeup();
+        events.set_control_flow(ControlFlow::WaitUntil(if self.client.work_pending() {
+            wake.min(now + FRAME_STEP)
+        } else {
+            wake
+        }))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(win) = self.window.clone() else {
@@ -728,6 +813,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.scroll = PageScroll::default();
+                i.sliding = None;
                 i.pressed = Action::None;
                 let _ = i.sync_transitions(now, theme);
                 true
@@ -735,12 +821,13 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
                 self.cursor = (p.x, p.y);
+                let dragging = i.slide(p.x);
                 let next = i.hit(p.x, p.y);
-                if next == i.hover {
+                if !dragging && next == i.hover {
                     return;
                 }
                 i.hover = next;
-                i.sync_transitions(now, theme)
+                i.sync_transitions(now, theme) || dragging
             }
             WindowEvent::Focused(false) => {
                 self.scroll = PageScroll::default();
@@ -748,14 +835,16 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.shift = false;
                 i.shortcut = false;
                 i.pressed = Action::None;
-                i.sync_transitions(now, theme)
+                let cancelled = i.sliding.take().is_some();
+                i.sync_transitions(now, theme) || cancelled
             }
             WindowEvent::CursorLeft { .. } => {
                 self.scroll = PageScroll::default();
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.pressed = Action::None;
-                i.sync_transitions(now, theme)
+                let cancelled = i.sliding.take().is_some();
+                i.sync_transitions(now, theme) || cancelled
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 if self.modified
@@ -784,11 +873,12 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 i.pressed = i.hover;
+                let sliding = i.slide(self.cursor.0);
                 if i.pressed == Action::Drag {
                     let _ = win.drag_window();
                     return;
                 }
-                i.sync_transitions(now, theme)
+                i.sync_transitions(now, theme) || sliding
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -797,7 +887,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             } => {
                 let pressed = std::mem::take(&mut i.pressed);
                 let mut changed = i.sync_transitions(now, theme);
-                if pressed == i.hover {
+                if pressed == i.hover || i.sliding.is_some() {
                     match pressed {
                         Action::Close => {
                             events.exit();
@@ -819,6 +909,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                         _ => {}
                     }
                 }
+                i.sliding = None;
                 changed
             }
             WindowEvent::ModifiersChanged(s) => {
@@ -831,6 +922,13 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 self.scroll = PageScroll::default();
                 match event.logical_key {
+                    Key::Named(NamedKey::Escape) if i.sliding.is_some() => {
+                        i.sliding = None;
+                        i.pressed = Action::None;
+                        let _ = i.sync_transitions(now, theme);
+                        true
+                    }
+                    _ if i.sliding.is_some() => return,
                     Key::Named(NamedKey::Tab) => {
                         let prev = i.focus;
                         i.traverse(i.shift);
@@ -874,6 +972,32 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_clamps_preview_and_cancels_when_disabled() {
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(420, 200, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let area = Area(30., 80., 218., 30.);
+        i.chrome(&mut f, 420.);
+        i.slider(&mut f, area, 34, 0.25, true);
+        i.pressed = i.hit(139., 90.);
+        assert_eq!(i.pressed, Action::Control(34));
+        assert!(i.slide(139.));
+        assert_eq!(i.slider_fraction(34), Some(0.5));
+        assert_eq!(i.slider_fraction(35), None);
+        assert!(!i.slide(139.));
+        assert!(i.slide(-10.));
+        assert_eq!(i.slider_fraction(34), Some(0.));
+        assert!(i.slide(310.));
+        assert_eq!(i.slider_fraction(34), Some(1.));
+        i.chrome(&mut f, 420.);
+        assert_eq!(i.slider(&mut f, area, 34, 0.25, false), 0.25);
+        i.prune_missing_targets();
+        assert_eq!(i.pressed, Action::None);
+        assert_eq!(i.slider_fraction(34), None);
+        assert_eq!(i.hit(139., 90.), Action::None);
+    }
 
     #[test]
     fn wheel_selects_one_page_per_vertical_step() {

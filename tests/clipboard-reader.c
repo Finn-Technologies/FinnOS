@@ -1145,6 +1145,18 @@ static void headless_pointer(struct client *c) {
     fflush(stdout);
     char cmd[16];
     while (fgets(cmd, sizeof(cmd), stdin)) {
+        if (strcmp(cmd, "drag\n") == 0) {
+            /* A Sway cursor warp can skip motion during an implicit grab. */
+            wb_init(&wb, pointer, 0); /* motion in 24.8 fixed point */
+            wb_u32(&wb, (uint32_t)monotonic_ms());
+            wb_u32(&wb, 197 * 256);
+            wb_u32(&wb, 25 * 256);
+            wb_send(c, &wb, NULL, 0);
+            wb_init(&wb, pointer, 4); /* frame */
+            wb_send(c, &wb, NULL, 0);
+            wl_roundtrip(c);
+            continue;
+        }
         bool wheel = strcmp(cmd, "up\n") == 0 || strcmp(cmd, "down\n") == 0;
         if (!wheel && strcmp(cmd, "finger\n") != 0) die("unknown scroll step");
         int step = strcmp(cmd, "down\n") == 0 ? 1 : -1;

@@ -58,6 +58,11 @@ pub struct Sound {
     offset: usize,
 }
 impl Sound {
+    #[cfg(feature = "sdk-preferences")]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn refresh(&mut self) {
         self.choosing = false;
         self.activate(REFRESH);

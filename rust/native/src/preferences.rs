@@ -1,4 +1,5 @@
-//! Typed, per-user changes for the shared theme file.
+//! Typed, per-user changes for the shared settings file.
+pub mod pointer;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Write},
@@ -30,70 +31,105 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
+fn location() -> io::Result<PathBuf> {
+    user_path().ok_or_else(|| io::Error::other("Home directory unavailable"))
+}
+
+fn system() -> &'static Path {
+    Path::new(env!("kSettingsPath"))
+}
+
+// The installed compositor reads the whole user file if present. On the
+// first save, retain the system values it would otherwise stop reading.
+fn effective(user: Option<String>, fallback: &Path) -> io::Result<String> {
+    match user {
+        Some(text) => Ok(text),
+        None => Ok(read(fallback)?.unwrap_or_default()),
+    }
+}
+
 impl Preference {
     pub fn save(self) -> io::Result<()> {
-        let path = user_path().ok_or_else(|| io::Error::other("Home directory unavailable"))?;
-        self.write_to(&path)
+        self.write_to(&location()?)
     }
 
     fn write_to(self, path: &Path) -> io::Result<()> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (key, value) = match self {
-            Self::Dark(on) => ("dark", u8::from(on).to_string()),
-            Self::ReducedMotion(on) => ("reduced_motion", u8::from(on).to_string()),
-            Self::Accent([r, g, b]) => ("accent", format!("#{r:02X}{g:02X}{b:02X}")),
-        };
-        let dir = path
-            .parent()
-            .ok_or_else(|| io::Error::other("Invalid preference path"))?;
-        fs::create_dir_all(dir)?;
-        // A directory lock survives atomic replacement of the settings inode.
-        let directory = File::open(dir)?;
-        directory.try_lock().map_err(io::Error::from)?;
-        let before = read(path)?;
-        let mut next = String::new();
-        // The installed theme manager treats a manual scheme choice as an
-        // override of the daily schedule. Keep the start and end times.
-        let manual = matches!(self, Self::Dark(_));
-        for line in before.as_deref().unwrap_or_default().split_inclusive('\n') {
-            if !line
-                .split_once('=')
-                .is_some_and(|(k, _)| k.trim() == key || (manual && k.trim() == "dark_schedule"))
-            {
-                next.push_str(line);
-            }
+        update(path, system(), |_| {
+            Ok(match self {
+                // Keep the start and end times for the next scheduled switch.
+                Self::Dark(on) => vec![
+                    ("dark", u8::from(on).to_string()),
+                    ("dark_schedule", "0".into()),
+                ],
+                Self::ReducedMotion(on) => vec![("reduced_motion", u8::from(on).to_string())],
+                Self::Accent([r, g, b]) => vec![("accent", format!("#{r:02X}{g:02X}{b:02X}"))],
+            })
+        })
+    }
+}
+
+fn update(
+    path: &Path,
+    fallback: &Path,
+    edit: impl FnOnce(&str) -> io::Result<Vec<(&'static str, String)>>,
+) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid preference path"))?;
+    fs::create_dir_all(dir)?;
+    // A directory lock survives atomic replacement of the settings inode.
+    let directory = File::open(dir)?;
+    directory.try_lock().map_err(io::Error::from)?;
+    let before = read(path)?;
+    let first = before.is_none();
+    let source = effective(before, fallback)?;
+    let changes = edit(&source)?;
+    let mut next = String::new();
+    for line in source.split_inclusive('\n') {
+        if !line
+            .split_once('=')
+            .is_some_and(|(k, _)| changes.iter().any(|(key, _)| k.trim() == *key))
+        {
+            next.push_str(line);
         }
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
+    }
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    for (key, value) in changes {
+        if value.contains(['\n', '\r', '\0']) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid preference",
+            ));
         }
         next.push_str(&format!("{key}={value}\n"));
-        if manual {
-            next.push_str("dark_schedule=0\n");
-        }
-        let tmp = dir.join(format!(
-            ".theme.{}.{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        let result = (|| {
-            file.write_all(next.as_bytes())?;
-            file.sync_all()?;
-            if read(path)? != before {
-                return Err(io::Error::other("Settings changed during save"));
-            }
-            fs::rename(&tmp, path)?;
-            directory.sync_all()
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        result
     }
+    let tmp = dir.join(format!(
+        ".theme.{}.{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
+        file.write_all(next.as_bytes())?;
+        file.sync_all()?;
+        let current = read(path)?;
+        if current.is_none() != first || effective(current, fallback)? != source {
+            return Err(io::Error::other("Settings changed during save"));
+        }
+        fs::rename(&tmp, path)?;
+        directory.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(test)]
