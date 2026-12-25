@@ -76,7 +76,7 @@ expect_copy() {
 }
 wait_for_width 380
 # Keep a keyboard on the headless seat between input batches.
-wtype -s 60000 &
+wtype -s 180000 &
 keyboard=$!
 sleep .4
 wtype '2+3*4' -k Return
@@ -246,7 +246,13 @@ PY
         echo 'Verified slider preview, cancellation and clamped save on release'
 
         # The sidebar field starts its text at x=287 on this output.
-        wtype -M ctrl -k f -m ctrl -s 300 'café nord 42' -s 600
+        region="456,236 16x16"
+        grim -g "$region" "$dest/search-empty.png"
+        wtype -M ctrl -k f -m ctrl -s 300 'café nord 42' -s 600 -M ctrl -k a -m ctrl
+        # Verify the entire line before the double click. Under emulation
+        # a delayed frame can otherwise leave the old hit map in place.
+        expect_copy 'café nord 42'
+        wait_region search-loaded search-empty different
         click_text() {
             swaymsg -q seat seat0 cursor press button1
             swaymsg -q seat seat0 cursor release button1
@@ -320,6 +326,19 @@ PY
             wtype -M ctrl -k f -m ctrl -s 650
             expect_copy 'a東京Z'
             echo 'Verified input method preview, cancellation, replacement, validation and focus loss'
+            input_step clusters ACTIVE
+            wtype -s 950 -k Left -M shift -k Left -m shift
+            expect_copy '👩🏽‍💻'
+            grim -g "$region" "$dest/grapheme-joined.png"
+            wtype -k BackSpace -M shift -k Left -m shift
+            expect_copy '🇹🇷'
+            grim -g "$region" "$dest/grapheme-flag.png"
+            wtype -k Left -k Delete -M shift -k Left -m shift
+            expect_copy $'e\u0301'
+            grim -g "$region" "$dest/grapheme-accent.png"
+            wtype -k Right -k BackSpace -M ctrl -k a -m ctrl
+            expect_copy 'aZ'
+            echo 'Verified grapheme selection and deletion of joined emoji, flags and accents'
         fi
 
         # A small tiled output can configure clients below the requested

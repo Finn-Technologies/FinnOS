@@ -1176,7 +1176,10 @@ static void input_step(struct client *c, const char *cmd) {
     }
     wl_roundtrip(c);
     if (c->ime_active && strcmp(cmd, "status\n") != 0) {
-        if (strcmp(cmd, "commit\n") == 0 || strcmp(cmd, "invalid\n") == 0) {
+        if (strcmp(cmd, "clusters\n") == 0) {
+            wb_init(&wb, c->ime_id, 0); /* accent, flag, joined profession */
+            wb_str(&wb, "ae\u0301🇹🇷👩🏽‍💻Z");
+        } else if (strcmp(cmd, "commit\n") == 0 || strcmp(cmd, "invalid\n") == 0) {
             wb_init(&wb, c->ime_id, 0); /* commit_string */
             wb_str(&wb, strcmp(cmd, "commit\n") == 0 ? "東京" : "line\nbreak");
         } else {

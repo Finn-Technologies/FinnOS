@@ -67,6 +67,8 @@ With Noto Sans CJK and Arabic installed, prefix the command below with
 `FINN_TEST_NOTO=1` for pointer selection and caret checks in both scripts.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
+It reads back a selected accent, flag and joined emoji after editing.
+The check uses the clipboard even if the font lacks an emoji glyph.
 The fixture uses fixed samples on its private seat and never grabs the keyboard.
 
 ```sh

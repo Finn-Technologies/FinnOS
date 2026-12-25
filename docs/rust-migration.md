@@ -374,12 +374,22 @@ multi-output moves, touch input and hardware presentation separately.
   family or unsupported character falls back to the visible Fixel placeholder.
   The client reports missing coverage once without logging the label contents.
   The outline cache holds at most 4,096 entries.
+- [x] The integrated SDK and Settings use Unicode 15.1 extended grapheme
+  boundaries for hit testing, selection, horizontal scrolling, movement
+  and deletion. A shaped ligature can still contain several editing stops.
+  A combining mark, a flag pair or a joined emoji stays with its base.
+  This controls editing even when an emoji has no installed glyph.
+  The pinned standalone Settings build still uses Unicode scalar offsets.
 - Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native -- --include-ignored`
-  with Noto Sans, math, symbols and CJK present. Run
+  with Noto Sans, math, symbols and CJK present and Unicode 15.1 data at
+  `/usr/share/unicode` (or set `FINN_UCD_DIR`). The conformance test checks
+  all 1,187 lines of the official grapheme test cases. Verify the generated
+  ranges with `python3 rust/native/grapheme_tables.py /usr/share/unicode --check`.
+  Normal builds use the checked-in ranges and require no external data. Run
   `FINN_TEST_NOTO=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
   for an independent CJK selection and Arabic caret check on Sway.
 - [ ] Check font coverage and regional forms in the installed images.
-  Complete mixed-direction layout and selection, grapheme editing, installed
+  Complete mixed-direction layout and selection, installed
   input methods and colour emoji remain open. Standalone clients still use their
   previous SDK revision.
 
@@ -823,7 +833,7 @@ devices with the installed compositor.
   previous frame is still on screen. Search also recognizes terms such
   as “volume”, “dark”, “IP address” and “Wi Fi”. Text stays within 128
   bytes and editing preserves UTF-8 boundaries. The field scrolls to
-  the caret. Grapheme-aware editing remains open.
+  the caret.
 - [x] Integrated Settings enables Wayland text input only on focused,
   visible search, language filter and keyboard sample fields. The SDK
   places the candidate rectangle at the shaped caret in surface coordinates.
@@ -831,12 +841,16 @@ devices with the installed compositor.
   leave the original selection, search results and clipboard unchanged.
   Escape cancels a draft first. Moving focus discards it. Confirmed text
   replaces the original selection subject to the single-line byte limit.
-  Physical keyboard editing still works without an input method.
+  Direct keyboard events still work without an input method.
 - Run `FINN_TEST_IME=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
   with Sway's input-method-v2 and text-input-v3 protocols. The fixture
   sends fixed samples on a new headless seat. It checks cancellation by
   both the service and Escape, multibyte replacement, multiline rejection
-  and focus loss. Both x86_64 and emulated ARM64 passed. Separate checks
+  and focus loss. The same check reads the exact selected bytes for
+  a joined profession emoji, a flag pair and a decomposed accent. After
+  three deletions only the surrounding letters remain. The previous build
+  split the joined sequence on both architectures. Both x86_64 and
+  emulated ARM64 passed after the change. Separate checks
   covered the compact Language & Keyboard fields and a fitted 400×350
   logical window at 2×. The app sends no surrounding text. Winit 0.30
   does not forward surrounding-text deletions. Verify installed services,

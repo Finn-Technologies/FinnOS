@@ -22,8 +22,8 @@ pub struct TextLine {
 
 impl TextLine {
     /// Positions follow shaped glyphs, including kerning. Adjacent glyphs
-    /// in one cluster share the advance. Split a ligature into equal stops
-    /// for editors which allow movement by individual Unicode scalars.
+    /// in one grapheme share an advance. Split a ligature into equal stops
+    /// for its graphemes, never inside a mark or joined sequence.
     pub fn new(frame: &Frame, x: f32, size: f32, text: &str, visible: Range<usize>) -> Self {
         let shown = &text[visible.clone()];
         let line = crate::font::shape(&frame.renderer.face, shown);
@@ -38,12 +38,16 @@ impl TextLine {
         } else {
             x
         };
-        let mut chars = shown.char_indices().peekable();
-        while let Some((start, _)) = chars.next() {
-            let advance = advances[start] * if rtl { -1. } else { 1. };
+        let boundaries: Vec<_> = crate::grapheme::boundaries(shown).collect();
+        let mut cells = boundaries
+            .windows(2)
+            .map(|p| (p[0], advances[p[0]..p[1]].iter().sum::<f32>()))
+            .peekable();
+        while let Some((start, width)) = cells.next() {
+            let advance = width * if rtl { -1. } else { 1. };
             let first = stops.len();
             stops.push((visible.start + start, offset));
-            while let Some((at, _)) = chars.next_if(|(i, _)| advances[*i] == 0.) {
+            while let Some((at, _)) = cells.next_if(|(_, width)| *width == 0.) {
                 stops.push((visible.start + at, offset));
             }
             let count = stops.len() - first;
@@ -213,6 +217,28 @@ impl Input {
 mod tests {
     use super::*;
     use crate::{tokens::LABEL, Renderer, Theme};
+
+    #[test]
+    fn pointer_and_drag_never_split_a_grapheme() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let frame = renderer.frame(480, 240, scale, Theme::default()).unwrap();
+            for text in ["ae\u{301}ffi", "مَرْحَبًا", "🇹🇷 A 👨🏾‍💻", "क्ष!"]
+            {
+                let line = TextLine::new(&frame, 22., LABEL, text, 0..text.len());
+                let stops: Vec<_> = crate::grapheme::boundaries(text).collect();
+                assert_eq!(line.stops.len(), stops.len());
+                let span = line.stops.last().unwrap().1 - line.stops[0].1;
+                assert!((span - frame.measure(text, LABEL)).abs() < 0.01);
+                for n in 0..=500 {
+                    let x = n as f32 * 0.5;
+                    assert!(stops.contains(&line.hit(x, false)));
+                    assert!(stops.contains(&line.hit(x, true)));
+                    assert!(stops.contains(&line.drag(x, Area(22., 6., 145., 32.))));
+                }
+            }
+        }
+    }
 
     #[test]
     fn preedit_hits_refer_to_the_original_selection() {

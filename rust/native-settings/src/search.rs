@@ -1,5 +1,7 @@
 //! Single-line Settings search. Both ends of the selection are UTF-8 boundaries.
 use super::{Action, Area, Frame, Input, Key, NamedKey, SEARCH};
+#[cfg(feature = "sdk-preferences")]
+use finn_native::grapheme::boundaries;
 use finn_native::tokens::*;
 #[cfg(feature = "sdk-preferences")]
 use finn_native::window::{TextLine, TextSelection};
@@ -7,6 +9,17 @@ use std::ops::Range;
 
 pub const CLEAR: usize = super::MENU + 1;
 const LIMIT: usize = 128;
+
+// The pinned SDK predates grapheme and pointer APIs. Retain its scalar
+// editing behavior without a second copy of the Unicode tables.
+#[cfg(not(feature = "sdk-preferences"))]
+fn boundaries(text: &str) -> impl Iterator<Item = usize> + '_ {
+    text.char_indices().map(|(i, _)| i).chain([text.len()])
+}
+
+fn at_or_after(text: &str, at: usize) -> usize {
+    boundaries(text).find(|&n| n >= at).unwrap_or(text.len())
+}
 
 fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -36,9 +49,9 @@ impl Search {
         let (caret, anchor) = preedit.cursor.unwrap_or((end, end));
         Some((
             Self {
+                caret: at_or_after(&text, start + caret),
+                anchor: at_or_after(&text, start + anchor),
                 text,
-                caret: start + caret,
-                anchor: start + anchor,
             },
             start..start + end,
             preedit.cursor.is_some(),
@@ -77,56 +90,50 @@ impl Search {
             TextSelection::All => return self.select_all(),
             TextSelection::Place(at) | TextSelection::Extend(at) | TextSelection::Word(at) => at,
         };
-        if !self.text.is_char_boundary(at) {
+        if !boundaries(&self.text).any(|n| n == at) {
             return;
         }
         if matches!(selection, TextSelection::Word(_)) {
-            let Some((start, c)) = self.text[at..]
-                .chars()
-                .next()
-                .map(|c| (at, c))
-                .or_else(|| self.text.char_indices().next_back())
-            else {
+            if self.text.is_empty() {
                 return;
+            }
+            let stops: Vec<_> = boundaries(&self.text).collect();
+            let pos = stops.partition_point(|&n| n < at).min(stops.len() - 2);
+            let category = |index: usize| {
+                let ch = self.text[stops[index]..].chars().next().unwrap();
+                (word(ch), ch.is_whitespace())
             };
-            let same = |ch: &char| (word(*ch), ch.is_whitespace()) == (word(c), c.is_whitespace());
-            self.anchor = self.text[..start]
-                .char_indices()
-                .rev()
-                .take_while(|(_, ch)| same(ch))
-                .last()
-                .map_or(start, |(n, _)| n);
-            self.caret = start
-                + self.text[start..]
-                    .chars()
-                    .take_while(same)
-                    .map(char::len_utf8)
-                    .sum::<usize>();
+            let chosen = category(pos);
+            let mut start = pos;
+            let mut end = pos + 1;
+            while start > 0 && category(start - 1) == chosen {
+                start -= 1;
+            }
+            while end + 1 < stops.len() && category(end) == chosen {
+                end += 1;
+            }
+            self.anchor = stops[start];
+            self.caret = stops[end];
         } else {
             self.move_to(at, matches!(selection, TextSelection::Extend(_)));
         }
     }
 
     fn word_edge(&self, left: bool) -> usize {
-        fn distance(chars: impl Iterator<Item = char>) -> usize {
-            let mut letters = false;
-            chars
-                .take_while(|c| {
-                    if word(*c) {
-                        letters = true;
-                        true
-                    } else {
-                        !letters
-                    }
-                })
-                .map(char::len_utf8)
-                .sum::<usize>()
+        let stops: Vec<_> = boundaries(&self.text).collect();
+        let mut at = stops.partition_point(|&n| n < self.caret);
+        let mut letters = false;
+        while if left { at > 0 } else { at + 1 < stops.len() } {
+            let start = stops[if left { at - 1 } else { at }];
+            let ch = self.text[start..].chars().next().unwrap();
+            if word(ch) {
+                letters = true;
+            } else if letters {
+                break;
+            }
+            at = if left { at - 1 } else { at + 1 };
         }
-        if left {
-            self.caret - distance(self.text[..self.caret].chars().rev())
-        } else {
-            self.caret + distance(self.text[self.caret..].chars())
-        }
+        stops[at]
     }
 
     fn replace(&mut self, insert: &str) {
@@ -138,7 +145,9 @@ impl Search {
         }
         let end = range.start + insert.len();
         self.text.replace_range(range, insert);
-        self.move_to(end, false);
+        // Insertion or deletion can join a mark or emoji on the right
+        // to its new neighbour on the left.
+        self.move_to(at_or_after(&self.text, end), false);
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -184,14 +193,16 @@ impl Search {
             }
             return;
         }
-        let previous = self.text[..self.caret]
-            .char_indices()
-            .next_back()
-            .map_or(0, |p| p.0);
-        let next = self.text[self.caret..]
-            .chars()
-            .next()
-            .map_or(self.caret, |c| self.caret + c.len_utf8());
+        let (previous, next) = {
+            // take_while consumes the current stop as well.
+            let mut stops = boundaries(&self.text);
+            let previous = stops
+                .by_ref()
+                .take_while(|&n| n < self.caret)
+                .last()
+                .unwrap_or(0);
+            (previous, stops.next().unwrap_or(self.caret))
+        };
         let range = self.range();
         match key {
             Key::Named(NamedKey::Home) => self.move_to(0, input.shift),
@@ -234,12 +245,7 @@ impl Search {
         if fits(&self.text) {
             return 0..self.text.len();
         }
-        let boundaries: Vec<_> = self
-            .text
-            .char_indices()
-            .map(|p| p.0)
-            .chain([self.text.len()])
-            .collect();
+        let boundaries: Vec<_> = boundaries(&self.text).collect();
         let start =
             boundaries.partition_point(|&i| i < self.caret && !fits(&self.text[i..self.caret]));
         let left = boundaries[start];
@@ -505,6 +511,76 @@ mod tests {
         assert_eq!(field.text(), "Tee Q");
         field.select(TextSelection::All);
         assert_eq!(&field.text[field.range()], "Tee Q");
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn user_perceived_characters_move_and_delete_as_one() {
+        let mut input = Input::default();
+        for cluster in ["e\u{301}", "🇹🇷", "👩🏽‍💻", "مَ", "क्ष", "한"]
+        {
+            let mut field = Search::default();
+            field.paste(&format!("a{cluster}b"));
+            field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+            input.shift = true;
+            field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+            assert_eq!(&field.text[field.range()], cluster);
+            input.shift = false;
+            field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+            assert_eq!(field.caret, 1);
+            field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+            assert_eq!(field.caret, 1 + cluster.len());
+            field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+            assert_eq!(field.text(), "ab");
+            field.paste(cluster);
+            field.select(TextSelection::Place(1));
+            field.edit(&Key::Named(NamedKey::Delete), &mut input);
+            assert_eq!(field.text(), "ab");
+            assert_eq!(field.range(), 1..1);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn combining_marks_stay_in_double_click_and_word_shortcuts() {
+        let mut field = Search::default();
+        let name = "Zu\u{308}rich";
+        field.paste(&format!("go {name}"));
+        field.select(TextSelection::Word(4));
+        field.select(TextSelection::Place(5)); // stale offset before the mark
+        assert_eq!(&field.text[field.range()], name);
+        field.select(TextSelection::Place(3));
+        let mut input = Input::default();
+        input.shortcut = true;
+        input.shift = true;
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        assert_eq!(&field.text[field.range()], name);
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "go ");
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn rejoining_text_repositions_the_caret_and_never_clips_a_sequence() {
+        let mut field = Search::default();
+        field.paste("👩💻");
+        field.select(TextSelection::Place(4));
+        field.paste("\u{200d}");
+        assert_eq!(field.range(), field.text.len()..field.text.len());
+        field.select_all();
+        field.paste(&"e\u{301}🇹🇷".repeat(10));
+        let mut renderer = Renderer::new().unwrap();
+        let f = renderer.frame(400, 480, 1., Theme::default()).unwrap();
+        let stops: Vec<_> = boundaries(&field.text).collect();
+        for &at in &stops {
+            field.move_to(at, false);
+            for width in [0., 19., 63.] {
+                let visible = field.visible(&f, width);
+                assert!(stops.contains(&visible.start) && stops.contains(&visible.end));
+                assert!(visible.start <= at && at <= visible.end);
+                assert!(f.measure(&field.text[visible], LABEL) <= width);
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 pub mod compatibility;
 mod contrast;
 mod font;
+pub mod grapheme;
 pub mod preferences;
 mod thumbnail;
 pub use thumbnail::Thumbnail;
