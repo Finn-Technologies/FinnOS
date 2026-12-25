@@ -52,8 +52,14 @@ impl Preference {
         directory.try_lock().map_err(io::Error::from)?;
         let before = read(path)?;
         let mut next = String::new();
+        // The installed theme manager treats a manual scheme choice as an
+        // override of the daily schedule. Keep the start and end times.
+        let manual = matches!(self, Self::Dark(_));
         for line in before.as_deref().unwrap_or_default().split_inclusive('\n') {
-            if !line.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
+            if !line
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim() == key || (manual && k.trim() == "dark_schedule"))
+            {
                 next.push_str(line);
             }
         }
@@ -61,6 +67,9 @@ impl Preference {
             next.push('\n');
         }
         next.push_str(&format!("{key}={value}\n"));
+        if manual {
+            next.push_str("dark_schedule=0\n");
+        }
         let tmp = dir.join(format!(
             ".theme.{}.{}",
             std::process::id(),
@@ -109,14 +118,17 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        fs::write(&path, " dark = 0\n# comment\r\ndark=0\nother=keep").unwrap();
-        Preference::Dark(true).write_to(&path).unwrap();
+        fs::write(&path, " dark = 0\n# comment\r\ndark=0\n dark_schedule = 1\ndark_start=1200\ndark_end=420\neye_schedule=1\ndark_schedule=true\nother=keep").unwrap();
         Preference::ReducedMotion(true).write_to(&path).unwrap();
         Preference::Accent([1, 202, 255]).write_to(&path).unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("dark_schedule=true\n"));
+        Preference::Dark(true).write_to(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert_eq!(
             saved,
-            "# comment\r\nother=keep\ndark=1\nreduced_motion=1\naccent=#01CAFF\n"
+            "# comment\r\ndark_start=1200\ndark_end=420\neye_schedule=1\nother=keep\nreduced_motion=1\naccent=#01CAFF\ndark=1\ndark_schedule=0\n"
         );
         let mut theme = crate::Theme::default();
         theme.merge(&saved);

@@ -587,11 +587,18 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         pause(1.5)
         original = desktop.capture("appearance")
         prefs = root / ".config/finn/settings"
+        prefs.write_text(prefs.read_text() + "dark_schedule=1\ndark_start=1200\ndark_end=420\n"
+                         "eye_schedule=1\n# keep this line\nunrelated=keep\n")
 
         def change_theme(to_dark):
             desktop.act(click(900 if to_dark else 600, 285))
             wait_until(lambda: f"dark={int(to_dark)}" in prefs.read_text().splitlines(),
                        "Appearance did not persist the requested scheme")
+            lines = prefs.read_text().splitlines()
+            if ([line for line in lines if line.startswith("dark_schedule=")] != ["dark_schedule=0"]
+                    or not {"dark_start=1200", "dark_end=420", "eye_schedule=1",
+                            "# keep this line", "unrelated=keep"}.issubset(lines)):
+                raise RuntimeError("Manual theme did not override only the dark schedule")
             pause(1.5)
 
         change_theme(not dark)

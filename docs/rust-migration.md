@@ -510,6 +510,13 @@ presentation latency and sustained frame rate still need measurement.
   updates from cooperating writers and private file permissions. Other
   clients observe changes on their next theme poll. The full Appearance
   button still uses the installed app for wallpaper selection.
+- [x] Choosing Light or Dark turns off the dark schedule in the same
+  file replacement as the manual choice. The Wayland review seeds a
+  schedule and checks both directions, preserving start and end times,
+  Eye Care, comments and unrelated preferences. Changing motion or
+  accent alone leaves the schedule enabled.
+- [ ] Follow automatic dark-mode transitions in local time in the native
+  SDK. Use full Settings to configure schedules and Eye Care.
 - [x] On ARM64, test both directions of live scheme changes within a
   single process at 1280×832 and 2560×1664. The wallpaper stays on the
   theme chosen by the test compositor's command line. The window updates

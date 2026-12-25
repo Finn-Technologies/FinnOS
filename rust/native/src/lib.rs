@@ -92,7 +92,7 @@ impl Theme {
     fn merge(&mut self, data: &str) {
         for (key, v) in data.lines().filter_map(|s| s.split_once('=')) {
             let v = v.trim();
-            let enabled = matches!(v, "true" | "1" | "yes" | "on");
+            let enabled = matches!(v, "true" | "TRUE" | "1" | "yes" | "on");
             match key.trim() {
                 "dark" => self.dark = enabled,
                 "reduced_motion" => self.reduced = enabled,
@@ -440,6 +440,8 @@ mod tests {
     fn user_preferences_overlay_system_without_losing_valid_accent() {
         let mut t = Theme::default();
         t.merge("accent=#a34Fbc\ndark=1");
+        t.merge("dark=TRUE\nreduced_motion=TRUE");
+        assert!(t.dark && t.reduced);
         t.merge("dark=0\nreduced_motion=true\naccent=#--1122");
         assert_eq!(
             t,
