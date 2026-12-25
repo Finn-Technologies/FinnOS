@@ -779,8 +779,12 @@ impl Client for Settings {
             if let Some(editor) = &mut self.wallpaper {
                 self.error = None;
                 if matches!(id, wallpaper::CANCEL | navigation::BACK) {
-                    self.wallpaper = None;
-                    i.focus = Action::Control(wallpaper::OPEN);
+                    if editor.dismiss_picker() {
+                        i.focus = Action::Control(wallpaper::ADD);
+                    } else {
+                        self.wallpaper = None;
+                        i.focus = Action::Control(wallpaper::OPEN);
+                    }
                 } else if let Some(change) = editor.activate(id) {
                     self.save_appearance(move || change.save());
                 }

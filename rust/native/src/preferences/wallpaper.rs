@@ -1,5 +1,7 @@
 //! Desktop and lock wallpaper preferences share the installed theme format.
-//! Saving a selection never copies, moves or removes the source image.
+//! Only an explicit import copies an image. Neither operation moves or
+//! removes the original.
+mod import;
 use super::{fs, home_file, io, location, read, settings, system, update, Path, PathBuf};
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 
@@ -47,6 +49,7 @@ impl Picture {
         let mut pictures: Vec<_> = entries
             .take(1024)
             .flatten()
+            .filter(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"."))
             .filter_map(|entry| {
                 let path = entry.path();
                 let default = bundled && path == Path::new(env!("kDefaultWallpaperPath"));
@@ -173,6 +176,17 @@ impl Wallpaper {
         picture: Option<&Picture>,
         dim: bool,
     ) -> io::Result<()> {
+        self.write_selection(path, fallback, target, dim, || Ok(picture.cloned()))
+    }
+
+    fn write_selection(
+        &self,
+        path: &Path,
+        fallback: &Path,
+        target: Target,
+        dim: bool,
+        select: impl FnOnce() -> io::Result<Option<Picture>>,
+    ) -> io::Result<()> {
         let mut next = self.clone();
         update(path, Some(fallback), |source| {
             if Self::parse(source) != *self {
@@ -181,7 +195,7 @@ impl Wallpaper {
                 ));
             }
             let mut pairs = Vec::new();
-            if let Some(picture) = picture {
+            if let Some(picture) = select()? {
                 if !picture.unchanged() {
                     return Err(io::Error::other("Picture changed. Refresh and try again."));
                 }

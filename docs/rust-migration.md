@@ -751,7 +751,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, other photo formats, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -969,6 +969,38 @@ presentation latency and sustained frame rate still need measurement.
   In a separate 360×480 Sway review both builds selected and saved that
   portrait for both targets. The only pixel differences in the two
   gallery frames were two blue values in the neighboring stock thumbnail.
+- [x] To add a local WebP, open Appearance → Wallpaper → Add. Select
+  Pictures, Downloads or Desktop, a preview and the destination, then
+  Import. The chosen picture is copied into the user's wallpaper
+  library and applied to Desktop, Lock Screen or Both. Cancel, Escape
+  or Back returns to the previous gallery draft without copying. F5 or
+  Refresh discards both drafts and reloads the library and preferences.
+
+  Only the chosen folder is listed, starting with Pictures on Add. The
+  picker reads literal XDG user directory settings under Home, including
+  localized paths. Missing entries use the standard folder names.
+  Redirected folders, links, hidden entries and disabled places are
+  excluded. It never runs the directory configuration as a script.
+  The same file count, byte, dimension and preview limits apply as in
+  the library. Full Settings retains the general file browser, other
+  formats and removal.
+
+  Import checks the selected file and preferences again before copying.
+  It stages a private file in the library and uses a hard link to make
+  the completed copy visible without replacing an existing name. Name
+  collisions get a numeric suffix, even for equal sizes. This requires
+  hard links within the library. A later preference write failure can
+  leave the complete copy in the library. Refresh before retrying.
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/photos --wallpaper-import`
+  with `dwebp` and Pillow WebP support. This tests paging, cancellation,
+  unavailable folders, changed sources, stale settings and collisions
+  in a temporary home. Repeat with a fresh directory and `--dark --scale 2`.
+  The German 1× and Turkish 2× import reviews produced 48 matching
+  capture pairs across x86_64 and emulated AArch64. A 360×480 Sway
+  review also switched language in place and imported from Downloads.
+  Its saved settings matched. Hover and thumbnail pixels varied in
+  some compact frames. The C++ settings parser and serializer on both
+  targets read all 20 files from these reviews and the gallery rerun.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run

@@ -12,6 +12,11 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Add
+Pictures
+Downloads
+Import
+Choose Wallpaper Photo
 Default
 Daily, local time (24-hour)
 Schedule Eye Care
@@ -102,6 +107,13 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Apply to": ("Anwenden auf", "Uygulanacak yer"),
+    "Wallpaper name unavailable.": ("Kein freier Bildname verfügbar.", "Duvar kâğıdı adı kullanılamıyor."),
+    "Cannot read photo folder.": ("Fotoordner nicht lesbar.", "Fotoğraf klasörü okunamadı."),
+    "Cannot create wallpaper library.": ("Bilderordner konnte nicht erstellt werden.", "Duvar kâğıdı klasörü oluşturulamadı."),
+    "Import saves a copy and applies it.": ("Das Bild wird kopiert und als Hintergrund festgelegt.", "Resim kopyalanır ve duvar kâğıdı olarak uygulanır."),
+    "Choose another folder or open full Settings.": ("Anderen Ordner wählen oder Einstellungen öffnen.", "Başka bir klasör seçin veya tam Ayarlar’ı açın."),
+    "Add a WebP picture from a local folder.": ("WebP-Bild aus lokalem Ordner hinzufügen.", "Yerel bir klasörden WebP resmi ekleyin."),
     "Wallpaper changed. Refresh and try again.": ("Hintergrund geändert. Aktualisieren und erneut versuchen.", "Duvar kâğıdı değişti. Yenileyip tekrar deneyin."),
     "Schedule changed. Refresh and try again.": ("Zeitplan geändert. Aktualisieren und erneut versuchen.", "Zamanlama değişti. Yenileyip tekrar deneyin."),
     "Picture changed. Refresh and try again.": ("Bild geändert. Aktualisieren und erneut versuchen.", "Resim değişti. Yenileyip tekrar deneyin."),
@@ -129,7 +141,6 @@ NATIVE = {
     "Some previews are unavailable.": ("Einige Vorschaubilder fehlen.", "Bazı önizlemeler kullanılamıyor."),
     "Cannot read wallpapers or preferences.": ("Hintergrundbilder oder Einstellungen nicht lesbar.", "Duvar kâğıtları veya tercihler okunamadı."),
     "Reading wallpapers…": ("Hintergrundbilder werden geladen…", "Duvar kâğıtları okunuyor…"),
-    "Import a picture in full Appearance settings.": ("Bild in den Darstellungseinstellungen importieren.", "Görünüm ayarlarından bir resim içe aktarın."),
     "%1 of %2": ("%1 von %2", "%1 / %2"),
     "The lock screen will follow the desktop.": ("Der Sperrbildschirm übernimmt das Schreibtischbild.", "Kilit ekranı masaüstü resmini kullanacak."),
     "Choose a separate lock screen wallpaper.": ("Eigenes Bild für den Sperrbildschirm wählen.", "Kilit ekranı için ayrı bir resim seçin."),

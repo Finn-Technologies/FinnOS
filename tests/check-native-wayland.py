@@ -1464,6 +1464,141 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
+def wallpaper_import(client, desktop, env, root, dark, pause, changed):
+    """Drive a private photo picker. No real user folders are consulted."""
+    import shutil
+    from PIL import Image
+    if not shutil.which("dwebp", path=env["PATH"]):
+        raise RuntimeError("Photo review needs dwebp on PATH")
+    gallery = root / ".local/share/finn/wallpapers"
+    pictures = root / "Meine Bilder"
+    downloads = root / "İndirilenler"
+    for folder in (gallery, pictures, downloads):
+        folder.mkdir(parents=True)
+    (root / ".config/user-dirs.dirs").write_text(
+        'XDG_PICTURES_DIR="$HOME/Meine Bilder"\nXDG_DOWNLOAD_DIR="$HOME/İndirilenler"\n'
+        'XDG_DESKTOP_DIR="$HOME/"\n')
+    sea, red, violet, gold, moss = [(20, 188, 168), (226, 75, 55), (170, 75, 225),
+                                    (245, 190, 20), (83, 125, 65)]
+
+    def sample(path, color):
+        Image.new("RGB", (270, 480), color).save(path, "WEBP", lossless=True)
+        os.utime(path, (100, 100))
+        return path.read_bytes()
+
+    original = gallery / "Göl.webp"
+    keep = sample(original, sea)
+    occupied = gallery / "Göl-2.webp"
+    occupied.symlink_to(original)
+    source = downloads / original.name
+    sample(source, gold)
+    for idx, color in enumerate((red, sea, gold, violet)):
+        sample(pictures / f"{idx}.webp", color)
+    sample(pictures / ".private.webp", moss)
+    (pictures / "00.webp").symlink_to(source)
+    prefs = root / ".config/finn/settings"
+    initial = (f"dark={int(dark)}\ncustom=retained\nwallpaper={original}\n"
+               "lock_wallpaper=/previous.webp\ndim_wallpaper_in_dark_mode=1\n")
+    prefs.write_text(initial)
+
+    def tile(data, color, x=585):
+        with Image.open(io.BytesIO(data)) as frame:
+            actual = frame.convert("RGB").getpixel((x, 360))
+            return all(abs(a - b) < 12 for a, b in zip(actual, color))
+
+    def unchanged(content):
+        if prefs.read_text() != content or set(gallery.iterdir()) != {original, occupied}:
+            raise RuntimeError("Import wrote to the library or settings before confirmation")
+
+    def pick(name, color):
+        desktop.act(click(863, 244))
+        desktop.still(name + "-pictures", lambda d: tile(d, red) and tile(d, sea, 765))
+        desktop.act(click(765, 290))
+        desktop.still(name + "-downloads", lambda d: tile(d, color) and not enabled(d))
+        desktop.act(click(585, 360), click(765, 506))
+        desktop.still(name + "-selected", lambda d: tile(d, color) and enabled(d))
+
+    def save_conflict(name, content):
+        desktop.act(click(915, 596), dict(action="pointer", x=755, y=242))
+        desktop.still(name + "-error", form_error)
+        unchanged(content)
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.still(name + "-refreshed", lambda d: tile(d, sea) and not form_error(d))
+
+    def verify(name, content, desktop_path, lock):
+        expected = dict(line.split("=", 1) for line in content.splitlines())
+        expected.update(wallpaper=str(desktop_path), lock_wallpaper=str(lock))
+        def applied():
+            lines = prefs.read_text().splitlines()
+            return (len(lines) == len(expected)
+                    and dict(line.split("=", 1) for line in lines) == expected)
+        wait_until(applied, "Wrong target, lost preferences or missing photo")
+        (desktop.destination / name).write_text(prefs.read_text().replace(str(gallery), "GALLERY"))
+        if original.read_bytes() != keep or not occupied.is_symlink() or occupied.readlink() != original:
+            raise RuntimeError("Import replaced an existing image or symlink")
+
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(0.5)
+        desktop.act(click(934, 596))
+        first = desktop.still("library", lambda d: tile(d, sea))
+        enabled = changed(first, (790, 582, 1004, 606), 38)
+        desktop.act(click(993, 506), click(863, 244))
+        desktop.still("pictures", lambda d: tile(d, red) and tile(d, gold, 940) and not enabled(d))
+        desktop.act(dict(action="key", chord="End"))
+        desktop.still("pictures-last", lambda d: tile(d, violet))
+        desktop.act(click(585, 360), click(943, 506))
+        desktop.still("cancel-draft", lambda d: tile(d, violet) and enabled(d))
+        desktop.act(dict(action="key", chord="Escape"))
+        desktop.still("restored", lambda d: tile(d, sea) and enabled(d))
+        unchanged(initial)
+        desktop.act(click(863, 244))
+        desktop.still("pictures-reopened", lambda d: tile(d, red))
+        desktop.act(click(943, 290))
+        unavailable = changed(first, (870, 276, 1010, 299), 38)
+        desktop.still("disabled-folder", lambda d: unavailable(d) and not tile(d, red) and not enabled(d))
+        desktop.act(click(585, 360), click(915, 596))
+        pause(0.4)
+        unchanged(initial)
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.still("library-reset", lambda d: tile(d, sea) and not enabled(d))
+        pick("replace", gold)
+        other = downloads / "new.webp"
+        data = sample(other, moss)
+        other.replace(source)
+        save_conflict("replace", initial)
+        pick("stale", moss)
+        updated = initial.replace("lock_wallpaper=/previous.webp", "lock_wallpaper=/changed.webp")
+        prefs.write_text(updated)
+        save_conflict("stale", updated)
+        pick("import", moss)
+        desktop.act(click(915, 596))
+        added = gallery / "Göl-3.webp"
+        verify("import-lock.txt", updated, original, added)
+        if (added.is_symlink() or added.read_bytes() != data or source.read_bytes() != data
+                or added.stat().st_mode & 0o077 or added.samefile(source)):
+            raise RuntimeError("Expected a private, independent copy of the chosen WebP")
+        wait_until(lambda: not tile(desktop.screenshot(), moss), "Photo picker remained open")
+        desktop.act(click(934, 596))
+        desktop.still("library-after", lambda d: tile(d, moss) and tile(d, sea, 765))
+        desktop.act(click(863, 244))
+        desktop.still("both-pictures", lambda d: tile(d, red))
+        desktop.act(click(585, 360), click(943, 506))
+        desktop.still("both-photo", lambda d: tile(d, red) and enabled(d))
+        desktop.act(click(915, 596))
+        second = gallery / "0.webp"
+        verify("import-both.txt", updated, second, "")
+        if (second.read_bytes() != (pictures / "0.webp").read_bytes()
+                or set(gallery.iterdir()) != {original, occupied, added, second}):
+            raise RuntimeError("Unexpected files in the wallpaper library")
+        wait_until(lambda: not tile(desktop.screenshot(), red), "Import did not finish")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after importing a photo")
+        wait_until(lambda: not desktop.windows(), "Photo window leaked")
+    print("Verified user locations, paging, cancel, conflicts, collision handling and private copies")
+
+
 def scale_editor(client, desktop, env, root, dark, pause, changed):
     """Check the saved scale independently of the virtual output density."""
     from PIL import Image
@@ -1713,7 +1848,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
-           radios=False, brightness=False, translations=False):
+           radios=False, brightness=False, translations=False, photos=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1762,6 +1897,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
+        if photos:
+            return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
+                                    root, dark, pause, changed)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -1916,6 +2054,8 @@ if __name__ == "__main__":
                         help="toggle high contrast in Settings and check both native clients")
     parser.add_argument("--wallpaper-editor", type=Path, metavar="DIR",
                         help="review a private gallery using the three FinnOS WebP files from DIR")
+    parser.add_argument("--wallpaper-import", action="store_true",
+                        help="check private WebP imports from temporary XDG photo folders")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -1931,7 +2071,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
-                     args.translation_fixture))) > 1:
+                     args.translation_fixture, args.wallpaper_import))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1947,4 +2087,4 @@ if __name__ == "__main__":
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
-                   args.brightness_fixture, args.translation_fixture)
+                   args.brightness_fixture, args.translation_fixture, args.wallpaper_import)

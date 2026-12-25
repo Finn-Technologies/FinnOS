@@ -163,6 +163,11 @@ the dwebp command and Pillow with WebP support. Run
 This verifies landscape and portrait crops, active custom images outside
 the library, Home and End navigation and replacement conflicts in a temporary
 home. The portrait fixture stays unchanged after saving the lock choice.
+Run `python3 check-native-wayland.py bin photos --wallpaper-import` to
+check Add, folder switching, cancel, source changes, conflicts and private
+copies with localized XDG folders in a temporary home. This uses dwebp
+and Pillow with WebP support. Repeat in a fresh directory with
+`--dark --scale 2`. This check reads the saved preferences and files.
 Check the installed desktop and lock screen separately.
 
 Use a disposable session for interactive testing. The Settings client

@@ -62,6 +62,8 @@ impl Language {
                     "Schedule changed. Refresh and try again."
                         | "Wallpaper changed. Refresh and try again."
                         | "Picture changed. Refresh and try again."
+                        | "Cannot create wallpaper library."
+                        | "Wallpaper name unavailable."
                 )
             {
                 return self.text(detail).to_owned();

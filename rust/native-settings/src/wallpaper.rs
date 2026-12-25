@@ -1,5 +1,6 @@
-//! Choose among the installed and imported WebP images. The full Settings
-//! app continues to handle importing, deleting and other file formats.
+//! Select or import a WebP wallpaper. Other formats and deletion stay
+//! in the full Settings app.
+mod places;
 use crate::{
     i18n::{self, Language},
     probe, Action, Area, Frame, Input,
@@ -9,6 +10,7 @@ use finn_native::{
     tokens::*,
     Thumbnail,
 };
+use places::{Place, PLACES};
 use rustix::fs::{open, Mode, OFlags};
 use std::{
     fs::File,
@@ -29,6 +31,8 @@ const FIRST_TARGET: usize = 147;
 const FIRST_IMAGE: usize = 150;
 pub const HOME: usize = 153;
 pub const END: usize = 154;
+pub const ADD: usize = 155;
+const FIRST_PLACE: usize = 156;
 const PAGE: usize = 3;
 const TARGETS: [(Target, &str); 3] = [
     (Target::Desktop, "Desktop"),
@@ -121,19 +125,31 @@ fn name(picture: &Picture, labels: Language, frame: &Frame, width: f32) -> Strin
 pub struct Change {
     prefs: Wallpaper,
     target: Target,
-    picture: Option<Picture>,
+    choice: Choice,
     dim: bool,
+}
+
+enum Choice {
+    Library(Option<Picture>),
+    Import(Picture),
 }
 
 impl Change {
     pub fn save(self) -> io::Result<()> {
-        self.prefs
-            .save(self.target, self.picture.as_ref(), self.dim)
+        match self.choice {
+            Choice::Library(picture) => self.prefs.save(self.target, picture.as_ref(), self.dim),
+            Choice::Import(picture) => {
+                let file = open_picture(&picture)
+                    .map_err(|_| io::Error::other("Picture changed. Refresh and try again."))?;
+                self.prefs.import(self.target, &picture, file, self.dim)
+            }
+        }
     }
 }
 
 struct Gallery {
     prefs: Wallpaper,
+    place: Option<Place>,
     dim: bool,
     target: Target,
     items: Vec<Picture>,
@@ -150,6 +166,7 @@ impl Gallery {
         let mut gallery = Self {
             dim: prefs.dim,
             prefs,
+            place: None,
             items,
             offset: 0,
             target: Target::Desktop,
@@ -159,6 +176,20 @@ impl Gallery {
         };
         gallery.reveal_current();
         Ok(gallery)
+    }
+
+    fn picker(&self, place: Place) -> Self {
+        Self {
+            prefs: self.prefs.clone(),
+            dim: self.dim,
+            target: self.target,
+            place: Some(place),
+            items: Vec::new(),
+            previews: Vec::new(),
+            selected: None,
+            offset: 0,
+            message: None,
+        }
     }
 
     fn reveal_current(&mut self) {
@@ -171,6 +202,15 @@ impl Gallery {
     fn load_previews(&mut self) {
         self.previews.clear();
         self.selected = None;
+        if let Some(place) = self.place.filter(|_| self.items.is_empty()) {
+            match place.photos() {
+                Ok(items) => self.items = items,
+                Err(_) => {
+                    self.message = Some("Cannot read photo folder.");
+                    return;
+                }
+            }
+        }
         self.message = self.items.is_empty().then_some("No WebP wallpapers found.");
         for picture in self.items.iter().skip(self.offset).take(PAGE) {
             match decode(picture) {
@@ -190,7 +230,8 @@ impl Gallery {
     }
 
     fn current(&self, picture: &Picture) -> bool {
-        picture.path() == self.prefs.path(self.target)
+        self.place.is_none()
+            && picture.path() == self.prefs.path(self.target)
             && match self.target {
                 Target::Desktop => true,
                 Target::Lock => !self.prefs.follows_desktop(),
@@ -208,23 +249,32 @@ impl Gallery {
             .and_then(|i| self.items.get(i))
             .filter(|p| !self.current(p))
             .cloned();
-        (picture.is_some() || self.dim != self.prefs.dim).then(|| Change {
+        let choice = if self.place.is_some() {
+            Choice::Import(picture?)
+        } else if picture.is_some() || self.dim != self.prefs.dim {
+            Choice::Library(picture)
+        } else {
+            return None;
+        };
+        Some(Change {
             prefs: self.prefs.clone(),
             target: self.target,
-            picture,
+            choice,
             dim: self.dim,
         })
     }
 
     fn activate(&mut self, id: usize) {
-        if id == DIM {
+        if id == DIM && self.place.is_none() {
             self.dim = !self.dim;
         } else if let Some((target, _)) = id.checked_sub(FIRST_TARGET).and_then(|i| TARGETS.get(i))
         {
             if self.can_choose() && self.target != *target {
                 self.target = *target;
-                self.selected = None;
-                self.reveal_current();
+                if self.place.is_none() {
+                    self.selected = None;
+                    self.reveal_current();
+                }
             }
         } else if let Some(at) = id.checked_sub(FIRST_IMAGE) {
             if self.previews.get(at).is_some_and(Option::is_some) {
@@ -238,6 +288,7 @@ impl Gallery {
 pub struct Editor {
     loading: Option<Receiver<io::Result<Gallery>>>,
     gallery: Option<Gallery>,
+    library: Option<Gallery>,
     failed: bool,
 }
 
@@ -265,6 +316,16 @@ impl Editor {
         self.loading.is_some()
     }
 
+    pub fn dismiss_picker(&mut self) -> bool {
+        let Some(library) = self.library.take() else {
+            return false;
+        };
+        self.loading = None;
+        self.failed = false;
+        self.gallery = Some(library);
+        true
+    }
+
     pub fn poll(&mut self) -> bool {
         let Some(rx) = &self.loading else {
             return false;
@@ -286,7 +347,22 @@ impl Editor {
             *self = Self::open();
             return None;
         }
+        if id == ADD && self.library.is_none() {
+            let gallery = self.gallery.take()?;
+            let picker = gallery.picker(Place::Pictures);
+            self.library = Some(gallery);
+            self.load(Some(picker));
+            return None;
+        }
         let gallery = self.gallery.as_mut()?;
+        if let Some(place) = id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i)) {
+            if gallery.place.is_some_and(|current| current != *place) {
+                let picker = gallery.picker(*place);
+                self.gallery = None;
+                self.load(Some(picker));
+            }
+            return None;
+        }
         let before = gallery.offset;
         match id {
             SAVE => return gallery.change(),
@@ -316,14 +392,20 @@ impl Editor {
         let x = left + SP_3;
         let w = width - SP_6;
         let half = (w - SP_2) * 0.5;
-        f.label(
-            labels.text("Wallpaper"),
-            x,
-            78.,
-            SECTION,
-            w - 120.,
-            WINDOW_INK,
-        );
+        let picking = self.library.is_some();
+        let can_add = !picking && !busy && self.gallery.is_some();
+        let title = labels.text(if picking {
+            "Choose Wallpaper Photo"
+        } else {
+            "Wallpaper"
+        });
+        let available = w - if can_add { 218. } else { 112. };
+        let size = if f.measure(title, SECTION) <= available {
+            SECTION
+        } else {
+            LABEL
+        };
+        f.label(title, x, 78., size, available, WINDOW_INK);
         if !busy {
             input.button(
                 f,
@@ -333,6 +415,15 @@ impl Editor {
                 false,
             );
             if !self.pending() {
+                if can_add {
+                    input.button(
+                        f,
+                        Area(x + w - 210., 61., 98., 32.),
+                        ADD,
+                        labels.text("Add"),
+                        false,
+                    );
+                }
                 input.button(
                     f,
                     Area(x + w - 104., 61., 104., 32.),
@@ -359,16 +450,38 @@ impl Editor {
             return;
         };
         let tile = (w - 2. * SP_2) / 3.;
+        if let Some(place) = g.place {
+            for (n, folder) in PLACES.into_iter().enumerate() {
+                let a = Area(x + n as f32 * (tile + SP_2), 105., tile, 34.);
+                let caption = labels.text(folder.label());
+                if busy {
+                    f.label(caption, a.0 + 4., 122., LABEL, tile - SP_2, WINDOW_CAPTION);
+                } else {
+                    input.button(f, a, FIRST_PLACE + n, caption, folder == place);
+                }
+            }
+        }
+        let targets_y = if picking { 330. } else { 105. };
+        if picking {
+            f.label(labels.text("Apply to"), x, 317., LABEL, w, WINDOW_CAPTION);
+        }
         for (n, (target, caption)) in TARGETS.into_iter().enumerate() {
             let caption = labels.text(caption);
-            let a = Area(x + n as f32 * (tile + SP_2), 105., tile, 34.);
+            let a = Area(x + n as f32 * (tile + SP_2), targets_y, tile, 34.);
             if busy || !g.can_choose() {
                 let size = if f.measure(caption, BODY) <= tile - SP_2 {
                     BODY
                 } else {
                     LABEL
                 };
-                f.label(caption, a.0 + 4., 122., size, tile - SP_2, WINDOW_CAPTION);
+                f.label(
+                    caption,
+                    a.0 + 4.,
+                    targets_y + 17.,
+                    size,
+                    tile - SP_2,
+                    WINDOW_CAPTION,
+                );
             } else {
                 input.button(f, a, FIRST_TARGET + n, caption, g.target == target);
             }
@@ -377,7 +490,7 @@ impl Editor {
             f.card(Area(x, 151., w, 116.), false);
             i18n::wrapped(
                 f,
-                labels.text("No WebP wallpapers found."),
+                labels.text(g.message.unwrap_or("No WebP wallpapers found.")),
                 x + SP_3,
                 193.,
                 BODY,
@@ -386,7 +499,11 @@ impl Editor {
             );
             i18n::wrapped(
                 f,
-                labels.text("Import a picture in full Appearance settings."),
+                labels.text(if picking {
+                    "Choose another folder or open full Settings."
+                } else {
+                    "Add a WebP picture from a local folder."
+                }),
                 x + SP_3,
                 222.,
                 LABEL,
@@ -445,7 +562,7 @@ impl Editor {
                 );
             }
         }
-        if !g.items.is_empty() {
+        if !g.items.is_empty() && (!picking || g.items.len() > PAGE) {
             let title = labels
                 .text("%1 of %2")
                 .replace("%1", &(g.offset / PAGE + 1).to_string())
@@ -477,16 +594,19 @@ impl Editor {
                 );
             }
         }
-        let row = Area(x, 320., w, 44.);
-        f.card(row, false);
-        let dim = labels.text("Dim wallpaper in Dark Mode");
-        if f.measure(dim, BODY) <= w - 86. {
-            input.switch(f, row, DIM, dim, g.dim, !busy);
-        } else {
-            input.switch(f, row, DIM, "", g.dim, !busy);
-            i18n::wrapped(f, dim, x + SP_3, 342., BODY, w - 86., WINDOW_INK);
+        if !picking {
+            let row = Area(x, 320., w, 44.);
+            f.card(row, false);
+            let dim = labels.text("Dim wallpaper in Dark Mode");
+            if f.measure(dim, BODY) <= w - 86. {
+                input.switch(f, row, DIM, dim, g.dim, !busy);
+            } else {
+                input.switch(f, row, DIM, "", g.dim, !busy);
+                i18n::wrapped(f, dim, x + SP_3, 342., BODY, w - 86., WINDOW_INK);
+            }
         }
         let status = match g.target {
+            _ if picking => "Import saves a copy and applies it.",
             Target::Both => "The lock screen will follow the desktop.",
             Target::Lock => "Choose a separate lock screen wallpaper.",
             Target::Desktop if g.prefs.follows_desktop() => "The lock screen follows the desktop.",
@@ -506,13 +626,14 @@ impl Editor {
             WINDOW_CAPTION,
         );
         let save = Area(x + half + SP_2, 412., half, 36.);
+        let action = labels.text(if picking { "Import" } else { "Save" });
         if !busy && g.change().is_some() {
-            input.button(f, save, SAVE, labels.text("Save"), true);
+            input.button(f, save, SAVE, action, true);
         } else {
             f.rect(save, R_SM, TILE, Some(WINDOW_DIVIDER));
             f.label(
-                labels.text("Save"),
-                save.0 + (half - f.measure(labels.text("Save"), BODY)) / 2.,
+                action,
+                save.0 + (half - f.measure(action, BODY)) / 2.,
                 430.,
                 BODY,
                 half,
@@ -572,6 +693,7 @@ mod tests {
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut input = Input::default();
         editor.paint(&mut frame, &mut input, 0., 360., false, Language::English);
+        assert_eq!(input.hit(193., 78.), Action::None);
         assert_eq!(input.hit(280., 78.), Action::None);
         assert_eq!(input.hit(80., 430.), Action::Control(CANCEL));
         assert!(editor.pending() && !editor.poll());
@@ -579,6 +701,7 @@ mod tests {
         assert!(editor.poll() && editor.failed && !editor.pending());
         input.chrome(&mut frame, 360.);
         editor.paint(&mut frame, &mut input, 0., 360., false, Language::English);
+        assert_eq!(input.hit(193., 78.), Action::None);
         assert_eq!(input.hit(280., 78.), Action::Control(REFRESH));
         assert_eq!(input.hit(80., 200.), Action::None);
         assert_eq!(input.hit(263., 430.), Action::None);
