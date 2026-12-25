@@ -106,12 +106,26 @@ pub fn paint(f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
             false,
         );
         #[cfg(feature = "sdk-preferences")]
-        i.button(
-            f,
-            Area(x, 412., w, 36.),
-            crate::schedules::OPEN,
-            "Eye Care and Dark Mode…",
-            false,
-        );
+        {
+            let schedule = (w - SP_2) * 0.6;
+            i.button(
+                f,
+                Area(x, 412., schedule, 36.),
+                crate::schedules::OPEN,
+                if schedule < 208. {
+                    "Schedules…"
+                } else {
+                    "Eye Care and Dark Mode…"
+                },
+                false,
+            );
+            i.button(
+                f,
+                Area(x + schedule + SP_2, 412., w - schedule - SP_2, 36.),
+                crate::wallpaper::OPEN,
+                "Wallpaper…",
+                false,
+            );
+        }
     }
 }

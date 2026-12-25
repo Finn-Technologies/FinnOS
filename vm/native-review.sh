@@ -115,6 +115,12 @@ exercise language and keyboard preferences in a temporary home. The host
 needs the de_DE.UTF-8 locale, xkbcli and Turkish F layout data. The test
 reads back both files. Verify live keymap switching on a real desktop.
 
+To review the wallpaper chooser, use the original three WebP files and
+the dwebp command. Run
+`python3 check-native-wayland.py bin gallery --wallpaper-editor /path/to/FinnOS/assets/wallpaper`.
+This verifies previews and saved preferences in a temporary home. Check
+the installed desktop and lock screen separately.
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.

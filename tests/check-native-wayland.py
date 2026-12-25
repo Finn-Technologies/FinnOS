@@ -901,8 +901,116 @@ def language_editor(client, desktop, env, root, dark, changed):
     print("Verified language, keyboard test, layout, variant, cancel and stale edit rejection")
 
 
+def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
+    """Review the chooser against the original assets without using a real home."""
+    from PIL import Image, ImageStat
+    import shutil
+
+    if not shutil.which("dwebp", path=env["PATH"]):
+        raise RuntimeError("Wallpaper review needs dwebp on PATH")
+    gallery = root / ".local/share/finn/wallpapers"
+    gallery.mkdir(parents=True)
+    for name in ["dark", "default", "dunes"]:
+        path = gallery / f"{name}.webp"
+        shutil.copyfile(assets / path.name, path)
+        os.utime(path, (100, 100))
+    invalid = gallery / "z-invalid.webp"
+    invalid.write_bytes(b"unreadable")
+    os.utime(invalid, (100, 100))
+    prefs = root / ".config/finn/settings"
+    initial = (f"dark={int(dark)}\ncustom=retained\nwallpaper={gallery}/default.webp\n"
+               "lock_wallpaper=/previous.webp\ndim_wallpaper_in_dark_mode=1\n")
+    prefs.write_text(initial)
+
+    def thumbnails(data):
+        # All three tiles must contain the actual previews. A title, a
+        # loading indicator or an unavailable placeholder is insufficient.
+        with Image.open(io.BytesIO(data)) as frame:
+            regions = [ImageStat.Stat(frame.crop((x - 68, 327, x + 68, 396)).convert("RGB"))
+                       for x in (587, 765, 943)]
+        black, white, dunes = regions
+        return (black.mean[0] < 105 and max(black.stddev) > 20 and white.mean[0] > 175
+                and max(white.stddev) > 10 and 90 < dunes.mean[0] < 225
+                and max(dunes.stddev) > 25)
+
+    def values():
+        return dict(line.split("=", 1) for line in prefs.read_text().splitlines() if "=" in line)
+
+    def verify(expected, name):
+        wait_until(lambda: values() == expected, "Incorrect wallpaper settings")
+        if len(prefs.read_text().splitlines()) != len(expected):
+            raise RuntimeError("Duplicate or missing preference keys")
+        (desktop.destination / name).write_text(prefs.read_text().replace(str(gallery), "GALLERY"))
+        wait_until(lambda: not thumbnails(desktop.screenshot()), "Gallery did not close")
+        pause(0.3)
+
+    def open_gallery(label):
+        desktop.act(click(934, 596))
+        return desktop.capture(label, thumbnails)
+
+    original = values()
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(0.5)
+        first = open_gallery("gallery")
+        desktop.act(dict(action="key", chord="PageDown"))
+        gone = changed(first, (854, 323, 1018, 398), 55)
+        def unreadable(frame):
+            with Image.open(io.BytesIO(frame)) as image:
+                ink = ImageStat.Stat(image.crop((506, 540, 690, 566)).convert("L"))
+            return ink.stddev[0] > 6 and not thumbnails(frame) and gone(frame)
+        desktop.capture("unreadable", unreadable)
+        desktop.act(click(585, 356), click(910, 596))
+        pause(0.4)
+        if prefs.read_text() != initial:
+            raise RuntimeError("An unavailable preview was selectable")
+        desktop.act(dict(action="key", chord="PageUp"))
+        desktop.capture("gallery-return", thumbnails)
+        desktop.act(click(943, 360), dict(action="key", chord="Escape"))
+        wait_until(lambda: not thumbnails(desktop.screenshot()), "Escape did not close gallery")
+        if prefs.read_text() != initial:
+            raise RuntimeError("Cancelled wallpaper edit was saved")
+        open_gallery("gallery-reopened")
+        desktop.act(click(768, 288), click(585, 356), click(997, 506))
+        save_area = (790, 582, 1004, 606)
+        enabled = changed(first, save_area, 38)
+        desktop.capture("lock-draft", enabled)
+        desktop.act(click(912, 596))
+        separate = dict(original, lock_wallpaper=str(gallery / "dark.webp"),
+                        dim_wallpaper_in_dark_mode="0")
+        verify(separate, "wallpaper-lock.txt")
+        open_gallery("gallery-lock-saved")
+        desktop.act(click(944, 355))
+        desktop.capture("desktop-draft", enabled)
+        desktop.act(click(912, 596))
+        desktop_only = dict(separate, wallpaper=str(gallery / "dunes.webp"))
+        verify(desktop_only, "wallpaper-desktop.txt")
+        reopened = open_gallery("gallery-desktop-saved")
+        desktop.act(click(943, 286), click(765, 360))
+        desktop.capture("both-draft", enabled)
+        external = prefs.read_text().replace("dim_wallpaper_in_dark_mode=0",
+                                             "dim_wallpaper_in_dark_mode=1")
+        prefs.write_text(external)
+        desktop.act(click(911, 596))
+        warning = changed(reopened, (675, 641, 845, 660), 1)
+        desktop.capture("wallpaper-conflict", lambda data: thumbnails(data) and warning(data))
+        if prefs.read_text() != external:
+            raise RuntimeError("Stale wallpaper edit replaced new preferences")
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.capture("gallery-refreshed", lambda data: thumbnails(data) and not warning(data))
+        desktop.act(click(943, 286), click(765, 360))
+        desktop.capture("gallery-retry", enabled)
+        desktop.act(click(911, 596))
+        verify(dict(original, lock_wallpaper=""), "wallpaper-saved.txt")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Wallpaper editor exited abnormally")
+        wait_until(lambda: not desktop.windows(), "Wallpaper window leaked")
+    print("Verified WebP previews, paging, unavailable images, cancellation, both targets and stale edits")
+
+
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
-           schedule=False, editor=False, language=False):
+           schedule=False, editor=False, language=False, wallpapers=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -941,6 +1049,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if wallpapers:
+            return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
+                                    dark, pause, changed, wallpapers)
         if language:
             return language_editor(bin_dir / "finn-settings-native", desktop, env,
                                    root, dark, changed)
@@ -1080,6 +1191,8 @@ if __name__ == "__main__":
                         help="exercise the integrated Appearance editor with private settings")
     parser.add_argument("--language-editor", action="store_true",
                         help="exercise user locale and XKB preferences in a temporary home")
+    parser.add_argument("--wallpaper-editor", type=Path, metavar="DIR",
+                        help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -1089,7 +1202,7 @@ if __name__ == "__main__":
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
-                     args.language_editor, args.session_broker))) > 1:
+                     args.language_editor, args.wallpaper_editor, args.session_broker))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1103,4 +1216,5 @@ if __name__ == "__main__":
             args.output.mkdir(parents=True, exist_ok=True)
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
-                   args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor)
+                   args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
+                   args.wallpaper_editor)

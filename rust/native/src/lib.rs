@@ -2,6 +2,8 @@
 #![deny(unsafe_code)]
 pub mod compatibility;
 pub mod preferences;
+mod thumbnail;
+pub use thumbnail::Thumbnail;
 mod schedule;
 #[cfg(target_os = "linux")]
 mod wayland;

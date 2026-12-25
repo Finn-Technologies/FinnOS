@@ -22,6 +22,11 @@ pub fn run(
 }
 
 fn execute(command: &mut Command, timeout: Duration) -> io::Result<String> {
+    let data = bytes(command, timeout)?;
+    String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+pub fn bytes(command: &mut Command, timeout: Duration) -> io::Result<Vec<u8>> {
     let mut child = command
         .env("LC_ALL", "C")
         .env("NO_COLOR", "1")
@@ -37,7 +42,7 @@ fn execute(command: &mut Command, timeout: Duration) -> io::Result<String> {
     result
 }
 
-fn collect(child: &mut Child, deadline: Instant) -> io::Result<String> {
+fn collect(child: &mut Child, deadline: Instant) -> io::Result<Vec<u8>> {
     let mut pipe = child
         .stdout
         .take()
@@ -52,7 +57,7 @@ fn collect(child: &mut Child, deadline: Instant) -> io::Result<String> {
                     if !status.success() {
                         return Err(io::Error::other("Device helper failed"));
                     }
-                    return String::from_utf8(data).map_err(|_| io::ErrorKind::InvalidData.into());
+                    return Ok(data);
                 }
             }
             Ok(n) => {

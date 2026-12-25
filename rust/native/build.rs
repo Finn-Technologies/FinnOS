@@ -9,6 +9,9 @@ fn main() {
         "kSettingsPath",
         "kUserSettingsRel",
         "kUserLocaleRel",
+        "kWallpaperDir",
+        "kDefaultWallpaperPath",
+        "kUserWallpapersRel",
         "kSessionDirectory",
         "kSessionSocket",
     ] {

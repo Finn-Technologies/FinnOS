@@ -504,7 +504,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, language, keyboard and pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, intelligence, wallpaper, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, language, keyboard and pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, intelligence, wallpaper import and live output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -673,7 +673,29 @@ presentation latency and sustained frame rate still need measurement.
   palette entries. The SDK handles invalid settings files, concurrent
   updates from cooperating writers and private file permissions. Other
   clients observe changes on their next theme poll. The full Appearance
-  button still uses the installed app for wallpaper selection.
+  button opens the installed app for additional controls.
+- [x] With the integrated SDK, open Appearance → Wallpaper. Choose
+  Desktop, Lock Screen or Both, then an image and Save. Both clears
+  the separate lock wallpaper so it follows future desktop changes.
+  Dimming can be saved separately. Escape discards the draft. Refresh
+  or F5 reloads the saved preferences after a concurrent change.
+  The chooser reads installed and imported WebP files, three per page.
+  Each directory is limited to 64 regular images up to 32 MiB each
+  from its first 1,024 entries. The `dwebp` helper runs off the UI
+  thread. Previews outside the size or time limits and missing tools
+  leave the affected images unselectable. Opening the gallery never
+  imports or removes a picture. Use full Appearance for other formats
+  and file management. The pinned SDK build retains that handoff.
+  In 1× light and 2× dark virtual reviews, x86_64 and emulated AArch64
+  saved matching preferences. Both builds of the C++ parser read all
+  three cases. At 360×480 the gallery comparisons found three pixels
+  differing by one blue level. The decoder outputs also varied slightly.
+- [ ] Verify live wallpaper and dimming across installed outputs and
+  the lock screen. The virtual compositor checks the editor and the
+  settings files only. Run
+  `python3 tests/check-native-wayland.py BIN_DIR build/gallery --wallpaper-editor assets/wallpaper`
+  with the stock three images and `dwebp`. It copies them into an isolated
+  home and tests unreadable data, cancellation, conflicts and saved choices.
 - [x] Choosing Light or Dark turns off the dark schedule in the same
   file replacement as the manual choice. The Wayland review seeds a
   schedule and checks both directions, preserving start and end times,

@@ -21,6 +21,8 @@ mod schedules;
 mod search;
 mod sound;
 mod users;
+#[cfg(feature = "sdk-preferences")]
+mod wallpaper;
 mod wifi;
 use facts::Facts;
 use finn_native::{
@@ -164,6 +166,8 @@ struct Settings {
     mouse: mouse::Page,
     #[cfg(feature = "sdk-preferences")]
     schedules: Option<schedules::Editor>,
+    #[cfg(feature = "sdk-preferences")]
+    wallpaper: Option<wallpaper::Editor>,
     lists: [Option<details::List>; PAGES.len()],
     hostname: String,
     search: search::Search,
@@ -185,6 +189,8 @@ impl Settings {
             mouse: mouse::Page::default(),
             #[cfg(feature = "sdk-preferences")]
             schedules: None,
+            #[cfg(feature = "sdk-preferences")]
+            wallpaper: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
             search: search::Search::default(),
@@ -209,7 +215,7 @@ impl Settings {
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
-                "appearance" => "theme dark light color colour accent motion schedule eyecare",
+                "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background",
                 "displays" => "screen resolution brightness",
                 "about" => "storage memory ram cpu gpu system",
                 "general" => "hostname device",
@@ -235,6 +241,7 @@ impl Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             self.schedules = None;
+            self.wallpaper = None;
             self.language.leave();
         }
         self.page = page;
@@ -382,6 +389,10 @@ impl Client for Settings {
                 .schedules
                 .as_ref()
                 .is_some_and(schedules::Editor::pending)
+            || self
+                .wallpaper
+                .as_ref()
+                .is_some_and(wallpaper::Editor::pending)
             || self.audio.pending()
             || self.lists.iter().flatten().any(details::List::pending)
     }
@@ -461,7 +472,7 @@ impl Client for Settings {
             );
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
-            let editing = self.schedules.is_some();
+            let editing = self.schedules.is_some() || self.wallpaper.is_some();
             #[cfg(not(feature = "sdk-preferences"))]
             let editing = false;
             if !editing {
@@ -479,6 +490,8 @@ impl Client for Settings {
             } else if self.page == APPEARANCE {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &mut self.schedules {
+                    editor.paint(f, i, sidebar, w - sidebar, busy);
+                } else if let Some(editor) = &self.wallpaper {
                     editor.paint(f, i, sidebar, w - sidebar, busy);
                 }
                 if !editing {
@@ -539,6 +552,16 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == APPEARANCE && self.pending.is_none() && id > MENU && id != search::CLEAR {
+            if let Some(editor) = &mut self.wallpaper {
+                self.error = None;
+                if matches!(id, wallpaper::CANCEL | navigation::BACK) {
+                    self.wallpaper = None;
+                    i.focus = Action::Control(wallpaper::OPEN);
+                } else if let Some(change) = editor.activate(id) {
+                    self.save_appearance(move || change.save());
+                }
+                return;
+            }
             if let Some(editor) = &mut self.schedules {
                 self.error = None;
                 if matches!(id, schedules::CANCEL | navigation::BACK) {
@@ -547,6 +570,12 @@ impl Client for Settings {
                 } else if let Some((before, after)) = editor.activate(id) {
                     self.save_appearance(move || before.save(after).map(|_| ()));
                 }
+                return;
+            }
+            if id == wallpaper::OPEN {
+                self.error = None;
+                self.wallpaper = Some(wallpaper::Editor::open());
+                i.focus = Action::None;
                 return;
             }
             if id == schedules::OPEN {
@@ -641,6 +670,9 @@ impl Client for Settings {
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
             }
+            if let Some(editor) = &mut self.wallpaper {
+                device_changed |= editor.poll();
+            }
         }
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
@@ -658,6 +690,7 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if self.saving && self.error.is_none() {
             self.schedules = None;
+            self.wallpaper = None;
         }
         self.saving = false;
         self.pending = None;
@@ -694,6 +727,15 @@ impl Client for Settings {
             && self.pending.is_none()
             && i.focus != Action::Control(SEARCH)
         {
+            if self.wallpaper.is_some() {
+                match key {
+                    Key::Named(NamedKey::Escape) => return self.activate(wallpaper::CANCEL, i),
+                    Key::Named(NamedKey::F5) => return self.activate(wallpaper::REFRESH, i),
+                    Key::Named(NamedKey::PageDown) => return self.activate(wallpaper::NEXT, i),
+                    Key::Named(NamedKey::PageUp) => return self.activate(wallpaper::PREV, i),
+                    _ => {}
+                }
+            }
             if let Some(editor) = &mut self.schedules {
                 match key {
                     Key::Named(NamedKey::Escape) => return self.activate(schedules::CANCEL, i),
