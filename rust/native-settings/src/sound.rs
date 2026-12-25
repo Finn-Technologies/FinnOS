@@ -1,10 +1,6 @@
 //! Keep device I/O off the Wayland thread and confirm every write with a fresh query.
 use finn_native::{tokens::*, window::Input, Area, Frame};
-use std::{
-    process::{Command, Stdio},
-    sync::mpsc::{self, Receiver, TryRecvError},
-    time::{Duration, Instant},
-};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 const LOWER: usize = 50;
@@ -37,33 +33,7 @@ fn parse(text: &str) -> Output {
 }
 
 fn command(args: &[&str]) -> Result<String, &'static str> {
-    let mut child = Command::new("wpctl")
-        .env("LC_ALL", "C")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Cannot run wpctl")?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err("Cannot access audio output"),
-            Ok(None) if start.elapsed() < Duration::from_secs(3) => {
-                std::thread::sleep(Duration::from_millis(20))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Audio request timed out");
-            }
-        }
-    }
-    let result = child
-        .wait_with_output()
-        .map_err(|_| "Cannot read audio output")?;
-    String::from_utf8(result.stdout).map_err(|_| "Invalid audio response")
+    crate::probe::run("wpctl", args, "Cannot access audio output")
 }
 
 fn request(id: usize) -> Output {

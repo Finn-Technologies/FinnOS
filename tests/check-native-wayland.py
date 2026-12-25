@@ -205,6 +205,43 @@ def qt_disconnects(compositor, bin_dir, root, cycles):
         print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
 
 
+def radio_fixtures(root, env):
+    """Use named, disposable samples. No radio service or network access."""
+    cases = {
+        "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status": "wlan0:wifi:connected:Example",
+        "nmcli -t -f WIFI general": "enabled",
+        "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no":
+            "*:Example:73:WPA3\n:Test\\:Guest:47:WPA2\n:Lab:33:\n:Studio:60:WPA2",
+        "bluetoothctl show": "Controller 02:00:00:00:00:00\n Alias: Test adapter\n Powered: yes",
+        "bluetoothctl devices Paired":
+            "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
+        "bluetoothctl devices Connected": "Device 02:00:00:00:00:01 Test keyboard",
+    }
+    directory = root / "fixtures"
+    directory.mkdir()
+    for name in ("nmcli", "bluetoothctl"):
+        script = directory / name
+        script.write_text(
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            "me = pathlib.Path(__file__)\n"
+            "command = ' '.join([me.name, *sys.argv[1:]])\n"
+            "with me.with_name('calls').open('a') as log:\n"
+            "    print(command, file=log)\n"
+            "if me.with_name('offline').exists():\n"
+            "    sys.exit(1)\n"
+            f"print({cases!r}[command])\n"
+        )
+        script.chmod(0o700)
+
+    def verify():
+        commands = (directory / "calls").read_text().splitlines()
+        if set(commands) != set(cases):
+            raise RuntimeError(f"Unexpected radio queries: {commands}")
+
+    return dict(env, PATH=str(directory) + os.pathsep + env["PATH"]), verify
+
+
 def settings_routes(broker, client, desktop, env, root, pause, changed):
     """Exercise the real user broker, dispatching only to a private argv recorder."""
     from PIL import Image
@@ -237,16 +274,47 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
     def key(chord):
         return dict(action="key", chord=chord)
 
+    def device_page(rows, previous=False, following=False):
+        # Distinguish pending probes and adjacent pages even if the title
+        # and background have already changed. Both scales use a 1280px JPEG.
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as image:
+                frame = image.convert("L")
+
+            def ink(rect):
+                low, high = frame.crop(rect).getextrema()
+                return high - low > 90
+
+            titles = [ink((513, y, 759, y + 24)) for y in (234, 294, 354, 414)]
+            buttons = [ink((x, 479, x + 100, 505)) for x in (540, 720, 889)]
+            return titles == [i < rows for i in range(4)] and buttons == [previous, following, True]
+        return visible
+
     with process([broker, "--socket", env["FINN_SESSION_SOCK"], "--registry", registry,
                   "--installed", marker], env):
         wait_until(lambda: Path(env["FINN_SESSION_SOCK"]).is_socket(), "No private user broker")
-        with process([client, "--page=about"], env) as settings:
+        clients, verify_radios = radio_fixtures(root, env)
+        with process([client, "--page=about"], clients) as settings:
             desktop.expect(x=240, y=166, width=800, height=500, focused=True)
             pause(0.6)
             about = desktop.capture("route-about")
             # The app is absent initially. Confirm the error and retry in the
             # same window after changing only the private installed marker.
             desktop.act(click(320, 298))
+            pause(1.3)
+            desktop.capture("fixture-wifi", device_page(4, following=True))
+            desktop.act(key("PageDown"))
+            desktop.capture("fixture-wifi-next", device_page(2, previous=True))
+            desktop.act(key("PageUp"))
+            desktop.capture("fixture-wifi-back", device_page(4, following=True))
+            offline = root / "fixtures/offline"
+            offline.touch()
+            desktop.act(key("F5"))
+            desktop.capture("fixture-wifi-offline", device_page(1))
+            offline.unlink()
+            desktop.act(key("F5"))
+            desktop.capture("fixture-wifi-recovered", device_page(4, following=True))
+            desktop.act(click(720, 539))
             pause(1.3)
             footer = (502, 640, 1028, 664)
 
@@ -267,13 +335,23 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             pause(0.4)
             desktop.act(dict(action="type", text="wifx"), key("Shift+Left"),
                         dict(action="type", text="i"), key("Down"), key("Enter"))
-            received("wifi")
             pause(1.3)
-            desktop.act(key("Escape"))
             has_message = changed(about, footer, 0.5)
             desktop.capture("route-retry", lambda data: not has_message(data))
-            pause(0.4)
+            desktop.act(click(720, 539))
+            received("wifi")
+            pause(1.3)
             desktop.act(click(320, 339))
+            pause(1.3)
+            desktop.capture("fixture-bluetooth", device_page(3))
+            offline.touch()
+            desktop.act(key("F5"))
+            desktop.capture("fixture-bluetooth-offline", device_page(1))
+            offline.unlink()
+            desktop.act(key("F5"))
+            desktop.capture("fixture-bluetooth-recovered", device_page(3))
+            verify_radios()
+            desktop.act(click(720, 539))
             received("bluetooth")
             pause(1.3)
             desktop.act(click(320, 436))

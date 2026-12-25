@@ -76,7 +76,8 @@ python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 
 
 To check page routing, supply a matching build of the Rust session broker.
 This mode uses a temporary registry and records launch arguments without
-opening installed apps.
+opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
+helpers. Captures named `fixture-*` are not measurements of real devices.
 
 ```sh
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs

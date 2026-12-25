@@ -1,7 +1,7 @@
 //! Read-only kernel interface snapshot. Link state alone cannot establish
 //! Internet access or whether a connection is managed by NetworkManager.
 use crate::details::{Row, Snapshot};
-use std::{net::IpAddr, process::Command};
+use std::net::IpAddr;
 
 pub const SOURCE: crate::details::Source = crate::details::Source {
     read: snapshot,
@@ -48,15 +48,11 @@ fn parse(text: &str) -> Snapshot {
 }
 
 fn snapshot() -> Snapshot {
-    let output = Command::new("ip")
-        .args(["-brief", "address", "show"])
-        .env("LC_ALL", "C")
-        .output()
-        .map_err(|_| "Cannot run ip")?;
-    if !output.status.success() {
-        return Err("Cannot list network interfaces");
-    }
-    parse(std::str::from_utf8(&output.stdout).map_err(|_| "Invalid interface response")?)
+    parse(&crate::probe::run(
+        "ip",
+        &["-brief", "address", "show"],
+        "Cannot list network interfaces",
+    )?)
 }
 
 #[cfg(test)]

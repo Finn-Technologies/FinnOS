@@ -1,14 +1,17 @@
 //! Independently runnable native client during the staged Settings migration.
 #![forbid(unsafe_code)]
 mod appearance;
+mod bluetooth;
 mod details;
 mod display;
 mod facts;
 mod general;
 mod network;
 mod power;
+mod probe;
 mod search;
 mod sound;
+mod wifi;
 use facts::Facts;
 use finn_native::{
     tokens::*,
@@ -40,6 +43,8 @@ const PAGES: [(&str, &str, &str, Pair); 15] = [
     ("Software Update", "updates", "Cog", GENERAL_BADGE),
 ];
 const SEARCH: usize = PAGES.len();
+const WIFI: usize = 0;
+const BLUETOOTH: usize = 1;
 const NETWORK: usize = 2;
 const GENERAL: usize = 3;
 const APPEARANCE: usize = 4;
@@ -49,11 +54,19 @@ const ABOUT: usize = 7;
 const POWER: usize = 12;
 const MENU: usize = SEARCH + 1;
 
+fn source(page: usize) -> Option<details::Source> {
+    Some(match page {
+        WIFI => wifi::SOURCE,
+        BLUETOOTH => bluetooth::SOURCE,
+        NETWORK => network::SOURCE,
+        DISPLAY => display::SOURCE,
+        POWER => power::SOURCE,
+        _ => return None,
+    })
+}
+
 fn is_native(page: usize) -> bool {
-    matches!(
-        page,
-        NETWORK | GENERAL | ABOUT | SOUND | APPEARANCE | DISPLAY | POWER
-    )
+    matches!(page, GENERAL | ABOUT | SOUND | APPEARANCE) || source(page).is_some()
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -122,9 +135,7 @@ struct Settings {
     facts: Facts,
     page: usize,
     audio: sound::Sound,
-    network: details::List,
-    display: details::List,
-    power: details::List,
+    lists: [Option<details::List>; PAGES.len()],
     hostname: String,
     search: search::Search,
     menu: bool,
@@ -138,9 +149,7 @@ impl Settings {
             facts: Facts::read(),
             page: ABOUT,
             audio: sound::Sound::default(),
-            network: details::List::new(network::SOURCE),
-            display: details::List::new(display::SOURCE),
-            power: details::List::new(power::SOURCE),
+            lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
             search: search::Search::default(),
             menu: false,
@@ -160,6 +169,8 @@ impl Settings {
                 return false;
             }
             let related = match *key {
+                "wifi" => "wireless wlan",
+                "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
                 "appearance" => "theme dark light color colour accent motion",
@@ -181,12 +192,7 @@ impl Settings {
         })
     }
     fn list(&mut self) -> Option<&mut details::List> {
-        match self.page {
-            NETWORK => Some(&mut self.network),
-            DISPLAY => Some(&mut self.display),
-            POWER => Some(&mut self.power),
-            _ => None,
-        }
+        self.lists[self.page].as_mut()
     }
     fn open(&mut self, page: usize) {
         self.page = page;
@@ -469,8 +475,12 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
-        let device_changed =
-            self.audio.poll() | self.network.poll() | self.display.poll() | self.power.poll();
+        let mut device_changed = self.audio.poll();
+        for (index, list) in self.lists.iter_mut().enumerate() {
+            if let Some(list) = list {
+                device_changed |= list.poll() && index == self.page;
+            }
+        }
         let Some(rx) = &self.pending else {
             return device_changed;
         };
