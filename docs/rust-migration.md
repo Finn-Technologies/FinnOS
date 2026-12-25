@@ -201,6 +201,28 @@ multi-output moves, touch input and hardware presentation separately.
   Of 28 paired captures, 22 matched exactly and six differed at the
   blinking cursor. These checks use temporary shell homes and a host
   shell. They do not test an installed user profile or session restore.
+- [x] Split or Ctrl+Shift+D starts a second shell on demand in the GTK
+  preview. It persists across tab changes. Hide Split and the shortcut
+  preserve a running shell. Ctrl+Shift+W in the split hides that pane
+  instead of closing an unrelated tab. The window confirms closing all
+  sessions even if the split is hidden. After shell exit the output
+  stays selectable until Close Split. Opening it again starts a new
+  shell. Text size is shared, clipboard actions belong to each pane.
+
+  The Split button follows the Qt toolbar's 480 px breakpoint. The
+  shortcut also works below that width. Panes stack when the available
+  width is below 640 px or cannot fit both toolbars. On Sway at 800×500,
+  each PTY reported 19×47 with two panes and the first reverted to
+  19×95 when the split was hidden. Resizing to 360×480 yielded two
+  6×40 grids. Resizing back restored 19×47. Dragging the divider to
+  the right preserved the second toolbar and 35 columns. These were
+  measured with the tab strip present on x86_64 and emulated AArch64.
+  The earlier zoom measurements predate the tab strip.
+
+  `--terminal-controls` now checks independent split shell identifiers,
+  PTY dimensions, pointer focus, hiding, close cancellation and exit.
+  Input focus follows the VTE map event. Requesting it before the new
+  pane was realized could trigger a GTK critical on key release.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the

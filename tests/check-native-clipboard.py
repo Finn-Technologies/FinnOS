@@ -299,6 +299,38 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     wait_checked(lambda: not Path(f"/proc/{second}").exists(), "Closed tab shell still running")
     print("Verified independent tabs, shared zoom, input focus, close cancellation and shell exit")
 
+    shortcut("Ctrl+Shift+D")
+    side = shell("split-shell")
+    if side == original:
+        raise RuntimeError("Split did not start an independent shell")
+    side_grid = size("split-side")
+    capture("split")
+    desktop.act(click(x + 120, y + 180))
+    if shell("split-first") != original:
+        raise RuntimeError("Clicking the first pane did not direct input to it")
+    first_grid = size("split-first-size")
+    if not all(0 < cols < normal[1] for _, cols in (first_grid, side_grid)):
+        raise RuntimeError("The two PTYs did not both shrink to the split width")
+    shortcut("Ctrl+Shift+D")
+    if size("split-hidden") != normal:
+        raise RuntimeError("Hiding the split did not restore the first PTY")
+    desktop.act(click(x + window["width"] - 30, y + 27),
+                dict(action="pointer", x=x + 100, y=y + 190))
+    pause(0.5)
+    capture("confirm-hidden")
+    shortcut("Escape")
+    if shell("hidden-cancel") != original:
+        raise RuntimeError("Close confirmation lost the first shell")
+    shortcut("Ctrl+Shift+D")
+    if shell("split-again") != side:
+        raise RuntimeError("The hidden split did not keep its shell")
+    command("exit")
+    wait_checked(lambda: not Path(f"/proc/{side}").exists(), "Split shell did not exit")
+    shortcut("Ctrl+Shift+D")
+    if shell("split-closed") != original or size("split-restored") != normal:
+        raise RuntimeError("Closing an ended split disturbed the primary shell")
+    print("Verified split PTYs, pointer focus, hide, cancellation, restoration and shell exit")
+
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
                      settings_paste=False, terminal_controls=None):
@@ -952,7 +984,7 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check live Terminal colors, zoom, Clear and tabs, saving evidence in a new directory",
+        help="check Terminal colors, zoom, Clear, tabs and split, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",

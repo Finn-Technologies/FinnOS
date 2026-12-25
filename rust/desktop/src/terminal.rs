@@ -624,6 +624,13 @@ struct Tab {
 struct Tabs {
     book: gtk::Notebook,
     tabs: RefCell<Vec<Tab>>,
+    pair: gtk::Paned,
+    side: gtk::Notebook,
+    side_terminal: RefCell<Option<Widget>>,
+    side_active: Cell<bool>,
+    side_ended: Cell<bool>,
+    split: Button,
+    hide: Button,
     next_id: Cell<u64>,
     size: gtk::Adjustment,
     confirm: Panel,
@@ -650,7 +657,7 @@ fn tab_title(title: Option<&str>, number: u64) -> String {
 }
 
 impl Tabs {
-    fn add(self: &Rc<Self>) {
+    fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Widget>) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let pane = Panel::new(Orientation::Vertical, 6);
@@ -679,10 +686,6 @@ impl Tabs {
             }
         });
         finn_ui::style(&status, "caption");
-        let close = Button::with_label("×");
-        close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
-        close.set_no_show_all(true);
-        label.add(&close);
         // Hiding the last close button should not resize the PTY or
         // reflow the foreground job when opening and closing tabs.
         if let Some(add) = self.book.action_widget(gtk::PackType::End) {
@@ -690,16 +693,6 @@ impl Tabs {
             row.add_widget(&title);
             row.add_widget(&add);
         }
-        let book = Rc::downgrade(self);
-        let child = pane.downgrade();
-        close.connect_clicked(move |_| {
-            if let (Some(tabs), Some(pane)) = (book.upgrade(), child.upgrade()) {
-                if let Some(index) = tabs.book.page_num(&pane) {
-                    tabs.close_tab(index);
-                }
-            }
-        });
-
         let terminal = match start(&pane, &status, &self.size) {
             Ok(terminal) => {
                 if terminal.find_property("window-title").is_some() {
@@ -710,6 +703,13 @@ impl Tabs {
                         title.set_tooltip_text(Some(&text));
                     });
                 }
+                let owner = Rc::downgrade(self);
+                terminal.connect_focus_in_event(move |_, _| {
+                    if let Some(tabs) = owner.upgrade() {
+                        tabs.side_active.set(side);
+                    }
+                    glib::Propagation::Proceed
+                });
                 Some(terminal)
             }
             Err(message) => {
@@ -721,6 +721,25 @@ impl Tabs {
             }
         };
         pane.add(&status);
+        (pane, label, terminal)
+    }
+
+    fn add(self: &Rc<Self>) {
+        let (pane, label, terminal) = self.shell(false);
+        let close = Button::with_label("×");
+        close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
+        close.set_no_show_all(true);
+        label.add(&close);
+        let book = Rc::downgrade(self);
+        let child = pane.downgrade();
+        close.connect_clicked(move |_| {
+            if let (Some(tabs), Some(pane)) = (book.upgrade(), child.upgrade()) {
+                if let Some(index) = tabs.book.page_num(&pane) {
+                    tabs.close_tab(index);
+                }
+            }
+        });
+
         self.tabs.borrow_mut().push(Tab { terminal, close });
         label.show_all();
         pane.show_all();
@@ -728,6 +747,117 @@ impl Tabs {
         self.update_close_buttons();
         self.book.set_current_page(Some(at));
         self.focus();
+    }
+
+    fn toggle_split(self: &Rc<Self>) {
+        // Like the Qt split, keep one independent shell across tab
+        // switches and hide/show. Only start it on explicit request.
+        if self.side.is_visible() {
+            self.side.hide();
+            self.pair.set_size_request(-1, -1);
+            if self.side_ended.get() {
+                self.side_terminal.take();
+                self.side.remove_page(Some(0));
+            }
+            self.side_active.set(false);
+            self.focus();
+        } else {
+            if self.side.n_pages() == 0 {
+                let (pane, label, terminal) = self.shell(true);
+                self.side_ended.set(terminal.is_none());
+                self.hide.set_label(if terminal.is_some() {
+                    "Hide Split"
+                } else {
+                    "Close Split"
+                });
+                if let Some(term) = terminal.as_ref() {
+                    let owner = Rc::downgrade(self);
+                    term.connect_local("child-exited", false, move |_| {
+                        if let Some(tabs) = owner.upgrade() {
+                            tabs.side_ended.set(true);
+                            tabs.hide.set_label("Close Split");
+                        }
+                        None
+                    });
+                }
+                self.side_terminal.replace(terminal);
+                label.show_all();
+                pane.show_all();
+                self.side.append_page(&pane, Some(&label));
+            }
+            self.side.show();
+            self.arrange(self.pair.allocation(), true);
+            // The VTE map handler grabs focus. The paned child is not
+            // realized until allocation, so focusing it here could send
+            // the shortcut's key release to an unrealized widget.
+        }
+        self.split.set_label(if self.side.n_pages() > 0 {
+            "Show Split"
+        } else {
+            "Split"
+        });
+        self.update_split_button();
+    }
+
+    fn update_split_button(&self) {
+        self.split
+            .set_visible(!self.side.is_visible() && self.pair.allocated_width() >= 480);
+    }
+
+    fn arrange(&self, rect: gtk::Allocation, reset: bool) {
+        if !self.side.is_visible() {
+            return;
+        }
+        // Stack on compact displays so both toolbars and PTYs stay
+        // usable. Reset the divider only on reveal or axis change.
+        let width = self
+            .book
+            .preferred_width()
+            .0
+            .max(self.side.preferred_width().0);
+        let height = self
+            .book
+            .preferred_height()
+            .0
+            .max(self.side.preferred_height().0);
+        self.pair.set_size_request(width, 2 * height + 1);
+        let (axis, length, minimum) = if rect.width() >= 640.max(2 * width + 1) {
+            (Orientation::Horizontal, rect.width(), width)
+        } else {
+            (Orientation::Vertical, rect.height(), height)
+        };
+        let balance = reset || self.pair.orientation() != axis;
+        if balance {
+            // GTK scales an existing divider position relative to the
+            // last allocation, which belongs to the other axis here.
+            self.pair.set_orientation(axis);
+            self.pair.set_position(-1);
+        }
+        let pos = if balance {
+            length / 2
+        } else if length > minimum * 2 {
+            self.pair.position().clamp(minimum, length - minimum - 1)
+        } else {
+            length / 2
+        };
+        if balance || self.pair.position() != pos {
+            let pair = self.pair.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(pair) = pair.upgrade() {
+                    pair.set_position(pos);
+                }
+            });
+        }
+    }
+
+    fn focus_side(&self) {
+        if let Some(widget) = self.side_terminal.borrow().as_ref() {
+            if widget.is_mapped() {
+                widget.grab_focus();
+            }
+        } else {
+            self.hide.grab_focus();
+        }
     }
 
     fn update_close_buttons(&self) {
@@ -759,7 +889,7 @@ impl Tabs {
                 .borrow()
                 .get(index as usize)
                 .and_then(|tab| tab.terminal.clone());
-            if let Some(term) = widget {
+            if let Some(term) = widget.filter(WidgetExt::is_mapped) {
                 term.grab_focus();
             }
         }
@@ -767,18 +897,28 @@ impl Tabs {
 
     fn cancel_close(&self) {
         self.confirm.hide();
-        self.book.set_sensitive(true);
-        self.focus();
+        self.pair.set_sensitive(true);
+        if self.side_active.get() && self.side.is_visible() {
+            self.focus_side();
+        } else {
+            self.focus();
+        }
     }
 
     fn request_close(&self) -> glib::Propagation {
-        let count = self.book.n_pages();
+        let count = self.book.n_pages() + self.side.n_pages();
         if self.force_close.get() || count <= 1 {
             return glib::Propagation::Proceed;
         }
-        self.message
-            .set_text(&format!("{count} terminal sessions will be closed."));
-        self.book.set_sensitive(false);
+        let suffix = if self.side.n_pages() > 0 && !self.side.is_visible() {
+            ", including the hidden split"
+        } else {
+            ""
+        };
+        self.message.set_text(&format!(
+            "{count} terminal sessions will be closed{suffix}."
+        ));
+        self.pair.set_sensitive(false);
         self.confirm.show();
         self.cancel.grab_focus();
         glib::Propagation::Stop
@@ -804,13 +944,16 @@ impl Tabs {
         if self.held.get() == Some(code) {
             return glib::Propagation::Stop;
         }
-        if matches!(key, k::T | k::t | k::W | k::w) && mods == both {
+        if matches!(key, k::T | k::t | k::W | k::w | k::D | k::d) && mods == both {
             self.held.set(Some(code));
         }
         match key {
             k::T | k::t if mods == both => self.add(),
+            k::D | k::d if mods == both => self.toggle_split(),
             k::W | k::w if mods == both => {
-                if let Some(index) = self.book.current_page() {
+                if self.side_active.get() && self.side.is_visible() {
+                    self.toggle_split();
+                } else if let Some(index) = self.book.current_page() {
                     self.close_tab(index);
                 }
             }
@@ -840,9 +983,25 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     book.set_show_border(false);
     let add = Button::with_label("+");
     add.set_tooltip_text(Some("New tab (Ctrl+Shift+T)"));
-    book.set_action_widget(&add, gtk::PackType::End);
-    add.show();
-    overlay.add(&book);
+    let strip = Panel::new(Orientation::Horizontal, 6);
+    let split = Button::with_label("Split");
+    split.set_tooltip_text(Some("Split pane (Ctrl+Shift+D)"));
+    split.set_no_show_all(true);
+    strip.add(&split);
+    strip.add(&add);
+    book.set_action_widget(&strip, gtk::PackType::End);
+    strip.show_all();
+    let side = gtk::Notebook::new();
+    side.set_no_show_all(true);
+    side.set_show_border(false);
+    let hide = Button::with_label("Hide Split");
+    hide.set_tooltip_text(Some("Toggle split pane (Ctrl+Shift+D)"));
+    side.set_action_widget(&hide, gtk::PackType::End);
+    hide.show();
+    let pair = gtk::Paned::new(Orientation::Horizontal);
+    pair.pack1(&book, true, false);
+    pair.pack2(&side, true, true);
+    overlay.add(&pair);
 
     let confirm = Panel::new(Orientation::Vertical, 12);
     confirm.set_halign(gtk::Align::Center);
@@ -870,6 +1029,13 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         tabs: RefCell::new(Vec::new()),
+        pair: pair.clone(),
+        side,
+        side_terminal: RefCell::new(None),
+        side_active: Cell::new(false),
+        side_ended: Cell::new(false),
+        split: split.clone(),
+        hide: hide.clone(),
         next_id: Cell::new(1),
         size: gtk::Adjustment::new(DEFAULT_PX.into(), MIN_PX.into(), MAX_PX.into(), 1., 1., 0.),
         confirm,
@@ -877,6 +1043,21 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         cancel: cancel.clone(),
         force_close: Cell::new(false),
         held: Cell::new(None),
+    });
+    for button in [&split, &hide] {
+        let owner = Rc::downgrade(&tabs);
+        button.connect_clicked(move |_| {
+            if let Some(tabs) = owner.upgrade() {
+                tabs.toggle_split();
+            }
+        });
+    }
+    let owner = Rc::downgrade(&tabs);
+    pair.connect_size_allocate(move |_, rect| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.update_split_button();
+            tabs.arrange(*rect, false);
+        }
     });
     let owner = Rc::downgrade(&tabs);
     add.connect_clicked(move |_| {
