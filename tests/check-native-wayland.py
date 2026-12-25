@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import subprocess
@@ -122,6 +123,85 @@ class Desktop:
 
 def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
+
+
+def submitted(trace, wait_for_frame, start=0):
+    # Decoration subsurfaces can commit before the application does.
+    role = re.search(r"\.get_xdg_surface\(new id xdg_surface[#@]\d+, (wl_surface[#@]\d+)\)", trace)
+    if not role:
+        return False
+    surface = role[1]
+    _, attach, after = trace[start:].partition(surface + ".attach(wl_buffer")
+    requests, commit, events = after.partition(surface + ".commit()")
+    if not attach or not commit:
+        return False
+    if not wait_for_frame:
+        return True
+    frame = re.search(re.escape(surface) + r"\.frame\(new id (wl_callback[#@]\d+)\)", requests)
+    return bool(frame and frame[1] + ".done(" in events)
+
+
+def qt_disconnects(compositor, bin_dir, root, cycles):
+    """Stress queued Qt teardown on a disposable socket, without an installed session."""
+    path = root / "wayland"
+    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
+               XDG_CONFIG_HOME=str(root / ".config"), XDG_CACHE_HOME=str(root / ".cache"),
+               FINN_SESSION_SOCK=str(root / "session.sock"), FINN_DISABLE_XWAYLAND="1",
+               QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "NOTIFY_SOCKET",
+                "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DEBUG"):
+        env.pop(key, None)
+    clients = dict(env, WAYLAND_DISPLAY=str(path), WAYLAND_DEBUG="client")
+    prefs = root / ".config/finn/settings"
+    prefs.parent.mkdir(parents=True)
+    dark = False
+    prefs.write_text("dark=0\n")
+    with process([compositor, "--socket", path], env) as server:
+        def alive():
+            if server.poll() is not None:
+                raise RuntimeError(f"Qt compositor exited with status {server.returncode}")
+            return True
+
+        wait_until(lambda: alive() and path.is_socket(), "No private Qt compositor socket")
+        # Alternate disconnects just after commit with disconnects after a
+        # frame callback. A final fresh client checks that Qt still dispatches.
+        for n in range(cycles + 1):
+            final = n == cycles
+            names = ["finn-settings-native"]
+            if not final:
+                names.append("finn-calculator-native")
+            with contextlib.ExitStack() as group:
+                running = []
+                offsets = {}
+                for name in names:
+                    trace = root / (name + ".log")
+                    log = group.enter_context(trace.open("w"))
+                    child = group.enter_context(process([bin_dir / name], clients, stderr=log))
+                    running.append((child, trace))
+
+                def ready():
+                    alive()
+                    for child, trace in running:
+                        events = trace.read_text(errors="replace")
+                        if child.poll() is not None or re.search(r"wl_display[#@]1\.error\(", events):
+                            raise RuntimeError(f"{trace.stem} failed in Qt cycle {n + 1}\n{events[-1500:]}")
+                        if not submitted(events, final or n % 2 == 0, offsets.get(trace, 0)):
+                            return False
+                    return True
+
+                wait_until(ready, f"No Qt client frame in cycle {n + 1}")
+                if not final and n % 2 == 0:
+                    # A single frame may never exercise the next shared-memory
+                    # buffer. Force another redraw while Qt owns the first one.
+                    for _, trace in running:
+                        offsets[trace] = len(trace.read_text(errors="replace"))
+                    dark = not dark
+                    prefs.write_text(f"dark={int(dark)}\n")
+                    wait_until(ready, f"No Qt client repaint in cycle {n + 1}")
+                for child, _ in (running if n % 2 else reversed(running)):
+                    child.terminate()
+            alive()
+        print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
 
 
 def review(bin_dir, destination, dark, root, scale, settle):
@@ -257,14 +337,27 @@ def review(bin_dir, destination, dark, root, scale, settle):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_dir", type=Path)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, nargs="?", help="capture directory for the Rust compositor")
     parser.add_argument("--dark", action="store_true")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--qt-compositor", type=Path,
+                        help="run a separate offscreen disconnect test with a built Qt finn-comp")
+    parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
     args = parser.parse_args()
     if not os.getuid():
         parser.error("Use an unprivileged Linux review account")
-    args.output.mkdir(parents=True, exist_ok=True)
+    if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
+        parser.error("--cycles requires --qt-compositor and a positive count")
     with tempfile.TemporaryDirectory() as runtime:
-        review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle)
+        if args.qt_compositor:
+            if args.output or args.dark or args.scale != 1 or args.settle:
+                parser.error("Capture options cannot be combined with --qt-compositor")
+            qt_disconnects(args.qt_compositor.resolve(), args.bin_dir.resolve(),
+                           Path(runtime), args.cycles or 10)
+        else:
+            if not args.output:
+                parser.error("Specify a capture directory or --qt-compositor")
+            args.output.mkdir(parents=True, exist_ok=True)
+            review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle)

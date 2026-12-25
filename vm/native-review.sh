@@ -64,6 +64,16 @@ with a C compiler and an independent Wayland reader, run
 `python3 check-native-clipboard.py bin --no-terminal`. The optional GTK
 terminal stage requires a separate desktop preview and VTE runtime.
 The native compositor has no hardware output, primary selection or drag-and-drop.
+
+For the separate Qt disconnect regression, supply a locally built Qt
+`finn-comp` executable. The test starts it on a private offscreen socket,
+forces client repaints, disconnects pairs of clients and checks that a fresh
+client receives a frame callback. It does not connect to an installed seat.
+
+```sh
+python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 30
+```
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.

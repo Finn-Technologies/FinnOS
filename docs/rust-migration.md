@@ -68,6 +68,40 @@ writer also uses stable file locking. Keep Cargo.lock unchanged.
   and an inline assembly constraint at `src/darwin/swiftui/foundation_overlay.cpp`
   (54) during LTO. Both are outside the native review bundle.
 
+## Qt shared-memory regression
+
+The original native Settings and Calculator clients could exit during a
+second presentation against Qt 6.8.2. A Wayland trace showed the client
+growing a shared pool and immediately creating a buffer beyond its previous
+end. Qt rejected the request with `invalid width, height or stride`. This
+was a **client protocol error**. The compositor remained alive. The cause
+of the installed ARM64 compositor crash remains unknown.
+
+Each native buffer now has a fixed pool sized for one aligned slot. The
+client waits for release before reusing a slot and checks the aligned size
+against the Wayland signed size limit. To test with local Linux builds,
+use an unprivileged account and the Qt compositor built from this source.
+
+```sh
+python3 tests/check-native-wayland.py rust/target/release \
+    --qt-compositor build/src/comp/finn-comp --cycles 30
+```
+
+The test uses a temporary home, a private socket and Qt software rendering.
+It alternates abrupt disconnects after submission with a theme change and
+a check for new frame callbacks from both application surfaces. A fresh
+Settings client must still receive its callback at the end. This exercises
+teardown without signing in, starting Xwayland or using a physical GPU.
+
+On x86_64 Linux and on AArch64 under QEMU user mode, the original
+clients failed on the first cycle. Rebuilt clients and the matching
+architecture's Qt compositor passed 30 cycles on x86_64 and 12 on
+emulated AArch64, including the final callback. The packaged x86_64
+review clients also passed 12 cycles. The focused Rust test sets passed
+on both targets (46 on x86_64 and 69 including the AArch64 compositor
+tests). A symbolized trace from an installed ARM64 session is still
+needed to investigate the separate server failure.
+
 ## Virtual seat and clipboard
 
 - [x] On ARM64 the GTK preview now binds a keyboard after the compositor

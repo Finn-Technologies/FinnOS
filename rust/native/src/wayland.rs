@@ -67,10 +67,28 @@ impl Dispatch<Manager, ()> for Events {
     }
 }
 
+// Qt may keep a mapping of the currently displayed buffer. Growing that
+// pool and immediately attaching beyond its old end can fail with
+// WL_SHM_ERROR_INVALID_STRIDE. Keep each reusable buffer in a fixed pool.
+struct FrameBuffer {
+    buffer: Buffer,
+    pool: SlotPool,
+}
+
+fn pool_size(stride: i32, height: i32) -> Result<usize> {
+    // SlotPool rounds each slot up to 64 bytes. Both the pool size and
+    // the wl_buffer dimensions must fit signed Wayland protocol fields.
+    let size = stride
+        .checked_mul(height)
+        .and_then(|bytes| bytes.checked_add(63))
+        .ok_or("Wayland buffer too large")?;
+    Ok((size & !63) as usize)
+}
+
 pub(super) struct Presenter {
     clipboard: Option<smithay_clipboard::Clipboard>,
-    buffers: Vec<Buffer>,
-    pool: SlotPool,
+    buffers: Vec<FrameBuffer>,
+    shm: Shm,
     surface: WlSurface,
     compositor: WlCompositor,
     effect: Option<Effect>,
@@ -103,7 +121,6 @@ impl Presenter {
         let qh = queue.handle();
         let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
         let compositor = globals.bind(&qh, 1..=1, ())?;
-        let pool = SlotPool::new(4096, &Shm::from(shm))?;
         let mut events = Events::default();
         let effect = if let Ok(manager) = globals.bind::<Manager, _, _>(&qh, 1..=1, ()) {
             queue.roundtrip(&mut events)?;
@@ -126,7 +143,7 @@ impl Presenter {
         Ok(Self {
             clipboard,
             buffers: Vec::new(),
-            pool,
+            shm: Shm::from(shm),
             surface,
             compositor,
             effect,
@@ -151,32 +168,29 @@ impl Presenter {
         let width = i32::try_from(pixels.width())?;
         let height = i32::try_from(pixels.height())?;
         let stride = width.checked_mul(4).ok_or("Wayland stride overflow")?;
-        stride
-            .checked_mul(height)
-            .ok_or("Wayland buffer too large")?;
+        let size = pool_size(stride, height)?;
         self.buffers
-            .retain(|b| b.stride() == stride && b.height() == height);
+            .retain(|b| b.buffer.stride() == stride && b.buffer.height() == height);
         let index = match self
             .buffers
             .iter()
-            .position(|b| !b.slot().has_active_buffers())
+            .position(|b| !b.buffer.slot().has_active_buffers())
         {
             Some(i) => i,
             None => {
-                let (buffer, _) =
-                    self.pool
-                        .create_buffer(width, height, stride, Format::Argb8888)?;
-                self.buffers.push(buffer);
+                let mut pool = SlotPool::new(size, &self.shm)?;
+                let (buffer, _) = pool.create_buffer(width, height, stride, Format::Argb8888)?;
+                self.buffers.push(FrameBuffer { buffer, pool });
                 self.buffers.len() - 1
             }
         };
-        let buffer = &self.buffers[index];
-        let canvas = buffer
-            .canvas(&mut self.pool)
-            .ok_or("Wayland buffer still busy")?;
-        for (dst, src) in canvas.chunks_exact_mut(4).zip(pixels.pixels()) {
+        let FrameBuffer { buffer, pool } = &mut self.buffers[index];
+        let canvas = buffer.canvas(pool).ok_or("Wayland buffer still busy")?;
+        let (words, remainder) = canvas.as_chunks_mut::<4>();
+        debug_assert!(remainder.is_empty());
+        for (dst, src) in words.iter_mut().zip(pixels.pixels()) {
             let argb = u32::from_be_bytes([src.alpha(), src.red(), src.green(), src.blue()]);
-            dst.copy_from_slice(&argb.to_ne_bytes());
+            *dst = argb.to_ne_bytes();
         }
         if let Some(effect) = &self.effect {
             let size = (
@@ -212,5 +226,20 @@ impl Presenter {
         self.window.pre_present_notify();
         self.surface.commit();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_aligned_slot_fits_without_resizing_the_pool() {
+        assert_eq!(pool_size(3200, 500).unwrap(), 1_600_000);
+        assert_eq!(pool_size(1520, 540).unwrap(), 820_800);
+        assert_eq!(pool_size(4, 17).unwrap(), 128);
+        assert_eq!(pool_size(i32::MAX - 63, 1).unwrap(), 2_147_483_584);
+        assert!(pool_size(i32::MAX - 3, 1).is_err());
+        assert!(pool_size(1 << 20, 2048).is_err());
     }
 }
