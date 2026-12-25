@@ -18,6 +18,7 @@ mod navigation;
 mod network;
 mod power;
 mod probe;
+mod radio;
 #[cfg(feature = "sdk-preferences")]
 mod scale;
 #[cfg(feature = "sdk-preferences")]
@@ -809,6 +810,13 @@ impl Client for Settings {
                 self.search.edit(key, i);
             }
             return;
+        }
+        if matches!(self.page, WIFI | BLUETOOTH) && !self.menu && self.pending.is_none() {
+            if let (Key::Named(NamedKey::Space), Action::Control(id)) = (key, i.focus) {
+                if details::is_radio_target(id) {
+                    return self.activate(id, i);
+                }
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == APPEARANCE

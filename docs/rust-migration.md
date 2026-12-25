@@ -320,6 +320,24 @@ devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Full Settings retains
 scanning, connection, pairing and saved-network controls.
 
+The first row has a power switch when the radio state and adapter are
+known. The pinned standalone SDK uses Turn on and Turn off buttons.
+Activate with a click, Enter or Space. Wi-Fi affects all adapters managed
+by NetworkManager. Bluetooth acts on the BlueZ default controller.
+Turning a radio off can disconnect a network, keyboard or mouse.
+Settings rechecks adapter names or the controller address and power state
+before the request. A blocked Wi-Fi adapter, missing hardware flag or
+ambiguous controller has no power target. Status still comes from the
+service. A denied command or unconfirmed change shows a warning.
+Refresh with F5 to check the latest state. Device replacement between
+the final check and the service call still needs hardware testing.
+
+Run `python3 tests/check-native-wayland.py rust/target/release build/radios --radio-fixture`
+as a regular user. The test supplies only private device helpers on
+the client PATH. It checks command arguments, readback, keyboard focus,
+service refusal, stale adapters, blocked radios and older tool output.
+Repeat with a fresh directory and `--dark --scale 2`.
+
 The broker review supplies temporary command fixtures. Images named
 `fixture-*` show test data. The capture checks wait for the expected row
 and button counts as devices disappear and return. A change from the
@@ -568,7 +586,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale, language, keyboard and pointer preferences, Users, FinnIntelligence links, device snapshots and broker handoff | Radio, network, mode and brightness controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, mode and brightness controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

@@ -1,7 +1,8 @@
-//! Paginated read-only lists. Each page owns its worker and snapshot.
+//! Paginated lists. Each page owns its worker and snapshot.
+use crate::radio::{Kind, Power, Reading};
 use finn_native::{
     tokens::*,
-    window::{Input, NamedKey},
+    window::{Action, Input, NamedKey},
     Area, Frame,
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -10,6 +11,8 @@ const PREVIOUS: usize = 30;
 const NEXT: usize = 31;
 const REFRESH: usize = 32;
 pub const MORE: usize = 33;
+const TURN_ON: usize = 36;
+const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
@@ -20,8 +23,18 @@ pub struct Row {
     pub detail: String,
 }
 
+pub fn is_radio_target(id: usize) -> bool {
+    matches!(id, TURN_ON | TURN_OFF)
+}
+
+#[derive(Clone, Copy)]
+pub enum Reader {
+    Rows(fn() -> Snapshot),
+    Radio(Kind),
+}
+
 pub struct Source {
-    pub read: fn() -> Snapshot,
+    pub read: Reader,
     pub loading: &'static str,
     pub empty: &'static str,
     pub more: &'static str,
@@ -30,7 +43,10 @@ pub struct Source {
 pub struct List {
     source: Source,
     data: Option<Snapshot>,
-    pending: Option<Receiver<Snapshot>>,
+    pending: Option<Receiver<Reading>>,
+    power: Option<Power>,
+    warning: Option<&'static str>,
+    restore_switch: bool,
     offset: usize,
 }
 
@@ -45,6 +61,9 @@ impl List {
             source,
             data: None,
             pending: None,
+            power: None,
+            warning: None,
+            restore_switch: false,
             offset: 0,
         }
     }
@@ -58,16 +77,30 @@ impl List {
     }
 
     pub fn refresh(&mut self) {
+        self.start(None);
+    }
+
+    fn start(&mut self, request: Option<Power>) {
         if self.pending.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.data = None;
+        self.power = None;
+        self.warning = None;
+        self.restore_switch = request.is_some();
         self.offset = 0;
         let read = self.source.read;
         std::thread::spawn(move || {
-            let _ = tx.send(read());
+            let result = match read {
+                Reader::Rows(rows) => Reading {
+                    scan: rows().map(|rows| (rows, None)),
+                    warning: None,
+                },
+                Reader::Radio(kind) => kind.read(request),
+            };
+            let _ = tx.send(result);
         });
     }
 
@@ -76,7 +109,13 @@ impl List {
             return false;
         };
         self.data = Some(match rx.try_recv() {
-            Ok(data) => data,
+            Ok(result) => {
+                self.warning = result.warning;
+                result.scan.map(|(rows, power)| {
+                    self.power = power;
+                    rows
+                })
+            }
             Err(TryRecvError::Empty) => return false,
             Err(_) => Err("Could not finish reading this list"),
         });
@@ -93,11 +132,18 @@ impl List {
             REFRESH => self.refresh(),
             PREVIOUS => self.offset = self.offset.saturating_sub(PAGE),
             NEXT if self.has_next() => self.offset += PAGE,
+            TURN_ON | TURN_OFF if self.offset == 0 => {
+                if let Some(power) = &self.power {
+                    if power.on == (id == TURN_OFF) {
+                        self.start(self.power.clone());
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
         self.paint_with(f, i, left, width, busy, |f, row, Area(x, y, w, _)| {
             let status = f.measure(&row.state, LABEL).min(w * 0.45);
             f.label(
@@ -121,7 +167,7 @@ impl List {
     }
 
     pub fn paint_with(
-        &self,
+        &mut self,
         f: &mut Frame,
         i: &mut Input,
         left: f32,
@@ -132,6 +178,7 @@ impl List {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         let message = match &self.data {
+            None if self.restore_switch => "Checking radio power…",
             None => self.source.loading,
             Some(Err(message)) => message,
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
@@ -140,6 +187,51 @@ impl List {
                     let y = 64. + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
+                    if n + self.offset == 0 {
+                        if let Some(power) = self.power.as_ref().filter(|_| !busy) {
+                            let id = if power.on { TURN_OFF } else { TURN_ON };
+                            if self.restore_switch
+                                && matches!(
+                                    i.focus,
+                                    Action::None | Action::Control(TURN_ON | TURN_OFF)
+                                )
+                            {
+                                i.focus = Action::Control(id);
+                            }
+                            #[cfg(feature = "sdk-preferences")]
+                            {
+                                f.label(&row.title, x + 10., y + 15., BODY, w - 134., WINDOW_INK);
+                                f.label(
+                                    &row.detail,
+                                    x + 10.,
+                                    y + 38.,
+                                    LABEL,
+                                    w - 134.,
+                                    WINDOW_HINT,
+                                );
+                                i.switch(
+                                    f,
+                                    Area(x + w - 116., y + 7., 116., 40.),
+                                    id,
+                                    &row.state,
+                                    power.on,
+                                    true,
+                                );
+                            }
+                            #[cfg(not(feature = "sdk-preferences"))]
+                            {
+                                draw(f, row, Area(x, y, w - 100., 54.));
+                                i.button(
+                                    f,
+                                    Area(x + w - 96., y + 10., 86., 34.),
+                                    id,
+                                    if power.on { "Turn off" } else { "Turn on" },
+                                    false,
+                                );
+                            }
+                            continue;
+                        }
+                    }
                     draw(f, row, area);
                 }
                 ""
@@ -148,6 +240,12 @@ impl List {
         if !message.is_empty() {
             f.card(Area(x, 64., w, 54.), false);
             f.label(message, x + 10., 91., BODY, w - 20., WINDOW_HINT);
+        }
+        if self.pending.is_none() {
+            self.restore_switch = false;
+        }
+        if let Some(warning) = self.warning {
+            f.label(warning, x + 4., 414., LABEL, w - 8., DANGER);
         }
         let cell = (w - 12.) / 3.;
         for (index, (id, label, enabled)) in [
@@ -178,6 +276,47 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[test]
+    fn radio_commands_are_confined_to_the_first_visible_known_controller() {
+        let mut renderer = Renderer::new().unwrap();
+        for (width, left) in [(360., 0.), (800., 250.)] {
+            let mut frame = renderer
+                .frame(width as u32, 480, 1., Theme::default())
+                .unwrap();
+            let mut list = List::new(crate::wifi::SOURCE);
+            list.data = Some(Ok((0..5)
+                .map(|_| Row {
+                    title: "Wi-Fi".into(),
+                    state: "On".into(),
+                    detail: "Radio".into(),
+                })
+                .collect()));
+            let mut input = Input::default();
+            let mut paint = |list: &mut List, busy| {
+                input.chrome(&mut frame, width);
+                list.paint(&mut frame, &mut input, left, width - left, busy);
+                input.hit(width - 50., 92.)
+            };
+            assert_eq!(paint(&mut list, false), Action::None);
+            for on in [true, false] {
+                list.power = Some(Power {
+                    adapters: vec!["wlan0".into()],
+                    on,
+                });
+                assert_eq!(paint(&mut list, true), Action::None);
+                let target = if on { TURN_OFF } else { TURN_ON };
+                assert_eq!(paint(&mut list, false), Action::Control(target));
+                list.activate(if on { TURN_ON } else { TURN_OFF });
+                assert!(list.pending.is_none());
+                list.key(NamedKey::PageDown);
+                assert_eq!(paint(&mut list, false), Action::None);
+                list.activate(target);
+                assert!(list.pending.is_none());
+                list.key(NamedKey::PageUp);
+            }
+        }
+    }
 
     #[test]
     fn paging_and_refresh_never_expose_inactive_targets() {

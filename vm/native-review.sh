@@ -107,6 +107,12 @@ Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
 ```
 
+Exercise Wi-Fi and Bluetooth power with
+`python3 check-native-wayland.py bin radios --radio-fixture`.
+This mode uses disposable command helpers and test adapters. In an
+interactive session the switches operate real radios and may disconnect
+the current network or input device.
+
 Exercise the output picker, mute, volume and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.

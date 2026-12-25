@@ -224,11 +224,11 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
         print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
 
 
-def radio_fixtures(root, env):
+def radio_fixtures(root, env, power=False):
     """Use named, disposable samples. No radio service or network access."""
     cases = {
         "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status": "wlan0:wifi:connected:Example",
-        "nmcli -t -f WIFI general": "enabled",
+        "nmcli -t -f WIFI-HW,WIFI general": "enabled:enabled",
         "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no":
             "*:Example:73:WPA3\n:Test\\:Guest:47:WPA2\n:Lab:33:\n:Studio:60:WPA2",
         "bluetoothctl show": "Controller 02:00:00:00:00:00\n Alias: Test adapter\n Powered: yes",
@@ -238,6 +238,30 @@ def radio_fixtures(root, env):
     }
     directory = root / "fixtures"
     directory.mkdir()
+    mutations = """
+state = me.with_suffix(".power")
+mode = me.with_name("mode").read_text().strip()
+on = not state.exists() or state.read_text() == "on"
+if command in ("nmcli radio wifi off", "nmcli radio wifi on", "bluetoothctl power off", "bluetoothctl power on"):
+    if mode == "deny":
+        sys.exit(1)
+    if mode != "ignored":
+        state.write_text(sys.argv[-1])
+    sys.exit(0)
+if command.endswith(" dev status"):
+    device = "wlan7" if mode == "replaced" else "wlan0"
+    cases[command] = device + (":wifi:connected:Example" if on else ":wifi:unavailable:")
+elif command.endswith(" WIFI-HW,WIFI general"):
+    if mode == "legacy":
+        sys.exit(1)
+    cases[command] = ("disabled" if mode == "blocked" else "enabled") + (":enabled" if on else ":disabled")
+elif command.endswith(" WIFI general"):
+    cases[command] = "enabled" if on else "disabled"
+elif command == "bluetoothctl show":
+    address = {"replaced": "02:00:00:00:00:07", "legacy": "unknown"}.get(mode, "02:00:00:00:00:00")
+    powered = "unknown" if mode == "blocked" else "yes" if on else "no"
+    cases[command] = f"Controller {address}\\n Alias: Test adapter\\n Powered: {powered}"
+"""
     for name in ("nmcli", "bluetoothctl"):
         script = directory / name
         script.write_text(
@@ -249,7 +273,9 @@ def radio_fixtures(root, env):
             "    print(command, file=log)\n"
             "if me.with_name('offline').exists():\n"
             "    sys.exit(1)\n"
-            f"print({cases!r}[command])\n"
+            f"cases = {cases!r}\n"
+            + (mutations if power else "")
+            + "print(cases[command])\n"
         )
         script.chmod(0o700)
 
@@ -258,7 +284,91 @@ def radio_fixtures(root, env):
         if set(commands) != set(cases):
             raise RuntimeError(f"Unexpected radio queries: {commands}")
 
-    return dict(env, PATH=str(directory) + os.pathsep + env["PATH"]), verify
+    path = str(directory) if power else str(directory) + os.pathsep + env["PATH"]
+    return dict(env, PATH=path), verify
+
+
+def radio_power(client, desktop, env, root, pause):
+    """Power changes run only against the two private helpers on the test PATH."""
+    from PIL import Image
+
+    clients, _ = radio_fixtures(root, env, power=True)
+    directory = root / "fixtures"
+    away = dict(action="pointer", x=168, y=130)
+    mode = directory / "mode"
+    log = directory / "calls"
+    log.touch()
+    expected = []
+
+    def calls():
+        return log.read_text().splitlines()
+
+    def commands():
+        return [line for line in calls() if line.startswith(("nmcli radio ", "bluetoothctl power "))]
+
+    def visible(data, rows, warning):
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+            notice = image.crop((505, 564, 866, 596)).convert("RGB")
+            red = any(r - max(g, b) > 60 for r, g, b in
+                      (notice.getpixel((x, y)) for y in range(notice.height)
+                       for x in range(notice.width)))
+
+        def ink(rect):
+            low, high = frame.crop(rect).getextrema()
+            return high - low > 90
+        titles = [ink((513, y, 759, y + 24)) for y in (234, 294, 354, 414)]
+        return (red == warning and ink((889, 479, 990, 505))
+                and titles == [i < rows for i in range(4)])
+
+    for page, query, prefix, count in (
+        ("wifi", "nmcli -t -f WIFI-HW,WIFI general", "nmcli radio wifi ", 4),
+        ("bluetooth", "bluetoothctl show", "bluetoothctl power ", 3),
+    ):
+        mode.write_text("normal")
+        with process([client, "--page=" + page], clients) as settings:
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            wait_until(lambda: query in calls(), "Private radio helper was not invoked")
+            desktop.act(away)
+            pause(0.8)
+            desktop.capture(page + "-initial", lambda data: visible(data, count, False))
+
+            def check(name, scenario, action, rows, value=None, warning=False):
+                mode.write_text(scenario)
+                before = calls().count(query)
+                desktop.act(action, away)
+                # One initial read or two reads bracketing the explicit request.
+                reads = 1 if action.get("chord") == "F5" else 2
+                wait_until(lambda: calls().count(query) >= before + reads, f"No readback for {name}")
+                if value is not None:
+                    expected.append(prefix + value)
+                if commands() != expected:
+                    raise RuntimeError(f"Unexpected radio actions during {name}: {commands()}")
+                pause(0.35)
+                desktop.capture(page + "-" + name, lambda data: visible(data, rows, warning))
+
+            toggle = click(988, 257)
+            refresh = dict(action="key", chord="F5")
+            check("off", "normal", toggle, count - 2, "off")
+            check("on", "normal", dict(action="key", chord="Space"), count, "on")
+            check("denied", "deny", dict(action="key", chord="Enter"), count, "off", True)
+            check("refresh", "normal", refresh, count)
+            check("unchanged", "ignored", toggle, count, "off", True)
+            check("replaced", "replaced", toggle, count, warning=True)
+            for state, rows in (("blocked", count - 2), ("legacy", count)):
+                check("inactive-" + state, state, refresh, rows)
+                previous = calls()
+                desktop.act(toggle, away)
+                pause(0.8)
+                if previous != calls():
+                    raise RuntimeError(f"Inactive {page} switch accepted a click")
+            check("restored", "normal", refresh, count)
+            desktop.act(click(1020, 186))
+            if settings.wait(timeout=30):
+                raise RuntimeError(f"{page} exited abnormally")
+            wait_until(lambda: not desktop.windows(), f"{page} window leaked")
+    (desktop.destination / "radio-commands.txt").write_text(log.read_text())
+    print("Verified both radio switches, keyboard, rejection, missing changes, replacement and disabled targets")
 
 
 def settings_routes(broker, client, desktop, env, root, pause, changed):
@@ -1163,7 +1273,8 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
-           schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False):
+           schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
+           radios=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1202,6 +1313,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if radios:
+            return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
@@ -1342,6 +1455,8 @@ if __name__ == "__main__":
                         help="check Settings routes with a private finn-session-rs and test registry")
     parser.add_argument("--sound-fixture", action="store_true",
                         help="exercise output switching with simulated WirePlumber devices")
+    parser.add_argument("--radio-fixture", action="store_true",
+                        help="exercise power controls with simulated Wi-Fi and Bluetooth adapters")
     parser.add_argument("--schedule-fixture", action="store_true",
                         help="check a live local midnight transition in both clients")
     parser.add_argument("--schedule-editor", action="store_true",
@@ -1368,7 +1483,7 @@ if __name__ == "__main__":
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
-                     args.session_broker))) > 1:
+                     args.session_broker, args.radio_fixture))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1383,4 +1498,4 @@ if __name__ == "__main__":
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
-                   args.wallpaper_editor, args.scale_editor, args.contrast_fixture)
+                   args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture)

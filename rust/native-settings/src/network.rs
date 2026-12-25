@@ -4,7 +4,7 @@ use crate::details::{Row, Snapshot};
 use std::net::IpAddr;
 
 pub const SOURCE: crate::details::Source = crate::details::Source {
-    read: snapshot,
+    read: crate::details::Reader::Rows(snapshot),
     loading: "Reading network interfaces…",
     empty: "No non-loopback interfaces",
     more: "Open full network settings",

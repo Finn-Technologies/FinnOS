@@ -8,7 +8,7 @@ use finn_system::accounts::{
 use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
-    read: || {
+    read: crate::details::Reader::Rows(|| {
         let passwd = fs::read_to_string(DEFAULT_PASSWD_PATH)
             .map_err(|_| "Could not read the account list")?;
         let groups = fs::read_to_string(DEFAULT_GROUP_PATH).ok();
@@ -22,7 +22,7 @@ pub const SOURCE: Source = Source {
             &defs,
             rustix::process::geteuid().as_raw(),
         ))
-    },
+    }),
     loading: "Reading users…",
     empty: "No local user accounts found",
     more: "Open full user settings",

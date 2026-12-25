@@ -1,28 +1,40 @@
 //! Read explicit BlueZ filters. A known device need not be paired or connected.
 use crate::{
-    details::{Row, Snapshot, Source},
+    details::{Reader, Row, Snapshot, Source},
     probe,
+    radio::{Kind, Power, Scan},
 };
 use std::collections::BTreeMap;
 
 pub const SOURCE: Source = Source {
-    read: snapshot,
+    read: Reader::Radio(Kind::Bluetooth),
     loading: "Reading Bluetooth status…",
     empty: "No Bluetooth controller reported",
     more: "Open full Bluetooth settings",
 };
 
-fn controller(text: &str) -> Result<(Row, bool), &'static str> {
+fn valid_address(address: &str) -> bool {
+    address.len() == 17
+        && address
+            .split(':')
+            .all(|v| v.len() == 2 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn controller(text: &str) -> Result<(Row, Option<Power>), &'static str> {
     let field = |name: &str| {
         text.lines()
             .find_map(|line| line.trim().strip_prefix(name))
             .map(str::trim)
             .filter(|s| !s.is_empty())
     };
-    if field("Controller ").is_none() {
-        return Err("Bluetooth controller unavailable");
-    }
-    let state = match field("Powered:") {
+    let address = field("Controller ")
+        .and_then(|value| value.split_whitespace().next())
+        .ok_or("Bluetooth controller unavailable")?;
+    let mut states = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Powered:"));
+    let state = match states.next().map(str::trim) {
+        _ if states.next().is_some() => "Unknown",
         Some("yes") => "On",
         Some("no") => "Off",
         _ => "Unknown",
@@ -36,7 +48,17 @@ fn controller(text: &str) -> Result<(Row, bool), &'static str> {
                 .unwrap_or("Default controller")
                 .into(),
         },
-        state == "On",
+        (valid_address(address)
+            && state != "Unknown"
+            && text
+                .lines()
+                .filter(|l| l.trim().starts_with("Controller "))
+                .count()
+                == 1)
+            .then(|| Power {
+                adapters: vec![address.to_ascii_uppercase()],
+                on: state == "On",
+            }),
     ))
 }
 
@@ -46,12 +68,7 @@ fn devices(text: &str) -> Result<BTreeMap<String, String>, &'static str> {
         let bad = "Invalid Bluetooth device list";
         let rest = line.strip_prefix("Device ").ok_or(bad)?;
         let (address, name) = rest.split_once(' ').unwrap_or((rest, ""));
-        if address.len() != 17
-            || !address
-                .split(':')
-                .all(|v| v.len() == 2 && v.bytes().all(|c| c.is_ascii_hexdigit()))
-            || name.chars().any(char::is_control)
-        {
+        if !valid_address(address) || name.chars().any(char::is_control) {
             return Err(bad);
         }
         names.insert(address.to_ascii_uppercase(), name.to_owned());
@@ -97,10 +114,14 @@ fn bluez(args: &[&str]) -> Result<String, &'static str> {
     probe::run("bluetoothctl", args, "Bluetooth service unavailable")
 }
 
-fn snapshot() -> Snapshot {
-    let (adapter, on) = controller(&bluez(&["show"])?)?;
+pub fn current() -> Option<Power> {
+    controller(&bluez(&["show"]).ok()?).ok()?.1
+}
+
+pub fn snapshot() -> Scan {
+    let (adapter, power) = controller(&bluez(&["show"])?)?;
     let mut rows = vec![adapter];
-    if on {
+    if rows[0].state == "On" {
         let list = bluez(&["devices", "Paired"])
             .and_then(|paired| inventory(&paired, &bluez(&["devices", "Connected"])?));
         match list {
@@ -115,7 +136,7 @@ fn snapshot() -> Snapshot {
             }),
         }
     }
-    Ok(rows)
+    Ok((rows, power))
 }
 
 #[cfg(test)]
@@ -128,9 +149,13 @@ mod tests {
             controller("Controller ANY\nName: Test").unwrap().0.state,
             "Unknown"
         );
-        let (row, on) =
-            controller("Controller ANY\n  Powered: yes\nName: Radio\n Alias: Laptop").unwrap();
-        assert!(on);
+        let (row, power) = controller(
+            "Controller 02:00:00:00:00:ab (public)\n  Powered: yes\nName: Radio\n Alias: Laptop",
+        )
+        .unwrap();
+        let power = power.unwrap();
+        assert!(power.on);
+        assert_eq!(power.adapters, ["02:00:00:00:00:AB"]);
         assert_eq!(row.detail, "Laptop");
         let rows = inventory(
             "Device 00:00:00:00:00:AA Keyboard\nDevice 00:00:00:00:00:BB",
@@ -145,5 +170,29 @@ mod tests {
         assert_eq!(rows[2].state, "Paired");
         assert!(devices("Device invalid Keyboard").is_err());
         assert!(devices("Unknown command").is_err());
+    }
+
+    #[test]
+    fn reject_controls_for_missing_or_ambiguous_power_and_identity() {
+        let first = "Controller 02:00:00:00:00:00\n";
+        for suffix in [
+            "",
+            "Powered: off",
+            "Powered: yes\nPowered: no",
+            "Powered: yes\nController 02:00:00:00:00:AB",
+        ] {
+            assert!(controller(&format!("{first}{suffix}")).unwrap().1.is_none());
+        }
+        assert!(controller("Controller ANY\nPowered: yes")
+            .unwrap()
+            .1
+            .is_none());
+        assert!(
+            !controller(&format!("{first}Powered: no"))
+                .unwrap()
+                .1
+                .unwrap()
+                .on
+        );
     }
 }

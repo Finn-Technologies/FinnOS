@@ -6,11 +6,11 @@ use rustix::fs::{access, Access};
 use std::{env, ffi::OsStr};
 
 pub const SOURCE: Source = Source {
-    read: || {
+    read: crate::details::Reader::Rows(|| {
         let report = status().unwrap_or_default();
         let paths = env::var_os("PATH");
         Ok(rows(report, paths.as_deref()))
-    },
+    }),
     loading: "Checking compatibility runtimes…",
     empty: "No runtime information available",
     more: "Open full compatibility settings",

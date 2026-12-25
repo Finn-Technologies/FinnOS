@@ -1,12 +1,13 @@
-//! NetworkManager's cached observations only. Never prompt, scan or obtain secrets.
+//! NetworkManager adapters and cached observations. Never prompt or request a scan.
 use crate::{
-    details::{Row, Snapshot, Source},
+    details::{Reader, Row, Snapshot, Source},
     probe,
+    radio::{Kind, Power, Scan},
 };
 use std::collections::BTreeMap;
 
 pub const SOURCE: Source = Source {
-    read: snapshot,
+    read: Reader::Radio(Kind::Wifi),
     loading: "Reading Wi-Fi status…",
     empty: "No Wi-Fi adapter reported",
     more: "Open full Wi-Fi settings",
@@ -102,7 +103,22 @@ fn nm(args: &[&str]) -> Result<String, &'static str> {
     probe::run("nmcli", args, "NetworkManager unavailable")
 }
 
-fn snapshot() -> Snapshot {
+fn status(rows: &[Row], response: &str) -> (&'static str, Option<Power>) {
+    let on = match response.trim() {
+        "enabled:enabled" => true,
+        "enabled:disabled" => false,
+        "disabled:enabled" | "disabled:disabled" => return ("Blocked", None),
+        _ => return ("Unknown", None),
+    };
+    let mut adapters: Vec<_> = rows.iter().map(|row| row.title.clone()).collect();
+    adapters.sort();
+    if adapters.is_empty() || adapters.windows(2).any(|w| w[0] == w[1]) {
+        return ("Unknown", None);
+    }
+    (if on { "On" } else { "Off" }, Some(Power { adapters, on }))
+}
+
+fn radio() -> Scan {
     let mut rows = adapters(&nm(&[
         "-t",
         "-f",
@@ -111,13 +127,21 @@ fn snapshot() -> Snapshot {
         "status",
     ])?)?;
     if rows.is_empty() {
-        return Ok(rows);
+        return Ok((rows, None));
     }
-    let radio = nm(&["-t", "-f", "WIFI", "general"]);
-    let enabled = match radio.as_deref().map(str::trim) {
-        Ok("enabled") => "On",
-        Ok("disabled") => "Off",
-        _ => "Unknown",
+    let response = nm(&["-t", "-f", "WIFI-HW,WIFI", "general"]);
+    let (enabled, power) = match response {
+        Ok(value) => status(&rows, &value),
+        // Retain cached status on older tools without the hardware flag.
+        // A software preference alone must not enable the control.
+        Err(_) => match nm(&["-t", "-f", "WIFI", "general"])
+            .as_deref()
+            .map(str::trim)
+        {
+            Ok("enabled") => ("On", None),
+            Ok("disabled") => ("Off", None),
+            _ => ("Unknown", None),
+        },
     };
     rows.insert(
         0,
@@ -127,7 +151,16 @@ fn snapshot() -> Snapshot {
             detail: "NetworkManager radio".into(),
         },
     );
-    if enabled == "On" {
+    Ok((rows, power))
+}
+
+pub fn current() -> Option<Power> {
+    radio().ok()?.1
+}
+
+pub fn snapshot() -> Scan {
+    let (mut rows, power) = radio()?;
+    if rows.first().is_some_and(|row| row.state == "On") {
         let list = nm(&[
             "-t",
             "-f",
@@ -148,7 +181,7 @@ fn snapshot() -> Snapshot {
             }),
         }
     }
-    Ok(rows)
+    Ok((rows, power))
 }
 
 #[cfg(test)]
@@ -163,6 +196,34 @@ mod tests {
         assert_eq!(rows[0].detail, "Profile  My:Wi\\Fi");
         assert!(adapters("p2p0:wifi-p2p:disconnected:").unwrap().is_empty());
         assert!(adapters("wlan0:wifi:broken").is_err());
+    }
+
+    #[test]
+    fn only_an_unblocked_radio_with_known_adapters_can_change_power() {
+        let mut rows = adapters("wlan1:wifi:connected:Demo\nwlan0:wifi:unavailable:").unwrap();
+        for (response, on) in [("enabled:enabled", true), ("enabled:disabled\n", false)] {
+            let (_, power) = status(&rows, response);
+            assert_eq!(
+                power,
+                Some(Power {
+                    adapters: vec!["wlan0".into(), "wlan1".into()],
+                    on
+                })
+            );
+        }
+        assert_eq!(status(&rows, "disabled:enabled"), ("Blocked", None));
+        for response in [
+            "",
+            "enabled",
+            "unknown:enabled",
+            "enabled:unknown",
+            "enabled:enabled\nother",
+        ] {
+            assert_eq!(status(&rows, response), ("Unknown", None));
+        }
+        assert!(status(&[], "enabled:enabled").1.is_none());
+        rows[1].title = "wlan1".into();
+        assert!(status(&rows, "enabled:enabled").1.is_none());
     }
 
     #[test]

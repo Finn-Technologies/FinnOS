@@ -7,12 +7,12 @@ use finn_system::{
 use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
-    read: || {
+    read: crate::details::Reader::Rows(|| {
         snapshot(
             Path::new(display::DRM_CLASS_PATH),
             telemetry::read_backlights(),
         )
-    },
+    }),
     loading: "Reading displays…",
     empty: "No connected displays reported",
     more: "Open full display settings",

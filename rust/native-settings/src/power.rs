@@ -3,12 +3,12 @@ use crate::details::{Row, Source};
 use finn_system::telemetry::{self, BatteryInfo};
 
 pub const SOURCE: Source = Source {
-    read: || {
+    read: crate::details::Reader::Rows(|| {
         Ok(telemetry::read_batteries()
             .into_iter()
             .map(battery)
             .collect())
-    },
+    }),
     loading: "Reading battery information…",
     empty: "No battery information reported",
     more: "Open full power settings",
