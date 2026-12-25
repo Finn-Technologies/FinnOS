@@ -1,4 +1,4 @@
-//! Paginated read-only device lists. Each page owns its worker and snapshot.
+//! Paginated read-only lists. Each page owns its worker and snapshot.
 use finn_native::{
     tokens::*,
     window::{Input, NamedKey},
@@ -78,7 +78,7 @@ impl List {
         self.data = Some(match rx.try_recv() {
             Ok(data) => data,
             Err(TryRecvError::Empty) => return false,
-            Err(_) => Err("Device query interrupted"),
+            Err(_) => Err("Could not finish reading this list"),
         });
         self.pending = None;
         true
@@ -98,6 +98,37 @@ impl List {
     }
 
     pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+        self.paint_with(f, i, left, width, busy, |f, row, Area(x, y, w, _)| {
+            let status = f.measure(&row.state, LABEL).min(w * 0.45);
+            f.label(
+                &row.title,
+                x + 10.,
+                y + 15.,
+                BODY,
+                w - status - 30.,
+                WINDOW_INK,
+            );
+            f.label(
+                &row.state,
+                x + w - status - 10.,
+                y + 15.,
+                LABEL,
+                status.ceil(),
+                WINDOW_CAPTION,
+            );
+            f.label(&row.detail, x + 10., y + 38., LABEL, w - 20., WINDOW_HINT);
+        });
+    }
+
+    pub fn paint_with(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        draw: fn(&mut Frame, &Row, Area),
+    ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         let message = match &self.data {
@@ -107,25 +138,9 @@ impl List {
             Some(Ok(rows)) => {
                 for (n, row) in rows.iter().skip(self.offset).take(PAGE).enumerate() {
                     let y = 64. + 60. * n as f32;
-                    f.card(Area(x, y, w, 54.), false);
-                    let status = f.measure(&row.state, LABEL).min(w * 0.45);
-                    f.label(
-                        &row.title,
-                        x + 10.,
-                        y + 15.,
-                        BODY,
-                        w - status - 30.,
-                        WINDOW_INK,
-                    );
-                    f.label(
-                        &row.state,
-                        x + w - status - 10.,
-                        y + 15.,
-                        LABEL,
-                        status.ceil(),
-                        WINDOW_CAPTION,
-                    );
-                    f.label(&row.detail, x + 10., y + 38., LABEL, w - 20., WINDOW_HINT);
+                    let area = Area(x, y, w, 54.);
+                    f.card(area, false);
+                    draw(f, row, area);
                 }
                 ""
             }

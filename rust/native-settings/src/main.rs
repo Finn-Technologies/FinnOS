@@ -16,6 +16,7 @@ mod probe;
 mod schedules;
 mod search;
 mod sound;
+mod users;
 mod wifi;
 use facts::Facts;
 use finn_native::{
@@ -57,6 +58,7 @@ const DISPLAY: usize = 5;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
 const MOUSE: usize = 9;
+const USERS: usize = 10;
 const POWER: usize = 12;
 const MENU: usize = SEARCH + 1;
 
@@ -66,6 +68,7 @@ fn source(page: usize) -> Option<details::Source> {
         BLUETOOTH => bluetooth::SOURCE,
         NETWORK => network::SOURCE,
         DISPLAY => display::SOURCE,
+        USERS => users::SOURCE,
         POWER => power::SOURCE,
         _ => return None,
     })
@@ -198,7 +201,7 @@ impl Settings {
                 "about" => "storage memory ram cpu gpu system",
                 "general" => "hostname device",
                 "power" => "battery charging energy",
-                "users" => "accounts",
+                "users" => "accounts profile",
                 "language" => "layout region",
                 "mouse" => "pointer trackpad",
                 _ => "",
@@ -425,8 +428,13 @@ impl Client for Settings {
             if !editing {
                 self.history.paint(f, i, w, busy);
             }
+            let page = self.page;
             if let Some(list) = self.list() {
-                list.paint(f, i, sidebar, w - sidebar, busy);
+                if page == USERS {
+                    list.paint_with(f, i, sidebar, w - sidebar, busy, users::paint);
+                } else {
+                    list.paint(f, i, sidebar, w - sidebar, busy);
+                }
             } else if self.page == GENERAL {
                 general::paint(f, i, sidebar, w - sidebar, busy, &self.hostname);
             } else if self.page == APPEARANCE {

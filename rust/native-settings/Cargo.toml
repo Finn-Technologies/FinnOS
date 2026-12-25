@@ -11,5 +11,5 @@ sdk-preferences = []
 [dependencies]
 finn-native = { path = "../native" }
 finn-system = { path = "../system" }
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 finn-session-client = { path = "../session" }

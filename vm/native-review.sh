@@ -84,6 +84,7 @@ opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
 helpers. Captures named `fixture-*` are not measurements of real devices.
 This build enables the integrated SDK preferences. The routing check also
 exercises Mouse & Touchpad saves and retries after a conflicting edit.
+It checks the Users controls without saving the account list.
 Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 
 ```sh

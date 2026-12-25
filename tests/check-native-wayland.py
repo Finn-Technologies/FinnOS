@@ -417,14 +417,31 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             desktop.capture("fixture-bluetooth-offline", device_page(1))
             offline.unlink()
             desktop.act(key("F5"))
-            desktop.capture("fixture-bluetooth-recovered", device_page(3))
+            bluetooth = desktop.capture("fixture-bluetooth-recovered", device_page(3))
             verify_radios()
             desktop.act(click(720, 539))
             received("bluetooth")
             pause(1.3)
             desktop.act(click(320, 436))
-            pause(0.4)
-            general = desktop.capture("route-general", changed(about, (502, 230, 1028, 494), 2))
+            # About is several pages back. A slow client can still be
+            # presenting Bluetooth here, which also differs from About.
+            heading = (502, 196, 672, 223)
+            general = desktop.capture("route-general", changed(bluetooth, heading, 1))
+            left_general = changed(general, heading, 1)
+
+            def list_actions():
+                # Check just the controls, without retaining any local user data.
+                data = desktop.screenshot()
+                if not left_general(data):
+                    return False
+                with Image.open(io.BytesIO(data)) as image:
+                    frame = image.convert("L")
+                for rect in ((899, 483, 980, 504), (680, 528, 850, 550)):
+                    low, high = frame.crop(rect).getextrema()
+                    if high - low < 85:
+                        return False
+                return True
+
             for page, y in (("language", 313), ("mouse", 351), ("users", 389),
                             ("deepsystem", 427), ("compat", 503), ("updates", 541),
                             ("general", 590)):
@@ -432,11 +449,17 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     check_mouse()
                 else:
                     desktop.act(click(650, y))
+                    if page == "users" and page in native:
+                        wait_until(list_actions, "Users did not finish loading")
+                        desktop.act(key("F5"))
+                        pause(0.4)
+                        wait_until(list_actions, "Users did not refresh")
+                        desktop.act(click(720, 539))
                 received(page)
                 pause(1.3)
-                if page == "mouse" and page in native:
+                if page in ("mouse", "users") and page in native:
                     desktop.act(key("Ctrl+["))
-                    pause(0.5)
+                    wait_until(lambda: not left_general(desktop.screenshot()), "Missing General")
             desktop.act(click(650, 465))
             pause(1.3)
             # Keep the hovered Power row out of the General comparison.

@@ -225,7 +225,7 @@ needed to investigate the separate server failure.
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
 - [x] Wi-Fi, Bluetooth, Network, General, Appearance, Display, Sound,
-  About and Power open natively with `--page=KEY`,
+  About, Users and Power open natively with `--page=KEY`,
   `--page KEY` or `-p KEY`. For other known destinations the review client
   asks the session to launch the registered Settings with a single normalized
   argument. Unknown pages and extra arguments fail before dispatch. Snapshot
@@ -317,6 +317,21 @@ library. Missing data never implies AC power or a full battery. Refresh
 with F5 or the button. Capacity, charge state, energy, power and cycle
 count depend on the device. The review host has no power supply class.
 Battery changes, adapter events and sleep require hardware.
+
+### Users
+
+General → Users (`--page=users`) lists local and managed accounts. The
+list uses the system account parser, applies stricter host UID limits and
+omits service accounts and the unused bootstrap account. It shows initials
+from the displayed name and marks a unique match for the effective UID.
+“Admin group” means primary or supplementary group membership only.
+The review client reads neither password state nor private home directories.
+Editing, password changes and effective permissions stay in full Settings.
+
+F5 rereads the list. The broker check verifies Refresh and the full
+Settings handoff without keeping screenshots of the account list.
+Synthetic account data was used to inspect compact, desktop and fractional
+renders. Installed multi-user and directory service behavior needs testing.
 
 ### Mouse & Touchpad
 
@@ -416,7 +431,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, pointer preferences, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, language, physical pointer testing, accounts, intelligence, wallpaper, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, language, physical pointer testing, account management, intelligence, wallpaper, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
