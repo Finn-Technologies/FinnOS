@@ -203,7 +203,7 @@ needed to investigate the separate server failure.
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [x] About, Sound, Network, Display and Appearance open natively with `--page=KEY`,
+- [x] About, Sound, Network, Display, General, Power and Appearance open natively with `--page=KEY`,
   `--page KEY` or `-p KEY`. For other known destinations the review client
   asks the session to launch the registered Settings with a single normalized
   argument. Unknown pages and extra arguments fail before dispatch. Snapshot
@@ -227,8 +227,8 @@ python3 tests/check-native-wayland.py rust/target/release build/routes \
 
 The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
-the missing-app error, keyboard retry, three sidebar destinations, four
-full-settings buttons, nine other page keys and invalid arguments.
+the missing-app error, keyboard retry, two sidebar destinations, six
+General links, six full-settings buttons, two aliases and invalid arguments.
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
@@ -248,6 +248,21 @@ The Linux review host exposes no DRM or backlight class. Tests cover
 multiple connector directories, missing and duplicate modes, disconnected
 outputs and brightness bounds. Check hotplug, live modes, scaling and
 physical brightness separately on a device with a display service.
+
+### General and Power
+
+General groups Language & Keyboard, Mouse & Touchpad, Users,
+FinnIntelligence, Power, Compatibility and Software Update. Type at least
+two characters to include these links in search. The original sidebar
+geometry is unchanged. The hostname is read-only. The existing Settings
+app still handles account changes, auto-lock, software updates and other
+unported controls.
+
+Power (`--page=power`) reads each reported battery through the system
+library. Missing data never implies AC power or a full battery. Refresh
+with F5 or the button. Capacity, charge state, energy, power and cycle
+count depend on the device. The review host has no power supply class.
+Battery changes, adapter events and sleep require hardware.
 
 ### Sound
 
@@ -310,6 +325,15 @@ No ownership changes were posted.
 | Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
 
 ### Performance
+
+- [x] On x86_64 Linux, `tests/bench-native-windows.py` with the release
+  Display review at `aaa0f5b` completed 30 measured window cycles after
+  warm-up. The median map observation was 82.72 ms and the maximum 84.96 ms,
+  including the 80 ms observation interval. At every fifth close the server
+  held 25,728 KiB RSS and five descriptors and restored the original
+  wallpaper. During a 20-second idle interval the server used 0.03 CPU
+  seconds and the client used less than one measured tick. These virtual
+  output samples do not measure physical presentation latency.
 
 - [x] Run `FINN_RENDER_CHECKS=1 tests/bench-rust-render.sh 89bcde3` for
   differential pixel and cache checks, then omit the environment variable

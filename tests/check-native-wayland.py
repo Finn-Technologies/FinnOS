@@ -273,10 +273,23 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             has_message = changed(about, footer, 0.5)
             desktop.capture("route-retry", lambda data: not has_message(data))
             pause(0.4)
-            for page, y in (("bluetooth", 339), ("general", 436)):
-                desktop.act(click(320, y))
+            desktop.act(click(320, 339))
+            received("bluetooth")
+            pause(1.3)
+            desktop.act(click(320, 436))
+            pause(0.4)
+            general = desktop.capture("route-general", changed(about, (502, 230, 1028, 494), 2))
+            for page, y in (("language", 313), ("mouse", 351), ("users", 389),
+                            ("deepsystem", 427), ("compat", 503), ("updates", 541),
+                            ("general", 590)):
+                desktop.act(click(650, y))
                 received(page)
                 pause(1.3)
+            desktop.act(click(650, 465))
+            pause(1.3)
+            desktop.capture("route-power", changed(general, (502, 292, 1028, 493), 1))
+            desktop.act(click(720, 539))
+            received("power")
             desktop.act(click(1020, 186))
             if settings.wait(timeout=30):
                 raise RuntimeError("Settings failed during sidebar routing")
@@ -296,8 +309,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 if settings.wait(timeout=30):
                     raise RuntimeError(f"Settings failed on {page}")
                 wait_until(lambda: not desktop.windows(), f"Surface leaked on {page}")
-        for page in ("language", "mouse", "users", "deepsystem", "power", "keyboard",
-                     "privacy", "compat", "updates"):
+        for page in ("keyboard", "privacy"):
             subprocess.run([client, "--page=" + page], env=env, timeout=20, check=True)
             received(page)
         for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"]):

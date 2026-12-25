@@ -7,11 +7,11 @@ use std::{
 };
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
-const LOWER: usize = 11;
-const RAISE: usize = 12;
-const MUTE: usize = 13;
-pub const MORE: usize = 14;
-const REFRESH: usize = 15;
+const LOWER: usize = 50;
+const RAISE: usize = 51;
+const MUTE: usize = 52;
+pub const MORE: usize = 53;
+const REFRESH: usize = 54;
 type Output = Result<(f32, bool), &'static str>;
 
 fn parse(text: &str) -> Output {

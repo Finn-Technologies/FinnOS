@@ -4,7 +4,9 @@ mod appearance;
 mod details;
 mod display;
 mod facts;
+mod general;
 mod network;
+mod power;
 mod search;
 mod sound;
 use facts::Facts;
@@ -18,7 +20,7 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 
-const PAGES: [(&str, &str, &str, Pair); 8] = [
+const PAGES: [(&str, &str, &str, Pair); 15] = [
     ("Wi-Fi", "wifi", "Wifi2", NETWORK_BADGE),
     ("Bluetooth", "bluetooth", "Bluetooth", NETWORK_BADGE),
     ("Network", "network", "Globe", NETWORK_BADGE),
@@ -27,17 +29,31 @@ const PAGES: [(&str, &str, &str, Pair); 8] = [
     ("Display", "displays", "SunDim", NETWORK_BADGE),
     ("Sound", "sound", "Volume3", SOUND_BADGE),
     ("About", "about", "Wifi1", NETWORK_BADGE),
+    // Secondary destinations are grouped in General to keep the initial
+    // sidebar and its hit targets intact at the minimum window size.
+    ("Language & Keyboard", "language", "Cog", GENERAL_BADGE),
+    ("Mouse & Touchpad", "mouse", "Cog", GENERAL_BADGE),
+    ("Users", "users", "Cog", GENERAL_BADGE),
+    ("FinnIntelligence", "deepsystem", "Cog", GENERAL_BADGE),
+    ("Power", "power", "Cog", GENERAL_BADGE),
+    ("Compatibility", "compat", "Cog", GENERAL_BADGE),
+    ("Software Update", "updates", "Cog", GENERAL_BADGE),
 ];
 const SEARCH: usize = PAGES.len();
 const NETWORK: usize = 2;
+const GENERAL: usize = 3;
 const APPEARANCE: usize = 4;
 const DISPLAY: usize = 5;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
+const POWER: usize = 12;
 const MENU: usize = SEARCH + 1;
 
 fn is_native(page: usize) -> bool {
-    matches!(page, NETWORK | ABOUT | SOUND | APPEARANCE | DISPLAY)
+    matches!(
+        page,
+        NETWORK | GENERAL | ABOUT | SOUND | APPEARANCE | DISPLAY | POWER
+    )
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -88,20 +104,10 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
                     Start::Full(PAGES[id].1)
                 }
             } else {
-                let page = [
-                    "language",
-                    "keyboard",
-                    "mouse",
-                    "users",
-                    "deepsystem",
-                    "power",
-                    "updates",
-                    "privacy",
-                    "compat",
-                ]
-                .into_iter()
-                .find(|&page| page == key)
-                .ok_or("Unknown Settings page")?;
+                let page = ["keyboard", "privacy"]
+                    .into_iter()
+                    .find(|&page| page == key)
+                    .ok_or("Unknown Settings page")?;
                 Start::Full(page)
             }
         }
@@ -118,6 +124,8 @@ struct Settings {
     audio: sound::Sound,
     network: details::List,
     display: details::List,
+    power: details::List,
+    hostname: String,
     search: search::Search,
     menu: bool,
     saving: bool,
@@ -132,6 +140,8 @@ impl Settings {
             audio: sound::Sound::default(),
             network: details::List::new(network::SOURCE),
             display: details::List::new(display::SOURCE),
+            power: details::List::new(power::SOURCE),
+            hostname: String::new(),
             search: search::Search::default(),
             menu: false,
             saving: false,
@@ -141,16 +151,31 @@ impl Settings {
     }
     fn matches(&self, id: usize) -> bool {
         PAGES.get(id).is_some_and(|(label, key, ..)| {
-            let q = self.search.text().to_lowercase().replace(['-', ' '], "");
+            let q = self
+                .search
+                .text()
+                .to_lowercase()
+                .replace(['-', ' ', '&'], "");
+            if id > ABOUT && q.len() < 2 {
+                return false;
+            }
             let related = match *key {
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
                 "appearance" => "theme dark light color colour accent motion",
                 "displays" => "screen resolution brightness",
                 "about" => "storage memory ram cpu gpu system",
+                "general" => "hostname device",
+                "power" => "battery charging energy",
+                "users" => "accounts",
+                "language" => "layout region",
+                "mouse" => "pointer trackpad",
                 _ => "",
             };
-            label.to_lowercase().replace('-', "").contains(&q)
+            label
+                .to_lowercase()
+                .replace(['-', ' ', '&'], "")
+                .contains(&q)
                 || key.contains(&q)
                 || (q.len() >= 2 && related.split_whitespace().any(|s| s.starts_with(&q)))
         })
@@ -159,6 +184,7 @@ impl Settings {
         match self.page {
             NETWORK => Some(&mut self.network),
             DISPLAY => Some(&mut self.display),
+            POWER => Some(&mut self.power),
             _ => None,
         }
     }
@@ -171,6 +197,7 @@ impl Settings {
         }
         match page {
             SOUND => self.audio.refresh(),
+            GENERAL => self.hostname = general::hostname(),
             ABOUT => self.facts = Facts::read(),
             _ => {}
         }
@@ -191,9 +218,14 @@ impl Settings {
             if self.pending.is_none() {
                 i.register(area, action)
             }
-            let fill = i
-                .highlight(action)
-                .or_else(|| (id == self.page).then_some(WINDOW_SELECTION));
+            let fill = i.highlight(action).or_else(|| {
+                let active = if self.page > ABOUT && self.search.text().is_empty() {
+                    GENERAL
+                } else {
+                    self.page
+                };
+                (id == active).then_some(WINDOW_SELECTION)
+            });
             let focus = (i.focus == action).then(|| f.theme.focus());
             if fill.is_some() || focus.is_some() {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
@@ -335,6 +367,8 @@ impl Client for Settings {
             let busy = self.pending.is_some();
             if let Some(list) = self.list() {
                 list.paint(f, i, sidebar, w - sidebar, busy);
+            } else if self.page == GENERAL {
+                general::paint(f, i, sidebar, w - sidebar, busy, &self.hostname);
             } else if self.page == APPEARANCE {
                 appearance::paint(f, i, sidebar, w - sidebar, self.pending.is_some());
             } else if self.page == SOUND {
@@ -410,11 +444,17 @@ impl Client for Settings {
         let more = (self.list().is_some() && id == details::MORE)
             || matches!(
                 (self.page, id),
-                (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
+                (GENERAL, general::MORE) | (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
             );
-        if id == SEARCH || self.pending.is_some() || (!more && !self.matches(id)) {
+        let link = if self.page == GENERAL {
+            general::target(id)
+        } else {
+            None
+        };
+        if self.pending.is_some() || (!more && link.is_none() && !self.matches(id)) {
             return;
         }
+        let id = link.unwrap_or(id);
         self.error = None;
         if is_native(id) && !more {
             self.open(id);
@@ -429,7 +469,8 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
-        let device_changed = self.audio.poll() | self.network.poll() | self.display.poll();
+        let device_changed =
+            self.audio.poll() | self.network.poll() | self.display.poll() | self.power.poll();
         let Some(rx) = &self.pending else {
             return device_changed;
         };
@@ -686,7 +727,26 @@ mod tests {
         s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
         assert_eq!(i.focus, Action::Control(SEARCH));
         s.activate(search::CLEAR, &mut i);
-        assert!((0..PAGES.len()).all(|id| s.matches(id)));
+        assert!((0..=ABOUT).all(|id| s.matches(id)));
+        assert!((ABOUT + 1..PAGES.len()).all(|id| !s.matches(id)));
+        assert!(s.pending.is_none());
+    }
+    #[test]
+    fn power_opens_from_search_and_general_without_a_session_request() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.key(&Key::Character("battery".into()), &mut i);
+        s.key(&Key::Named(NamedKey::Enter), &mut i);
+        assert_eq!(s.page, POWER);
+        s.activate(GENERAL, &mut i);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        let Action::Control(button) = i.hit(62., 299.) else {
+            panic!("Power missing")
+        };
+        s.activate(button, &mut i);
+        assert_eq!(s.page, POWER);
         assert!(s.pending.is_none());
     }
     #[test]
