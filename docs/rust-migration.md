@@ -289,6 +289,15 @@ which predates the controls and runtime query. That build delegates
 Language & Keyboard, Mouse & Touchpad, Compatibility and FinnIntelligence
 to the existing Settings app.
 
+The About row uses the information glyph from `assets/icons/shell/info.svg`
+on the original blue badge. The pinned standalone SDK lacks the named
+glyph, so that build draws the disc, dot and stem with SDK primitives.
+The sidebar test checks the glyph and click target in both appearances
+at 1×, 1.25× and 2×. The Wi-Fi row retains its own network icon.
+As in the installed app, the Storage card shows filesystem capacity and
+free space, separate from the RAM card. German and Turkish use decimal
+commas for both cards. Processor, graphics and OS names remain literal.
+
 Build the review executables and `finn-session-rs` from the same checkout.
 Run the private broker test as a regular user.
 

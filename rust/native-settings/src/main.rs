@@ -51,7 +51,7 @@ const PAGES: [(&str, &str, &str, Pair); 15] = [
     ("Appearance", "appearance", "SwatchBook", APPEARANCE_BADGE),
     ("Display", "displays", "SunDim", NETWORK_BADGE),
     ("Sound", "sound", "Volume3", SOUND_BADGE),
-    ("About", "about", "Wifi1", NETWORK_BADGE),
+    ("About", "about", "Info", NETWORK_BADGE),
     // Secondary destinations are grouped in General to keep the initial
     // sidebar and its hit targets intact at the minimum window size.
     ("Language & Keyboard", "language", "Cog", GENERAL_BADGE),
@@ -79,6 +79,24 @@ const POWER: usize = 12;
 #[cfg(feature = "sdk-preferences")]
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
+
+fn badge(f: &mut Frame, icon: &str, color: Pair, y: f32) {
+    f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
+    if icon == "Info" {
+        #[cfg(feature = "sdk-preferences")]
+        f.icon(icon, 22.5, y + 10.5);
+        #[cfg(not(feature = "sdk-preferences"))]
+        {
+            // The pinned SDK does not register Info. Draw the same disc
+            // with its controls, without asking it for an unknown asset.
+            f.rect(Area(23.5, y + 11.5, 13., 13.), R_PILL, FILL, None);
+            f.rect(Area(29.2, y + 14.8, 1.6, 1.6), R_PILL, color, None);
+            f.rect(Area(29.35, y + 17.2, 1.3, 3.7), R_PILL, color, None);
+        }
+    } else {
+        f.icon(icon, 19.5, y + 7.5);
+    }
+}
 
 fn source(page: usize) -> Option<details::Source> {
     Some(match page {
@@ -369,8 +387,7 @@ impl Settings {
             if fill.is_some() || focus.is_some() {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
             }
-            f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
-            f.icon(icon, 19.5, y + 7.5);
+            badge(f, icon, color, y);
             f.label(
                 self.labels.text(name),
                 53.,
@@ -430,11 +447,13 @@ impl Settings {
             );
         }
         let data = &self.facts;
+        let ram = self.labels.capacity(&data.ram.0);
+        let storage = self.labels.capacity(&data.storage.0);
         let cards = [
-            ("RAM", data.ram.0.as_str(), data.ram.1.as_str(), second, 64.),
+            ("RAM", ram.as_str(), data.ram.1.as_str(), second, 64.),
             (
-                "Memory",
-                data.storage.0.as_str(),
+                "Storage",
+                storage.as_str(),
                 data.storage.1.as_str(),
                 second,
                 144.,
@@ -1201,6 +1220,39 @@ mod tests {
             assert_eq!(i.hit(22., 79.), Action::Control(SEARCH));
         }
     }
+    #[test]
+    fn about_badge_has_an_information_stem_inside_a_disc() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut settings = Settings::new();
+        for scale in [1., 1.25, 2.] {
+            for dark in [false, true] {
+                let mut f = renderer
+                    .frame(
+                        (800. * scale) as u32,
+                        (500. * scale) as u32,
+                        scale,
+                        Theme {
+                            dark,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let mut i = Input::default();
+                settings.paint(&mut f, &mut i, 800., 500.);
+                // The installed information glyph has a blue stem cut
+                // out of a white disc. Check both sides and the cutout.
+                for y in [449., 450.] {
+                    let red = |x: u32| f.pixels.pixel(x, (y * scale) as u32).unwrap().red();
+                    for x in [25., 27., 32., 34.] {
+                        assert!(red((x * scale) as u32) > 215, "scale {scale} at {x},{y}");
+                    }
+                    assert!(((28. * scale) as u32..(32. * scale) as u32).any(|x| red(x) < 170));
+                }
+                assert_eq!(i.hit(30., 449.), Action::Control(ABOUT));
+            }
+        }
+    }
+
     #[test]
     fn about_centers_the_actual_system_label_at_each_scale() {
         let mut renderer = Renderer::new().unwrap();

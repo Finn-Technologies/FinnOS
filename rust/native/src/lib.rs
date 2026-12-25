@@ -229,6 +229,16 @@ impl Renderer {
             "SunDim",
             "Volume3"
         );
+        // This icon is shared with the installed Settings sidebar. The
+        // SDK export already carries the shell asset and its license.
+        icons.insert(
+            "Info",
+            usvg::Tree::from_data(
+                include_bytes!("../../../assets/icons/shell/info.svg"),
+                &usvg::Options::default(),
+            )
+            .map_err(|e| format!("Info: {e}"))?,
+        );
         Ok(Self {
             face,
             icons,
@@ -499,9 +509,10 @@ mod tests {
     #[test]
     fn figma_assets_and_colors_are_present() {
         let r = Renderer::new().unwrap();
-        assert_eq!(r.icons.len(), 13);
+        assert_eq!(r.icons.len(), 14);
         for (&name, tree) in &r.icons {
             let expected = match name {
+                "Info" => 15.,
                 "Expand" | "Minimise" | "X" | "Search2" => 20.,
                 "Light" => 22.,
                 _ => 21.,

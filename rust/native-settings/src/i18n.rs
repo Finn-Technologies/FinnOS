@@ -60,15 +60,21 @@ impl Language {
         }
     }
 
-    // Only generated memory figures use these suffixes. Do not translate
-    // arbitrary substrings in strings such as the operating system name.
+    // Apply the decimal separator only to the generated capacity labels.
+    // Processor names and OS versions may contain unrelated periods.
     pub fn capacity(self, detail: &str) -> String {
+        let number = |value: &str| {
+            if self != Self::English && (value.ends_with(" GiB") || value.ends_with(" TiB")) {
+                return value.replace('.', ",");
+            }
+            value.to_owned()
+        };
         for (suffix, format) in [(" available", "%1 available"), (" free", "%1 free")] {
             if let Some(value) = detail.strip_suffix(suffix) {
-                return self.text(format).replace("%1", value);
+                return self.text(format).replace("%1", &number(value));
             }
         }
-        detail.to_owned()
+        number(detail)
     }
 
     pub fn matches(self, label: &'static str, key: &str, query: &str) -> bool {
@@ -160,6 +166,23 @@ mod tests {
             Language::English.capacity("2 GiB available"),
             "2 GiB available"
         );
+    }
+
+    #[test]
+    fn storage_and_ram_use_the_same_localized_capacity_format() {
+        assert_eq!(Language::Turkish.text("Storage"), "Depolama");
+        assert_ne!(
+            Language::Turkish.text("Storage"),
+            Language::Turkish.text("Memory")
+        );
+        assert_eq!(
+            Language::German.capacity("16.5 GiB available"),
+            "16,5 GiB verfügbar"
+        );
+        assert_eq!(Language::Turkish.capacity("31.5 GiB"), "31,5 GiB");
+        assert_eq!(Language::German.capacity("1.2 TiB free"), "1,2 TiB frei");
+        assert_eq!(Language::English.capacity("1.2 TiB free"), "1.2 TiB free");
+        assert_eq!(Language::Turkish.capacity("840 MiB"), "840 MiB");
     }
 
     #[test]
