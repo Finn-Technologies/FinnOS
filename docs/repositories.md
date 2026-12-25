@@ -46,7 +46,7 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 | [Store](https://github.com/Finn-Technologies/Store) | `rust/apps/store` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Viewer](https://github.com/Finn-Technologies/Viewer) | `rust/apps/viewer` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Monitor](https://github.com/Finn-Technologies/Monitor) | `rust/apps/monitor` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
-| [Calculator](https://github.com/Finn-Technologies/Calculator) | `rust/apps/calculator` | `finn-native` on the local review branch | `cargo test --locked -p finn-calculator` |
+| [Calculator](https://github.com/Finn-Technologies/Calculator) | `rust/apps/calculator` | `finn-native` from a pinned SDK revision | `cargo test --locked -p finn-calculator` |
 | [Archive](https://github.com/Finn-Technologies/Archive) | `rust/apps/archive` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Capture](https://github.com/Finn-Technologies/Capture) | `rust/apps/capture` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 
@@ -58,6 +58,23 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 - `Finn-System-UI` and all 11 app repositories are exported with `--sdk-rev <SDK_REV>`, which rewrites internal path dependencies to `{ git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<SDK_REV>" }`, updates `Cargo.lock`, and verifies `cargo check --workspace`.
 - `Finn-Hardware` is exported independently and verified with `make test`.
 - `FinnOS` commits all 14 exact commit hashes in `components.lock`.
+
+### Independent native clients
+
+Settings also exports `rust/native-settings` as a separate workspace.
+Calculator exports the `rust/apps/calculator` library and executable with
+the `rust/native-calculator` review binary in its own workspace. Each native
+workspace has a lockfile. Upstream SDK `2160be1` supplies the GTK-free client
+dependencies. The integrated checkout keeps local paths for offline builds.
+The standalone GTK Settings workspace has an older independent pin.
+
+Run `python3 tests/test_native_exports.py` from the integration checkout.
+Set `FINN_TEST_EXPORT_BUILDS=1` to resolve the staged lockfiles and run
+frozen tests and release builds in temporary directories without siblings.
+The first dependency resolution may use the network. A shared absolute
+`CARGO_TARGET_DIR` can speed repeated builds. The exporter flag
+`--skip-check` only stages files and seeds each lock from the integrated
+workspace. Resolve each workspace before distributing it.
 
 ## Verified ARM64 VM Footprint
 

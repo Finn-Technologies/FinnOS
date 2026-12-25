@@ -1,8 +1,24 @@
 # Rust migration and verification
 
-The integration base is FinnOS main `2be9c33`. Keep shipping binaries and registry entries in place until the corresponding runtime passes feature and visual tests. The review branch is `codex/rust-settings-parity` in FinnOS, FinnOS-SDK, Settings and Calculator. Production pins and registry entries are unchanged.
+## Native integration checkpoint
 
-## Review checkpoint
+- [x] Start `codex/native-integration` at upstream FinnOS `89bcde3`, including
+  `1b67577` and three subsequent firmware changes. The upstream
+  [CI run](https://github.com/Finn-Technologies/FinnOS/actions/runs/51688705180)
+  passed. The two Linux guests each ran 271 tests with one interactive test
+  ignored on this base.
+- [x] Local Settings `30d852d` and Calculator `b1eb945` pin published SDK
+  `2160be198d3241ec7c64f97756c22450630818e1` for their native clients.
+  Both entry points in Calculator and the independent Settings client
+  build without a sibling SDK. The staged [export checks](repositories.md#independent-native-clients)
+  passed host tests and frozen release builds, including SDK font and token inputs.
+- [ ] Keep production registry and component pins unchanged pending review.
+  Console `de49596` matches the integrated Rust source, with separate
+  licensing and documentation differences. Review remaining differences in
+  Hardware, System UI, legacy SDK, GTK Settings, Notes, DeepSystem and Viewer
+  before synchronizing those exports.
+
+## Previous published checkpoint
 
 - [x] Use FinnOS with SDK `2160be1`, Settings `2222288` and Calculator
   `2fc44e0` on the same review branch. Place the SDK in a sibling
@@ -84,7 +100,7 @@ The integration base is FinnOS main `2be9c33`. Keep shipping binaries and regist
 - [x] Both architectures reached the existing EFI verification payload with the expected loader identity and selected entry. These images only exercise bootloader handoff. They contain no desktop, installer or OS kernel.
 - [ ] Repeat the entire USB installer, first boot and recovery sequence with packaged FinnOS media on both targets.
 
-## Integration inventory
+## Previous integration inventory (historical)
 
 The local branch is `codex/rust-settings-parity`. No shared pins have moved.
 The review copies in Settings and Calculator use the sibling FinnOS-SDK

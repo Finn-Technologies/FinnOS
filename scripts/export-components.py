@@ -25,6 +25,8 @@ APPS = {
     "Capture": "capture",
 }
 
+REVIEW = {"Settings": "rust/native-settings", "Calculator": "rust/native-calculator"}
+
 SOURCES = {
     "FinnOS-SDK": (
         "rust/ui rust/native rust/printing rust/session rust/system rust/recovery ui/_tokens.fui "
@@ -43,7 +45,7 @@ SOURCES = {
         src/system/macbook_profile.hpp src/system/guest_tools.* rust/system/src/hardware.rs
         docs/apple* docs/hardware.md docs/macbook-support.md
         tests/unit/test_apple_silicon_profile.cpp tests/unit/test_macbook_profile.cpp""",
-    **{repo: f"rust/apps/{app_id}" for repo, app_id in APPS.items()},
+    **{repo: f"rust/apps/{app_id} {REVIEW.get(repo, '')}" for repo, app_id in APPS.items()},
 }
 
 MEMBERS = {
@@ -53,7 +55,7 @@ MEMBERS = {
 }
 
 SDK_DEPS_RE = re.compile(
-    r"^(finn-ui|finn-session-client|finn-system|finn-recovery)\s*=.*$",
+    r"^(finn-native|finn-printing|finn-ui|finn-session-client|finn-system|finn-recovery)\s*=.*$",
     flags=re.M,
 )
 
@@ -94,9 +96,17 @@ if name == "Finn-Hardware":
         subprocess.run(["make", "test"], cwd=out, check=True)
 else:
     members = MEMBERS[name]
+    workspaces = [out]
+    if name in REVIEW:
+        # Keep the native client independently buildable without the GTK workspace.
+        review = out / REVIEW[name]
+        workspaces.append(review)
+        (review / ".gitignore").write_text("/target/\n")
+        with (review / "Cargo.toml").open("a") as manifest:
+            manifest.write('\n[workspace]\nresolver = "2"\n')
     if needs_sdk_rev:
         dep = f'{{ git = "{SDK_URL}", rev = "{args.sdk_rev}" }}'
-        for member in members:
+        for member in members + ([REVIEW[name]] if name in REVIEW else []):
             manifest = out / member / "Cargo.toml"
             manifest.write_text(
                 SDK_DEPS_RE.sub(lambda m: f"{m[1]} = {dep}", manifest.read_text())
@@ -105,6 +115,7 @@ else:
     (out / "Cargo.toml").write_text(
         f'[workspace]\nresolver = "2"\nmembers = {json.dumps(members)}\n\n[profile.release]' + profile
     )
-    shutil.copy2("rust/Cargo.lock", out / "Cargo.lock")
-    if not args.skip_check:
-        subprocess.run(["cargo", "check", "--workspace"], cwd=out, check=True)
+    for workspace in workspaces:
+        shutil.copy2("rust/Cargo.lock", workspace / "Cargo.lock")
+        if not args.skip_check:
+            subprocess.run(["cargo", "check", "--workspace"], cwd=workspace, check=True)
