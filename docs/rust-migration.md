@@ -856,7 +856,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, other photo formats, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP, PNG and JPEG selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, BMP, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -1043,7 +1043,8 @@ presentation latency and sustained frame rate still need measurement.
   the separate lock wallpaper so it follows future desktop changes.
   Dimming can be saved separately. Escape discards the draft. Refresh
   or F5 reloads the saved preferences after a concurrent change.
-  The chooser reads installed and imported WebP files, three per page.
+  The chooser reads installed and imported WebP, PNG and JPEG files,
+  three per page.
   Each directory is limited to 64 regular images up to 32 MiB each
   from its first 1,024 entries. If the active desktop or lock image
   is outside that listing, the chooser checks its saved absolute
@@ -1054,8 +1055,8 @@ presentation latency and sustained frame rate still need measurement.
   Home and End jump to the first and last.
 
   The editor opens a nonblocking file handle without following a final
-  symlink. It checks the file identity and static WebP dimensions before
-  passing that handle to `dwebp` off the UI thread. Sources are limited
+  symlink. It checks the file identity, type and dimensions before
+  passing that handle to an image decoder off the UI thread. Sources are limited
   to 16,384 pixels per side and 67,108,864 pixels in total. The preview fits
   within 384×512 and preserves the original aspect ratio before the
   centered crop. Previews outside the size or time limits and missing tools
@@ -1074,7 +1075,7 @@ presentation latency and sustained frame rate still need measurement.
   In a separate 360×480 Sway review both builds selected and saved that
   portrait for both targets. The only pixel differences in the two
   gallery frames were two blue values in the neighboring stock thumbnail.
-- [x] To add a local WebP, open Appearance → Wallpaper → Add. Select
+- [x] To add a local photo, open Appearance → Wallpaper → Add. Select
   Pictures, Downloads or Desktop, a preview and the destination, then
   Import. The chosen picture is copied into the user's wallpaper
   library and applied to Desktop, Lock Screen or Both. Cancel, Escape
@@ -1106,6 +1107,28 @@ presentation latency and sustained frame rate still need measurement.
   Its saved settings matched. Hover and thumbnail pixels varied in
   some compact frames. The C++ settings parser and serializer on both
   targets read all 20 files from these reviews and the gallery rerun.
+- [x] Review a mixed folder with
+  `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
+  This requires Pillow with PNG, JPEG and WebP support and both `cwebp`
+  and `dwebp`. Repeat with a new directory and `--dark --scale 2`.
+  Static PNG and 8-bit sequential or progressive JPEG previews use
+  `cwebp` to resize the image before decoding the preview with `dwebp`.
+  Each helper has six seconds and a 1 MiB output limit. Header checks
+  stop after 1 MiB. WebP only needs `dwebp`. The picker rejects animated
+  images, mismatched extensions and malformed headers. Import preserves
+  the original bytes and uses a lowercase extension. Check the orientation
+  of camera images and the installed image loaders separately.
+
+  German 1× and Turkish 2× reviews saved identical files on x86_64 and
+  emulated AArch64. In one run, two of the 52 paired frames differed
+  within the just-clicked folder and destination buttons. A repeat
+  matched all 26 Turkish frames, including both buttons. Both builds
+  showed the missing `cwebp` message in compact Sway, kept the unavailable
+  PNG disabled and imported a neighboring WebP. A child exiting with
+  status 127 also reports the missing helper. Both C++ readers and
+  serializers checked 26 saved settings files from the mixed gallery,
+  compact windows and WebP reviews. The packaged x86_64 review passed
+  the mixed gallery test.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run

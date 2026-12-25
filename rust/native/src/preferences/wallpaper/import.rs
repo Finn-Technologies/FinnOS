@@ -54,11 +54,12 @@ impl Picture {
                 .and_then(|s| s.to_str())
                 .filter(|s| !s.starts_with('.') && s.len() <= 240)
                 .unwrap_or("wallpaper");
+            let ext = self.extension();
             for n in 1..=1024 {
                 let name = if n == 1 {
-                    format!("{stem}.webp")
+                    format!("{stem}.{ext}")
                 } else {
-                    format!("{stem}-{n}.webp")
+                    format!("{stem}-{n}.{ext}")
                 };
                 let path = dir.join(name);
                 match fs::hard_link(&staging, &path) {
@@ -97,7 +98,7 @@ fn library(home: &Path) -> io::Result<std::path::PathBuf> {
 }
 
 impl Wallpaper {
-    /// Apply a copy of the previewed WebP. A later preferences failure
+    /// Apply a copy of the previewed photo. A later preferences failure
     /// may leave the completed photo in the library for the next attempt.
     pub fn import(
         &self,
@@ -125,6 +126,32 @@ mod tests {
         let root = std::env::temp_dir().join(format!("photo-{name}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn preserve_each_photo_format_and_avoid_collisions_per_extension() {
+        let root = sandbox("formats");
+        let dir = root.join("library");
+        fs::create_dir(&dir).unwrap();
+        for suffix in ["JpG", "JPEG", "pNg", "WebP"] {
+            let source = root.join(format!("Göl.{suffix}"));
+            fs::write(&source, suffix).unwrap();
+            let picture = Picture::inspect(source.clone(), false).unwrap();
+            let ext = suffix.to_ascii_lowercase();
+            assert_eq!(picture.extension(), ext);
+            for name in ["Göl", "Göl-2"] {
+                let copy = picture
+                    .copy_into(File::open(&source).unwrap(), &dir)
+                    .unwrap();
+                assert_eq!(copy.path(), dir.join(format!("{name}.{ext}")));
+                assert_eq!(fs::read(copy.path()).unwrap(), suffix.as_bytes());
+                assert_eq!(fs::read(&source).unwrap(), suffix.as_bytes());
+            }
+        }
+        fs::write(root.join("unknown.png.txt"), b"ignore").unwrap();
+        assert_eq!(Picture::in_folder(&root).unwrap().len(), 4);
+        assert_eq!(Picture::in_folder(&dir).unwrap().len(), 8);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

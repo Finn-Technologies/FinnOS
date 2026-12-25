@@ -15,6 +15,7 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     path: PathBuf,
+    extension: &'static str,
     default: bool,
     modified: SystemTime,
     identity: (u64, u64, u64),
@@ -24,21 +25,31 @@ impl Picture {
     fn inspect(path: PathBuf, default: bool) -> Option<Self> {
         let info = path.symlink_metadata().ok()?;
         let name = path.to_str()?;
+        let suffix = path.extension()?;
+        let extension = ["webp", "png", "jpg", "jpeg"]
+            .into_iter()
+            .find(|ext| suffix.eq_ignore_ascii_case(ext))?;
         if !info.is_file()
             || !(1..=32 * 1024 * 1024).contains(&info.len())
             || !path.is_absolute()
             || name.trim() != name
             || name.chars().any(char::is_control)
-            || !path.extension()?.eq_ignore_ascii_case("webp")
         {
             return None;
         }
         Some(Self {
             path,
+            extension,
             default,
             modified: info.modified().ok()?,
             identity: (info.dev(), info.ino(), info.len()),
         })
+    }
+
+    /// Normalized suffix for the library copy. The preview decoder must
+    /// separately check the file contents before enabling selection.
+    pub fn extension(&self) -> &'static str {
+        self.extension
     }
 
     fn scan(dir: &Path, bundled: bool) -> io::Result<Vec<Self>> {

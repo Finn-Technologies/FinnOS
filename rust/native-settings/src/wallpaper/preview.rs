@@ -1,0 +1,249 @@
+//! Bound the dimensions before invoking the image tools. Only a small
+//! preview is converted. The library always receives the original bytes.
+use super::{open_picture, Picture, Thumbnail};
+use crate::probe;
+use std::{
+    io::{self, Read, Seek},
+    process::Command,
+    time::Duration,
+};
+
+type Size = [&'static str; 2];
+const PREFIX_LIMIT: u64 = 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(6);
+pub(super) const INVALID: &str = "Some previews are unavailable.";
+const DWEBP: &str = "Install dwebp to view wallpapers.";
+const CWEBP: &str = "Install cwebp for PNG and JPEG previews.";
+
+// Read just the RIFF image dimensions to pick the limiting side for
+// dwebp. Leave the bitstream and color decoding to the installed helper.
+fn webp_size(header: &[u8]) -> Option<Size> {
+    if header.get(..4)? != b"RIFF" || header.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let le = |offset| {
+        Some(u32::from_le_bytes(
+            header.get(offset..offset + 4)?.try_into().ok()?,
+        ))
+    };
+    let (w, h) = match header.get(12..16)? {
+        b"VP8 " if header.get(23..26)? == [0x9d, 1, 0x2a] => {
+            let size = le(26)?;
+            (size & 0x3fff, (size >> 16) & 0x3fff)
+        }
+        b"VP8L" if *header.get(20)? == 0x2f => {
+            let size = le(21)?;
+            ((size & 0x3fff) + 1, ((size >> 14) & 0x3fff) + 1)
+        }
+        b"VP8X" if header.get(20)? & 2 == 0 => ((le(24)? & 0xffffff) + 1, (le(26)? >> 8) + 1),
+        _ => return None,
+    };
+    bounded(w, h)
+}
+
+fn bounded(w: u32, h: u32) -> Option<Size> {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || w * h > 64 * 1024 * 1024 {
+        return None;
+    }
+    Some(if h * 3 > w * 4 {
+        ["0", "512"]
+    } else {
+        ["384", "0"]
+    })
+}
+
+fn png_size(header: &[u8]) -> Option<Size> {
+    if header.get(..16)? != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(header.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(header.get(20..24)?.try_into().ok()?);
+    let size = bounded(width, height)?;
+    // Animation control must precede the first image data chunk. Never
+    // silently import just the first frame of an animated wallpaper.
+    let mut chunks = header.get(33..)?;
+    loop {
+        let len = u32::from_be_bytes(chunks.get(..4)?.try_into().ok()?) as usize;
+        match chunks.get(4..8)? {
+            b"IDAT" => return Some(size),
+            b"acTL" | b"IEND" | b"IHDR" => return None,
+            _ => chunks = chunks.get(len.checked_add(12)?..)?,
+        }
+    }
+}
+
+fn jpeg_size(header: &[u8]) -> Option<Size> {
+    // Skip length-delimited metadata, including EXIF thumbnails, without
+    // scanning inside it for markers. Accept 8-bit sequential/progressive
+    // frames only. The real decoder still has to accept the entire image.
+    let mut rest = header.strip_prefix(b"\xff\xd8")?;
+    loop {
+        rest = rest.strip_prefix(&[0xff])?;
+        while let Some(next) = rest.strip_prefix(&[0xff]) {
+            rest = next;
+        }
+        let (&marker, segment) = rest.split_first()?;
+        let len = u16::from_be_bytes(segment.get(..2)?.try_into().ok()?) as usize;
+        if len < 2 {
+            return None;
+        }
+        let bytes = segment.get(..len)?;
+        match marker {
+            0xc0..=0xc2 => {
+                let channels = *bytes.get(7)?;
+                if bytes[2] != 8
+                    || !matches!(channels, 1 | 3 | 4)
+                    || len != 8 + 3 * usize::from(channels)
+                {
+                    return None;
+                }
+                let height = u16::from_be_bytes([bytes[3], bytes[4]]);
+                let width = u16::from_be_bytes([bytes[5], bytes[6]]);
+                return bounded(width.into(), height.into());
+            }
+            0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => rest = &segment[len..],
+            _ => return None,
+        }
+    }
+}
+
+fn helper(error: io::Error, missing: &'static str) -> &'static str {
+    if error.kind() == io::ErrorKind::NotFound {
+        missing
+    } else {
+        INVALID
+    }
+}
+
+pub(super) fn decode(picture: &Picture) -> Result<Thumbnail, &'static str> {
+    let mut file = open_picture(picture).map_err(|_| INVALID)?;
+    let ext = picture.extension();
+    let limit = if ext == "webp" { 30 } else { PREFIX_LIMIT };
+    let mut header = Vec::new();
+    file.by_ref()
+        .take(limit)
+        .read_to_end(&mut header)
+        .map_err(|_| INVALID)?;
+    let [width, height] = match ext {
+        "webp" => webp_size(&header),
+        "png" => png_size(&header),
+        "jpg" | "jpeg" => jpeg_size(&header),
+        _ => None,
+    }
+    .ok_or(INVALID)?;
+    file.rewind().map_err(|_| INVALID)?;
+    if !picture.matches_file(&file) {
+        return Err(INVALID);
+    }
+
+    let mut decoder = Command::new("dwebp");
+    decoder.arg("-quiet");
+    let out = ["-o", "-", "--", "-"];
+    let scale = ["-resize", width, height];
+    let result = if ext == "webp" {
+        probe::bytes_with_input(decoder.args(scale).args(out), file.into(), TIMEOUT)
+    } else {
+        // cwebp reads PNG/JPEG from the same checked descriptor. Restrict
+        // both helpers to stdin and stdout, never pass them user paths.
+        let data = probe::bytes_with_input(
+            Command::new("cwebp")
+                .args(["-quiet", "-lossless"])
+                .args(scale)
+                .args(out),
+            file.into(),
+            TIMEOUT,
+        )
+        .map_err(|e| helper(e, CWEBP))?;
+        probe::bytes_with_data(decoder.args(out), &data, TIMEOUT)
+    }
+    .map_err(|e| helper(e, DWEBP))?;
+    if !picture.unchanged() {
+        return Err(INVALID);
+    }
+    Thumbnail::png(&result).ok_or(INVALID)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn static_webp_dimensions_keep_the_preview_inside_both_limits() {
+        let mut header = *b"RIFF....WEBPVP8 ..............";
+        header[23..26].copy_from_slice(&[0x9d, 1, 0x2a]);
+        header[26..28].copy_from_slice(&1440u16.to_le_bytes());
+        header[28..].copy_from_slice(&1920u16.to_le_bytes());
+        assert_eq!(webp_size(&header), Some(["384", "0"]));
+        header[26..28].copy_from_slice(&1080u16.to_le_bytes());
+        assert_eq!(webp_size(&header), Some(["0", "512"]));
+        header[26..28].fill(0);
+        assert_eq!(webp_size(&header), None);
+
+        header[15] = b'L';
+        header[20] = 0x2f;
+        header[21..25].copy_from_slice(&(1079u32 | (1919 << 14)).to_le_bytes());
+        assert_eq!(webp_size(&header[..25]), Some(["0", "512"]));
+        assert_eq!(webp_size(&header[..24]), None);
+
+        header[15] = b'X';
+        header[20] = 0x10;
+        header[24..].copy_from_slice(&[0x37, 0x04, 0, 0x7f, 0x07, 0]);
+        assert_eq!(webp_size(&header), Some(["0", "512"]));
+        header[20] |= 2; // animated
+        assert_eq!(webp_size(&header), None);
+        header[20] = 0;
+        header[24..].copy_from_slice(&[0xff, 0x3f, 0, 0xff, 0x3f, 0]);
+        assert_eq!(webp_size(&header), None);
+        header[24..].fill(0xff);
+        assert_eq!(webp_size(&header), None);
+        for end in 0..header.len() {
+            assert_eq!(webp_size(&header[..end]), None);
+        }
+    }
+
+    #[test]
+    fn png_checks_static_chunk_order_and_size_before_decoding() {
+        let mut header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        header.extend(270u32.to_be_bytes());
+        header.extend(480u32.to_be_bytes());
+        header.extend([0; 9]);
+        header.extend(b"\0\0\0\x04tEXttext....\0\0\0\x04IDAT");
+        assert_eq!(png_size(&header), Some(["0", "512"]));
+        for end in 0..header.len() {
+            assert_eq!(png_size(&header[..end]), None);
+        }
+        assert!(jpeg_size(&header).is_none());
+        header[37..41].copy_from_slice(b"acTL");
+        assert!(png_size(&header).is_none());
+        header[37..41].copy_from_slice(b"tEXt");
+        header[16..20].copy_from_slice(&16385u32.to_be_bytes());
+        assert!(png_size(&header).is_none());
+        header[16..20].copy_from_slice(&270u32.to_be_bytes());
+        header[33..37].fill(255);
+        assert!(png_size(&header).is_none());
+    }
+
+    #[test]
+    fn jpeg_skips_app_data_and_rejects_truncation_or_unsupported_frames() {
+        let mut header = b"\xff\xd8\xff\xe1\0\x06\xff\xc0\x00\x00\xff\xff\xc2\0\x0b\x08\x03\x00\x04\x00\x01\x01\x11\x00".to_vec();
+        assert_eq!(jpeg_size(&header), Some(["384", "0"]));
+        assert!(png_size(&header).is_none());
+        for end in 0..header.len() {
+            assert!(jpeg_size(&header[..end]).is_none());
+        }
+        header[12] = 0xc0;
+        header[16..18].copy_from_slice(&1800u16.to_be_bytes());
+        assert_eq!(jpeg_size(&header), Some(["0", "512"]));
+        header[18..20].fill(0);
+        assert!(jpeg_size(&header).is_none());
+        header[18..20].copy_from_slice(&8192u16.to_be_bytes());
+        header[16..18].copy_from_slice(&8193u16.to_be_bytes());
+        assert!(jpeg_size(&header).is_none());
+        header[16..18].copy_from_slice(&8192u16.to_be_bytes());
+        assert_eq!(jpeg_size(&header), Some(["384", "0"]));
+        header[12] = 0xda;
+        assert!(jpeg_size(&header).is_none());
+        header[12] = 0xc0;
+        header[5] = 0;
+        assert!(jpeg_size(&header).is_none());
+    }
+}

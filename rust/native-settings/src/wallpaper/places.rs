@@ -1,5 +1,6 @@
 //! Resolve the selected XDG place without executing user-dirs.dirs.
-use super::{io, open, File, Mode, OFlags, Picture, Read};
+use super::{io, open, File, Mode, OFlags, Picture};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

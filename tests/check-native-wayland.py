@@ -1464,12 +1464,14 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
-def wallpaper_import(client, desktop, env, root, dark, pause, changed):
+def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False):
     """Drive a private photo picker. No real user folders are consulted."""
     import shutil
     from PIL import Image
     if not shutil.which("dwebp", path=env["PATH"]):
         raise RuntimeError("Photo review needs dwebp on PATH")
+    if formats and not shutil.which("cwebp", path=env["PATH"]):
+        raise RuntimeError("PNG and JPEG review needs cwebp on PATH")
     gallery = root / ".local/share/finn/wallpapers"
     pictures = root / "Meine Bilder"
     downloads = root / "İndirilenler"
@@ -1482,18 +1484,31 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
                                     (245, 190, 20), (83, 125, 65)]
 
     def sample(path, color):
-        Image.new("RGB", (270, 480), color).save(path, "WEBP", lossless=True)
+        suffix = path.suffix.lower()
+        if suffix in (".jpg", ".jpeg"):
+            Image.new("RGB", (270, 480), color).save(path, "JPEG", quality=95, progressive=True)
+        elif suffix == ".png":
+            Image.new("RGBA", (640, 340), (*color, 255)).save(path, "PNG")
+        else:
+            Image.new("RGB", (270, 480), color).save(path, "WEBP", lossless=True)
         os.utime(path, (100, 100))
         return path.read_bytes()
 
-    original = gallery / "Göl.webp"
+    ext = "jpg" if formats else "webp"
+    original = gallery / f"Göl.{ext}"
     keep = sample(original, sea)
-    occupied = gallery / "Göl-2.webp"
+    occupied = gallery / f"Göl-2.{ext}"
     occupied.symlink_to(original)
-    source = downloads / original.name
+    source = downloads / (f"Göl.{ext.upper()}" if formats else original.name)
     sample(source, gold)
+    suffixes = ("PNG", "webp", "JPEG", "png") if formats else ("webp",) * 4
     for idx, color in enumerate((red, sea, gold, violet)):
-        sample(pictures / f"{idx}.webp", color)
+        sample(pictures / f"{idx}.{suffixes[idx]}", color)
+    if formats:
+        for name, data in [("4.jpg", (pictures / "0.PNG").read_bytes()), ("5.png", b"bad")]:
+            invalid = pictures / name
+            invalid.write_bytes(data)
+            os.utime(invalid, (100, 100))
     sample(pictures / ".private.webp", moss)
     (pictures / "00.webp").symlink_to(source)
     prefs = root / ".config/finn/settings"
@@ -1547,6 +1562,12 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
         desktop.still("pictures", lambda d: tile(d, red) and tile(d, gold, 940) and not enabled(d))
         desktop.act(dict(action="key", chord="End"))
         desktop.still("pictures-last", lambda d: tile(d, violet))
+        if formats:
+            for col in (765, 940):
+                desktop.act(click(col, 360), click(915, 596))
+                pause(0.4)
+                unchanged(initial)
+                desktop.still(f"rejected-{col}", lambda d: tile(d, violet) and not enabled(d))
         desktop.act(click(585, 360), click(943, 506))
         desktop.still("cancel-draft", lambda d: tile(d, violet) and enabled(d))
         desktop.act(dict(action="key", chord="Escape"))
@@ -1563,7 +1584,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
         desktop.act(dict(action="key", chord="F5"))
         desktop.still("library-reset", lambda d: tile(d, sea) and not enabled(d))
         pick("replace", gold)
-        other = downloads / "new.webp"
+        other = downloads / f"new.{ext}"
         data = sample(other, moss)
         other.replace(source)
         save_conflict("replace", initial)
@@ -1573,11 +1594,11 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
         save_conflict("stale", updated)
         pick("import", moss)
         desktop.act(click(915, 596))
-        added = gallery / "Göl-3.webp"
+        added = gallery / f"Göl-3.{ext}"
         verify("import-lock.txt", updated, original, added)
         if (added.is_symlink() or added.read_bytes() != data or source.read_bytes() != data
                 or added.stat().st_mode & 0o077 or added.samefile(source)):
-            raise RuntimeError("Expected a private, independent copy of the chosen WebP")
+            raise RuntimeError("Expected a private, independent copy of the chosen photo")
         wait_until(lambda: not tile(desktop.screenshot(), moss), "Photo picker remained open")
         desktop.act(click(934, 596))
         desktop.still("library-after", lambda d: tile(d, moss) and tile(d, sea, 765))
@@ -1586,9 +1607,11 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
         desktop.act(click(585, 360), click(943, 506))
         desktop.still("both-photo", lambda d: tile(d, red) and enabled(d))
         desktop.act(click(915, 596))
-        second = gallery / "0.webp"
+        second = gallery / f"0.{suffixes[0].lower()}"
         verify("import-both.txt", updated, second, "")
-        if (second.read_bytes() != (pictures / "0.webp").read_bytes()
+        picture = pictures / f"0.{suffixes[0]}"
+        if (second.read_bytes() != picture.read_bytes() or second.samefile(picture)
+                or second.stat().st_mode & 0o077 or second.is_symlink()
                 or set(gallery.iterdir()) != {original, occupied, added, second}):
             raise RuntimeError("Unexpected files in the wallpaper library")
         wait_until(lambda: not tile(desktop.screenshot(), red), "Import did not finish")
@@ -1597,6 +1620,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed):
             raise RuntimeError("Settings exited abnormally after importing a photo")
         wait_until(lambda: not desktop.windows(), "Photo window leaked")
     print("Verified user locations, paging, cancel, conflicts, collision handling and private copies")
+    if formats:
+        print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
 
 
 def scale_editor(client, desktop, env, root, dark, pause, changed):
@@ -1848,7 +1873,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
-           radios=False, brightness=False, translations=False, photos=False):
+           radios=False, brightness=False, translations=False, photos=False, formats=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1897,9 +1922,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
-        if photos:
+        if photos or formats:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
-                                    root, dark, pause, changed)
+                                    root, dark, pause, changed, formats)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -2056,6 +2081,8 @@ if __name__ == "__main__":
                         help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--wallpaper-import", action="store_true",
                         help="check private WebP imports from temporary XDG photo folders")
+    parser.add_argument("--photo-formats", action="store_true",
+                        help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -2071,7 +2098,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
-                     args.translation_fixture, args.wallpaper_import))) > 1:
+                     args.translation_fixture, args.wallpaper_import, args.photo_formats))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2087,4 +2114,4 @@ if __name__ == "__main__":
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
-                   args.brightness_fixture, args.translation_fixture, args.wallpaper_import)
+                   args.brightness_fixture, args.translation_fixture, args.wallpaper_import, args.photo_formats)
