@@ -7,6 +7,7 @@ fn main() {
     let paths = fs::read_to_string(header).unwrap();
     for key in [
         "kSettingsPath",
+        "kFontDir",
         "kUserSettingsRel",
         "kUserLocaleRel",
         "kWallpaperDir",

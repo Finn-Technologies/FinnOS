@@ -1,7 +1,6 @@
 //! Map logical pointer coordinates to the UTF-8 positions of a painted line.
 //! Only advances and byte offsets survive the frame.
 use super::{Action, Area, Frame, Input};
-use rustybuzz::UnicodeBuffer;
 use std::{
     ops::Range,
     time::{Duration, Instant},
@@ -26,17 +25,12 @@ impl TextLine {
     /// in one cluster share the advance. Split a ligature into equal stops
     /// for editors which allow movement by individual Unicode scalars.
     pub fn new(frame: &Frame, x: f32, size: f32, text: &str, visible: Range<usize>) -> Self {
-        let face = &frame.renderer.face;
-        let factor = size / face.units_per_em() as f32;
-        let mut buffer = UnicodeBuffer::new();
         let shown = &text[visible.clone()];
-        buffer.push_str(shown);
-        buffer.guess_segment_properties();
-        let rtl = buffer.direction() == rustybuzz::Direction::RightToLeft;
-        let glyphs = rustybuzz::shape(face, &[], buffer);
+        let line = crate::font::shape(&frame.renderer.face, shown);
+        let rtl = line.rtl;
         let mut advances = vec![0.; shown.len() + 1];
-        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
-            advances[info.cluster as usize] += pos.x_advance as f32 * factor;
+        for (at, advance) in line.advances(size) {
+            advances[at] += advance;
         }
         let mut stops = Vec::with_capacity(shown.len() + 1);
         let mut offset = if rtl {
@@ -216,6 +210,25 @@ mod tests {
             assert_eq!(line.drag(32., Area(40., 10., 60., 20.)), 0);
             let empty = TextLine::new(&frame, 44., LABEL, "", 0..0);
             assert_eq!(empty.hit(80., false), 0);
+        }
+    }
+
+    #[test]
+    fn fallback_stops_match_painted_width_across_faces_and_directions() {
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(480, 240, 1.25, Theme::default()).unwrap();
+        for (s, rtl) in [
+            ("漢字 Café 한글", false),
+            ("שלום", true),
+            ("مرحبا بالعالم", true),
+        ] {
+            let line = TextLine::new(&frame, 12., LABEL, s, 0..s.len());
+            for at in s.char_indices().map(|(at, _)| at).chain([s.len()]) {
+                assert_eq!(line.hit(line.edge(at), false), at, "{s}");
+            }
+            let (left, right) = if rtl { (s.len(), 0) } else { (0, s.len()) };
+            assert!((line.edge(left) - 12.).abs() < 0.01);
+            assert!((line.edge(right) - 12. - frame.measure(s, LABEL)).abs() < 0.01);
         }
     }
 

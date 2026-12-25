@@ -63,6 +63,8 @@ in the Settings search field using a separate clipboard reader.
 Leave key repeat enabled on the private seat. The test holds Return and
 Backspace in Calculator and Space on the Settings contrast switch. Each
 activation should occur once while deletion repeats.
+With Noto Sans CJK and Arabic installed, prefix the command below with
+`FINN_TEST_NOTO=1` for pointer selection and caret checks in both scripts.
 
 ```sh
 bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-settings-native

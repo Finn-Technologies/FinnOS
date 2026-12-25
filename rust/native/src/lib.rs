@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 pub mod compatibility;
 mod contrast;
+mod font;
 pub mod preferences;
 mod thumbnail;
 pub use thumbnail::Thumbnail;
@@ -9,7 +10,7 @@ mod schedule;
 #[cfg(target_os = "linux")]
 mod wayland;
 use resvg::{tiny_skia::*, usvg};
-use rustybuzz::{ttf_parser::OutlineBuilder, Face, UnicodeBuffer};
+use rustybuzz::{ttf_parser::OutlineBuilder, Face};
 use std::collections::HashMap;
 /// The installed assistant entry point shared with FinnUI.
 pub const ASSISTANT_BINARY: &str = env!("kDeepSystemBinary");
@@ -198,7 +199,7 @@ impl OutlineBuilder for Outline {
 pub struct Renderer {
     face: Face<'static>,
     icons: HashMap<&'static str, usvg::Tree>,
-    glyphs: HashMap<u16, Option<Path>>,
+    glyphs: HashMap<(&'static str, u16), Option<Path>>,
 }
 impl Renderer {
     pub fn new() -> Result<Self, String> {
@@ -390,16 +391,7 @@ impl Frame<'_> {
         resvg::render(tree, t, &mut self.pixels.as_mut());
     }
     pub fn measure(&self, text: &str, size: f32) -> f32 {
-        let face = &self.renderer.face;
-        let mut buf = UnicodeBuffer::new();
-        buf.push_str(text);
-        rustybuzz::shape(face, &[], buf)
-            .glyph_positions()
-            .iter()
-            .map(|pos| pos.x_advance as f32)
-            .sum::<f32>()
-            * size
-            / face.units_per_em() as f32
+        font::shape(&self.renderer.face, text).width(size)
     }
     // Text is aligned by cap height rather than the font's full ascender box.
     pub fn label(
@@ -417,48 +409,53 @@ impl Frame<'_> {
             + face
                 .capital_height()
                 .map_or(size * 0.35, |h| f32::from(h) * factor * 0.5);
-        let shape = |s: &str| {
-            let mut buf = UnicodeBuffer::new();
-            buf.push_str(s);
-            rustybuzz::shape(face, &[], buf)
-        };
-        let mut glyphs = shape(text);
-        let mut width = 0.;
-        let mut end = None;
-        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
-            width += pos.x_advance as f32 * factor;
-            if end.is_none() && width + size > max_width {
-                end = Some(info.cluster as usize)
-            }
-        }
-        if width > max_width {
+        let mut line = font::shape(face, text);
+        let truncated = line.width(size) > max_width;
+        if truncated {
             if max_width < size {
                 return 0.;
             }
-            glyphs = shape(&format!("{}…", &text[..end.unwrap_or(0)]));
+            let end = line.prefix(size, max_width - size);
+            line = font::shape(face, &format!("{}…", &text[..end]));
         }
         let mut paint = Paint::default();
         paint.set_color(self.theme.color(color));
         let mut dx = 0.;
-        for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
-            let id = info.glyph_id as u16;
-            let path = self.renderer.glyphs.entry(id).or_insert_with(|| {
-                let mut outline = Outline::default();
-                face.outline_glyph(rustybuzz::ttf_parser::GlyphId(id), &mut outline)?;
-                outline.0.finish()
-            });
-            let tx = x + dx + pos.x_offset as f32 * factor;
-            let ty = base - pos.y_offset as f32 * factor;
-            dx += pos.x_advance as f32 * factor;
-            if dx > max_width {
-                break;
-            }
-            if let Some(path) = path {
-                let t = Transform::from_scale(factor, -factor)
-                    .post_translate(tx, ty)
-                    .post_scale(self.scale, self.scale);
-                self.pixels
-                    .fill_path(path, &paint, FillRule::Winding, t, None);
+        'runs: for run in line.runs {
+            let face = run.font.face;
+            let factor = size / face.units_per_em() as f32;
+            let glyphs = run.glyphs;
+            for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+                let id = info.glyph_id as u16;
+                // A long session can encounter many thousands of CJK outlines.
+                if self.renderer.glyphs.len() >= 4096 {
+                    self.renderer.glyphs.clear();
+                }
+                let path = self
+                    .renderer
+                    .glyphs
+                    .entry((run.font.name, id))
+                    .or_insert_with(|| {
+                        let mut outline = Outline::default();
+                        face.outline_glyph(rustybuzz::ttf_parser::GlyphId(id), &mut outline)?;
+                        outline.0.finish()
+                    });
+                let tx = x + dx + pos.x_offset as f32 * factor;
+                let ty = base - pos.y_offset as f32 * factor;
+                // Measurement sums font units before scaling. Do not clip a
+                // fitting label on accumulated subpixel rounding error.
+                let next = dx + pos.x_advance as f32 * factor;
+                if truncated && next > max_width {
+                    break 'runs;
+                }
+                dx = next;
+                if let Some(path) = path {
+                    let t = Transform::from_scale(factor, -factor)
+                        .post_translate(tx, ty)
+                        .post_scale(self.scale, self.scale);
+                    self.pixels
+                        .fill_path(path, &paint, FillRule::Winding, t, None);
+                }
             }
         }
         dx

@@ -87,7 +87,10 @@ wtype '9-2' -P Return -s 1400 -p Return
 expect_copy 7
 wtype -k Return
 expect_copy 5
-wtype -k Escape '12345' -P BackSpace -s 1400 -p BackSpace
+wtype -k Escape '12'
+expect_copy 12
+# Require at least one repeat without assuming a particular repeat rate.
+wtype -P BackSpace -s 1800 -p BackSpace
 expect_copy 0
 echo 'Verified one activation per held Return and repeated Backspace'
 wtype -k Escape '12345' -k Left -M shift -k Left -k Left -m shift
@@ -168,7 +171,10 @@ PY
     wait_region wifi-down wifi-second same
     echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
 
-    if "$settings" --list-native-pages | grep -qx mouse; then
+    # Read all pages before matching. An early grep exit can break the
+    # producer's pipe and silently skip this block under pipefail.
+    pages=$("$settings" --list-native-pages)
+    if grep -qx mouse <<<"$pages"; then
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
@@ -256,6 +262,24 @@ PY
         grep -qx 'custom=retained' "$prefs"
         echo 'Verified pointer word selection, reverse drag, insertion and keyboard word editing'
 
+        if [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
+            wtype -M ctrl -k a -m ctrl -s 200 '漢字日本語 Café' -s 1100
+            grim -g '252,230 226x30' "$dest/cjk.png"
+            # Two full-width glyphs at the 12px label size after x=287.
+            swaymsg -q seat seat0 cursor set 311 245
+            click_text
+            wtype -M shift -k Home -m shift
+            expect_copy '漢字'
+            wtype -M ctrl -k a -m ctrl -s 200 'مرحبا بالعالم' -s 900
+            grim -g '252,230 226x30' "$dest/arabic.png"
+            # The right edge of an RTL line maps to logical Home.
+            swaymsg -q seat seat0 cursor set 431 245
+            click_text
+            wtype -M shift -k End -m shift
+            expect_copy 'مرحبا بالعالم'
+            echo 'Verified CJK glyph advances and Arabic caret direction'
+        fi
+
         # A small tiled output can configure clients below the requested
         # minimum. Match the 400×350 logical size seen at 2× on offscreen Qt.
         wtype -k Escape -s 300
@@ -305,5 +329,8 @@ PY
         sleep 1
         grim "$dest/fitted-calculator.png"
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
+    elif [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
+        echo 'The font check requires the integrated Settings review build' >&2
+        exit 1
     fi
 fi

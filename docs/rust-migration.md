@@ -252,9 +252,31 @@ multi-output moves, touch input and hardware presentation separately.
   mode stays isolated from the session.
 - [ ] The installed ARM64 Display handoff passed earlier. Recheck the other
   pages in a real session. Keep the existing app registered while any route
-  delegates to it. Additional pages, translation, assistive technology, font
-  fallback and content scrolling remain open.
+  delegates to it. Additional pages, translation, assistive technology and
+  content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
+
+### Text rendering
+
+- [x] The integrated native SDK keeps Fixel Display for existing glyphs.
+  It looks up missing clusters in the installed Noto families, including
+  Arabic, Hebrew, Indic scripts, CJK, math and symbols. Neighbours using
+  the same face are reshaped together. Measurement, ellipses, painting
+  and pointer selection use the same advances and UTF-8 cluster offsets.
+  A label at its exact measured width keeps the last glyph even when
+  individual fractional advances round upwards.
+  Font files are loaded on demand from fixed system directories. A missing
+  family or unsupported character falls back to the visible Fixel placeholder.
+  The client reports missing coverage once without logging the label contents.
+  The outline cache holds at most 4,096 entries.
+- Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native -- --include-ignored`
+  with Noto Sans, math, symbols and CJK present. Run
+  `FINN_TEST_NOTO=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  for an independent CJK selection and Arabic caret check on Sway.
+- [ ] Check font coverage and regional forms in the installed images.
+  Complete mixed-direction layout and selection, grapheme editing, input
+  methods and colour emoji remain open. Standalone clients still use their
+  previous SDK revision.
 
 ### Settings routing
 
