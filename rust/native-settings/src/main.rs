@@ -188,6 +188,7 @@ struct Settings {
     lists: [Option<details::List>; PAGES.len()],
     hostname: String,
     search: search::Search,
+    appearance_focus: Option<usize>,
     menu: bool,
     operation: Operation,
     pending: Option<Receiver<Result<(), String>>>,
@@ -215,6 +216,7 @@ impl Settings {
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
             search: search::Search::default(),
+            appearance_focus: None,
             menu: false,
             operation: Operation::OpenSettings,
             pending: None,
@@ -236,7 +238,7 @@ impl Settings {
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress",
-                "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background",
+                "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
                 "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
                 "about" => "storage memory ram cpu gpu system",
                 "general" => "hostname device",
@@ -260,6 +262,7 @@ impl Settings {
         self.lists[self.page].as_mut()
     }
     fn open(&mut self, page: usize) {
+        self.appearance_focus = None;
         #[cfg(feature = "sdk-preferences")]
         {
             self.schedules = None;
@@ -449,6 +452,15 @@ impl Client for Settings {
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;
+        // The SDK clears focus when a pending save removes its targets.
+        // Restore the control on completion unless focus has moved away.
+        if self.pending.is_none() {
+            if let Some(id) = self.appearance_focus.take() {
+                if self.page == APPEARANCE && !self.menu && i.focus == Action::None {
+                    i.focus = Action::Control(id);
+                }
+            }
+        }
         let sidebar = if compact {
             0.
         } else {
@@ -677,6 +689,7 @@ impl Client for Settings {
         }
         if self.page == APPEARANCE && self.pending.is_none() {
             if let Some(preference) = appearance::preference(id) {
+                self.appearance_focus = (i.focus == Action::Control(id)).then_some(id);
                 self.save_appearance(move || preference.save());
                 return;
             }
@@ -825,6 +838,12 @@ impl Client for Settings {
                     _ if editor.key(key, i) => return,
                     _ => {}
                 }
+            } else if let (
+                Key::Named(NamedKey::Space),
+                Action::Control(id @ (appearance::INCREASE_CONTRAST | appearance::NORMAL_CONTRAST)),
+            ) = (key, i.focus)
+            {
+                return self.activate(id, i);
             }
         }
         #[cfg(feature = "sdk-preferences")]
@@ -868,6 +887,7 @@ impl Client for Settings {
                 }
             }
             Key::Named(NamedKey::Escape) => {
+                self.appearance_focus = None;
                 self.search.clear();
                 self.menu = false;
                 self.error = None;
@@ -1211,11 +1231,35 @@ mod tests {
                 Some(Preference::ReducedMotion(true))
             );
             assert_eq!(appearance::preference(appearance::MORE), None);
+            #[cfg(feature = "sdk-preferences")]
+            for on in [false, true, false] {
+                f.theme.high_contrast = on;
+                i.focus = Action::Control(appearance::INCREASE_CONTRAST);
+                s.paint(&mut f, &mut i, width, 480.);
+                let hit = i.hit(width - 45., 84.);
+                assert_eq!(hit, i.focus);
+                let Action::Control(id) = hit else {
+                    panic!("Missing contrast switch");
+                };
+                assert_eq!(
+                    appearance::preference(id),
+                    Some(Preference::HighContrast(!on))
+                );
+            }
             let (_tx, rx) = mpsc::channel();
             s.pending = Some(rx);
             s.paint(&mut f, &mut i, width, 480.);
+            assert_eq!(i.hit(width - 45., 84.), Action::None);
             assert_eq!(i.hit(width - 60., 120.), Action::None);
+            s.appearance_focus = Some(21);
+            i.focus = Action::None;
             s.pending = None;
+            s.paint(&mut f, &mut i, width, 480.);
+            assert_eq!(i.focus, Action::Control(21));
+            s.appearance_focus = Some(21);
+            i.focus = Action::Control(23);
+            s.paint(&mut f, &mut i, width, 480.);
+            assert_eq!(i.focus, Action::Control(23));
         }
     }
     #[test]

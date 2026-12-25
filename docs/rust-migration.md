@@ -738,6 +738,18 @@ presentation latency and sustained frame rate still need measurement.
   updates from cooperating writers and private file permissions. Other
   clients observe changes on their next theme poll. The full Appearance
   button opens the installed app for additional controls.
+- [x] With the integrated SDK, toggle High contrast under Color scheme
+  with the pointer, Space or Enter. The SDK follows the FinnUI neutral
+  colors, makes glass opaque and strengthens borders. A custom accent
+  that blends into a control gets a temporary SDK focus color. The
+  saved accent remains available when switching back. Tests cover
+  representative text, border and button pairs. Other palettes, assistive
+  technology and the installed desktop still need review.
+  Run `python3 tests/check-native-wayland.py rust/target/release build/contrast --contrast-fixture`
+  and repeat with a fresh directory and `--dark --scale 2`. This
+  checks that Settings and Calculator repaint and then restore their
+  previous appearance in a private session. The pinned standalone
+  Settings build keeps the full Appearance link for this preference.
 - [x] With the integrated SDK, open Appearance → Wallpaper. Choose
   Desktop, Lock Screen or Both, then an image and Save. Both clears
   the separate lock wallpaper so it follows future desktop changes.

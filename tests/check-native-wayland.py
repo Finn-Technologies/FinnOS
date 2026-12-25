@@ -1102,8 +1102,68 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified ten display presets, concurrent edit protection, refresh and Back")
 
 
+def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
+    """Toggle the shared appearance preference with both native clients running."""
+    from PIL import Image
+
+    prefs = root / ".config/finn/settings"
+    swatch = "#010101" if dark else "#FEFEFE"
+    keep = (f"dark={int(dark)}\naccent={swatch}\nreduced_motion=1\n"
+            "dark_schedule=0\n# keep\nunrelated=retained\n")
+    prefs.write_text(keep)
+    # Calculator is in front. Keep the switch and keyboard focus feedback
+    # out of both sampled areas so the control alone cannot pass the test.
+    regions = [(845, 268, 1023, 425), (471, 360, 808, 661)]
+
+    def ready(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            for box in regions:
+                lo, hi = frame.crop(box).convert("L").getextrema()
+                if hi - lo < 100:
+                    return False
+        return True
+
+    with contextlib.ExitStack() as stack:
+        settings = stack.enter_context(process([bin_dir / "finn-settings-native", "--page=appearance"], env))
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], env))
+        wait_until(lambda: len(desktop.windows()) == 2, "Expected a pair of clients")
+        calc_id = next(w["id"] for w in desktop.windows() if w["width"] == 380 * desktop.scale)
+        desktop.act(dict(action="pointer", x=150, y=120))
+        pause(0.8)
+        original = desktop.capture("contrast-before", ready)
+        for active, label in ((True, "contrast-on"), (False, "contrast-off")):
+            desktop.act(click(993, 250))
+            expected = keep + f"high_contrast={int(active)}\n"
+            wait_until(lambda: prefs.read_text() == expected, "Unexpected contrast preferences")
+            (desktop.destination / (label + ".txt")).write_text(prefs.read_text())
+            desktop.act(dict(action="focus", id=calc_id), dict(action="pointer", x=150, y=120))
+            wait_until(lambda: any(w["id"] == calc_id and w["focused"]
+                                   for w in desktop.windows()), "Calculator did not regain focus")
+            pause(1.5)
+            checks = [changed(original, box, 3 if active else 1) for box in regions]
+            desktop.capture(label, lambda data: ready(data) and all(test(data) == active for test in checks))
+        desktop.act(click(810, 166))
+        if calc.wait(timeout=30):
+            raise RuntimeError("Calculator exited abnormally after contrast changes")
+        desktop.expect(focused=True)
+        # The switch's hit target disappears during each asynchronous save.
+        # Focus should return to the switch without another pointer action.
+        for chord, value in (("Space", 1), ("Enter", 0)):
+            desktop.act(dict(action="key", chord=chord))
+            expected = keep + f"high_contrast={value}\n"
+            wait_until(lambda: prefs.read_text() == expected, f"Lost focus before {chord}")
+            pause(1.5)
+            desktop.capture(f"contrast-{chord.lower()}")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after contrast changes")
+        wait_until(lambda: not desktop.windows(), "A contrast test window leaked")
+    print("Verified live high contrast, palette restoration, preserved accent and keyboard focus")
+
+
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
-           schedule=False, editor=False, language=False, wallpapers=None, scaling=False):
+           schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1142,6 +1202,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if contrast:
+            return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
         if wallpapers:
@@ -1288,6 +1350,8 @@ if __name__ == "__main__":
                         help="exercise user locale and XKB preferences in a temporary home")
     parser.add_argument("--scale-editor", action="store_true",
                         help="exercise desktop scale preferences in a temporary home")
+    parser.add_argument("--contrast-fixture", action="store_true",
+                        help="toggle high contrast in Settings and check both native clients")
     parser.add_argument("--wallpaper-editor", type=Path, metavar="DIR",
                         help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -1303,7 +1367,7 @@ if __name__ == "__main__":
     if args.live_scale and not args.qt_compositor:
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
-                     args.language_editor, args.wallpaper_editor, args.scale_editor,
+                     args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
@@ -1319,4 +1383,4 @@ if __name__ == "__main__":
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
-                   args.wallpaper_editor, args.scale_editor)
+                   args.wallpaper_editor, args.scale_editor, args.contrast_fixture)

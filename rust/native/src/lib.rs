@@ -1,6 +1,7 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
 #![deny(unsafe_code)]
 pub mod compatibility;
+mod contrast;
 pub mod preferences;
 mod thumbnail;
 pub use thumbnail::Thumbnail;
@@ -71,6 +72,7 @@ use tokens::*;
 pub struct Theme {
     pub dark: bool,
     pub reduced: bool,
+    pub high_contrast: bool,
     pub accent: Option<u32>,
 }
 impl Theme {
@@ -100,7 +102,8 @@ impl Theme {
         let mut schedule = None;
         for data in sources {
             // Preserve SDK fallback colors and motion. Like the installed
-            // desktop, take the whole schedule from the most specific file.
+            // desktop, take contrast and the schedule from the most specific file.
+            theme.high_contrast = false;
             theme.merge(data.as_ref());
             schedule = Some(schedule::Daily::parse(data.as_ref(), schedule::DARK));
         }
@@ -115,6 +118,7 @@ impl Theme {
             let enabled = matches!(v, "true" | "TRUE" | "1" | "yes" | "on");
             match key.trim() {
                 "dark" => self.dark = enabled,
+                "high_contrast" => self.high_contrast = matches!(v, "true" | "TRUE" | "1" | "yes"),
                 "reduced_motion" => self.reduced = enabled,
                 "accent"
                     if v.starts_with('#')
@@ -128,11 +132,21 @@ impl Theme {
         }
     }
     pub fn color(self, p: Pair) -> Color {
+        let p = if self.high_contrast {
+            contrast::resolve(p)
+        } else {
+            p
+        };
         let [a, r, g, b] = p.channel(self.dark).to_be_bytes();
         Color::from_rgba8(r, g, b, a)
     }
     pub fn focus(self) -> Pair {
-        self.accent.map_or(ACCENT, |v| Pair(v, v))
+        let accent = self.accent.map_or(ACCENT, |v| Pair(v, v));
+        if self.high_contrast {
+            contrast::focus(accent, self.dark)
+        } else {
+            accent
+        }
     }
 }
 
@@ -272,7 +286,7 @@ impl Frame<'_> {
                 &path,
                 &paint,
                 &Stroke {
-                    width: 0.5,
+                    width: if self.theme.high_contrast { 1. } else { 0.5 },
                     ..Default::default()
                 },
                 self.transform(),
@@ -282,7 +296,7 @@ impl Frame<'_> {
     }
     pub fn card(&mut self, area: Area, hero: bool) {
         self.rect(area, R_SM, TILE, Some(HAIR_SOFT));
-        if hero {
+        if hero && !self.theme.high_contrast {
             let paint = Paint {
                 shader: LinearGradient::new(
                     Point::from_xy(0., area.1 + area.3 * 0.5),
@@ -480,6 +494,7 @@ mod tests {
             Theme {
                 dark: false,
                 reduced: true,
+                high_contrast: false,
                 accent: Some(0xffa34fbc)
             }
         );

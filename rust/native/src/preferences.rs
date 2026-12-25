@@ -15,6 +15,7 @@ use std::{
 pub enum Preference {
     Dark(bool),
     ReducedMotion(bool),
+    HighContrast(bool),
     Accent([u8; 3]),
 }
 
@@ -74,6 +75,7 @@ impl Preference {
                     ("dark_schedule", "0".into()),
                 ],
                 Self::ReducedMotion(on) => vec![("reduced_motion", u8::from(on).to_string())],
+                Self::HighContrast(on) => vec![("high_contrast", u8::from(on).to_string())],
                 Self::Accent([r, g, b]) => vec![("accent", format!("#{r:02X}{g:02X}{b:02X}"))],
             })
         })
@@ -182,6 +184,14 @@ mod tests {
         theme.merge(&saved);
         assert!(theme.dark && theme.reduced);
         assert_eq!(theme.accent, Some(0xff01caff));
+        for on in [true, false] {
+            Preference::HighContrast(on).write_to(&path).unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("{saved}high_contrast={}\n", u8::from(on))
+            );
+        }
+        let saved = fs::read_to_string(&path).unwrap();
         let link = dir.join("link");
         symlink(&path, &link).unwrap();
         assert!(Preference::Dark(false).write_to(&link).is_err());

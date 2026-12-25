@@ -37,16 +37,7 @@ fn content_point((x, y): (f32, f32), fit: f32) -> (f32, f32) {
 }
 
 fn accent_ink(background: u32) -> Pair {
-    let [_, r, g, b] = background.to_be_bytes();
-    let linear = |v: u8| {
-        let v = f32::from(v) / 255.;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    let luminance = super::contrast::luminance(background);
     // Pick whichever ink gives higher contrast on the user's actual swatch.
     if (luminance + 0.05).powi(2) > 0.05 * 1.05 {
         Pair(WINDOW_INK.0, WINDOW_INK.0)
@@ -459,10 +450,16 @@ impl Input {
             TRACK
         };
         f.rect(Area(x + w - 56., y - 12., 44., 24.), R_PILL, color, None);
+        let knob = if f.theme.high_contrast && (!enabled || on) {
+            let color = super::contrast::resolve(color);
+            accent_ink(color.channel(f.theme.dark))
+        } else {
+            KNOB
+        };
         f.rect(
             Area(x + w - if on { 34. } else { 54. }, y - 10., 20., 20.),
             R_PILL,
-            KNOB,
+            knob,
             None,
         );
     }
@@ -1340,7 +1337,7 @@ mod tests {
         let reduced = Theme {
             dark: true,
             reduced: true,
-            accent: None,
+            ..Theme::default()
         };
         let mut input = Input::default();
         let btn = Action::Close;
@@ -1510,7 +1507,7 @@ mod tests {
         let dark_reduced = Theme {
             dark: true,
             reduced: true,
-            accent: None,
+            ..Theme::default()
         };
         let mut dark_input = Input::default();
         let dark_idle = sample_luma(&mut r, &mut dark_input, dark_reduced);
