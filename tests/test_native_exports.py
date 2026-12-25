@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK = "2160be198d3241ec7c64f97756c22450630818e1"
+SDK = "ccb9753258d378a649d209869935b236f8e1027b"
 URL = "https://github.com/Finn-Technologies/FinnOS-SDK"
 
 

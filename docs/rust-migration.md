@@ -1,5 +1,48 @@
 # Rust migration and verification
 
+## Resume the ecosystem migration here
+
+Read AGENTS.md first. Fetch each main and preserve newer changes. The companion
+revisions are SDK `ccb9753`, Settings `5c80365`, Calculator `e878805` and
+System UI `daab4de` (terminal only). Keep the production registry and
+components.lock intact until each replacement passes installed tests.
+
+- [x] Native Settings now shows read-only link state and addresses, refresh
+  and paging. Calculator supports caret movement, Shift selection, replacement,
+  cut and a revised keypad. The VTE preview uses Ctrl+Shift+C/V.
+  Host locked client tests, strict targeted Clippy and frozen export builds
+  passed. The earlier host suite ran 642 tests with 40 skips.
+- [x] ARM64 Linux review build passed 283 Rust tests with one ignored.
+  Separate GTK shell input passed with US and German layouts. Sway tests
+  verified Calculator selection and clipboard transfers to an independent
+  reader and focused VTE, including cleanup. Light and dark region checks
+  passed. Repeat on the published revisions after the SDK pin change.
+- [ ] First reproduce the installed ARM64 compositor fault below with symbols.
+  Test each registry app alone and together, including Elaris and Xwayland.
+  Check GPU initialization, fonts, automount, missing NetworkManager and
+  interactive setup. Complete x86_64 builds and run clean installs on both
+  architectures. Virtual outputs and firmware handoff checks cover only
+  part of the installed system.
+- [ ] Inspect the [Figma source](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63)
+  directly in the UI. Check Settings 20:64, sidebar 21:131 (250×500),
+  content 21:119 (550×500), Sound 71:54, launcher 144:169, Control Center
+  11:19 and Search 4:226, then all remaining frames, properties, components
+  and interaction states. Compare new VM captures with the baselines below
+  and Figma at matching scales. Iterate to visual and motion parity.
+  Where frames are missing, open the closest macOS app and reproduce its
+  layout and behavior with Finn SDK controls. Only Calculator has had this
+  macOS comparison in this pass.
+- [ ] Finish every row in [Remaining parity gates](#remaining-parity-gates),
+  including the Rust compositor, shell, SDK, all Settings pages and apps,
+  session, hardware, services, tools, boot and compatibility layers. Use
+  disposable disks for installer, first boot, updates, rollback and recovery.
+  Preserve security boundaries and regression fixes. Measure launch, frames,
+  animations and memory against the previous runs. Sync standalone and
+  integrated repos at each verified milestone. Switch production builds,
+  packaging and registry one component at a time. Remove obsolete Finn-owned
+  C++, Qt, QML and GTK code only after parity and regression tests on fresh
+  ARM64 and x86_64 installations. Retain external runtime dependencies.
+
 ## Virtual seat and clipboard
 
 - [x] On ARM64 the GTK preview now binds a keyboard after the compositor
@@ -20,7 +63,7 @@
   symbolic caller. Neither trace establishes a root cause. Keep the installed
   path and the virtual seat results separate.
 
-## Native integration checkpoint
+## Native integration checkpoint (historical)
 
 - [x] Start `codex/native-integration` at upstream FinnOS `89bcde3`, including
   `1b67577` and three subsequent firmware changes. The upstream
@@ -101,7 +144,7 @@
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [ ] About, Sound and Appearance have native views. Five sidebar destinations and the full Sound and Appearance buttons request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
+- [ ] About, Sound, Network and Appearance have native views. Four sidebar destinations and the full Network, Sound and Appearance buttons request the existing Settings through the user broker with one `--page=KEY` argument. The live ARM64 Display handoff passed. Check the other destinations. Keep the existing app registered. Additional pages, translation, assistive technology, font fallback and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
 ### Sound
@@ -143,8 +186,8 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native About, Sound, Appearance and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
-| Calculator | Expression parser, repeated equals and read-only error history | Editable selection, keyboard layouts, immediate arithmetic, accessibility and localization |
+| Settings | Native About, Sound, Appearance, Network snapshot and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
+| Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
 | Notes, Viewer, Capture and Monitor | No production substitution | Document persistence, PDF and print workflow, recording permissions, telemetry and process actions |
@@ -220,7 +263,7 @@ Do not overwrite its diverging implementation with the integration copy.
 - [x] Deliver authenticated desktop pointer and key requests to the matching
   Wayland resources. Respect surface input masks, handle minimize and focus,
   and commit maximized or restored bounds after acknowledgement and a matching
-  buffer. The virtual keyboard needs xkbcli and currently uses the US layout.
+  buffer. The virtual keyboard needs xkbcli and supports `--layout` and `--variant`.
   This path exercises the software output only.
 - [x] Run the following as a non-root Linux user with xkbcli installed. The
   harness creates its own Wayland display, runtime, login marker and user

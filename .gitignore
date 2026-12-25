@@ -51,6 +51,7 @@
 /tests/unit/test_catalog_watch
 /tests/unit/test_display_modes
 /tests/unit/test_accounts
+/tests/unit/test_calc_engine
 /tests/unit/test_unlock_command
 /tests/unit/test_login_session
 *.dSYM/

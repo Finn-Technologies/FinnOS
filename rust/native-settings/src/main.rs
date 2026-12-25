@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod appearance;
 mod facts;
+mod network;
 mod sound;
 use facts::Facts;
 use finn_native::{
@@ -25,6 +26,7 @@ const PAGES: [(&str, &str, &str, Pair); 8] = [
     ("About", "about", "Wifi1", NETWORK_BADGE),
 ];
 const SEARCH: usize = PAGES.len();
+const NETWORK: usize = 2;
 const APPEARANCE: usize = 4;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
@@ -34,6 +36,7 @@ struct Settings {
     facts: Facts,
     page: usize,
     audio: sound::Sound,
+    network: network::Network,
     query: String,
     menu: bool,
     saving: bool,
@@ -46,6 +49,7 @@ impl Settings {
             facts: Facts::read(),
             page: ABOUT,
             audio: sound::Sound::default(),
+            network: network::Network::default(),
             query: String::new(),
             menu: false,
             saving: false,
@@ -129,13 +133,20 @@ impl Settings {
         let second = first + col + 10.;
         let height = if single { 70. } else { 150. };
         f.card(Area(first, 64., col, height), true);
-        let x = first + (col * 0.5 - 94.).max(10.);
         let cy = 64. + height * 0.5;
         let (name, version) = &self.facts.system;
         let is_finn = name.eq_ignore_ascii_case("FinnOS");
+        let mark = if is_finn { 32. } else { 0. };
+        let suffix = if version.is_empty() {
+            0.
+        } else {
+            4. + f.measure(version, SECTION)
+        };
+        let group = mark + f.measure(name, SECTION) + suffix;
+        let x = first + ((col - group) * 0.5).max(10.);
         let text_x = if is_finn {
             f.icon("Light", x, cy - 11.);
-            x + 32.
+            x + mark
         } else {
             x
         };
@@ -189,7 +200,11 @@ impl Settings {
 impl Client for Settings {
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;
-        let sidebar = if compact { 0. } else { (w * 0.3125).min(250.) };
+        let sidebar = if compact {
+            0.
+        } else {
+            (w * 0.3125).round().min(250.)
+        };
         let show_nav = !compact || self.menu;
         f.window_glass(w, h, (!compact || !self.menu).then_some(sidebar));
         i.chrome(f, w);
@@ -222,6 +237,7 @@ impl Client for Settings {
         if !compact || !self.menu {
             f.label(
                 match self.page {
+                    NETWORK => "Network",
                     SOUND => "Sound",
                     APPEARANCE => "Appearance",
                     _ => "About this device",
@@ -232,7 +248,10 @@ impl Client for Settings {
                 w - sidebar - 24.,
                 WINDOW_INK,
             );
-            if self.page == APPEARANCE {
+            if self.page == NETWORK {
+                self.network
+                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            } else if self.page == APPEARANCE {
                 appearance::paint(f, i, sidebar, w - sidebar, self.pending.is_some());
             } else if self.page == SOUND {
                 self.audio
@@ -273,6 +292,10 @@ impl Client for Settings {
             i.focus = Action::Control(SEARCH);
             return;
         }
+        if self.page == NETWORK && id > MENU && id != network::MORE {
+            self.network.activate(id);
+            return;
+        }
         if self.page == SOUND && id > MENU && id != sound::MORE {
             self.audio.activate(id);
             return;
@@ -295,17 +318,19 @@ impl Client for Settings {
         }
         let more = matches!(
             (self.page, id),
-            (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
+            (NETWORK, network::MORE) | (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
         );
         if id == SEARCH || self.pending.is_some() || (!more && !self.matches(id)) {
             return;
         }
         self.error = None;
-        if matches!(id, ABOUT | SOUND | APPEARANCE) {
+        if matches!(id, NETWORK | ABOUT | SOUND | APPEARANCE) && !more {
             self.page = id;
             self.menu = false;
             self.query.clear();
-            if id == SOUND {
+            if id == NETWORK {
+                self.network.refresh()
+            } else if id == SOUND {
                 self.audio.refresh()
             } else if id == ABOUT {
                 self.facts = Facts::read();
@@ -324,12 +349,12 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
-        let audio_changed = self.audio.poll();
+        let device_changed = self.audio.poll() | self.network.poll();
         let Some(rx) = &self.pending else {
-            return audio_changed;
+            return device_changed;
         };
         match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return audio_changed,
+            Err(mpsc::TryRecvError::Empty) => return device_changed,
             Err(_) => self.error = Some("Session request interrupted".into()),
             Ok(result) => self.error = result.err(),
         }
@@ -443,6 +468,37 @@ mod tests {
             assert_eq!(i.hit(22., 79.), Action::Control(SEARCH));
         }
     }
+    #[test]
+    fn about_centers_the_actual_system_label_at_each_scale() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut settings = Settings::new();
+        for (name, version) in [("FinnOS", "rolling"), ("Guest", ""), ("Guest", "Preview")] {
+            settings.facts.system = (name.into(), version.into());
+            for scale in [1., 1.25, 2.] {
+                let mut frame = renderer
+                    .frame(
+                        (800. * scale) as u32,
+                        (500. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                settings.about(&mut frame, 250., 550.);
+                let mut ink = ((270. * scale) as u32..(512. * scale) as u32).filter(|&x| {
+                    ((122. * scale) as u32..(156. * scale) as u32)
+                        .any(|y| frame.pixels.pixel(x, y).unwrap().red() < 150)
+                });
+                let left = ink.next().unwrap();
+                let right = ink.next_back().unwrap();
+                let center = (left + right + 1) as f32 / (2. * scale);
+                assert!(
+                    (center - 391.).abs() < 3.,
+                    "{name} {version} at {scale} centered on {center}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn compact_search_and_keyboard_return_to_detail() {
         let mut r = Renderer::new().unwrap();

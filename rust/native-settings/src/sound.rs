@@ -136,6 +136,9 @@ impl Sound {
         let w = width - 2. * SP_3;
         let row_height = 32.;
         f.card(Area(x, 64., w, row_height * 5.), false);
+        let status = "Unavailable";
+        let status_width = f.measure(status, LABEL).ceil();
+        let status_x = x + w - 10. - status_width;
         // No interface sound service or packaged alerts exist. Disabled rows have no input targets.
         for (n, title) in [
             "Alert sound",
@@ -148,8 +151,8 @@ impl Sound {
         .enumerate()
         {
             let y = 64. + row_height * (n as f32 + 0.5);
-            f.label(title, x + 10., y, LABEL, w - 108., WINDOW_HINT);
-            f.label("Unavailable", x + w - 85., y, LABEL, 78., WINDOW_CAPTION);
+            f.label(title, x + 10., y, LABEL, status_x - x - 20., WINDOW_HINT);
+            f.label(status, status_x, y, LABEL, status_width, WINDOW_CAPTION);
             if n < 4 {
                 f.rect(
                     Area(x + 1., y + row_height * 0.5, w - 2., 0.5),

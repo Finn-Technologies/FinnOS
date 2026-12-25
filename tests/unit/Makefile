@@ -64,7 +64,7 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_efi_initrd test_store test_app_suggest test_shell_dock test_catalog_watch test_macos_menu_bar \
                 test_accounts test_unlock_command test_login_session test_macbook_profile \
-                test_apple_silicon_profile test_display_insets
+                test_apple_silicon_profile test_display_insets test_calc_engine
 
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.
@@ -279,6 +279,11 @@ test_app_suggest: test_app_suggest.cpp ../../src/compat/app_suggest.cpp \
 		../../src/compat/app_suggest.hpp ../../src/common/paths.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) $(REGEX_WARNING) -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
 
+test_calc_engine: test_calc_engine.cpp ../../apps/calculator/calc_engine.cpp \
+		../../apps/calculator/calc_engine.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../apps/calculator -o $@ test_calc_engine.cpp \
+		../../apps/calculator/calc_engine.cpp
+
 run: $(BINS)
 ifneq ($(filter test_popover_blur,$(BINS)),)
 	./test_popover_blur
@@ -320,6 +325,7 @@ endif
 	./test_macbook_profile
 	./test_apple_silicon_profile
 	./test_display_insets
+	./test_calc_engine
 	python3 test_tokens.py
 
 clean:

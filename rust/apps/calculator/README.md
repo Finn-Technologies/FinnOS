@@ -16,8 +16,11 @@ system Calculator installed.
 - Ctrl+H shows the last 50 calculations. Page Up and Page Down move through
   the list. Select a successful result to recall it. Error rows are read-only.
 - MC, MR, M+ and M− operate on an in-memory register. AC preserves memory.
-- Ctrl+C or Copy offers the entire readout on a Wayland seat with a data
-  device. The control is inactive without that capability.
+- Use Left, Right, Home and End to position the caret. Hold Shift to select
+  a range. Ctrl+A selects all. Backspace and
+  Delete remove the selection or the adjacent character.
+- Ctrl+C or Copy offers selected text or the entire readout on a Wayland
+  seat with a data device. Ctrl+X cuts selected text when Copy is available. The control is inactive without that capability.
 
 ## Build and test
 

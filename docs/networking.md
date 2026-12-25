@@ -2,6 +2,8 @@
 
 FinnOS manages all wired, wireless, and VPN connections through **NetworkManager** (`nmcli` / D-Bus via `src/system/desktop_services`) and exposes configuration in **Settings → Network** and three focused CLI helpers.
 
+The native Settings preview reads link states and addresses with `ip -brief address show`. A link state cannot establish internet connectivity. Configuration opens full Settings through the user session broker.
+
 ---
 
 ## 1. Wi-Fi & Hidden / Enterprise Networks (`tools/finn-wifi-join`)

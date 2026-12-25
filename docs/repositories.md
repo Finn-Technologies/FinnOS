@@ -64,7 +64,7 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 Settings also exports `rust/native-settings` as a separate workspace.
 Calculator exports the `rust/apps/calculator` library and executable with
 the `rust/native-calculator` review binary in its own workspace. Each native
-workspace has a lockfile. Upstream SDK `2160be1` supplies the GTK-free client
+workspace has a lockfile. Upstream SDK `ccb9753` supplies the GTK-free client
 dependencies. The integrated checkout keeps local paths for offline builds.
 The standalone GTK Settings workspace has an older independent pin.
 

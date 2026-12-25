@@ -31,7 +31,7 @@ for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
         exit 1
     fi
 done
-install -m644 LICENSE NOTICE CREDITS rust/Cargo.lock tests/check-native-{captures,wayland}.py \
+install -m644 LICENSE NOTICE CREDITS rust/Cargo.lock tests/check-native-{captures,wayland,terminal,clipboard}.py tests/clipboard-reader.c \
     tests/check-native-calculator.sh tests/bench-native-windows.py "$stage/"
 cat >"$stage/README.md" <<'GUIDE'
 # Native Wayland review
@@ -59,12 +59,16 @@ uses Sway, wtype, grim and wl-paste in a new headless session.
 bash check-native-calculator.sh bin/finn-calculator-native clipboard
 ```
 
-The native compositor has no hardware output or clipboard support.
+To test regular clipboard ownership and transfers in the software compositor
+with a C compiler and an independent Wayland reader, run
+`python3 check-native-clipboard.py bin --no-terminal`. The optional GTK
+terminal stage requires a separate desktop preview and VTE runtime.
+The native compositor has no hardware output, primary selection or drag-and-drop.
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.
 GUIDE
-(cd "$stage" && LC_ALL=C sha256sum bin/* *.py *.sh *.md LICENSE NOTICE CREDITS Cargo.lock >SHA256SUMS)
+(cd "$stage" && LC_ALL=C sha256sum bin/* *.c *.py *.sh *.md LICENSE NOTICE CREDITS Cargo.lock >SHA256SUMS)
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
     -C "$work" -cf - "$name" | gzip -n -1 >"$work/$name.tar.gz"
 mv "$work/$name.tar.gz" "$dest/"

@@ -1,0 +1,716 @@
+#!/usr/bin/env python3
+"""End-to-end Wayland clipboard transfer and ownership cleanup regression on Linux."""
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import runpy
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+WAYLAND_HARNESS = runpy.run_path(str(Path(__file__).with_name("check-native-wayland.py")))
+TERMINAL_HARNESS = runpy.run_path(str(Path(__file__).with_name("check-native-terminal.py")))
+
+process = WAYLAND_HARNESS["process"]
+wait_until = WAYLAND_HARNESS["wait_until"]
+connected = WAYLAND_HARNESS["connected"]
+Desktop = WAYLAND_HARNESS["Desktop"]
+click = WAYLAND_HARNESS["click"]
+verify_trace = TERMINAL_HARNESS["verify_trace"]
+
+UTF8_MIME = "text/plain;charset=utf-8"
+READER_TITLE = "Clipboard Reader"
+READER_SOURCE = Path(__file__).with_name("clipboard-reader.c")
+
+
+def resolve_compiler(explicit):
+    if explicit:
+        return explicit
+    env_cc = os.environ.get("CC")
+    if env_cc:
+        return env_cc
+    for candidate in ("cc", "gcc", "clang"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    raise RuntimeError("No C compiler found to build tests/clipboard-reader.c")
+
+
+def build_reader(compiler, dest):
+    if not READER_SOURCE.is_file():
+        raise RuntimeError(f"Missing clipboard reader source: {READER_SOURCE}")
+    cmd = [
+        compiler,
+        "-std=c11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        str(READER_SOURCE),
+        "-o",
+        str(dest),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Failed to compile {READER_SOURCE} with {compiler}:\n"
+            f"{result.stdout}{result.stderr}"
+        )
+    return dest
+
+
+def count_in(log_path, needle):
+    if not log_path.exists():
+        return 0
+    return log_path.read_text(errors="replace").count(needle)
+
+
+class ClipboardReader:
+    def __init__(self, proc, diag):
+        self.proc = proc
+        self.diag = diag
+        ready = self._readline("startup")
+        if ready != "READY":
+            raise RuntimeError(f"Unexpected clipboard-reader startup line '{ready}'\n{self.diag()}")
+
+    def _readline(self, context):
+        if not select.select([self.proc.stdout], [], [], 20)[0]:
+            raise RuntimeError(f"Timed out waiting for clipboard-reader ({context})\n{self.diag()}")
+        line = self.proc.stdout.readline()
+        if not line:
+            rc = self.proc.poll()
+            raise RuntimeError(
+                f"clipboard-reader closed stdout during {context} (rc={rc})\n{self.diag()}"
+            )
+        return line.rstrip("\r\n")
+
+    def cmd(self, text):
+        if self.proc.poll() is not None:
+            raise RuntimeError(
+                f"clipboard-reader exited before '{text}' (rc={self.proc.returncode})\n{self.diag()}"
+            )
+        print(text, file=self.proc.stdin, flush=True)
+        return self._readline(text)
+
+    def status(self):
+        line = self.cmd("STATUS")
+        if not line.startswith("STATUS "):
+            raise RuntimeError(f"Malformed STATUS reply '{line}'\n{self.diag()}")
+        fields = {}
+        for token in line[7:].split():
+            key, _, val = token.partition("=")
+            fields[key] = val
+        mimes = [] if fields.get("mimes", "-") == "-" else fields["mimes"].split(",")
+        return dict(
+            focused=fields["focused"] == "1",
+            offer=int(fields["offer"]),
+            has_source=fields["has_source"] == "1",
+            cancelled=int(fields["cancelled"]),
+            sends=int(fields["sends"]),
+            mimes=mimes,
+        )
+
+    def read(self, mime=UTF8_MIME):
+        line = self.cmd(f"READ {mime}")
+        if line == "NO_OFFER":
+            return None
+        if line == "TIMEOUT":
+            raise RuntimeError(f"Clipboard transfer timed out for {mime}\n{self.diag()}")
+        if not line.startswith("DATA "):
+            raise RuntimeError(f"Unexpected READ reply '{line}'\n{self.diag()}")
+        payload = line[5:]
+        return b"" if payload == "-" else bytes.fromhex(payload)
+
+    def claim(self, text):
+        encoded = text.encode("utf-8").hex() if text else "-"
+        line = self.cmd(f"CLAIM {encoded}")
+        if not line.startswith("CLAIMED "):
+            raise RuntimeError(f"Unexpected CLAIM reply '{line}'\n{self.diag()}")
+        return int(line.split()[1])
+
+    def destroy_source(self):
+        line = self.cmd("DESTROY_SOURCE")
+        if line != "DESTROYED":
+            raise RuntimeError(f"Unexpected DESTROY_SOURCE reply '{line}'\n{self.diag()}")
+
+    def quit(self):
+        line = self.cmd("QUIT")
+        if line != "BYE":
+            raise RuntimeError(f"Unexpected QUIT reply '{line}'\n{self.diag()}")
+        rc = self.proc.wait(timeout=10)
+        if rc != 0:
+            raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
+
+
+def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle):
+    os.chmod(root, 0o700)
+    marker = root / "login-user"
+    marker.write_text(f"review\n{os.getuid()}\n")
+    path = root / "wayland"
+    reader_bin = build_reader(compiler, root / "clipboard-reader")
+
+    env = dict(
+        os.environ,
+        HOME=str(root),
+        XDG_RUNTIME_DIR=str(root),
+        WAYLAND_DISPLAY=str(path),
+        FINN_WAYLAND_SOCK=str(path),
+    )
+    server_cmd = [
+        bin_dir / "finn-comp-rs",
+        "--headless",
+        "--socket",
+        path,
+        "--state-dir",
+        root,
+        "--login-marker",
+        marker,
+        "--width",
+        "1280",
+        "--height",
+        "832",
+        "--light",
+    ]
+
+    comp_log = root / "compositor.log"
+    calc_log = root / "calculator.log"
+    reader_err = root / "reader.err"
+    term_out = root / "terminal.out"
+    term_err = root / "terminal.err"
+
+    def diag():
+        parts = []
+        for label, log in (
+            ("reader.err", reader_err),
+            ("calculator.log", calc_log),
+            ("terminal.err", term_err),
+            ("terminal.out", term_out),
+            ("compositor.log", comp_log),
+        ):
+            if log.exists():
+                body = log.read_text(errors="replace").strip()
+                if body:
+                    lines = body.splitlines()
+                    if len(lines) > 80:
+                        body = "\n".join(lines[-80:])
+                    parts.append(f"--- {label} ---\n{body}")
+        return "\n".join(parts)
+
+    def wait_checked(check, message):
+        try:
+            wait_until(check, message)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{exc}\n{diag()}") from None
+
+    def pause(seconds):
+        time.sleep(max(seconds, settle))
+
+    with contextlib.ExitStack() as stack:
+        comp_fh = stack.enter_context(comp_log.open("w"))
+        stack.enter_context(process(server_cmd, env, stdout=comp_fh, stderr=subprocess.STDOUT))
+        wait_checked(lambda: connected(path), "No compositor listener")
+
+        mcp = stack.enter_context(
+            process(
+                [bin_dir / "finn-mcp"],
+                env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        )
+        desktop = Desktop(mcp, root, 1)
+
+        def window_by_id(wid):
+            for win in desktop.windows():
+                if win["id"] == wid:
+                    return win
+            return None
+
+        def focus_window(wid, label):
+            desktop.act(dict(action="focus", id=wid))
+            wait_checked(
+                lambda: any(w["id"] == wid and w["focused"] for w in desktop.windows()),
+                f"{label} did not receive focus",
+            )
+            # Allow secondary client Wayland queues (such as smithay-clipboard) to consume Enter.
+            time.sleep(max(0.25, settle * 0.25))
+
+        calc_fh = stack.enter_context(calc_log.open("w"))
+        calc = stack.enter_context(
+            process([calc_bin], dict(env, WAYLAND_DEBUG="client"), stderr=calc_fh)
+        )
+        wait_checked(
+            lambda: len(desktop.windows()) == 1
+            and desktop.windows()[0]["title"] == "Calculator"
+            and desktop.windows()[0]["focused"],
+            "Calculator window did not map and gain focus",
+        )
+        calc_id = desktop.windows()[0]["id"]
+        pause(0.8)
+
+        # Stage 1: Calculator Ctrl+C transfer to an independent real Wayland client.
+        set_sel = count_in(calc_log, ".set_selection(")
+        desktop.act(
+            dict(action="type", text="2+3*4"),
+            dict(action="key", chord="Enter"),
+            dict(action="key", chord="Ctrl+C"),
+        )
+        wait_checked(
+            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            "Calculator Ctrl+C did not call wl_data_device.set_selection",
+        )
+
+        reader_err_fh = stack.enter_context(reader_err.open("w"))
+        reader_proc = stack.enter_context(
+            process(
+                [reader_bin, "--title", READER_TITLE],
+                env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=reader_err_fh,
+                text=True,
+            )
+        )
+        reader = ClipboardReader(reader_proc, diag)
+        wait_checked(
+            lambda: any(w["title"] == READER_TITLE and w["focused"] for w in desktop.windows()),
+            "Clipboard reader window did not map and gain focus",
+        )
+        reader_id = next(w["id"] for w in desktop.windows() if w["title"] == READER_TITLE)
+
+        wait_checked(
+            lambda: (st := reader.status())["focused"]
+            and st["offer"] != 0
+            and UTF8_MIME in st["mimes"],
+            "Reader did not receive UTF-8 clipboard offer on focus",
+        )
+        calc_sends = count_in(calc_log, ".send(")
+        payload = reader.read(UTF8_MIME)
+        if payload != b"14":
+            raise RuntimeError(f"Expected b'14' from Calculator Ctrl+C, got {payload!r}\n{diag()}")
+        wait_checked(
+            lambda: count_in(calc_log, ".send(") > calc_sends,
+            "Calculator did not serve wl_data_source.send for Ctrl+C transfer",
+        )
+        unsupported = reader.read("image/png")
+        if unsupported != b"":
+            raise RuntimeError(
+                f"Expected empty EOF for unsupported MIME image/png, got {unsupported!r}\n{diag()}"
+            )
+
+        # Stage 2: Focus-loss revocation and Calculator native Copy button click (pointer serial).
+        focus_window(calc_id, "Calculator")
+        wait_checked(
+            lambda: (st := reader.status())["offer"] == 0 and not st["focused"],
+            "Reader retained clipboard offer after losing keyboard focus",
+        )
+
+        calc_win = window_by_id(calc_id)
+        copy_x = calc_win["x"] + calc_win["width"] - 128
+        copy_y = calc_win["y"] + 20
+        set_sel = count_in(calc_log, ".set_selection(")
+        calc_cancels = count_in(calc_log, ".cancelled(")
+        desktop.act(
+            dict(action="key", chord="Escape"),
+            dict(action="type", text="9-2"),
+            dict(action="key", chord="Enter"),
+            dict(action="key", chord="Enter"),
+            dict(action="wait", ms=150),
+            click(copy_x, copy_y),
+        )
+        wait_checked(
+            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            "Calculator native Copy button click did not set selection",
+        )
+        wait_checked(
+            lambda: count_in(calc_log, ".cancelled(") > calc_cancels,
+            "Previous Calculator wl_data_source was not cancelled on replacement",
+        )
+        focus_window(reader_id, READER_TITLE)
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+            "Reader did not receive offer after native Copy button click",
+        )
+        payload = reader.read(UTF8_MIME)
+        if payload != b"5":
+            raise RuntimeError(
+                f"Expected b'5' from repeated equals + native Copy button, got {payload!r}\n{diag()}"
+            )
+
+        # Stage 3: Bidirectional ownership takeover, UTF-8 payload, and Calculator error readout.
+        calc_cancels = count_in(calc_log, ".cancelled(")
+        prev_offer = reader.status()["offer"]
+        sample = "finn-clip-check-\u2713"
+        reader.claim(sample)
+        wait_checked(
+            lambda: count_in(calc_log, ".cancelled(") > calc_cancels,
+            "Calculator data source was not cancelled when independent reader claimed ownership",
+        )
+        wait_checked(
+            lambda: (st := reader.status())["has_source"]
+            and st["offer"] not in (0, prev_offer),
+            "Reader did not observe its own active selection",
+        )
+        payload = reader.read(UTF8_MIME)
+        if payload != sample.encode("utf-8"):
+            raise RuntimeError(
+                f"Expected UTF-8 sample {sample.encode('utf-8')!r}, got {payload!r}\n{diag()}"
+            )
+        if reader.status()["sends"] < 1:
+            raise RuntimeError(f"Reader did not record wl_data_source.send\n{diag()}")
+
+        focus_window(calc_id, "Calculator")
+        set_sel = count_in(calc_log, ".set_selection(")
+        reader_cancels = reader.status()["cancelled"]
+        desktop.act(
+            dict(action="key", chord="Escape"),
+            dict(action="type", text="1/0"),
+            dict(action="key", chord="Enter"),
+            dict(action="key", chord="Ctrl+C"),
+        )
+        wait_checked(
+            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            "Calculator error readout Ctrl+C did not set selection",
+        )
+        wait_checked(
+            lambda: (st := reader.status())["cancelled"] > reader_cancels and not st["has_source"],
+            "Reader data source was not cancelled when Calculator reclaimed ownership",
+        )
+        focus_window(reader_id, READER_TITLE)
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+            "Reader did not receive Calculator error selection",
+        )
+        payload = reader.read(UTF8_MIME)
+        if payload != b"Cannot divide by zero":
+            raise RuntimeError(
+                f"Expected b'Cannot divide by zero', got {payload!r}\n{diag()}"
+            )
+
+        # Stage 4: Paste Calculator result directly into focused GTK VTE when available.
+        vte_verified = False
+        if terminal_bin is not None:
+            focus_window(calc_id, "Calculator")
+            set_sel = count_in(calc_log, ".set_selection(")
+            desktop.act(
+                dict(action="key", chord="Escape"),
+                dict(action="type", text="2+3*4"),
+                dict(action="key", chord="Enter"),
+                dict(action="key", chord="Ctrl+C"),
+            )
+            wait_checked(
+                lambda: count_in(calc_log, ".set_selection(") > set_sel,
+                "Calculator did not offer 14 before GTK VTE paste",
+            )
+
+            term_env = dict(
+                env,
+                GDK_BACKEND="wayland",
+                G_DEBUG="fatal-criticals",
+                WAYLAND_DEBUG="client",
+            )
+            if vte_lib_dir is not None:
+                prior = term_env.get("LD_LIBRARY_PATH", "")
+                term_env["LD_LIBRARY_PATH"] = (
+                    f"{vte_lib_dir}:{prior}" if prior else str(vte_lib_dir)
+                )
+            term_out_fh = stack.enter_context(term_out.open("w"))
+            term_err_fh = stack.enter_context(term_err.open("w"))
+            term = stack.enter_context(
+                process(
+                    [terminal_bin, "terminal"],
+                    term_env,
+                    cwd=root,
+                    stdout=term_out_fh,
+                    stderr=term_err_fh,
+                )
+            )
+
+            def terminal_mapped():
+                if term.poll() is not None:
+                    raise RuntimeError(
+                        f"GTK VTE terminal exited early with {term.returncode}\n{diag()}"
+                    )
+                return any(w["title"] == "Terminal" and w["focused"] for w in desktop.windows())
+
+            wait_checked(terminal_mapped, "GTK VTE terminal did not map and gain focus")
+            pause(0.8)
+            if term.poll() is not None:
+                raise RuntimeError(
+                    f"GTK VTE terminal exited before paste with {term.returncode}\n{diag()}"
+                )
+
+            term_win = next(w for w in desktop.windows() if w["title"] == "Terminal")
+            cx = term_win["x"] + term_win["width"] // 2
+            cy = term_win["y"] + (term_win["height"] * 2) // 3
+            ready_file = root / "vte-ready.txt"
+            paste_ready = root / "vte-paste-ready"
+            pasted_file = root / "vte-pasted.txt"
+
+            desktop.act(
+                click(cx, cy),
+                dict(action="wait", ms=200),
+                dict(action="type", text="printf ready > vte-ready.txt"),
+                dict(action="key", chord="Enter"),
+            )
+
+            def shell_ready():
+                if term.poll() is not None:
+                    raise RuntimeError(
+                        f"GTK VTE terminal exited waiting for shell ({term.returncode})\n{diag()}"
+                    )
+                return ready_file.is_file() and ready_file.read_text(errors="replace").strip() == "ready"
+
+            wait_checked(shell_ready, "GTK VTE shell did not become ready for input")
+
+            term_receives = count_in(term_err, ".receive(")
+            calc_sends = count_in(calc_log, ".send(")
+            desktop.act(
+                dict(action="type", text="sh -c 'touch vte-paste-ready && exec cat > vte-pasted.txt'"),
+                dict(action="key", chord="Enter"),
+            )
+            wait_checked(lambda: paste_ready.is_file(), "VTE paste sink did not start")
+            time.sleep(max(0.25, settle * 0.25))
+
+            desktop.act(dict(action="key", chord="Ctrl+Shift+V"))
+            wait_checked(
+                lambda: count_in(term_err, ".receive(") > term_receives
+                and count_in(calc_log, ".send(") > calc_sends,
+                "Ctrl+Shift+V in focused GTK VTE did not trigger a real Wayland clipboard transfer",
+            )
+            time.sleep(max(0.25, settle * 0.25))
+            desktop.act(dict(action="key", chord="Enter"), dict(action="key", chord="Ctrl+D"))
+            wait_checked(
+                lambda: pasted_file.is_file()
+                and pasted_file.read_text(errors="replace").strip() == "14",
+                "Focused GTK VTE did not receive pasted Calculator value '14'",
+            )
+
+            term.terminate()
+            term.wait(timeout=10)
+            wait_checked(
+                lambda: not any(w["title"] == "Terminal" for w in desktop.windows()),
+                "GTK VTE terminal surface leaked after close",
+            )
+            term_err_fh.flush()
+            verify_trace(term_err.read_text(errors="replace"))
+            vte_verified = True
+
+        # Stage 5a: Scientific mode Copy + session lock revocation cleanup.
+        focus_window(calc_id, "Calculator")
+        set_sel = count_in(calc_log, ".set_selection(")
+        desktop.act(dict(action="key", chord="Escape"), dict(action="key", chord="Ctrl+S"))
+        wait_checked(
+            lambda: (win := window_by_id(calc_id)) is not None and win["width"] == 560,
+            "Calculator did not expand to scientific width 560",
+        )
+        desktop.act(
+            dict(action="type", text="pow(3,4)"),
+            dict(action="key", chord="Enter"),
+            dict(action="key", chord="Ctrl+C"),
+        )
+        wait_checked(
+            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            "Calculator scientific Ctrl+C did not set selection",
+        )
+        focus_window(reader_id, READER_TITLE)
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+            "Reader did not receive scientific result offer",
+        )
+        payload = reader.read(UTF8_MIME)
+        if payload != b"81":
+            raise RuntimeError(f"Expected b'81' from pow(3,4), got {payload!r}\n{diag()}")
+
+        calc_cancels = count_in(calc_log, ".cancelled(")
+        lock_file = root / "lock-request"
+        lock_file.write_text("1\n")
+        try:
+            wait_checked(
+                lambda: (st := reader.status())["offer"] == 0 and not st["focused"],
+                "Session lock-request did not revoke reader clipboard offer",
+            )
+            wait_checked(
+                lambda: count_in(calc_log, ".cancelled(") > calc_cancels,
+                "Session lock-request did not cancel Calculator clipboard ownership",
+            )
+        finally:
+            if lock_file.exists():
+                lock_file.unlink()
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] == 0,
+            "Revoked clipboard offer reappeared after unlocking session",
+        )
+
+        # Stage 5b: Owner process exit cleanup while reader stays focused.
+        focus_window(calc_id, "Calculator")
+        set_sel = count_in(calc_log, ".set_selection(")
+        desktop.act(dict(action="key", chord="Ctrl+C"))
+        wait_checked(
+            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            "Calculator could not reclaim selection after unlock",
+        )
+        focus_window(reader_id, READER_TITLE)
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+            "Reader did not receive post-unlock clipboard offer",
+        )
+        payload = reader.read(UTF8_MIME)
+        if payload != b"81":
+            raise RuntimeError(f"Expected post-unlock b'81', got {payload!r}\n{diag()}")
+
+        calc.terminate()
+        calc.wait(timeout=10)
+        wait_checked(
+            lambda: (st := reader.status())["focused"] and st["offer"] == 0,
+            "Clipboard offer lingered after Calculator exited while reader remained focused",
+        )
+        if reader.read(UTF8_MIME) is not None:
+            raise RuntimeError(
+                f"Expected NO_OFFER after clipboard owner exited\n{diag()}"
+            )
+
+        # Stage 5c: Explicit wl_data_source.destroy cleanup.
+        reader.claim("ephemeral-owner")
+        wait_checked(
+            lambda: (st := reader.status())["has_source"] and st["offer"] != 0,
+            "Reader claim did not activate before destroy_source check",
+        )
+        if reader.read(UTF8_MIME) != b"ephemeral-owner":
+            raise RuntimeError(f"Reader self-transfer failed before destroy_source\n{diag()}")
+        reader.destroy_source()
+        wait_checked(
+            lambda: (st := reader.status())["offer"] == 0 and not st["has_source"],
+            "Destroying wl_data_source did not clear compositor clipboard selection",
+        )
+        if reader.read(UTF8_MIME) is not None:
+            raise RuntimeError(
+                f"Expected NO_OFFER after explicit wl_data_source.destroy\n{diag()}"
+            )
+
+        reader.quit()
+        wait_checked(lambda: not desktop.windows(), "Client surface leaked after teardown")
+
+    if vte_verified:
+        print(
+            "Verified real Wayland clipboard transfers (Calculator Ctrl+C, Copy button, "
+            "independent reader, focused GTK VTE paste) and ownership cleanup"
+        )
+    else:
+        print(
+            "Verified real Wayland clipboard transfers (Calculator Ctrl+C, Copy button, "
+            "independent reader) and ownership cleanup (GTK VTE stage skipped: finn-desktop-rs not present)"
+        )
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "bin_dir",
+        type=Path,
+        help="directory containing finn-comp-rs, finn-mcp, finn-calculator-native, and optional finn-desktop-rs",
+    )
+    parser.add_argument(
+        "--calculator-bin",
+        type=Path,
+        default=None,
+        help="optional path to native Calculator binary (defaults to bin_dir/finn-calculator-native)",
+    )
+    parser.add_argument(
+        "--terminal-bin",
+        type=Path,
+        default=None,
+        help="optional path to finn-desktop-rs binary for focused GTK VTE paste verification",
+    )
+    parser.add_argument(
+        "--vte-lib-dir",
+        type=Path,
+        default=None,
+        help="optional directory containing libvte-2.91.so.0 for GTK VTE paste",
+    )
+    parser.add_argument(
+        "--no-terminal",
+        action="store_true",
+        help="skip the focused GTK VTE paste stage even if finn-desktop-rs is present",
+    )
+    parser.add_argument(
+        "--require-terminal",
+        action="store_true",
+        help="fail if finn-desktop-rs is unavailable for the focused GTK VTE paste stage",
+    )
+    parser.add_argument(
+        "--cc",
+        default=None,
+        help="C compiler used to build tests/clipboard-reader.c",
+    )
+    parser.add_argument(
+        "--settle",
+        type=int,
+        choices=range(0, 31),
+        default=0,
+        help="minimum seconds before input on slow emulators",
+    )
+    args = parser.parse_args(argv)
+    if args.no_terminal and args.require_terminal:
+        parser.error("Cannot pass both --no-terminal and --require-terminal")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if sys.platform != "linux":
+        raise SystemExit("Run this regression on Linux with finn-comp-rs and xkbcli installed")
+    if not os.getuid():
+        raise SystemExit("Use an unprivileged Linux review account")
+
+    bin_dir = args.bin_dir.resolve()
+    calc_bin = (
+        args.calculator_bin.resolve()
+        if args.calculator_bin is not None
+        else (
+            bin_dir / "finn-calculator-native"
+            if (bin_dir / "finn-calculator-native").is_file()
+            else bin_dir / "finn-calculator"
+        )
+    )
+    for label, required in (
+        ("finn-comp-rs", bin_dir / "finn-comp-rs"),
+        ("finn-mcp", bin_dir / "finn-mcp"),
+        ("Calculator", calc_bin),
+    ):
+        if not required.is_file():
+            raise SystemExit(f"Missing required binary ({label}): {required}")
+
+    terminal_bin = None
+    if not args.no_terminal:
+        candidate = (
+            args.terminal_bin.resolve()
+            if args.terminal_bin is not None
+            else bin_dir / "finn-desktop-rs"
+        )
+        if candidate.is_file():
+            terminal_bin = candidate
+        elif args.require_terminal or args.terminal_bin is not None:
+            raise SystemExit(f"Missing GTK VTE terminal binary: {candidate}")
+
+    compiler = resolve_compiler(args.cc)
+    vte_lib_dir = args.vte_lib_dir.resolve() if args.vte_lib_dir is not None else None
+    with tempfile.TemporaryDirectory() as runtime:
+        verify_clipboard(
+            bin_dir,
+            Path(runtime),
+            calc_bin,
+            terminal_bin,
+            vte_lib_dir,
+            compiler,
+            args.settle,
+        )
+
+
+if __name__ == "__main__":
+    main()

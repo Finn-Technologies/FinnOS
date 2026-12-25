@@ -75,4 +75,12 @@ wtype '9-2' -k Return
 expect_copy 7
 wtype -k Return
 expect_copy 5
+wtype -k Escape '12345' -k Left -M shift -k Left -k Left -m shift
+expect_copy 34
+grim "$dest/selection.png"
+wtype '9' -k Return
+expect_copy 1295
+wtype -M ctrl -k a -m ctrl -M ctrl -k x -m ctrl
+expect_copy 0
+echo 'Verified keyboard selection, replacement and cut'
 echo 'Verified arithmetic, copy, scientific resize, recovery after error and repeated equals'

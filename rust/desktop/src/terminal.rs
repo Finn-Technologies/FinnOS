@@ -107,6 +107,22 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
         }
         from_glib_none(raw)
     };
+    // VTE can bind Shift+Insert to the primary selection. Use the same
+    // regular clipboard as the toolbar, leaving Ctrl+C for the foreground job.
+    terminal.connect_key_press_event(move |widget, event| {
+        use gtk::gdk::{keys::constants, ModifierType as Mod};
+        let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
+        if modifiers != (Mod::CONTROL_MASK | Mod::SHIFT_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        // SAFETY: this handler is connected only to the VTE widget created above.
+        match event.keyval() {
+            constants::V | constants::v => unsafe { (api.paste)(widget.as_ptr()) },
+            constants::C | constants::c => unsafe { (api.copy)(widget.as_ptr(), 1) },
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
     let bar = Panel::new(Orientation::Horizontal, 6);
     for title in ["Copy", "Paste"] {
         let button = Button::with_label(title);

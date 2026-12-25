@@ -31,4 +31,8 @@ default sink when accessible.
 Native Appearance supports light and dark schemes, standard and reduced
 motion and four accent swatches. It saves changes to the signed-in user's
 settings and shows errors in the window. Wallpaper selection remains in
-full Settings. The other five sidebar destinations use the session broker.
+full Settings.
+
+Native Network shows link states and addresses from `ip -brief address show`
+with paging and manual refresh. Use full Settings for configuration. The
+other four sidebar destinations use the session broker.
