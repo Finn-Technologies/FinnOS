@@ -659,9 +659,9 @@ impl Client for Settings {
             } else if self.page == APPEARANCE {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &mut self.schedules {
-                    editor.paint(f, i, sidebar, w - sidebar, busy);
+                    editor.paint(f, i, sidebar, w - sidebar, busy, labels);
                 } else if let Some(editor) = &self.wallpaper {
-                    editor.paint(f, i, sidebar, w - sidebar, busy);
+                    editor.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
                 if !editing {
                     appearance::paint(f, i, sidebar, w - sidebar, busy, self.labels);
@@ -678,12 +678,14 @@ impl Client for Settings {
                     .paint(f, i, sidebar, w - sidebar, busy, self.labels);
             } else if self.page == INTELLIGENCE {
                 #[cfg(feature = "sdk-preferences")]
-                self.assistant.paint(f, i, sidebar, w - sidebar, busy);
+                self.assistant
+                    .paint(f, i, sidebar, w - sidebar, busy, labels);
             } else {
                 self.about(f, sidebar, w - sidebar);
             }
         }
-        if let Some(msg) = self.error.as_deref().or(self.pending.as_ref().map(|_| {
+        let error = self.error.as_deref().map(|msg| self.labels.failure(msg));
+        if let Some(msg) = error.as_deref().or(self.pending.as_ref().map(|_| {
             self.labels.text(match self.operation {
                 Operation::SaveAppearance => "Saving appearance…",
                 Operation::OpenSettings => "Opening Settings…",
@@ -691,23 +693,23 @@ impl Client for Settings {
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
             })
         })) {
-            let (x, y) = if compact && self.menu {
-                (120., 43.)
+            let color = if self.error.is_some() {
+                DANGER
             } else {
-                (sidebar + SP_3, h - 14.)
+                WINDOW_HINT
             };
-            f.label(
-                msg,
-                x,
-                y,
-                LABEL,
-                w - x - 12.,
-                if self.error.is_some() {
-                    DANGER
+            if compact && self.menu {
+                f.label(msg, 120., 43., LABEL, w - 132., color);
+            } else {
+                let x = sidebar + SP_3;
+                let available = w - x - SP_3;
+                let y = if f.measure(msg, LABEL) > available {
+                    h - 17.
                 } else {
-                    WINDOW_HINT
-                },
-            );
+                    h - 14.
+                };
+                i18n::wrapped(f, msg, x, y, LABEL, available, color);
+            }
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {

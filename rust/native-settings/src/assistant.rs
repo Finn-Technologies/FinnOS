@@ -1,5 +1,6 @@
 //! Match the installed Settings links without starting a model, submitting a
 //! prompt or reading the user's profile when the page is visited.
+use crate::i18n::{self, Language};
 use finn_native::{tokens::*, window::Input, Area, Frame, ASSISTANT_BINARY};
 use rustix::fs::{access, Access};
 use std::{
@@ -89,10 +90,19 @@ impl Page {
         Some(rx)
     }
 
-    pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
-        f.label("Assistant", x, 72., BODY, w, WINDOW_INK);
+        f.label(labels.text("Assistant"), x, 72., BODY, w, WINDOW_INK);
+        let open = labels.text("Open");
         f.card(Area(x, 88., w, 126.), false);
         for (n, (title, _)) in PANELS.iter().enumerate() {
             let y = 109. + 42. * n as f32;
@@ -104,14 +114,22 @@ impl Page {
                     None,
                 );
             }
-            f.label(title, x + SP_3, y, BODY, w - 106., WINDOW_INK);
+            i18n::wrapped(
+                f,
+                labels.text(title),
+                x + SP_3,
+                y,
+                BODY,
+                w - 106.,
+                WINDOW_INK,
+            );
             let area = Area(x + w - SP_3 - 72., y - 15., 72., 30.);
             if self.available && !busy {
-                i.button(f, area, FIRST + n, "Open", false);
+                i.button(f, area, FIRST + n, open, false);
             } else {
                 f.label(
-                    "Open",
-                    area.0 + (72. - f.measure("Open", BODY)) / 2.,
+                    open,
+                    area.0 + (72. - f.measure(open, BODY)) / 2.,
                     y,
                     BODY,
                     68.,
@@ -119,7 +137,7 @@ impl Page {
                 );
             }
         }
-        f.label("Shortcuts", x, 231., BODY, w, WINDOW_INK);
+        f.label(labels.text("Shortcuts"), x, 231., BODY, w, WINDOW_INK);
         f.card(Area(x, 246., w, 60.), false);
         for (n, (title, hint)) in [
             ("Ask from an app", "Ctrl + Shift + Space"),
@@ -129,15 +147,16 @@ impl Page {
         .enumerate()
         {
             let y = 261. + n as f32 * 30.;
+            let title = labels.text(title);
+            let hint = labels.text(hint);
             let key_width = f.measure(hint, LABEL).ceil();
-            f.label(
-                title,
-                x + SP_3,
-                y,
-                BODY,
-                w - key_width - 3. * SP_3,
-                WINDOW_INK,
-            );
+            let space = w - key_width - 3. * SP_3;
+            let size = if f.measure(title, BODY) <= space {
+                BODY
+            } else {
+                LABEL
+            };
+            i18n::wrapped(f, title, x + SP_3, y, size, space, WINDOW_INK);
             f.label(
                 hint,
                 x + w - SP_3 - key_width,
@@ -149,8 +168,9 @@ impl Page {
         }
         let cell = (w - 12.) / 3.;
         if !self.available {
-            f.label(
-                "FinnIntelligence unavailable",
+            i18n::wrapped(
+                f,
+                labels.text("FinnIntelligence unavailable"),
                 x,
                 327.,
                 LABEL,
@@ -163,14 +183,14 @@ impl Page {
                 f,
                 Area(x + w - cell, 310., cell, 34.),
                 REFRESH,
-                "Refresh",
+                labels.text("Refresh"),
                 false,
             );
             i.button(
                 f,
                 Area(x, 355., w, 36.),
                 MORE,
-                "Open full FinnIntelligence settings",
+                labels.text("Open full FinnIntelligence settings"),
                 false,
             );
         }
@@ -210,7 +230,7 @@ mod tests {
                     available,
                     ..Page::default()
                 };
-                page.paint(&mut frame, &mut i, left, width, busy);
+                page.paint(&mut frame, &mut i, left, width, busy, Language::English);
                 for n in 0..3 {
                     let target = i.hit(left + width - 60., 109. + n as f32 * 42.);
                     assert_eq!(

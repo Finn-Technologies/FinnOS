@@ -425,14 +425,15 @@ impl Sound {
         .enumerate()
         {
             let y = 64. + row_height * (n as f32 + 0.5);
-            let space = status_x - x - 20.;
-            let (first, second) = i18n::lines(f, labels.text(title), LABEL, space);
-            if let Some(second) = second {
-                f.label(first, x + 10., y - 7., LABEL, space, WINDOW_HINT);
-                f.label(second, x + 10., y + 7., LABEL, space, WINDOW_HINT);
-            } else {
-                f.label(first, x + 10., y, LABEL, space, WINDOW_HINT);
-            }
+            i18n::wrapped(
+                f,
+                labels.text(title),
+                x + 10.,
+                y,
+                LABEL,
+                status_x - x - 20.,
+                WINDOW_HINT,
+            );
             f.label(status, status_x, y, LABEL, status_width, WINDOW_CAPTION);
             if n < 4 {
                 f.rect(

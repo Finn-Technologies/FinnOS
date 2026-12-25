@@ -1,4 +1,5 @@
 //! An explicit Save lets both ends of a daily interval change together.
+use crate::i18n::{self, Language};
 use finn_native::{
     preferences::display::{Daily, Schedules},
     tokens::*,
@@ -193,7 +194,15 @@ impl Editor {
         false
     }
 
-    pub fn paint(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - SP_6;
         let info = if self.pending() {
@@ -201,16 +210,24 @@ impl Editor {
         } else {
             "Daily, local time (24-hour)"
         };
-        f.label(info, x, 76., LABEL, w, WINDOW_CAPTION);
+        f.label(labels.text(info), x, 76., LABEL, w, WINDOW_CAPTION);
         let mut can_save = false;
         if let Some(draft) = &self.draft {
             let values = draft.values();
             let active = values.unwrap_or(draft.next).eye.active();
             self.last_eye = Some(active);
             f.card(Area(x, 92., w, 74.), false);
-            i.switch(f, Area(x, 94., w, 42.), EYE, "Eye Care", active, !busy);
-            f.label(
-                "Manual selection turns off its schedule.",
+            i.switch(
+                f,
+                Area(x, 94., w, 42.),
+                EYE,
+                labels.text("Eye Care"),
+                active,
+                !busy,
+            );
+            i18n::wrapped(
+                f,
+                labels.text("Manual selection turns off its schedule."),
                 x + SP_3,
                 147.,
                 LABEL,
@@ -226,19 +243,26 @@ impl Editor {
             {
                 let y = 176. + row as f32 * 101.;
                 f.card(Area(x, y, w, 92.), false);
-                i.switch(f, Area(x, y + 2., w, 40.), id, title, on, !busy);
+                i.switch(
+                    f,
+                    Area(x, y + 2., w, 40.),
+                    id,
+                    labels.text(title),
+                    on,
+                    !busy,
+                );
                 for (j, label) in ["From", "To"].into_iter().enumerate() {
                     let n = row * 2 + j;
                     let start = x + j as f32 * w / 2.;
                     let field = Area(start + w / 2. - 90., y + 48., 78., 32.);
-                    f.label(
-                        label,
-                        start + SP_3,
-                        y + 64.,
-                        BODY,
-                        w / 2. - 108.,
-                        WINDOW_INK,
-                    );
+                    let label = labels.text(label);
+                    let space = w / 2. - 108.;
+                    let size = if f.measure(label, BODY) <= space {
+                        BODY
+                    } else {
+                        LABEL
+                    };
+                    f.label(label, start + SP_3, y + 64., size, space, WINDOW_INK);
                     let mut text = draft.times[n].clone();
                     text.push_str(&"----"[text.len()..]);
                     text.insert(2, ':');
@@ -261,9 +285,9 @@ impl Editor {
                     WINDOW_CAPTION,
                 )
             };
-            f.label(help, x, 387., LABEL, w, color);
+            i18n::wrapped(f, labels.text(help), x, 387., LABEL, w, color);
         } else if let Some(error) = &self.error {
-            f.label(error, x, 119., BODY, w, DANGER);
+            i18n::wrapped(f, &labels.failure(error), x, 119., BODY, w, DANGER);
         }
         if !busy {
             let cell = (w - SP_3) / 3.;
@@ -276,6 +300,7 @@ impl Editor {
             .enumerate()
             {
                 let area = Area(x + (cell + 6.) * n as f32, 408., cell, 36.);
+                let label = labels.text(label);
                 if enabled {
                     i.button(f, area, id, label, id == SAVE);
                 } else {
@@ -331,7 +356,7 @@ mod tests {
             let mut i = Input::default();
             let mut paint = |editor: &mut Editor, busy| {
                 i.chrome(&mut f, w);
-                editor.paint(&mut f, &mut i, 0., w, busy);
+                editor.paint(&mut f, &mut i, 0., w, busy, Language::English);
                 if busy {
                     assert_eq!(i.hit(w - 48., 115.), Action::None);
                 } else {

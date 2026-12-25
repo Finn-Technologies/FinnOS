@@ -12,6 +12,17 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Default
+Daily, local time (24-hour)
+Schedule Eye Care
+Schedule Dark Mode
+Profile
+Open
+FinnIntelligence unavailable
+Desktop
+Lock Screen
+FinnOS Default
+Dim wallpaper in Dark Mode
 Current
 Alert sound
 Alert volume
@@ -91,6 +102,43 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Wallpaper changed. Refresh and try again.": ("Hintergrund geändert. Aktualisieren und erneut versuchen.", "Duvar kâğıdı değişti. Yenileyip tekrar deneyin."),
+    "Schedule changed. Refresh and try again.": ("Zeitplan geändert. Aktualisieren und erneut versuchen.", "Zamanlama değişti. Yenileyip tekrar deneyin."),
+    "Picture changed. Refresh and try again.": ("Bild geändert. Aktualisieren und erneut versuchen.", "Resim değişti. Yenileyip tekrar deneyin."),
+    "Reading schedules…": ("Zeitpläne werden gelesen…", "Zamanlamalar okunuyor…"),
+    "Manual selection turns off its schedule.": ("Manuelle Auswahl deaktiviert den Zeitplan.", "Elle seçim zamanlamayı kapatır."),
+    "From": ("Von", "Başlangıç"),
+    "To": ("Bis", "Bitiş"),
+    "Enter two valid, different times for each schedule.": ("Pro Zeitplan zwei verschiedene gültige Zeiten eingeben.", "Her zamanlama için iki farklı geçerli saat girin."),
+    "Type four digits or use ↑ and ↓ to adjust the time.": ("Vier Ziffern eingeben oder mit ↑ und ↓ ändern.", "Dört rakam girin veya saati ↑ ve ↓ ile ayarlayın."),
+    "Cannot read schedules": ("Zeitpläne nicht lesbar", "Zamanlamalar okunamadı"),
+    "On-device models": ("Modelle auf diesem Gerät", "Aygıttaki modeller"),
+    "API providers": ("API-Anbieter", "API sağlayıcıları"),
+    "Assistant": ("Assistent", "Asistan"),
+    "Shortcuts": ("Kurzbefehle", "Kestirmeler"),
+    "Ask from an app": ("In einer App fragen", "Uygulamadan sor"),
+    "Ctrl + Shift + Space": ("Strg + Umschalt + Leertaste", "Ctrl + Shift + Boşluk"),
+    "Ask from Search": ("In der Suche fragen", "Arama’dan sor"),
+    "Start with ?": ("Mit ? beginnen", "? ile başla"),
+    "Open full FinnIntelligence settings": ("Alle FinnIntelligence-Einstellungen öffnen", "Tüm FinnIntelligence ayarlarını aç"),
+    "Cannot open FinnIntelligence": ("FinnIntelligence konnte nicht geöffnet werden", "FinnIntelligence açılamadı"),
+    "Cannot check FinnIntelligence": ("FinnIntelligence konnte nicht geprüft werden", "FinnIntelligence denetlenemedi"),
+    "Both": ("Beide", "Her ikisi"),
+    "No WebP wallpapers found.": ("Keine WebP-Hintergrundbilder gefunden.", "WebP duvar kâğıdı bulunamadı."),
+    "Install dwebp to view wallpapers.": ("Zum Anzeigen der Bilder dwebp installieren.", "Duvar kâğıtlarını görmek için dwebp yükleyin."),
+    "Some previews are unavailable.": ("Einige Vorschaubilder fehlen.", "Bazı önizlemeler kullanılamıyor."),
+    "Cannot read wallpapers or preferences.": ("Hintergrundbilder oder Einstellungen nicht lesbar.", "Duvar kâğıtları veya tercihler okunamadı."),
+    "Reading wallpapers…": ("Hintergrundbilder werden geladen…", "Duvar kâğıtları okunuyor…"),
+    "Import a picture in full Appearance settings.": ("Bild in den Darstellungseinstellungen importieren.", "Görünüm ayarlarından bir resim içe aktarın."),
+    "%1 of %2": ("%1 von %2", "%1 / %2"),
+    "The lock screen will follow the desktop.": ("Der Sperrbildschirm übernimmt das Schreibtischbild.", "Kilit ekranı masaüstü resmini kullanacak."),
+    "Choose a separate lock screen wallpaper.": ("Eigenes Bild für den Sperrbildschirm wählen.", "Kilit ekranı için ayrı bir resim seçin."),
+    "The lock screen follows the desktop.": ("Der Sperrbildschirm nutzt das Schreibtischbild.", "Kilit ekranı masaüstü resmini kullanıyor."),
+    "The lock screen uses a separate wallpaper.": ("Der Sperrbildschirm hat ein eigenes Bild.", "Kilit ekranı ayrı bir resim kullanıyor."),
+    "Schedule read interrupted": ("Lesen der Zeitpläne unterbrochen", "Zamanlama okuma işlemi kesildi"),
+    "Cannot open Settings": ("Einstellungen konnten nicht geöffnet werden", "Ayarlar açılamadı"),
+    "Cannot save appearance": ("Darstellung konnte nicht gesichert werden", "Görünüm kaydedilemedi"),
+    "Session request interrupted": ("Sitzungsanfrage unterbrochen", "Oturum isteği kesildi"),
     "Checking outputs…": ("Ausgaben werden geprüft…", "Çıkışlar denetleniyor…"),
     "Back to Sound": ("Zurück zu Ton", "Ses ayarlarına dön"),
     "Checking output…": ("Ausgabe wird geprüft…", "Çıkış denetleniyor…"),

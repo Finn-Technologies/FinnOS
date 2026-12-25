@@ -50,6 +50,41 @@ impl Language {
         }
     }
 
+    /// Localize our action, preserving the helper or OS detail verbatim.
+    pub fn failure(self, message: &str) -> String {
+        if let Some((action, detail)) = message.split_once(" — ") {
+            // The SDK reports these conflicts locally. Keep the retry
+            // instruction visible even in the narrow status area.
+            if action == "Cannot save appearance"
+                && self != Self::English
+                && matches!(
+                    detail,
+                    "Schedule changed. Refresh and try again."
+                        | "Wallpaper changed. Refresh and try again."
+                        | "Picture changed. Refresh and try again."
+                )
+            {
+                return self.text(detail).to_owned();
+            }
+            if matches!(
+                action,
+                "Cannot save appearance"
+                    | "Cannot open Settings"
+                    | "Cannot read schedules"
+                    | "Cannot open FinnIntelligence"
+                    | "Cannot check FinnIntelligence"
+            ) {
+                return format!("{} — {detail}", self.text(action));
+            }
+        } else if matches!(
+            message,
+            "Session request interrupted" | "Schedule read interrupted"
+        ) {
+            return self.text(message).to_owned();
+        }
+        message.to_owned()
+    }
+
     /// Visible percentages only. Stored values and commands use their
     /// documented wire formats regardless of the display language.
     pub fn percent(self, value: impl std::fmt::Display) -> String {
@@ -99,6 +134,7 @@ impl Language {
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
             "general" => &["Hostname"],
+            "deepsystem" => &["Assistant", "On-device models", "API providers", "Profile"],
             "mouse" => &["Mouse speed", "Natural scrolling"],
             "language" => &["System language"],
             _ => &[],
@@ -141,6 +177,27 @@ pub fn lines<'a>(
         .map_or((text, None), |(left, right, _)| (left, Some(right)))
 }
 
+/// Use at most two lines inside a fixed-height row. Short translations
+/// keep the same baseline as the original single-line label.
+pub fn wrapped(
+    frame: &mut finn_native::Frame,
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    width: f32,
+    color: finn_native::tokens::Pair,
+) {
+    let (first, second) = lines(frame, text, size, width);
+    if let Some(second) = second {
+        let shift = (size + 2.) * 0.5;
+        frame.label(first, x, y - shift, size, width, color);
+        frame.label(second, x, y + shift, size, width, color);
+    } else {
+        frame.label(first, x, y, size, width, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +223,27 @@ mod tests {
             Language::English.capacity("2 GiB available"),
             "2 GiB available"
         );
+    }
+
+    #[test]
+    fn only_the_failure_heading_is_translated() {
+        assert_eq!(
+            Language::German.failure("Cannot open Settings — Display — Profile"),
+            "Einstellungen konnten nicht geöffnet werden — Display — Profile"
+        );
+        assert_eq!(
+            Language::Turkish.failure("Session request interrupted"),
+            "Oturum isteği kesildi"
+        );
+        assert_eq!(
+            Language::German.failure("Unknown — Power"),
+            "Unknown — Power"
+        );
+        assert_eq!(Language::German.failure("Power"), "Power");
+        let conflict = "Cannot save appearance — Wallpaper changed. Refresh and try again.";
+        assert_eq!(Language::English.failure(conflict), conflict);
+        assert!(Language::German.failure(conflict).contains("Aktualisieren"));
+        assert!(Language::Turkish.failure(conflict).contains("Yenileyip"));
     }
 
     #[test]

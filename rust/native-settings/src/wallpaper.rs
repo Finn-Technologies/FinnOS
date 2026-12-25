@@ -1,6 +1,9 @@
 //! Choose among the installed and imported WebP images. The full Settings
 //! app continues to handle importing, deleting and other file formats.
-use crate::{probe, Action, Area, Frame, Input};
+use crate::{
+    i18n::{self, Language},
+    probe, Action, Area, Frame, Input,
+};
 use finn_native::{
     preferences::wallpaper::{Picture, Target, Wallpaper},
     tokens::*,
@@ -42,9 +45,14 @@ fn decode(picture: &Picture) -> io::Result<Thumbnail> {
     Thumbnail::png(&result).ok_or_else(|| io::Error::other("No preview"))
 }
 
-fn name(picture: &Picture) -> String {
+fn name(picture: &Picture, labels: Language, frame: &Frame, width: f32) -> String {
     if picture.is_default() {
-        return "FinnOS Default".into();
+        let title = labels.text("FinnOS Default");
+        return if frame.measure(title, LABEL) <= width {
+            title.to_owned()
+        } else {
+            labels.text("Default").to_owned()
+        };
     }
     let file = picture
         .path()
@@ -55,7 +63,7 @@ fn name(picture: &Picture) -> String {
     let mut chars = file.trim().chars();
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-        None => "Wallpaper".to_owned(),
+        None => labels.text("Wallpaper").to_owned(),
     }
 }
 
@@ -236,30 +244,52 @@ impl Editor {
         None
     }
 
-    pub fn paint(&self, f: &mut Frame, input: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(
+        &self,
+        f: &mut Frame,
+        input: &mut Input,
+        left: f32,
+        width: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - SP_6;
         let half = (w - SP_2) * 0.5;
-        f.label("Wallpaper", x, 78., SECTION, w - 120., WINDOW_INK);
+        f.label(
+            labels.text("Wallpaper"),
+            x,
+            78.,
+            SECTION,
+            w - 120.,
+            WINDOW_INK,
+        );
         if !busy {
-            input.button(f, Area(x, 412., half, 36.), CANCEL, "Cancel", false);
+            input.button(
+                f,
+                Area(x, 412., half, 36.),
+                CANCEL,
+                labels.text("Cancel"),
+                false,
+            );
             if !self.pending() {
                 input.button(
                     f,
                     Area(x + w - 104., 61., 104., 32.),
                     REFRESH,
-                    "Refresh",
+                    labels.text("Refresh"),
                     false,
                 );
             }
         }
         let Some(g) = &self.gallery else {
-            f.label(
-                if self.failed {
+            i18n::wrapped(
+                f,
+                labels.text(if self.failed {
                     "Cannot read wallpapers or preferences."
                 } else {
                     "Reading wallpapers…"
-                },
+                }),
                 x,
                 134.,
                 BODY,
@@ -270,25 +300,33 @@ impl Editor {
         };
         let tile = (w - 2. * SP_2) / 3.;
         for (n, (target, caption)) in TARGETS.into_iter().enumerate() {
+            let caption = labels.text(caption);
             let a = Area(x + n as f32 * (tile + SP_2), 105., tile, 34.);
             if busy || !g.can_choose() {
-                f.label(caption, a.0 + SP_2, 122., BODY, tile - SP_3, WINDOW_CAPTION);
+                let size = if f.measure(caption, BODY) <= tile - SP_2 {
+                    BODY
+                } else {
+                    LABEL
+                };
+                f.label(caption, a.0 + 4., 122., size, tile - SP_2, WINDOW_CAPTION);
             } else {
                 input.button(f, a, FIRST_TARGET + n, caption, g.target == target);
             }
         }
         if g.items.is_empty() {
             f.card(Area(x, 151., w, 116.), false);
-            f.label(
-                "No WebP wallpapers found.",
+            i18n::wrapped(
+                f,
+                labels.text("No WebP wallpapers found."),
                 x + SP_3,
                 193.,
                 BODY,
                 w - SP_6,
                 WINDOW_INK,
             );
-            f.label(
-                "Import a picture in full Appearance settings.",
+            i18n::wrapped(
+                f,
+                labels.text("Import a picture in full Appearance settings."),
                 x + SP_3,
                 222.,
                 LABEL,
@@ -325,8 +363,9 @@ impl Editor {
             if let Some(image) = preview {
                 f.cover(image, Area(a.0 + 4., a.1 + 4., tile - 8., 80.), R_SM);
             } else {
-                f.label(
-                    "Unavailable",
+                i18n::wrapped(
+                    f,
+                    labels.text("Unavailable"),
                     a.0 + SP_2,
                     a.1 + 44.,
                     LABEL,
@@ -334,8 +373,8 @@ impl Editor {
                     WINDOW_HINT,
                 );
             }
-            let caption = name(item);
             let space = if selected { tile - 30. } else { tile - SP_4 };
+            let caption = name(item, labels, f, space);
             f.label(&caption, a.0 + SP_2, a.1 + 100., LABEL, space, WINDOW_INK);
             if selected {
                 f.rect(
@@ -347,11 +386,10 @@ impl Editor {
             }
         }
         if !g.items.is_empty() {
-            let title = format!(
-                "{} of {}",
-                g.offset / PAGE + 1,
-                g.items.len().div_ceil(PAGE)
-            );
+            let title = labels
+                .text("%1 of %2")
+                .replace("%1", &(g.offset / PAGE + 1).to_string())
+                .replace("%2", &g.items.len().div_ceil(PAGE).to_string());
             f.label(
                 &title,
                 x + (w - f.measure(&title, LABEL)) / 2.,
@@ -361,27 +399,46 @@ impl Editor {
                 WINDOW_CAPTION,
             );
             if !busy && g.offset > 0 {
-                input.button(f, Area(x, 275., tile, 32.), PREV, "Previous", false);
+                input.button(
+                    f,
+                    Area(x, 275., tile, 32.),
+                    PREV,
+                    labels.text("Previous"),
+                    false,
+                );
             }
             if !busy && g.offset + PAGE < g.items.len() {
-                input.button(f, Area(x + w - tile, 275., tile, 32.), NEXT, "Next", false);
+                input.button(
+                    f,
+                    Area(x + w - tile, 275., tile, 32.),
+                    NEXT,
+                    labels.text("Next"),
+                    false,
+                );
             }
         }
         let row = Area(x, 320., w, 44.);
         f.card(row, false);
-        input.switch(f, row, DIM, "Dim wallpaper in Dark Mode", g.dim, !busy);
+        let dim = labels.text("Dim wallpaper in Dark Mode");
+        if f.measure(dim, BODY) <= w - 86. {
+            input.switch(f, row, DIM, dim, g.dim, !busy);
+        } else {
+            input.switch(f, row, DIM, "", g.dim, !busy);
+            i18n::wrapped(f, dim, x + SP_3, 342., BODY, w - 86., WINDOW_INK);
+        }
         let status = match g.target {
             Target::Both => "The lock screen will follow the desktop.",
             Target::Lock => "Choose a separate lock screen wallpaper.",
             Target::Desktop if g.prefs.follows_desktop() => "The lock screen follows the desktop.",
             _ => "The lock screen uses a separate wallpaper.",
         };
-        f.label(
-            if g.items.is_empty() {
+        i18n::wrapped(
+            f,
+            labels.text(if g.items.is_empty() {
                 status
             } else {
                 g.message.unwrap_or(status)
-            },
+            }),
             x,
             386.,
             LABEL,
@@ -390,12 +447,12 @@ impl Editor {
         );
         let save = Area(x + half + SP_2, 412., half, 36.);
         if !busy && g.change().is_some() {
-            input.button(f, save, SAVE, "Save", true);
+            input.button(f, save, SAVE, labels.text("Save"), true);
         } else {
             f.rect(save, R_SM, TILE, Some(WINDOW_DIVIDER));
             f.label(
-                "Save",
-                save.0 + (half - f.measure("Save", BODY)) / 2.,
+                labels.text("Save"),
+                save.0 + (half - f.measure(labels.text("Save"), BODY)) / 2.,
                 430.,
                 BODY,
                 half,
@@ -420,14 +477,14 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut input = Input::default();
-        editor.paint(&mut frame, &mut input, 0., 360., false);
+        editor.paint(&mut frame, &mut input, 0., 360., false, Language::English);
         assert_eq!(input.hit(280., 78.), Action::None);
         assert_eq!(input.hit(80., 430.), Action::Control(CANCEL));
         assert!(editor.pending() && !editor.poll());
         drop(tx);
         assert!(editor.poll() && editor.failed && !editor.pending());
         input.chrome(&mut frame, 360.);
-        editor.paint(&mut frame, &mut input, 0., 360., false);
+        editor.paint(&mut frame, &mut input, 0., 360., false, Language::English);
         assert_eq!(input.hit(280., 78.), Action::Control(REFRESH));
         assert_eq!(input.hit(80., 200.), Action::None);
         assert_eq!(input.hit(263., 430.), Action::None);

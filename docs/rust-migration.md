@@ -506,7 +506,8 @@ The integrated review client uses the user's saved language, then the
 session language. English, German and Turkish cover the window title,
 sidebar, destination titles, search, General, About, Language & Keyboard,
 Mouse & Touchpad, Display, Sound, Network, Wi-Fi, Bluetooth, Users, Power,
-Compatibility and the main Appearance controls. Other languages fall
+Compatibility, FinnIntelligence links, Appearance, schedules and the
+wallpaper chooser. Other languages fall
 back to English. Changing the user locale while Settings is open refreshes
 labels and the window title. The app ID, current page, history, input
 and focus stay in place when their targets still exist. Localized names and
@@ -516,6 +517,10 @@ keys from names and numeric readings when collecting the data. Only
 the labels and displayed values follow the locale. Battery decimals,
 display percentages and pointer speeds can use local conventions without
 changing saved numbers, raw device levels, command arguments or route keys.
+Time entry keeps its 24-hour format. The wallpaper chooser localizes
+the built-in default label, preserving names derived from user files.
+Known save conflicts include translated retry instructions. Other
+failures translate the Settings action and preserve OS or service detail.
 The independent build pinned to the earlier SDK uses the process language
 at startup. Snapshot mode stays in English.
 
@@ -525,11 +530,21 @@ without `--check`. The script keeps native-only copy separate. Verify with
 `python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
 both themes. It replaces the private locale file during a search, then
 checks the same window and page through German, Turkish and fallback.
+With an incomplete time focused, it checks the German and Turkish
+validation messages, unchanged digits, completion of the same field
+and cancellation without a settings write.
 It also supplies a private `ip` fixture with five interfaces. The last
 one is named `Display`. The test checks that its name stays intact as
 the state and address message change, and that the helper ran only once.
-All 24 captures matched between x86_64 and emulated AArch64 at 1× light
-and 2× dark. With a simulated five-panel inventory, all 34 brightness
+All 32 captures matched between x86_64 and emulated AArch64 at 1× light
+and 2× dark. Separate compact Sway checks changed language during
+schedule and wallpaper edits and on the unavailable assistant page.
+The saved time, wallpaper and unrelated entries matched across CPUs.
+Eight compact captures matched exactly. In each of the other three,
+only three pixels in the WebP previews differed by one blue level.
+The editor fixtures wait for a steady frame, confirm the dim switch
+before capturing its new state and check the error color when verifying
+a save conflict. With a simulated five-panel inventory, all 34 brightness
 captures matched in German at 1× light and Turkish at 2× dark. All 40
 radio captures and eight compact Sway display captures also matched.
 The 28 backlight calls, 78 radio calls and 16 launch arguments matched

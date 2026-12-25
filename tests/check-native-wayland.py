@@ -106,6 +106,19 @@ class Desktop:
         print(name, windows, flush=True)
         return data
 
+    def still(self, name, ready):
+        """Wait for a static form to finish hover and press transitions."""
+        last = None
+        since = 0
+
+        def steady(data):
+            nonlocal last, since
+            if last != data:
+                last, since = data, time.monotonic()
+            return time.monotonic() - since >= 0.2 and ready(data)
+
+        return self.capture(name, steady)
+
     def expect(self, **fields):
         for key in ("x", "y", "width", "height"):
             if key in fields:
@@ -124,6 +137,15 @@ class Desktop:
 
 def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
+
+
+def form_error(data):
+    """A busy caption in the same footer is not a failed save."""
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as frame:
+        crop = frame.crop((502, 636, 902, 663)).convert("RGB")
+        pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
+        return any(r - max(g, b) > 65 for r, g, b in pixels)
 
 
 def submitted(trace, wait_for_frame, start=0):
@@ -931,10 +953,10 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(0.5)
         desktop.act(click(732, 596))
-        initial = desktop.capture("editor", fields)
+        initial = desktop.still("editor", fields)
         desktop.act(click(980, 364), click(714, 406), type_time("2460"))
         warning = (505, 542, 812, 564)
-        invalid = desktop.capture("editor-invalid", changed(initial, warning, 1))
+        invalid = desktop.still("editor-invalid", changed(initial, warning, 1))
         desktop.act(click(945, 592), click(714, 406), type_time("0715"),
                     click(977, 406), type_time("0715"))
         pause(0.6)
@@ -945,14 +967,14 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         desktop.act(click(714, 406), type_time("2030"), click(977, 406), key("Up"),
                     click(980, 465), click(714, 507), type_time("2215"),
                     click(977, 507), type_time("0545"))
-        desktop.capture("editor-valid", changed(invalid, (876, 579, 1010, 605), 45))
+        desktop.still("editor-valid", changed(invalid, (876, 579, 1010, 605), 45))
         desktop.act(click(945, 592))
         saved(eye_care=0, eye_schedule=1, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1335, dark_end=345)
         wait_until(lambda: not fields(desktop.screenshot()), "Schedule editor did not close")
         pause(0.5)
         desktop.act(click(732, 596))
-        desktop.capture("editor-reopened", fields)
+        desktop.still("editor-reopened", fields)
         before = prefs.read_text()
         desktop.act(click(714, 507), type_time("2315"), key("Escape"))
         wait_until(lambda: not fields(desktop.screenshot()), "Escape did not cancel")
@@ -966,17 +988,15 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         prefs.write_text(external)
         reference = desktop.screenshot()
         desktop.act(click(714, 507), type_time("2305"))
-        desktop.capture("editor-draft", changed(reference, (876, 579, 1010, 605), 45))
+        desktop.still("editor-draft", changed(reference, (876, 579, 1010, 605), 45))
         desktop.act(click(945, 592))
-        # Keep the short, transient saving message outside this crop.
-        warning = changed(reference, (670, 641, 850, 662), 1)
-        desktop.capture("editor-conflict", lambda frame: warning(frame) and fields(frame))
+        desktop.still("editor-conflict", lambda frame: form_error(frame) and fields(frame))
         if prefs.read_text() != external:
             raise RuntimeError("Stale schedule replaced an external change")
         desktop.act(key("F5"))
-        desktop.capture("editor-refreshed", lambda frame: not warning(frame) and fields(frame))
+        desktop.still("editor-refreshed", lambda frame: not form_error(frame) and fields(frame))
         desktop.act(click(980, 281))
-        desktop.capture("editor-manual", changed(reference, (876, 579, 1010, 605), 45))
+        desktop.still("editor-manual", changed(reference, (876, 579, 1010, 605), 45))
         desktop.act(click(945, 592))
         saved(eye_care=1, eye_schedule=0, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1380, dark_end=345)
@@ -989,7 +1009,7 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
 
 def translation_fixture(client, desktop, env, root, pause, changed):
     """Change only the private desktop's language. Check titles and actual page repaint."""
-    from PIL import Image
+    from PIL import Image, ImageChops
 
     if "language" not in subprocess.check_output(
             [client, "--list-native-pages"], env=env, text=True).splitlines():
@@ -1060,9 +1080,53 @@ print("Display DOWN")
         # Finish the same query without refocusing or replacing its prefix.
         desktop.act(enter("lung"), key("Enter"))
         different = changed(german, page, 5)
-        desktop.capture("german-appearance", lambda data: presented("de")(data) and different(data))
+        appearance = desktop.capture("german-appearance", lambda data:
+                                     presented("de")(data) and different(data))
+        # Leave one digit missing. Translating a pending form must not
+        # reload it, reset its focus or silently turn Save back on.
+        def schedule(data, invalid):
+            with Image.open(io.BytesIO(data)) as frame:
+                # In Appearance the top field overlaps a color sample.
+                # Require digits in both rows before treating it as open.
+                for y in (406, 507):
+                    field = frame.crop((689, y - 10, 737, y + 10)).convert("L")
+                    lo, hi = field.getextrema()
+                    if hi - lo <= 85:
+                        return False
+                message = frame.crop((505, 545, 750, 562)).convert("RGB")
+                pixels = (message.getpixel((x, y)) for x in range(message.width)
+                          for y in range(message.height))
+                return any(r - max(g, b) > 65 for r, g, b in pixels) == invalid
+
+        away = dict(action="pointer", x=140, y=120)
+        desktop.act(click(732, 596), away)
+        opened = changed(appearance, page, 4)
+        desktop.capture("schedule-de", lambda frame: opened(frame) and schedule(frame, False))
+        desktop.act(click(714, 406), key("BackSpace"), away)
+        wait_until(lambda: schedule(desktop.screenshot(), True), "Incomplete time did not invalidate")
+        pause(0.4)
+        draft = desktop.capture("incomplete-de", lambda frame: schedule(frame, True))
         switch("tr_TR", "Ayarlar")
-        turkish = desktop.capture("turkish-appearance", presented("tr"))
+        warning = changed(draft, (505, 545, 797, 562), 2)
+        translated = desktop.capture("incomplete-tr", lambda frame:
+                                     presented("tr")(frame) and schedule(frame, True) and warning(frame))
+        # Hover fades can shift the entire field's luminance slightly.
+        # A replaced digit changes a stroke by at least the ink threshold.
+        def digits(data):
+            def value(frame):
+                with Image.open(io.BytesIO(frame)) as image:
+                    return image.crop((689, 396, 737, 416)).convert("L")
+            return ImageChops.difference(value(draft), value(data)).getextrema()[1] > 85
+
+        if digits(translated):
+            raise RuntimeError("Language change altered a partial time")
+        desktop.act(enter("5"))
+        desktop.capture("completed-tr", lambda frame: digits(frame) and schedule(frame, False))
+        desktop.act(key("Escape"))
+        turkish = desktop.capture("turkish-appearance", lambda frame:
+                                  presented("tr")(frame) and not schedule(frame, False))
+        if prefs.read_bytes() != original:
+            raise RuntimeError("Language change committed a schedule draft")
         desktop.act(key("Ctrl+F"), enter("genel"), key("Enter"))
         general = desktop.capture("turkish-general", changed(turkish, page, 5))
         # English queries remain usable on a translated desktop.
@@ -1108,7 +1172,7 @@ print("Display DOWN")
         if settings.wait(timeout=30):
             raise RuntimeError("Settings failed during translation review")
         wait_until(lambda: not desktop.windows(), "Translated window leaked")
-    print("Verified live translations, search, focus, fallback and paged network identity")
+    print("Verified live translations, search, focus, schedule draft, fallback and network identity")
 
 
 def language_editor(client, desktop, env, root, dark, changed):
@@ -1260,7 +1324,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
 
     def open_gallery(label):
         desktop.act(click(934, 596))
-        return desktop.capture(label, thumbnails)
+        return desktop.still(label, thumbnails)
 
     original = values()
     with process([client, "--page=appearance"], env) as settings:
@@ -1273,13 +1337,13 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
             with Image.open(io.BytesIO(frame)) as image:
                 ink = ImageStat.Stat(image.crop((506, 540, 690, 566)).convert("L"))
             return ink.stddev[0] > 6 and not thumbnails(frame) and gone(frame)
-        desktop.capture("unreadable", unreadable)
+        desktop.still("unreadable", unreadable)
         desktop.act(click(585, 356), click(910, 596))
         pause(0.4)
         if prefs.read_text() != initial:
             raise RuntimeError("An unavailable preview was selectable")
         desktop.act(dict(action="key", chord="PageUp"))
-        desktop.capture("gallery-return", thumbnails)
+        desktop.still("gallery-return", thumbnails)
         desktop.act(click(943, 360), dict(action="key", chord="Escape"))
         wait_until(lambda: not thumbnails(desktop.screenshot()), "Escape did not close gallery")
         if prefs.read_text() != initial:
@@ -1288,32 +1352,32 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.act(click(768, 288), click(585, 356), click(997, 506))
         save_area = (790, 582, 1004, 606)
         enabled = changed(first, save_area, 38)
-        desktop.capture("lock-draft", enabled)
+        dim_changed = changed(first, (971, 497, 1016, 519), 25)
+        desktop.still("lock-draft", lambda data: enabled(data) and dim_changed(data))
         desktop.act(click(912, 596))
         separate = dict(original, lock_wallpaper=str(gallery / "dark.webp"),
                         dim_wallpaper_in_dark_mode="0")
         verify(separate, "wallpaper-lock.txt")
         open_gallery("gallery-lock-saved")
         desktop.act(click(944, 355))
-        desktop.capture("desktop-draft", enabled)
+        desktop.still("desktop-draft", enabled)
         desktop.act(click(912, 596))
         desktop_only = dict(separate, wallpaper=str(gallery / "dunes.webp"))
         verify(desktop_only, "wallpaper-desktop.txt")
-        reopened = open_gallery("gallery-desktop-saved")
+        open_gallery("gallery-desktop-saved")
         desktop.act(click(943, 286), click(765, 360))
-        desktop.capture("both-draft", enabled)
+        desktop.still("both-draft", enabled)
         external = prefs.read_text().replace("dim_wallpaper_in_dark_mode=0",
                                              "dim_wallpaper_in_dark_mode=1")
         prefs.write_text(external)
         desktop.act(click(911, 596))
-        warning = changed(reopened, (675, 641, 845, 660), 1)
-        desktop.capture("wallpaper-conflict", lambda data: thumbnails(data) and warning(data))
+        desktop.still("wallpaper-conflict", lambda data: thumbnails(data) and form_error(data))
         if prefs.read_text() != external:
             raise RuntimeError("Stale wallpaper edit replaced new preferences")
         desktop.act(dict(action="key", chord="F5"))
-        desktop.capture("gallery-refreshed", lambda data: thumbnails(data) and not warning(data))
+        desktop.still("gallery-refreshed", lambda data: thumbnails(data) and not form_error(data))
         desktop.act(click(943, 286), click(765, 360))
-        desktop.capture("gallery-retry", enabled)
+        desktop.still("gallery-retry", enabled)
         desktop.act(click(911, 596))
         verify(dict(original, lock_wallpaper=""), "wallpaper-saved.txt")
         desktop.act(click(1020, 186))
