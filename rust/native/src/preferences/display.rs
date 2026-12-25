@@ -1,5 +1,5 @@
 //! Per-user schedules consumed by the desktop theme manager.
-use super::{effective, location, read, system, update};
+use super::{location, read, settings, system, update};
 pub use crate::schedule::Daily;
 use crate::schedule::{local_minute, DARK, EYE};
 use std::{io, path::Path};
@@ -22,7 +22,7 @@ impl Schedules {
         if local_minute().is_none() {
             return Err(io::Error::other("Local time is unavailable"));
         }
-        Ok(Self::parse(&effective(read(&location()?)?, system())?))
+        Ok(Self::parse(&settings()?))
     }
 
     pub fn save(self, next: Self) -> io::Result<Self> {
@@ -33,7 +33,7 @@ impl Schedules {
         if self == next {
             return Ok(self);
         }
-        update(path, fallback, |source| {
+        update(path, Some(fallback), |source| {
             let latest = Self::parse(source);
             let mut values = Vec::new();
             for (old, new, now, keys) in [

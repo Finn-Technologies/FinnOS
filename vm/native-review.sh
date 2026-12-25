@@ -104,6 +104,11 @@ Use `python3 check-native-wayland.py bin schedules --schedule-editor`
 to check entry, validation, saving and stale changes in a temporary home.
 Checking the Eye Care tint requires an installed compositor and display.
 
+Run `python3 check-native-wayland.py bin language --language-editor` to
+exercise language and keyboard preferences in a temporary home. The host
+needs the de_DE.UTF-8 locale, xkbcli and Turkish F layout data. The test
+reads back both files. Verify live keymap switching on a real desktop.
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.

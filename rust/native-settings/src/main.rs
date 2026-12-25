@@ -7,6 +7,8 @@ mod display;
 mod facts;
 mod general;
 #[cfg(feature = "sdk-preferences")]
+mod language;
+#[cfg(feature = "sdk-preferences")]
 mod mouse;
 mod navigation;
 mod network;
@@ -57,6 +59,7 @@ const APPEARANCE: usize = 4;
 const DISPLAY: usize = 5;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
+const LANGUAGE: usize = 8;
 const MOUSE: usize = 9;
 const USERS: usize = 10;
 const POWER: usize = 12;
@@ -77,7 +80,7 @@ fn source(page: usize) -> Option<details::Source> {
 fn is_native(page: usize) -> bool {
     matches!(page, GENERAL | ABOUT | SOUND | APPEARANCE)
         || source(page).is_some()
-        || (cfg!(feature = "sdk-preferences") && page == MOUSE)
+        || (cfg!(feature = "sdk-preferences") && matches!(page, LANGUAGE | MOUSE))
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -150,6 +153,8 @@ struct Settings {
     history: navigation::History,
     audio: sound::Sound,
     #[cfg(feature = "sdk-preferences")]
+    language: language::Page,
+    #[cfg(feature = "sdk-preferences")]
     mouse: mouse::Page,
     #[cfg(feature = "sdk-preferences")]
     schedules: Option<schedules::Editor>,
@@ -168,6 +173,8 @@ impl Settings {
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
+            #[cfg(feature = "sdk-preferences")]
+            language: language::Page::default(),
             #[cfg(feature = "sdk-preferences")]
             mouse: mouse::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -202,7 +209,7 @@ impl Settings {
                 "general" => "hostname device",
                 "power" => "battery charging energy",
                 "users" => "accounts profile",
-                "language" => "layout region",
+                "language" => "layout region locale variant",
                 "mouse" => "pointer trackpad",
                 _ => "",
             };
@@ -221,6 +228,7 @@ impl Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             self.schedules = None;
+            self.language.leave();
         }
         self.page = page;
         self.menu = false;
@@ -229,6 +237,8 @@ impl Settings {
             list.refresh();
         }
         match page {
+            #[cfg(feature = "sdk-preferences")]
+            LANGUAGE => self.language.refresh(),
             #[cfg(feature = "sdk-preferences")]
             MOUSE => self.mouse.refresh(),
             SOUND => self.audio.refresh(),
@@ -359,6 +369,7 @@ impl Client for Settings {
     #[cfg(feature = "sdk-preferences")]
     fn work_pending(&self) -> bool {
         self.pending.is_some()
+            || self.language.pending()
             || self.mouse.pending()
             || self
                 .schedules
@@ -448,6 +459,9 @@ impl Client for Settings {
             } else if self.page == SOUND {
                 self.audio
                     .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            } else if self.page == LANGUAGE {
+                #[cfg(feature = "sdk-preferences")]
+                self.language.paint(f, i, sidebar, w - sidebar, busy);
             } else if self.page == MOUSE {
                 #[cfg(feature = "sdk-preferences")]
                 self.mouse.paint(f, i, sidebar, w - sidebar, busy);
@@ -482,6 +496,19 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == LANGUAGE && self.pending.is_none() {
+            if id == navigation::BACK && self.language.editing() {
+                self.language.key(&Key::Named(NamedKey::Escape), i);
+                return;
+            }
+            if id >= language::OPEN && id != language::MORE {
+                self.menu = false;
+                self.error = None;
+                self.language.activate(id, i);
+                return;
+            }
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == APPEARANCE && self.pending.is_none() && id > MENU && id != search::CLEAR {
             if let Some(editor) = &mut self.schedules {
@@ -548,7 +575,12 @@ impl Client for Settings {
                 (GENERAL, general::MORE) | (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
             );
         #[cfg(feature = "sdk-preferences")]
-        let more = more || (self.page == MOUSE && id == mouse::MORE);
+        let more = more
+            || (self.page == MOUSE && id == mouse::MORE)
+            || (self.page == LANGUAGE
+                && !self.language.editing()
+                && !self.language.pending()
+                && id == language::MORE);
         let link = if self.page == GENERAL {
             general::target(id)
         } else {
@@ -577,6 +609,7 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.mouse.poll() && self.page == MOUSE;
+            device_changed |= self.language.poll() && self.page == LANGUAGE;
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
             }
@@ -605,6 +638,16 @@ impl Client for Settings {
     fn key(&mut self, key: &Key, i: &mut Input) {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
+            return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == LANGUAGE
+            && !self.menu
+            && self.pending.is_none()
+            && i.focus != Action::Control(SEARCH)
+            && !(i.shortcut && matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")))
+            && self.language.key(key, i)
+        {
             return;
         }
         if i.shortcut {
@@ -754,6 +797,7 @@ mod tests {
     fn launch_routes_are_normalized_and_keep_unported_pages() {
         assert_eq!(start(&["--list-native-pages"]), Ok(Start::NativePages));
         assert_eq!(is_native(MOUSE), cfg!(feature = "sdk-preferences"));
+        assert_eq!(is_native(LANGUAGE), cfg!(feature = "sdk-preferences"));
         assert_eq!(start(&[]), Ok(Start::Native(ABOUT)));
         assert_eq!(start(&["--page", " Sound "]), Ok(Start::Native(SOUND)));
         assert_eq!(start(&["-p", "APPEARANCE"]), Ok(Start::Native(APPEARANCE)));

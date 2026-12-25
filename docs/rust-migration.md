@@ -243,8 +243,8 @@ opening a window or contacting the session. The Linux review bundle enables
 the integrated preference controls. To build these directly, add
 `--features finn-settings-native/sdk-preferences` to the workspace build.
 Leave the feature off for a standalone export against SDK `ccb9753`,
-which predates the controls. That build delegates Mouse & Touchpad to
-the existing Settings app.
+which predates the controls. That build delegates Language & Keyboard
+and Mouse & Touchpad to the existing Settings app.
 
 Build the review executables and `finn-session-rs` from the same checkout.
 Run the private broker test as a regular user.
@@ -317,6 +317,35 @@ library. Missing data never implies AC power or a full battery. Refresh
 with F5 or the button. Capacity, charge state, energy, power and cycle
 count depend on the device. The review host has no power supply class.
 Battery changes, adapter events and sleep require hardware.
+
+### Language & Keyboard
+
+Use General → Language & Keyboard or `--page=language` with the integrated
+SDK preferences. Choose a row, filter by name or code and confirm with
+Save. Enter in the filter selects the first result. Escape cancels and
+F5 reloads the preferences. The keyboard sample uses the window's active
+keymap. Leaving the page clears the sample.
+
+The language list intersects the installed app's catalog with `locale -a`.
+Saving updates the user's LANG and LC_ALL together and keeps unrelated
+entries. A new keyboard layout starts with its standard variant. Settings
+offers variants compiled for that layout by `xkbcli` and checks the pair
+again before saving. It refuses a stale edit if either member changed.
+Missing helpers disable the corresponding controls. The keyboard alias
+still opens full Settings for the remaining controls, including brightness.
+These changes are per user. They never call system-wide setters.
+
+With the German UTF-8 locale and the Turkish F XKB variant available, run
+`python3 tests/check-native-wayland.py rust/target/release build/language --language-editor`.
+The temporary home isolates edits. The check covers typing, filtering,
+save, cancel, conflict, refresh and readback of both files. The helpers
+ran on the x86_64 host for both the native and emulated ARM64 clients.
+Readback matched on both. In a separate headless Sway check the two
+clients produced identical 360×480 dark captures of the overview,
+layout list, filtered selection, saved layout, variants and saved Turkish F.
+Verify live keymap changes, translated desktop content, keyboard lighting
+and physical input on an installed desktop. Native UI translation remains
+open.
 
 ### Users
 
@@ -431,7 +460,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, language, physical pointer testing, account management, intelligence, wallpaper, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, language, keyboard and pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, intelligence, wallpaper, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

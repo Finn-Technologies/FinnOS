@@ -5,7 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed={header}");
     let paths = fs::read_to_string(header).unwrap();
-    for key in ["kSettingsPath", "kUserSettingsRel"] {
+    for key in ["kSettingsPath", "kUserSettingsRel", "kUserLocaleRel"] {
         let marker = format!(" {key} = \"");
         let path = paths
             .lines()

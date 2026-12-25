@@ -130,8 +130,28 @@ impl Search {
     }
 
     pub fn paint(&self, f: &mut Frame, i: &mut Input, width: f32) {
-        let field = Area(SP_3, 64., width, 30.);
-        let focused = i.focus == Action::Control(SEARCH);
+        self.field(
+            f,
+            i,
+            Area(SP_3, 64., width, 30.),
+            (SEARCH, CLEAR),
+            "Search anything",
+            true,
+        );
+    }
+
+    pub fn field(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        field: Area,
+        (id, clear_id): (usize, usize),
+        hint: &str,
+        find: bool,
+    ) {
+        let Area(left, top, width, height) = field;
+        let center = top + height * 0.5;
+        let focused = i.focus == Action::Control(id);
         f.rect(
             field,
             R_PILL,
@@ -142,14 +162,16 @@ impl Search {
                 WINDOW_DIVIDER
             }),
         );
-        i.register(field, Action::Control(SEARCH));
-        f.icon("Search2", 17., 69.);
-        let x = 47.;
+        i.register(field, Action::Control(id));
+        if find {
+            f.icon("Search2", left + 5., center - 10.);
+        }
+        let x = left + if find { 35. } else { SP_3 };
         if self.text.is_empty() {
-            f.label("Search anything", x, 79., LABEL, width - 43., WINDOW_HINT);
+            f.label(hint, x, center, LABEL, left + width - x - 8., WINDOW_HINT);
         } else {
-            let clear = Area(field.0 + width - 28., 67., 24., 24.);
-            let action = Action::Control(CLEAR);
+            let clear = Area(field.0 + width - 28., center - 12., 24., 24.);
+            let action = Action::Control(clear_id);
             i.register(clear, action);
             f.rect(
                 clear,
@@ -169,19 +191,24 @@ impl Search {
             let (left, right) = (edge(self.range().start), edge(self.range().end));
             if focused && right > left {
                 f.rect(
-                    Area(left, 70., right - left, 18.),
+                    Area(left, center - 9., right - left, 18.),
                     2.,
                     f.theme.focus().scale_alpha(0.25),
                     None,
                 );
             }
-            f.label(&self.text[visible], x, 79., LABEL, available, WINDOW_INK);
+            f.label(&self.text[visible], x, center, LABEL, available, WINDOW_INK);
             if focused && self.range().is_empty() {
-                f.rect(Area(left, 70., 1., 18.), 0., f.theme.focus(), None);
+                f.rect(Area(left, center - 9., 1., 18.), 0., f.theme.focus(), None);
             }
         }
         if focused && self.text.is_empty() {
-            f.rect(Area(x - 2., 70., 1., 18.), 0., f.theme.focus(), None);
+            f.rect(
+                Area(x - 2., center - 9., 1., 18.),
+                0.,
+                f.theme.focus(),
+                None,
+            );
         }
     }
 }

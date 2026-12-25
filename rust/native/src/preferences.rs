@@ -1,5 +1,6 @@
-//! Typed, per-user changes for the shared settings file.
+//! Typed changes for the user's settings and locale files.
 pub mod display;
+pub mod language;
 pub mod pointer;
 use std::{
     fs::{self, File, OpenOptions},
@@ -17,10 +18,14 @@ pub enum Preference {
 }
 
 pub(super) fn user_path() -> Option<PathBuf> {
+    home_file(env!("kUserSettingsRel"))
+}
+
+fn home_file(name: &str) -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .map(|p| p.join(env!("kUserSettingsRel")))
+        .map(|p| p.join(name))
 }
 
 fn read(path: &Path) -> io::Result<Option<String>> {
@@ -42,11 +47,16 @@ fn system() -> &'static Path {
 
 // The installed compositor reads the whole user file if present. On the
 // first save, retain the system values it would otherwise stop reading.
-fn effective(user: Option<String>, fallback: &Path) -> io::Result<String> {
-    match user {
-        Some(text) => Ok(text),
-        None => Ok(read(fallback)?.unwrap_or_default()),
+fn effective(user: Option<String>, fallback: Option<&Path>) -> io::Result<String> {
+    match (user, fallback) {
+        (Some(text), _) => Ok(text),
+        (None, Some(path)) => Ok(read(path)?.unwrap_or_default()),
+        (None, None) => Ok(String::new()),
     }
+}
+
+fn settings() -> io::Result<String> {
+    effective(read(&location()?)?, Some(system()))
 }
 
 impl Preference {
@@ -55,7 +65,7 @@ impl Preference {
     }
 
     fn write_to(self, path: &Path) -> io::Result<()> {
-        update(path, system(), |_| {
+        update(path, Some(system()), |_| {
             Ok(match self {
                 // Keep the start and end times for the next scheduled switch.
                 Self::Dark(on) => vec![
@@ -71,7 +81,7 @@ impl Preference {
 
 fn update(
     path: &Path,
-    fallback: &Path,
+    fallback: Option<&Path>,
     edit: impl FnOnce(&str) -> io::Result<Vec<(&'static str, String)>>,
 ) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);

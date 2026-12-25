@@ -1,0 +1,270 @@
+//! User preferences only. Locale installation and system-wide keyboard
+//! configuration belong to the installed system tools.
+use super::{home_file, location, read, settings, system, update};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+fn changed() -> io::Error {
+    io::Error::other("Preferences changed. Refresh and try again.")
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "Invalid preference code")
+}
+
+fn locale_file() -> io::Result<PathBuf> {
+    home_file(env!("kUserLocaleRel")).ok_or_else(|| io::Error::other("Home directory unavailable"))
+}
+
+fn valid_locale(code: &str) -> bool {
+    (2..=32).contains(&code.len())
+        && code.as_bytes()[0].is_ascii_alphabetic()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Locale {
+    // Keep the exact entries so a concurrent LC_ALL change or a duplicate
+    // assignment cannot be silently replaced by a stale edit.
+    entries: Vec<String>,
+}
+
+impl Locale {
+    fn parse(source: &str) -> Self {
+        let entries = source
+            .lines()
+            .filter(|line| {
+                line.split_once('=')
+                    .is_some_and(|(k, _)| matches!(k.trim(), "LANG" | "LC_ALL"))
+            })
+            .map(str::to_owned)
+            .collect();
+        Self { entries }
+    }
+
+    pub fn load() -> io::Result<Self> {
+        Ok(Self::parse(&read(&locale_file()?)?.unwrap_or_default()))
+    }
+
+    /// The installed desktop reads the first valid LANG in this file.
+    /// No override is different from an English language selection.
+    pub fn preference(&self) -> Option<&str> {
+        self.entries.iter().find_map(|line| {
+            let raw = line.trim().strip_prefix("LANG=")?.trim();
+            let code = raw
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+                .unwrap_or(raw);
+            (valid_locale(code) || code == "C").then_some(code)
+        })
+    }
+
+    /// The caller is responsible for checking which locales are installed.
+    pub fn save(&self, code: &str) -> io::Result<Self> {
+        self.write_to(&locale_file()?, code)
+    }
+
+    fn write_to(&self, path: &Path, code: &str) -> io::Result<Self> {
+        if !valid_locale(code) {
+            return Err(invalid());
+        }
+        update(path, None, |source| {
+            if *self != Self::parse(source) {
+                return Err(changed());
+            }
+            Ok(vec![("LANG", code.into()), ("LC_ALL", code.into())])
+        })?;
+        let saved = Self::parse(&read(path)?.ok_or_else(changed)?);
+        if saved.entries != [format!("LANG={code}"), format!("LC_ALL={code}")] {
+            return Err(changed());
+        }
+        Ok(saved)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard {
+    layout: Option<String>,
+    variant: String,
+}
+
+fn valid_keymap(code: &str) -> bool {
+    (1..=24).contains(&code.len())
+        && code.as_bytes()[0].is_ascii_alphanumeric()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b))
+}
+
+impl Keyboard {
+    fn parse(source: &str) -> Self {
+        let mut prefs = Self::default();
+        for line in source.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim() {
+                "kb_layout" if !value.is_empty() => prefs.layout = Some(value.to_owned()),
+                "kb_variant" => prefs.variant = value.to_owned(),
+                _ => {}
+            }
+        }
+        prefs
+    }
+
+    pub fn load() -> io::Result<Self> {
+        Ok(Self::parse(&settings()?))
+    }
+
+    /// The saved preference, independent of the current seat's active map.
+    pub fn layout(&self) -> Option<&str> {
+        self.layout.as_deref()
+    }
+
+    pub fn variant(&self) -> &str {
+        &self.variant
+    }
+
+    /// Validate the pair against XKB before calling this method.
+    pub fn save(&self, layout: &str, variant: &str) -> io::Result<Self> {
+        self.write_to(&location()?, system(), layout, variant)
+    }
+
+    fn write_to(
+        &self,
+        path: &Path,
+        fallback: &Path,
+        layout: &str,
+        variant: &str,
+    ) -> io::Result<Self> {
+        if !valid_keymap(layout) || (!variant.is_empty() && !valid_keymap(variant)) {
+            return Err(invalid());
+        }
+        update(path, Some(fallback), |source| {
+            if *self != Self::parse(source) {
+                return Err(changed());
+            }
+            Ok(vec![
+                ("kb_layout", layout.into()),
+                ("kb_variant", variant.into()),
+            ])
+        })?;
+        let saved = Self::parse(&read(path)?.ok_or_else(changed)?);
+        if saved.layout() != Some(layout) || saved.variant() != variant {
+            return Err(changed());
+        }
+        Ok(saved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    fn workspace(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("finn-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn accepts_quoted_language_and_keeps_category_overrides() {
+        let dir = workspace("language");
+        let file = dir.join("prefs");
+        let base = "# keep\nLANG=\"tr_TR.UTF-8\"\nLC_TIME=fr_FR.UTF-8\nLC_ALL=C\nLANG=de_DE.utf8";
+        fs::write(&file, base).unwrap();
+        let old = Locale::parse(base);
+        assert_eq!(old.preference(), Some("tr_TR.UTF-8"));
+        let saved = old.write_to(&file, "de_DE.UTF-8").unwrap();
+        assert_eq!(saved.preference(), Some("de_DE.UTF-8"));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "# keep\nLC_TIME=fr_FR.UTF-8\nLANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n"
+        );
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::write(&file, "LANG=de_DE.UTF-8\nLC_ALL=C\n").unwrap();
+        assert!(saved.write_to(&file, "en_GB.UTF-8").is_err());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "LANG=de_DE.UTF-8\nLC_ALL=C\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn no_override_is_distinct_from_a_locale_and_never_copies_settings() {
+        let dir = workspace("no-locale");
+        let file = dir.join("prefs");
+        let old = Locale::default();
+        assert_eq!(old.preference(), None);
+        assert_eq!(Locale::parse("LANG='C'").preference(), Some("C"));
+        assert_eq!(
+            Locale::parse("LANG=de_DE/../\nLANG='it_IT.UTF-8'").preference(),
+            Some("it_IT.UTF-8")
+        );
+        for bad in [
+            "",
+            "../escape",
+            "-x",
+            "en_US\nOTHER=1",
+            "de de",
+            &"a".repeat(33),
+        ] {
+            assert!(old.write_to(&file, bad).is_err());
+        }
+        assert!(!file.exists());
+        old.write_to(&file, "tr_TR.UTF-8").unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "LANG=tr_TR.UTF-8\nLC_ALL=tr_TR.UTF-8\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saves_and_compares_layout_and_variant_together() {
+        let dir = workspace("keys");
+        let (user, system) = (dir.join("user"), dir.join("system"));
+        let config = "dark=1\nkb_layout=fr\nkb_layout = us\nkb_variant=intl\n";
+        fs::write(&system, config).unwrap();
+        let old = Keyboard::parse(config);
+        assert_eq!(old.layout(), Some("us"));
+        assert_eq!(old.variant(), "intl");
+        for (layout, variant) in [
+            ("", "intl"),
+            ("de", "--help"),
+            ("tr", "f\ndark=0"),
+            ("us,de", ""),
+            ("fr", "invalid variant"),
+            ("TR", ""),
+        ] {
+            assert!(old.write_to(&user, &system, layout, variant).is_err());
+        }
+        assert!(!user.exists());
+        let tr = old.write_to(&user, &system, "tr", "").unwrap();
+        assert_eq!(fs::read_to_string(&system).unwrap(), config);
+        assert_eq!(
+            fs::read_to_string(&user).unwrap(),
+            "dark=1\nkb_layout=tr\nkb_variant=\n"
+        );
+        fs::write(&user, "other=keep\nkb_layout=tr\nkb_variant=\n").unwrap();
+        let updated = tr.write_to(&user, &system, "tr", "f").unwrap();
+        assert_eq!(updated.variant(), "f");
+        assert!(tr.write_to(&user, &system, "us", "intl").is_err());
+        assert_eq!(
+            fs::read_to_string(&user).unwrap(),
+            "other=keep\nkb_layout=tr\nkb_variant=f\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

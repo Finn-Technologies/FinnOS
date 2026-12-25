@@ -449,15 +449,15 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     check_mouse()
                 else:
                     desktop.act(click(650, y))
-                    if page == "users" and page in native:
-                        wait_until(list_actions, "Users did not finish loading")
+                    if page in ("users", "language") and page in native:
+                        wait_until(list_actions, f"{page} did not finish loading")
                         desktop.act(key("F5"))
                         pause(0.4)
-                        wait_until(list_actions, "Users did not refresh")
+                        wait_until(list_actions, f"{page} did not refresh")
                         desktop.act(click(720, 539))
                 received(page)
                 pause(1.3)
-                if page in ("mouse", "users") and page in native:
+                if page in ("mouse", "users", "language") and page in native:
                     desktop.act(key("Ctrl+["))
                     wait_until(lambda: not left_general(desktop.screenshot()), "Missing General")
             desktop.act(click(650, 465))
@@ -761,8 +761,106 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified schedule validation, save, cancel, conflicts, refresh and Eye Care override")
 
 
+def language_editor(client, desktop, env, root, dark, changed):
+    """Exercise real locale and XKB helpers with a temporary home and no system writes."""
+    from PIL import Image
+
+    if "language" not in subprocess.check_output(
+            [client, "--list-native-pages"], env=env, text=True).splitlines():
+        raise RuntimeError("Build Settings with sdk-preferences")
+    installed = subprocess.check_output(["locale", "-a"], text=True, env=env)
+    if "de_de.utf8" not in installed.lower().replace("utf-8", "utf8").splitlines():
+        raise RuntimeError("Install the de_DE.UTF-8 locale on the review host")
+    subprocess.run(["xkbcli", "compile-keymap", "--layout", "tr", "--variant", "f"],
+                   env=env, timeout=10, check=True, stdout=subprocess.DEVNULL)
+    prefs = root / ".config/finn/settings"
+    locale = prefs.with_name("locale.conf")
+    keep = f"dark={int(dark)}\n# keep\ncustom=retained\n"
+    base = keep + "kb_layout=us\nkb_variant=intl\n"
+    prefs.write_text(base)
+    other = "# keep\nLC_TIME=C\n"
+    locale.write_text(other + "LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n")
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def ink(data, rect):
+        with Image.open(io.BytesIO(data)) as image:
+            low, high = image.crop(rect).convert("L").getextrema()
+        return high - low > 85
+
+    def overview(data):
+        return (ink(data, (906, 482, 976, 506)) and ink(data, (710, 528, 820, 550))
+                and ink(data, (513, 238, 672, 256)))
+
+    def choose(name, y, word):
+        desktop.act(click(668, y))
+        options = desktop.capture(name + "-options",
+                                  lambda frame: not overview(frame) and
+                                  ink(frame, (575, 528, 682, 550)) and
+                                  ink(frame, (510, 302, 707, 325)))
+        desktop.act(dict(action="type", text=word), key("Enter"))
+        return desktop.capture(name + "-draft", changed(options, (799, 530, 1000, 549), 35))
+
+    def submit(name, path, expected):
+        desktop.act(key("Enter"))
+        wait_until(lambda: path.read_text() == expected, f"{name} save did not match")
+        return desktop.capture(name + "-saved", overview)
+
+    with process([client, "--page=language"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.capture("language", overview)
+        # The test field must never redirect typing to sidebar search.
+        desktop.act(click(633, 437), dict(action="type", text="qwertz"))
+        # A final pixel of window animation also changes this area. Wait
+        # for the sample's clear icon to appear and the hint to disappear.
+        typed = desktop.capture("layout-test", lambda frame:
+                                ink(frame, (1001, 428, 1023, 446)) and
+                                ink(frame, (514, 430, 561, 444)) and
+                                not ink(frame, (594, 429, 691, 445)))
+        if not all(ink(typed, (254, y, 284, y + 20)) for y in (330, 608)):
+            raise RuntimeError("Keyboard sample filtered the sidebar")
+        choose("language", 257, "ger")
+        expected_locale = other + "LANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n"
+        submit("language", locale, expected_locale)
+        if prefs.read_text() != base:
+            raise RuntimeError("Language save changed keyboard preferences")
+        choose("layout", 317, "turk")
+        desktop.act(key("Escape"))
+        desktop.capture("layout-cancelled", overview)
+        if prefs.read_text() != base:
+            raise RuntimeError("Cancelled keyboard edit was saved")
+        choose("layout-retry", 317, "turk")
+        standard = keep + "kb_layout=tr\nkb_variant=\n"
+        submit("layout", prefs, standard)
+        draft = choose("variant", 377, "turk")
+        external = standard.replace("kb_layout=tr", "kb_layout=de")
+        prefs.write_text(external)
+        desktop.act(click(888, 539))
+        warning = changed(draft, (505, 570, 797, 596), 2)
+        desktop.capture("layout-conflict", lambda frame: warning(frame) and
+                        ink(frame, (725, 603, 808, 629)))
+        if prefs.read_text() != external:
+            raise RuntimeError("A stale variant replaced a newer layout")
+        desktop.act(click(765, 616))
+        desktop.capture("layout-refreshed", overview)
+        choose("layout-again", 317, "turk")
+        submit("layout-again", prefs, standard)
+        choose("variant-retry", 377, "turk")
+        submit("variant", prefs, standard.replace("kb_variant=", "kb_variant=f"))
+        if locale.read_text() != expected_locale:
+            raise RuntimeError("Keyboard save changed language preferences")
+        (desktop.destination / "saved-language.txt").write_text(
+            locale.read_text() + prefs.read_text())
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings failed during the language review")
+        wait_until(lambda: not desktop.windows(), "Language window leaked")
+    print("Verified language, keyboard test, layout, variant, cancel and stale edit rejection")
+
+
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
-           schedule=False, editor=False):
+           schedule=False, editor=False, language=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -801,6 +899,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if language:
+            return language_editor(bin_dir / "finn-settings-native", desktop, env,
+                                   root, dark, changed)
         if schedule:
             return schedule_fixture(bin_dir, desktop, env, root, dark)
         if editor:
@@ -935,6 +1036,8 @@ if __name__ == "__main__":
                         help="check a live local midnight transition in both clients")
     parser.add_argument("--schedule-editor", action="store_true",
                         help="exercise the integrated Appearance editor with private settings")
+    parser.add_argument("--language-editor", action="store_true",
+                        help="exercise user locale and XKB preferences in a temporary home")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -944,8 +1047,8 @@ if __name__ == "__main__":
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
-                     args.session_broker))) > 1:
-        parser.error("Run the sound, schedule, Qt and broker reviews separately")
+                     args.language_editor, args.session_broker))) > 1:
+        parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
             if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
@@ -958,4 +1061,4 @@ if __name__ == "__main__":
             args.output.mkdir(parents=True, exist_ok=True)
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
-                   args.sound_fixture, args.schedule_fixture, args.schedule_editor)
+                   args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor)

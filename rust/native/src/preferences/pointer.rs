@@ -1,6 +1,6 @@
 //! Per-user mouse and touchpad preferences. A saved setting does not
 //! imply a device is attached or that the current seat can apply it.
-use super::{effective, io, location, read, system, update, Path};
+use super::{io, location, read, settings, system, update, Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Speed {
@@ -60,7 +60,7 @@ pub struct Pointer {
 
 impl Pointer {
     pub fn load() -> io::Result<Self> {
-        Ok(Self::parse(&effective(read(&location()?)?, system())?))
+        Ok(Self::parse(&settings()?))
     }
 
     fn parse(text: &str) -> Self {
@@ -100,7 +100,7 @@ impl Pointer {
 
     fn write_to(self, path: &Path, fallback: &Path, change: Change) -> io::Result<Self> {
         let pair = change.pair()?;
-        update(path, fallback, |source| {
+        update(path, Some(fallback), |source| {
             let latest = Self::parse(source);
             // Leave unrelated edits intact. A concurrent change to this
             // control needs a refresh before a relative adjustment.
