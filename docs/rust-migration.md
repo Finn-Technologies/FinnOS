@@ -946,8 +946,14 @@ presentation latency and sustained frame rate still need measurement.
   not scan the image's parent directory. Opening the chooser shows
   the desktop selection. Switching targets reveals the corresponding
   page when possible. Page Up and Page Down move between pages, and
-  Home and End jump to the first and last. The `dwebp` helper runs off the UI
-  thread. Previews outside the size or time limits and missing tools
+  Home and End jump to the first and last.
+
+  The editor opens a nonblocking file handle without following a final
+  symlink. It checks the file identity and static WebP dimensions before
+  passing that handle to `dwebp` off the UI thread. Sources are limited
+  to 16,384 pixels per side and 67,108,864 pixels in total. The preview fits
+  within 384×512 and preserves the original aspect ratio before the
+  centered crop. Previews outside the size or time limits and missing tools
   leave the affected images unselectable. Opening the gallery never
   imports or removes a picture. Use full Appearance for other formats
   and file management. The pinned SDK build retains that handoff.
@@ -958,11 +964,17 @@ presentation latency and sustained frame rate still need measurement.
   The `--wallpaper-editor` test also puts custom active files on
   separate pages, changes targets, replaces a previewed file with
   one of the same size and checks that saving requires a fresh preview.
+  It generates a 270×480 portrait, checks the colored bands in the
+  visible crop and saves a separate lock choice without editing the image.
+  In a separate 360×480 Sway review both builds selected and saved that
+  portrait for both targets. The only pixel differences in the two
+  gallery frames were two blue values in the neighboring stock thumbnail.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run
   `python3 tests/check-native-wayland.py BIN_DIR build/gallery --wallpaper-editor assets/wallpaper`
-  with the stock three images and `dwebp`. It copies them into an isolated
+  with the stock three images, `dwebp` and WebP support in Pillow.
+  It copies the images into an isolated
   home and tests unreadable data, cancellation, conflicts and saved choices.
 - [x] Choosing Light or Dark turns off the dark schedule in the same
   file replacement as the manual choice. The Wayland review seeds a

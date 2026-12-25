@@ -157,11 +157,12 @@ same field without clicking again, then cancels and checks the saved file.
 It also checks a private network inventory across two language switches.
 The temporary home supplies the locale file and a test ip helper.
 
-To review the wallpaper chooser, use the original three WebP files and
-the dwebp command. Run
+To review the wallpaper chooser, use the original three WebP files,
+the dwebp command and Pillow with WebP support. Run
 `python3 check-native-wayland.py bin gallery --wallpaper-editor /path/to/FinnOS/assets/wallpaper`.
-This verifies previews, active custom images outside the library,
-Home and End navigation and replacement conflicts in a temporary home.
+This verifies landscape and portrait crops, active custom images outside
+the library, Home and End navigation and replacement conflicts in a temporary
+home. The portrait fixture stays unchanged after saving the lock choice.
 Check the installed desktop and lock screen separately.
 
 Use a disposable session for interactive testing. The Settings client

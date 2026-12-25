@@ -81,6 +81,16 @@ impl Picture {
     pub fn unchanged(&self) -> bool {
         Self::inspect(self.path.clone(), self.default).as_ref() == Some(self)
     }
+
+    /// Check an already opened handle against the gallery entry. A replacement
+    /// between enumeration and opening must not provide the preview.
+    pub fn matches_file(&self, file: &fs::File) -> bool {
+        file.metadata().is_ok_and(|info| {
+            info.is_file()
+                && self.identity == (info.dev(), info.ino(), info.len())
+                && info.modified().ok() == Some(self.modified)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,10 +259,14 @@ mod tests {
         assert_eq!(files.len(), 66);
         assert_eq!(files[64].path(), other);
         assert_eq!(files[65].path(), lock);
+        let checked = fs::File::open(&lock).unwrap();
+        assert!(files[65].matches_file(&checked));
         let replacement = dir.join("new.webp");
         fs::write(&replacement, b"other").unwrap();
         fs::rename(&replacement, &lock).unwrap();
         assert!(!files[65].unchanged());
+        assert!(files[65].matches_file(&checked));
+        assert!(!files[65].matches_file(&fs::File::open(&lock).unwrap()));
         prefs.lock = link.to_string_lossy().into_owned();
         let mut fresh = Vec::new();
         prefs.include_active(&mut fresh);

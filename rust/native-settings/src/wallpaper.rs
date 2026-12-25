@@ -9,8 +9,10 @@ use finn_native::{
     tokens::*,
     Thumbnail,
 };
+use rustix::fs::{open, Mode, OFlags};
 use std::{
-    io,
+    fs::File,
+    io::{self, Read, Seek},
     process::Command,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
@@ -34,16 +36,63 @@ const TARGETS: [(Target, &str); 3] = [
     (Target::Both, "Both"),
 ];
 
+// Read just the RIFF image dimensions to pick the limiting side for
+// dwebp. Leave the bitstream and color decoding to the installed helper.
+fn preview_size(header: &[u8]) -> Option<[&'static str; 2]> {
+    if header.get(..4)? != b"RIFF" || header.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let le = |offset| {
+        Some(u32::from_le_bytes(
+            header.get(offset..offset + 4)?.try_into().ok()?,
+        ))
+    };
+    let (w, h) = match header.get(12..16)? {
+        b"VP8 " if header.get(23..26)? == [0x9d, 1, 0x2a] => {
+            let size = le(26)?;
+            (size & 0x3fff, (size >> 16) & 0x3fff)
+        }
+        b"VP8L" if *header.get(20)? == 0x2f => {
+            let size = le(21)?;
+            ((size & 0x3fff) + 1, ((size >> 14) & 0x3fff) + 1)
+        }
+        b"VP8X" if header.get(20)? & 2 == 0 => ((le(24)? & 0xffffff) + 1, (le(26)? >> 8) + 1),
+        _ => return None,
+    };
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || w * h > 64 * 1024 * 1024 {
+        return None;
+    }
+    Some(if h * 3 > w * 4 {
+        ["0", "512"]
+    } else {
+        ["384", "0"]
+    })
+}
+
+fn open_picture(picture: &Picture) -> io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = File::from(open(picture.path(), flags, Mode::empty()).map_err(io::Error::other)?);
+    if !picture.matches_file(&file) {
+        return Err(io::Error::other("Picture changed"));
+    }
+    Ok(file)
+}
+
 fn decode(picture: &Picture) -> io::Result<Thumbnail> {
+    let mut file = open_picture(picture)?;
+    let mut header = Vec::with_capacity(30);
+    file.by_ref().take(30).read_to_end(&mut header)?;
+    let [width, height] = preview_size(&header).ok_or(io::ErrorKind::InvalidData)?;
+    file.rewind()?;
+    // Read the checked file descriptor instead of reopening the path.
+    let result = probe::bytes_with_input(
+        Command::new("dwebp").args(["-quiet", "-resize", width, height, "-o", "-", "--", "-"]),
+        file.into(),
+        Duration::from_secs(6),
+    )?;
     if !picture.unchanged() {
         return Err(io::Error::other("Picture changed"));
     }
-    let result = probe::bytes(
-        Command::new("dwebp")
-            .arg(picture.path())
-            .args(["-quiet", "-resize", "384", "0", "-o", "-"]),
-        Duration::from_secs(6),
-    )?;
     Thumbnail::png(&result).ok_or_else(|| io::Error::other("No preview"))
 }
 
@@ -477,6 +526,40 @@ impl Editor {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn static_webp_dimensions_keep_the_preview_inside_both_limits() {
+        let mut header = *b"RIFF....WEBPVP8 ..............";
+        header[23..26].copy_from_slice(&[0x9d, 1, 0x2a]);
+        header[26..28].copy_from_slice(&1440u16.to_le_bytes());
+        header[28..].copy_from_slice(&1920u16.to_le_bytes());
+        assert_eq!(preview_size(&header), Some(["384", "0"]));
+        header[26..28].copy_from_slice(&1080u16.to_le_bytes());
+        assert_eq!(preview_size(&header), Some(["0", "512"]));
+        header[26..28].fill(0);
+        assert_eq!(preview_size(&header), None);
+
+        header[15] = b'L';
+        header[20] = 0x2f;
+        header[21..25].copy_from_slice(&(1079u32 | (1919 << 14)).to_le_bytes());
+        assert_eq!(preview_size(&header[..25]), Some(["0", "512"]));
+        assert_eq!(preview_size(&header[..24]), None);
+
+        header[15] = b'X';
+        header[20] = 0x10;
+        header[24..].copy_from_slice(&[0x37, 0x04, 0, 0x7f, 0x07, 0]);
+        assert_eq!(preview_size(&header), Some(["0", "512"]));
+        header[20] |= 2; // animated
+        assert_eq!(preview_size(&header), None);
+        header[20] = 0;
+        header[24..].copy_from_slice(&[0xff, 0x3f, 0, 0xff, 0x3f, 0]);
+        assert_eq!(preview_size(&header), None);
+        header[24..].fill(0xff);
+        assert_eq!(preview_size(&header), None);
+        for end in 0..header.len() {
+            assert_eq!(preview_size(&header[..end]), None);
+        }
+    }
 
     #[test]
     fn interrupted_load_cannot_expose_a_preview_or_save_target() {

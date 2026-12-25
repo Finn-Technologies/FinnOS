@@ -27,10 +27,18 @@ fn execute(command: &mut Command, timeout: Duration) -> io::Result<String> {
 }
 
 pub fn bytes(command: &mut Command, timeout: Duration) -> io::Result<Vec<u8>> {
+    bytes_with_input(command, Stdio::null(), timeout)
+}
+
+pub fn bytes_with_input(
+    command: &mut Command,
+    input: Stdio,
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
     let mut child = command
         .env("LC_ALL", "C")
         .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;

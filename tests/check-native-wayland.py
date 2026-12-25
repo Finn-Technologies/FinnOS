@@ -1371,7 +1371,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         external = prefs.read_text().replace("dim_wallpaper_in_dark_mode=0",
                                              "dim_wallpaper_in_dark_mode=1")
         prefs.write_text(external)
-        desktop.act(click(911, 596))
+        desktop.act(click(911, 596), dict(action="pointer", x=755, y=242))
         desktop.still("wallpaper-conflict", lambda data: thumbnails(data) and form_error(data))
         if prefs.read_text() != external:
             raise RuntimeError("Stale wallpaper edit replaced new preferences")
@@ -1419,7 +1419,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         newer = folder / "replacement.webp"
         shutil.copyfile(shore, newer)
         newer.replace(shore)
-        desktop.act(click(911, 596))
+        desktop.act(click(911, 596), dict(action="pointer", x=755, y=242))
         desktop.still("active-replaced", lambda data: current(data) and form_error(data))
         if values() != active:
             raise RuntimeError("Replaced picture was applied without a new preview")
@@ -1430,11 +1430,38 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.act(click(911, 596))
         verify(dict(active, lock_wallpaper=""), "wallpaper-active.txt")
         wait_until(lambda: not current(desktop.screenshot()), "Active gallery remained open")
+
+        # The old width-only resize produced 384x683, too tall for a
+        # bounded preview. Check the actual crop before selecting it.
+        portrait = folder / "portrait.webp"
+        sample = Image.new("RGB", (270, 480), (12, 192, 160))
+        sample.paste((241, 77, 66), (100, 0, 151, 480))
+        sample.save(portrait, lossless=True)
+        source = portrait.read_bytes()
+        tall = dict(active, wallpaper=str(portrait), lock_wallpaper="")
+        prefs.write_text("".join(f"{k}={v}\n" for k, v in tall.items()))
+
+        def striped(data):
+            with Image.open(io.BytesIO(data)) as image:
+                rgb = image.convert("RGB")
+                r, g, _ = rgb.getpixel((935, 358))
+                left, right = [rgb.getpixel((x, 358)) for x in (889, 1000)]
+                return r - g > 100 and all(g - r > 120 for r, g, _ in (left, right))
+
+        desktop.act(click(934, 596))
+        desktop.still("portrait", striped)
+        desktop.act(click(768, 288), click(943, 360))
+        desktop.still("portrait-draft", lambda data: striped(data) and enabled(data))
+        desktop.act(click(911, 596))
+        verify(dict(tall, lock_wallpaper=str(portrait)), "wallpaper-portrait.txt")
+        wait_until(lambda: not striped(desktop.screenshot()), "Portrait gallery remained open")
+        if portrait.read_bytes() != source:
+            raise RuntimeError("Choosing a portrait changed the original file")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Wallpaper editor exited abnormally")
         wait_until(lambda: not desktop.windows(), "Wallpaper window leaked")
-    print("Verified previews, paging, active paths, both targets, cancellation and stale edits")
+    print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
 def scale_editor(client, desktop, env, root, dark, pause, changed):
