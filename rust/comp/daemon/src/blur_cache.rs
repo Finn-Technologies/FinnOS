@@ -51,6 +51,509 @@ impl CachedBackdrop {
         let row = |i| mix(self.pixels[i * self.width + x0], self.pixels[i * self.width + x1], tx);
         mix(row(y0), row(y1), ty)
     }
+
+    /// Hoists the vertical bilinear parameters and source row slices once per scanline.
+    #[inline]
+    pub(crate) fn row_params(&self, y: usize, height: usize) -> (&[u32], &[u32], u32) {
+        let p = ((y as f32 + 0.5) * self.height as f32 / height as f32 - 0.5)
+            .clamp(0.0, (self.height - 1) as f32);
+        let y0 = p as usize;
+        let y1 = (y0 + 1).min(self.height - 1);
+        let ty = ((p - y0 as f32) * 256.0) as u32;
+        let row0 = &self.pixels[y0 * self.width..(y0 + 1) * self.width];
+        let row1 = &self.pixels[y1 * self.width..(y1 + 1) * self.width];
+        (row0, row1, ty)
+    }
+
+    /// Returns true when the horizontal 4x stepping matches CachedBackdrop::pixel bit-for-bit.
+    /// Bounding self.width <= 1448 keeps (2*x + 1) * self.width < 2^24 so f32 math is exact.
+    #[inline]
+    pub(crate) fn is_4x_exact(&self, width: usize) -> bool {
+        self.width >= 2 && self.width <= 1448 && width == self.width * 4
+    }
+
+    /// Precomputes horizontal bilinear sample coordinates once per window.
+    pub(crate) fn build_x_lut(&self, width: usize, out: &mut Vec<(u32, u32, u32)>) {
+        out.clear();
+        out.reserve(width);
+        let src_f = self.width as f32;
+        let dst_f = width as f32;
+        let max_x = (self.width - 1) as f32;
+        let last = self.width - 1;
+        for x in 0..width {
+            let p = ((x as f32 + 0.5) * src_f / dst_f - 0.5).clamp(0.0, max_x);
+            let lo = p as usize;
+            let hi = (lo + 1).min(last);
+            let tx = ((p - lo as f32) * 256.0) as u32;
+            out.push((lo as u32, hi as u32, tx));
+        }
+    }
+
+    #[inline(always)]
+    const fn unpack_rgb64(px: u32) -> u64 {
+        let x = px as u64;
+        ((x & 0x00ff_0000) << 16) | ((x & 0x0000_ff00) << 8) | (x & 0x0000_00ff)
+    }
+
+    #[inline(always)]
+    const fn pack_rgb64(rgb: u64) -> u32 {
+        0xff00_0000
+            | (((rgb >> 16) as u32) & 0x00ff_0000)
+            | (((rgb >> 8) as u32) & 0x0000_ff00)
+            | ((rgb as u32) & 0xff)
+    }
+
+    #[inline(always)]
+    fn blend_translucent_to_rgb64(src: u32, dst_rgb: u64) -> u64 {
+        const M8: u64 = 0x0000_00ff_00ff_00ff;
+        const R127: u64 = 0x0000_007f_007f_007f;
+        const R1: u64 = 0x0000_0001_0001_0001;
+        let inv = (255 - (src >> 24)) as u64;
+        let t = dst_rgb * inv + R127;
+        let d = ((t + R1 + ((t >> 8) & M8)) >> 8) & M8;
+        let sum = Self::unpack_rgb64(src) + d;
+        let ov = (sum >> 8) & R1;
+        (sum | ((ov << 8) - ov)) & M8
+    }
+
+    #[inline(always)]
+    fn blend_translucent_rgb64(src: u32, dst_rgb: u64) -> u32 {
+        Self::pack_rgb64(Self::blend_translucent_to_rgb64(src, dst_rgb))
+    }
+
+    #[inline(always)]
+    fn blend_opaque_rgb64(src: u32, dst_rgb: u64) -> u32 {
+        if src >= 0xff00_0000 {
+            return src;
+        }
+        Self::blend_translucent_rgb64(src, dst_rgb)
+    }
+
+    #[inline(always)]
+    fn blend_opaque_src_rgb64(full_rgb: u64, dst: u32, opacity: u32) -> u32 {
+        const M8: u64 = 0x0000_00ff_00ff_00ff;
+        const R127: u64 = 0x0000_007f_007f_007f;
+        const R1: u64 = 0x0000_0001_0001_0001;
+        let op = opacity as u64;
+        let inv = 255 - op;
+        let t = full_rgb * op + Self::unpack_rgb64(dst) * inv + R127;
+        let out = ((t + R1 + ((t >> 8) & M8)) >> 8) & M8;
+        Self::pack_rgb64(out)
+    }
+
+    #[inline(always)]
+    fn mix_rgb64(a: u64, b: u64, t: u64) -> u64 {
+        const M8: u64 = 0x0000_00ff_00ff_00ff;
+        const R128: u64 = 0x0000_0080_0080_0080;
+        let inv = 256 - t;
+        ((a * inv + b * t + R128) >> 8) & M8
+    }
+
+    #[inline(always)]
+    fn sample_lut_rgb64(
+        row0: &[u32],
+        row1: &[u32],
+        ty: u64,
+        x0: usize,
+        x1: usize,
+        tx: u64,
+    ) -> u64 {
+        let a0 = Self::unpack_rgb64(row0[x0]);
+        let h0 = if tx == 0 {
+            a0
+        } else {
+            Self::mix_rgb64(a0, Self::unpack_rgb64(row0[x1]), tx)
+        };
+        if ty == 0 {
+            return h0;
+        }
+        let a1 = Self::unpack_rgb64(row1[x0]);
+        let h1 = if tx == 0 {
+            a1
+        } else {
+            Self::mix_rgb64(a1, Self::unpack_rgb64(row1[x1]), tx)
+        };
+        Self::mix_rgb64(h0, h1, ty)
+    }
+
+    #[inline(always)]
+    fn interp4_rgb64(a: u64, b: u64) -> [u64; 4] {
+        const M8: u64 = 0x0000_00ff_00ff_00ff;
+        const R4: u64 = 0x0000_0004_0004_0004;
+        let sum = a + b;
+        let sum3 = sum + (sum << 1);
+        let a2 = a << 1;
+        let b2 = b << 1;
+        [
+            (((a << 2) + a2 + sum + R4) >> 3) & M8,
+            ((a2 + sum3 + R4) >> 3) & M8,
+            ((b2 + sum3 + R4) >> 3) & M8,
+            (((b << 2) + b2 + sum + R4) >> 3) & M8,
+        ]
+    }
+
+    #[inline(always)]
+    fn blend_over_backdrop(src: u32, dst: u32, bg: u64, opacity: u32) -> u32 {
+        if opacity == 255 {
+            Self::blend_opaque_rgb64(src, bg)
+        } else {
+            let full_rgb = if src >= 0xff00_0000 {
+                Self::unpack_rgb64(src)
+            } else {
+                Self::blend_translucent_to_rgb64(src, bg)
+            };
+            Self::blend_opaque_src_rgb64(full_rgb, dst, opacity)
+        }
+    }
+
+    /// Composites a 1:1 blurred span when vw == self.width * 4, matching CachedBackdrop::pixel
+    /// bit-for-bit while skipping backdrop lookups on opaque pixels and sharing loads across 4-px blocks.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn composite_span_1to1_4x(
+        &self,
+        dst: &mut [u32],
+        src: &[u32],
+        x_off: usize,
+        row0: &[u32],
+        row1: &[u32],
+        ty: u32,
+        opacity: u32,
+    ) {
+        let vw = self.width * 4;
+        let x_end = x_off + dst.len();
+        let mut x = x_off;
+        let mut i = 0usize;
+        let ty64 = ty as u64;
+        let ity64 = 256 - ty64;
+
+        if x < 2 && x < x_end {
+            let a0 = Self::unpack_rgb64(row0[0]);
+            let bg = if ty == 0 {
+                a0
+            } else {
+                Self::mix_rgb64(a0, Self::unpack_rgb64(row1[0]), ty64)
+            };
+            let lim = x_end.min(2);
+            while x < lim {
+                let s = src[i];
+                dst[i] = if s >= 0xff00_0000 {
+                    if opacity == 255 {
+                        s
+                    } else {
+                        Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), dst[i], opacity)
+                    }
+                } else {
+                    Self::blend_over_backdrop(s, dst[i], bg, opacity)
+                };
+                x += 1;
+                i += 1;
+            }
+        }
+
+        let main_end = x_end.min(vw - 2);
+        const TX_4X: [u64; 4] = [32, 96, 160, 224];
+        while x < main_end && ((x - 2) & 3) != 0 {
+            let s = src[i];
+            if s >= 0xff00_0000 {
+                dst[i] = if opacity == 255 {
+                    s
+                } else {
+                    Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), dst[i], opacity)
+                };
+            } else {
+                let k = (x - 2) >> 2;
+                let tx = TX_4X[(x - 2) & 3];
+                let bg = Self::sample_lut_rgb64(row0, row1, ty64, k, k + 1, tx);
+                dst[i] = Self::blend_over_backdrop(s, dst[i], bg, opacity);
+            }
+            x += 1;
+            i += 1;
+        }
+
+        if x + 4 <= main_end {
+            let blocks = (main_end - x) >> 2;
+            let k0 = (x - 2) >> 2;
+            let dst_main = &mut dst[i..i + blocks * 4];
+            let src_main = &src[i..i + blocks * 4];
+            let r0 = &row0[k0..=k0 + blocks];
+            let r1 = &row1[k0..=k0 + blocks];
+            const M8: u64 = 0x0000_00ff_00ff_00ff;
+            const R128: u64 = 0x0000_0080_0080_0080;
+
+            let mut a0 = Self::unpack_rgb64(r0[0]);
+            let mut a1 = Self::unpack_rgb64(r1[0]);
+
+            if opacity == 255 && ty != 0 {
+                for ((d4, s4), (&b0_px, &b1_px)) in dst_main
+                    .chunks_exact_mut(4)
+                    .zip(src_main.chunks_exact(4))
+                    .zip(r0[1..].iter().zip(r1[1..].iter()))
+                {
+                    let (s0, s1, s2, s3) = (s4[0], s4[1], s4[2], s4[3]);
+                    let b0 = Self::unpack_rgb64(b0_px);
+                    let b1 = Self::unpack_rgb64(b1_px);
+                    if (s0 & s1 & s2 & s3) >= 0xff00_0000 {
+                        d4.copy_from_slice(s4);
+                    } else {
+                        let h0 = Self::interp4_rgb64(a0, b0);
+                        let h1 = Self::interp4_rgb64(a1, b1);
+                        let bg0 = ((h0[0] * ity64 + h1[0] * ty64 + R128) >> 8) & M8;
+                        let bg1 = ((h0[1] * ity64 + h1[1] * ty64 + R128) >> 8) & M8;
+                        let bg2 = ((h0[2] * ity64 + h1[2] * ty64 + R128) >> 8) & M8;
+                        let bg3 = ((h0[3] * ity64 + h1[3] * ty64 + R128) >> 8) & M8;
+                        if (s0 | s1 | s2 | s3) < 0xff00_0000 {
+                            d4[0] = Self::blend_translucent_rgb64(s0, bg0);
+                            d4[1] = Self::blend_translucent_rgb64(s1, bg1);
+                            d4[2] = Self::blend_translucent_rgb64(s2, bg2);
+                            d4[3] = Self::blend_translucent_rgb64(s3, bg3);
+                        } else {
+                            d4[0] = Self::blend_opaque_rgb64(s0, bg0);
+                            d4[1] = Self::blend_opaque_rgb64(s1, bg1);
+                            d4[2] = Self::blend_opaque_rgb64(s2, bg2);
+                            d4[3] = Self::blend_opaque_rgb64(s3, bg3);
+                        }
+                    }
+                    a0 = b0;
+                    a1 = b1;
+                }
+            } else if opacity == 255 {
+                for ((d4, s4), &b0_px) in dst_main
+                    .chunks_exact_mut(4)
+                    .zip(src_main.chunks_exact(4))
+                    .zip(r0[1..].iter())
+                {
+                    let (s0, s1, s2, s3) = (s4[0], s4[1], s4[2], s4[3]);
+                    let b0 = Self::unpack_rgb64(b0_px);
+                    if (s0 & s1 & s2 & s3) >= 0xff00_0000 {
+                        d4.copy_from_slice(s4);
+                    } else {
+                        let h0 = Self::interp4_rgb64(a0, b0);
+                        d4[0] = Self::blend_opaque_rgb64(s0, h0[0]);
+                        d4[1] = Self::blend_opaque_rgb64(s1, h0[1]);
+                        d4[2] = Self::blend_opaque_rgb64(s2, h0[2]);
+                        d4[3] = Self::blend_opaque_rgb64(s3, h0[3]);
+                    }
+                    a0 = b0;
+                }
+            } else {
+                for ((d4, s4), (&b0_px, &b1_px)) in dst_main
+                    .chunks_exact_mut(4)
+                    .zip(src_main.chunks_exact(4))
+                    .zip(r0[1..].iter().zip(r1[1..].iter()))
+                {
+                    let (s0, s1, s2, s3) = (s4[0], s4[1], s4[2], s4[3]);
+                    let b0 = Self::unpack_rgb64(b0_px);
+                    let b1 = Self::unpack_rgb64(b1_px);
+                    if (s0 & s1 & s2 & s3) >= 0xff00_0000 {
+                        d4[0] = Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s0), d4[0], opacity);
+                        d4[1] = Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s1), d4[1], opacity);
+                        d4[2] = Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s2), d4[2], opacity);
+                        d4[3] = Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s3), d4[3], opacity);
+                    } else if ty == 0 {
+                        let h0 = Self::interp4_rgb64(a0, b0);
+                        d4[0] = Self::blend_over_backdrop(s0, d4[0], h0[0], opacity);
+                        d4[1] = Self::blend_over_backdrop(s1, d4[1], h0[1], opacity);
+                        d4[2] = Self::blend_over_backdrop(s2, d4[2], h0[2], opacity);
+                        d4[3] = Self::blend_over_backdrop(s3, d4[3], h0[3], opacity);
+                    } else {
+                        let h0 = Self::interp4_rgb64(a0, b0);
+                        let h1 = Self::interp4_rgb64(a1, b1);
+                        let bg0 = ((h0[0] * ity64 + h1[0] * ty64 + R128) >> 8) & M8;
+                        let bg1 = ((h0[1] * ity64 + h1[1] * ty64 + R128) >> 8) & M8;
+                        let bg2 = ((h0[2] * ity64 + h1[2] * ty64 + R128) >> 8) & M8;
+                        let bg3 = ((h0[3] * ity64 + h1[3] * ty64 + R128) >> 8) & M8;
+                        d4[0] = Self::blend_over_backdrop(s0, d4[0], bg0, opacity);
+                        d4[1] = Self::blend_over_backdrop(s1, d4[1], bg1, opacity);
+                        d4[2] = Self::blend_over_backdrop(s2, d4[2], bg2, opacity);
+                        d4[3] = Self::blend_over_backdrop(s3, d4[3], bg3, opacity);
+                    }
+                    a0 = b0;
+                    a1 = b1;
+                }
+            }
+            let done = blocks * 4;
+            x += done;
+            i += done;
+        }
+
+        while x < main_end {
+            let s = src[i];
+            if s >= 0xff00_0000 {
+                dst[i] = if opacity == 255 {
+                    s
+                } else {
+                    Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), dst[i], opacity)
+                };
+            } else {
+                let k = (x - 2) >> 2;
+                let tx = TX_4X[(x - 2) & 3];
+                let bg = Self::sample_lut_rgb64(row0, row1, ty64, k, k + 1, tx);
+                dst[i] = Self::blend_over_backdrop(s, dst[i], bg, opacity);
+            }
+            x += 1;
+            i += 1;
+        }
+
+        if x < x_end {
+            let last = self.width - 1;
+            let a0 = Self::unpack_rgb64(row0[last]);
+            let bg = if ty == 0 {
+                a0
+            } else {
+                Self::mix_rgb64(a0, Self::unpack_rgb64(row1[last]), ty64)
+            };
+            while x < x_end {
+                let s = src[i];
+                dst[i] = if s >= 0xff00_0000 {
+                    if opacity == 255 {
+                        s
+                    } else {
+                        Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), dst[i], opacity)
+                    }
+                } else {
+                    Self::blend_over_backdrop(s, dst[i], bg, opacity)
+                };
+                x += 1;
+                i += 1;
+            }
+        }
+    }
+
+    /// General 1:1 blurred span using precomputed horizontal sample coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn composite_span_1to1_lut(
+        dst: &mut [u32],
+        src: &[u32],
+        x_lut: &[(u32, u32, u32)],
+        row0: &[u32],
+        row1: &[u32],
+        ty: u32,
+        opacity: u32,
+    ) {
+        let ty64 = ty as u64;
+        if opacity == 255 {
+            let mut d_chunks = dst.chunks_exact_mut(4);
+            let mut s_chunks = src.chunks_exact(4);
+            let mut l_chunks = x_lut.chunks_exact(4);
+            for ((d4, s4), l4) in (&mut d_chunks).zip(&mut s_chunks).zip(&mut l_chunks) {
+                if (s4[0] & s4[1] & s4[2] & s4[3]) >= 0xff00_0000 {
+                    d4.copy_from_slice(s4);
+                    continue;
+                }
+                for j in 0..4 {
+                    let s = s4[j];
+                    if s >= 0xff00_0000 {
+                        d4[j] = s;
+                    } else {
+                        let (x0, x1, tx) = l4[j];
+                        let bg = Self::sample_lut_rgb64(
+                            row0,
+                            row1,
+                            ty64,
+                            x0 as usize,
+                            x1 as usize,
+                            tx as u64,
+                        );
+                        d4[j] = Self::blend_translucent_rgb64(s, bg);
+                    }
+                }
+            }
+            for ((d, &s), &(x0, x1, tx)) in d_chunks
+                .into_remainder()
+                .iter_mut()
+                .zip(s_chunks.remainder().iter())
+                .zip(l_chunks.remainder().iter())
+            {
+                *d = if s >= 0xff00_0000 {
+                    s
+                } else {
+                    let bg = Self::sample_lut_rgb64(
+                        row0,
+                        row1,
+                        ty64,
+                        x0 as usize,
+                        x1 as usize,
+                        tx as u64,
+                    );
+                    Self::blend_translucent_rgb64(s, bg)
+                };
+            }
+        } else {
+            for ((d, &s), &(x0, x1, tx)) in dst.iter_mut().zip(src.iter()).zip(x_lut.iter()) {
+                *d = if s >= 0xff00_0000 {
+                    Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), *d, opacity)
+                } else {
+                    let bg = Self::sample_lut_rgb64(
+                        row0,
+                        row1,
+                        ty64,
+                        x0 as usize,
+                        x1 as usize,
+                        tx as u64,
+                    );
+                    Self::blend_opaque_src_rgb64(
+                        Self::blend_translucent_to_rgb64(s, bg),
+                        *d,
+                        opacity,
+                    )
+                };
+            }
+        }
+    }
+
+    /// Scaled blurred span using precomputed source X indices and backdrop X coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn composite_span_scaled_lut(
+        dst: &mut [u32],
+        src_row: &[u32],
+        sx_lut: &[u32],
+        x_lut: &[(u32, u32, u32)],
+        row0: &[u32],
+        row1: &[u32],
+        ty: u32,
+        opacity: u32,
+    ) {
+        let ty64 = ty as u64;
+        if opacity == 255 {
+            for ((d, &sx), &(x0, x1, tx)) in dst.iter_mut().zip(sx_lut.iter()).zip(x_lut.iter()) {
+                let s = src_row[sx as usize];
+                *d = if s >= 0xff00_0000 {
+                    s
+                } else {
+                    let bg = Self::sample_lut_rgb64(
+                        row0,
+                        row1,
+                        ty64,
+                        x0 as usize,
+                        x1 as usize,
+                        tx as u64,
+                    );
+                    Self::blend_translucent_rgb64(s, bg)
+                };
+            }
+        } else {
+            for ((d, &sx), &(x0, x1, tx)) in dst.iter_mut().zip(sx_lut.iter()).zip(x_lut.iter()) {
+                let s = src_row[sx as usize];
+                *d = if s >= 0xff00_0000 {
+                    Self::blend_opaque_src_rgb64(Self::unpack_rgb64(s), *d, opacity)
+                } else {
+                    let bg = Self::sample_lut_rgb64(
+                        row0,
+                        row1,
+                        ty64,
+                        x0 as usize,
+                        x1 as usize,
+                        tx as u64,
+                    );
+                    Self::blend_opaque_src_rgb64(
+                        Self::blend_translucent_to_rgb64(s, bg),
+                        *d,
+                        opacity,
+                    )
+                };
+            }
+        }
+    }
 }
 
 struct CacheSlot {

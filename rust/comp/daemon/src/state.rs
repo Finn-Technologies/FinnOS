@@ -60,6 +60,105 @@ fn region_row(region: &Region, y: i64, left: i64, scale: u32, mask: &mut [bool])
     }
 }
 
+fn mask_to_spans(mask: &[bool], spans: &mut Vec<(usize, usize)>) {
+    spans.clear();
+    let mut i = 0;
+    let len = mask.len();
+    while i < len {
+        while i < len && !mask[i] {
+            i += 1;
+        }
+        let start = i;
+        while i < len && mask[i] {
+            i += 1;
+        }
+        if start < i {
+            spans.push((start, i));
+        }
+    }
+}
+
+/// Computes blurred X spans for one scanline, avoiding full-row bool rasterization
+/// whenever zero or one region rectangle intersects the logical row (the common case
+/// for rounded-corner client windows).
+fn region_row_spans(
+    region: &Region,
+    y: i64,
+    left: i64,
+    scale: u32,
+    vw: usize,
+    mask: &mut [bool],
+    spans: &mut Vec<(usize, usize)>,
+) {
+    let scale_i = i64::from(scale);
+    let ly = y / scale_i;
+    let mut single: Option<(bool, usize, usize)> = None;
+    let mut multiple = false;
+    let len = vw as i64;
+    let clip = |x: i64| (x * scale_i - left).clamp(0, len) as usize;
+    for &(add, r) in region {
+        let dy = ly - i64::from(r.y);
+        if (0..i64::from(r.height)).contains(&dy) {
+            if single.is_some() {
+                multiple = true;
+                break;
+            }
+            let x = i64::from(r.x);
+            single = Some((add, clip(x), clip(x + i64::from(r.width))));
+        }
+    }
+    if !multiple {
+        spans.clear();
+        if let Some((true, start, end)) = single {
+            if start < end {
+                spans.push((start, end));
+            }
+        }
+        return;
+    }
+    region_row(region, y, left, scale, mask);
+    mask_to_spans(mask, spans);
+}
+
+fn composite_unblurred_1to1(dst: &mut [u32], src: &[u32], opacity: u32) {
+    if opacity == 255 {
+        let mut d_chunks = dst.chunks_exact_mut(8);
+        let mut s_chunks = src.chunks_exact(8);
+        for (d, s) in (&mut d_chunks).zip(&mut s_chunks) {
+            if (s[0] & s[1] & s[2] & s[3] & s[4] & s[5] & s[6] & s[7]) >= 0xff00_0000 {
+                d.copy_from_slice(s);
+            } else {
+                for j in 0..8 {
+                    d[j] = crate::shm::blend_opaque(s[j], d[j]);
+                }
+            }
+        }
+        for (d, &s) in d_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(s_chunks.remainder().iter())
+        {
+            *d = crate::shm::blend_opaque(s, *d);
+        }
+    } else {
+        for (d, &s) in dst.iter_mut().zip(src.iter()) {
+            *d = crate::shm::blend(s, *d, opacity);
+        }
+    }
+}
+
+fn composite_unblurred_scaled(dst: &mut [u32], src_row: &[u32], sx_lut: &[u32], opacity: u32) {
+    if opacity == 255 {
+        for (d, &sx) in dst.iter_mut().zip(sx_lut.iter()) {
+            *d = crate::shm::blend_opaque(src_row[sx as usize], *d);
+        }
+    } else {
+        for (d, &sx) in dst.iter_mut().zip(sx_lut.iter()) {
+            *d = crate::shm::blend(src_row[sx as usize], *d, opacity);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ManagedWindow {
     pub id: NonZeroU64,
@@ -654,6 +753,9 @@ impl CompositorState {
         let wallpaper_only = ordered.iter().all(|(_, win)| win.frame.is_none());
         let mut background_only = true;
         let mut mask = Vec::new();
+        let mut spans = Vec::new();
+        let mut x_lut = Vec::new();
+        let mut sx_lut = Vec::new();
         for (_, win) in ordered {
             let r = if win.fullscreen {
                 full
@@ -667,35 +769,154 @@ impl CompositorState {
             let x1 = r.x.saturating_add(r.width as i32).clamp(0, w as i32) as usize;
             let y1 = r.y.saturating_add(r.height as i32).clamp(0, h as i32) as usize;
             if x0 >= x1 || y0 >= y1 { continue; }
+            let vw = x1 - x0;
+            let vh = y1 - y0;
             let blur = if win.blur.is_empty() {
                 None
             } else {
-                mask.resize(x1 - x0, false);
+                mask.resize(vw, false);
                 let key = BackdropKey {
                     version: self.backdrop_version, exclude_id: win.id.get(),
-                    x: x0 as i32, y: y0 as i32, w: (x1 - x0) as u32, h: (y1 - y0) as u32,
+                    x: x0 as i32, y: y0 as i32, w: vw as u32, h: vh as u32,
                     dark: self.dark_theme, dim_alpha: 0,
                 };
                 Some(blur_cache.sample_region(key, &frame, w, h, background_only))
             };
             background_only = false;
-            for py in y0..y1 {
-                if blur.is_some() {
-                    region_row(&win.blur, py as i64 - r.y as i64, x0 as i64 - r.x as i64, self.output_scale, &mut mask);
-                }
-                let sy = (py as i64 - r.y as i64) as usize * image.height / r.height as usize;
+
+            let one_to_one = image.width == r.width as usize && image.height == r.height as usize;
+            let sx0 = (x0 as i64 - r.x as i64) as usize;
+            if !one_to_one {
+                sx_lut.clear();
+                sx_lut.reserve(vw);
+                let r_w = r.width as usize;
                 for px in x0..x1 {
-                    let sx = (px as i64 - r.x as i64) as usize * image.width / r.width as usize;
-                    let dst = &mut frame[py * w + px];
-                    if let Some(blur) = blur {
-                        if mask[px - x0] {
-                            let bg = blur.pixel(px - x0, py - y0, x1 - x0, y1 - y0);
-                            let full = image.blend(sx, sy, bg, 255);
-                            *dst = crate::shm::blend(full, *dst, opacity);
-                            continue;
+                    sx_lut.push(((px as i64 - r.x as i64) as usize * image.width / r_w) as u32);
+                }
+            }
+
+            let Some(blur) = blur else {
+                for py in y0..y1 {
+                    let dst_row = &mut frame[py * w + x0..py * w + x1];
+                    let sy = if one_to_one {
+                        (py as i64 - r.y as i64) as usize
+                    } else {
+                        (py as i64 - r.y as i64) as usize * image.height / r.height as usize
+                    };
+                    let src_row = &image.pixels[sy * image.width..(sy + 1) * image.width];
+                    if one_to_one {
+                        composite_unblurred_1to1(dst_row, &src_row[sx0..sx0 + vw], opacity);
+                    } else {
+                        composite_unblurred_scaled(dst_row, src_row, &sx_lut, opacity);
+                    }
+                }
+                continue;
+            };
+
+            let use_4x = one_to_one && blur.is_4x_exact(vw);
+            if !use_4x {
+                blur.build_x_lut(vw, &mut x_lut);
+            }
+            let mut prev_logical_y = None;
+            let scale = i64::from(self.output_scale);
+            for py in y0..y1 {
+                let dy = py as i64 - r.y as i64;
+                let logical_y = dy / scale;
+                if prev_logical_y != Some(logical_y) {
+                    region_row_spans(
+                        &win.blur,
+                        dy,
+                        x0 as i64 - r.x as i64,
+                        self.output_scale,
+                        vw,
+                        &mut mask,
+                        &mut spans,
+                    );
+                    prev_logical_y = Some(logical_y);
+                }
+                let dst_row = &mut frame[py * w + x0..py * w + x1];
+                let sy = if one_to_one {
+                    dy as usize
+                } else {
+                    dy as usize * image.height / r.height as usize
+                };
+                let src_row = &image.pixels[sy * image.width..(sy + 1) * image.width];
+                if spans.is_empty() {
+                    if one_to_one {
+                        composite_unblurred_1to1(dst_row, &src_row[sx0..sx0 + vw], opacity);
+                    } else {
+                        composite_unblurred_scaled(dst_row, src_row, &sx_lut, opacity);
+                    }
+                    continue;
+                }
+                let (row0, row1, ty) = blur.row_params(py - y0, vh);
+                let mut cursor = 0usize;
+                for &(s0, s1) in &spans {
+                    if cursor < s0 {
+                        if one_to_one {
+                            composite_unblurred_1to1(
+                                &mut dst_row[cursor..s0],
+                                &src_row[sx0 + cursor..sx0 + s0],
+                                opacity,
+                            );
+                        } else {
+                            composite_unblurred_scaled(
+                                &mut dst_row[cursor..s0],
+                                src_row,
+                                &sx_lut[cursor..s0],
+                                opacity,
+                            );
                         }
                     }
-                    *dst = image.blend(sx, sy, *dst, opacity);
+                    if use_4x {
+                        blur.composite_span_1to1_4x(
+                            &mut dst_row[s0..s1],
+                            &src_row[sx0 + s0..sx0 + s1],
+                            s0,
+                            row0,
+                            row1,
+                            ty,
+                            opacity,
+                        );
+                    } else if one_to_one {
+                        crate::blur_cache::CachedBackdrop::composite_span_1to1_lut(
+                            &mut dst_row[s0..s1],
+                            &src_row[sx0 + s0..sx0 + s1],
+                            &x_lut[s0..s1],
+                            row0,
+                            row1,
+                            ty,
+                            opacity,
+                        );
+                    } else {
+                        crate::blur_cache::CachedBackdrop::composite_span_scaled_lut(
+                            &mut dst_row[s0..s1],
+                            src_row,
+                            &sx_lut[s0..s1],
+                            &x_lut[s0..s1],
+                            row0,
+                            row1,
+                            ty,
+                            opacity,
+                        );
+                    }
+                    cursor = s1;
+                }
+                if cursor < vw {
+                    if one_to_one {
+                        composite_unblurred_1to1(
+                            &mut dst_row[cursor..vw],
+                            &src_row[sx0 + cursor..sx0 + vw],
+                            opacity,
+                        );
+                    } else {
+                        composite_unblurred_scaled(
+                            &mut dst_row[cursor..vw],
+                            src_row,
+                            &sx_lut[cursor..vw],
+                            opacity,
+                        );
+                    }
                 }
             }
         }

@@ -155,6 +155,15 @@ No ownership changes were posted.
 
 ### Performance
 
+- [x] Run `FINN_RENDER_CHECKS=1 tests/bench-rust-render.sh 89bcde3` for
+  differential pixel and cache checks, then omit the environment variable
+  for timings. On the ARM64 Mac, cached Settings composition fell from
+  6.602 to 1.498 ms median at 1×. Maximized 2× fell from 69.245 to
+  15.008 ms. Scaled animation fell from 8.525 to 2.933 ms. These are CPU
+  benchmarks with synthetic frames. A separate ARM guest debug run during
+  a concurrent full build observed a 384 ms median map time, 27,724 KiB
+  server RSS and five descriptors after 30 closes. Repeat under idle load.
+
 `tests/bench-rust-glass.sh 2be9c33` compares identical inputs with 15 interleaved rounds. On the ARM64 development Mac under concurrent VM load, the 1080p scene to 800×600 panel test at 0.9 opacity measured 5.102 ms baseline and 1.269 ms optimized (median, 4.02×). This measures CPU work. Full desktop frame timings, animation latency, leak checks and long-running memory growth are open.
 
 ## Earlier checkpoint (historical)

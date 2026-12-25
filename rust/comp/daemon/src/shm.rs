@@ -75,17 +75,56 @@ impl Frame {
     }
 }
 
-pub fn blend(src: u32, dst: u32, opacity: u32) -> u32 {
-    if opacity == 255 && src >> 24 == 255 {
+/// Exact x / 255 for 0 <= x <= 65_534.
+#[inline(always)]
+const fn div255_u32(x: u32) -> u32 {
+    (x + 1 + (x >> 8)) >> 8
+}
+
+/// Exact (x / 255).min(255) for all 0 <= x <= 130_177 (covering 255*255*2 + 127).
+#[inline(always)]
+const fn div255_clamped(x: u32) -> u32 {
+    let q = (x + 1 + (x >> 8)) >> 8;
+    if q > 255 { 255 } else { q }
+}
+
+#[inline(always)]
+pub(crate) fn blend_opaque(src: u32, dst: u32) -> u32 {
+    if src >= 0xff00_0000 {
         return src;
     }
-    let inv = 255 - ((src >> 24) * opacity + 127) / 255;
-    let channel = |shift: u32| {
-        let s = (src >> shift) & 255;
-        let d = (dst >> shift) & 255;
-        ((s * opacity + d * inv + 127) / 255).min(255) << shift
+    const M8: u64 = 0x0000_00ff_00ff_00ff;
+    const R127: u64 = 0x0000_007f_007f_007f;
+    const R1: u64 = 0x0000_0001_0001_0001;
+    let unpack = |px: u32| -> u64 {
+        let x = px as u64;
+        ((x & 0x00ff_0000) << 16) | ((x & 0x0000_ff00) << 8) | (x & 0x0000_00ff)
     };
-    0xff000000 | channel(16) | channel(8) | channel(0)
+    let inv = (255 - (src >> 24)) as u64;
+    let t = unpack(dst) * inv + R127;
+    let d = ((t + R1 + ((t >> 8) & M8)) >> 8) & M8;
+    let sum = unpack(src) + d;
+    let ov = (sum >> 8) & R1;
+    let sat = (sum | ((ov << 8) - ov)) & M8;
+    0xff00_0000
+        | (((sat >> 16) as u32) & 0x00ff_0000)
+        | (((sat >> 8) as u32) & 0x0000_ff00)
+        | ((sat as u32) & 0xff)
+}
+
+#[inline(always)]
+pub fn blend(src: u32, dst: u32, opacity: u32) -> u32 {
+    if opacity == 255 {
+        return blend_opaque(src, dst);
+    }
+    if opacity == 0 {
+        return 0xff00_0000 | (dst & 0x00ff_ffff);
+    }
+    let inv = 255 - div255_u32((src >> 24) * opacity + 127);
+    let r = div255_clamped(((src >> 16) & 255) * opacity + ((dst >> 16) & 255) * inv + 127);
+    let g = div255_clamped(((src >> 8) & 255) * opacity + ((dst >> 8) & 255) * inv + 127);
+    let b = div255_clamped((src & 255) * opacity + (dst & 255) * inv + 127);
+    0xff00_0000 | (r << 16) | (g << 8) | b
 }
 
 #[cfg(test)]
