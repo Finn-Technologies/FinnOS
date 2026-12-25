@@ -354,8 +354,38 @@ Display (`--page=displays`) lists reported backlight settings, connected
 DRM connectors and available resolutions. Refresh rates appear only with
 timing data. The order of available modes cannot establish the active
 resolution or scale. The native page never applies a mode. Use the full
-Settings button for mode and brightness controls. Network and Display share
+Settings button for mode changes. Network and Display share
 paginated cards, Page Up, Page Down and F5 for a fresh snapshot.
+
+**Brightness** appears beside the scale button in the integrated build
+when `brightnessctl` reports adjustable backlights. The helper runs as
+the signed-in user. Each slider targets one literal device in the
+backlight class. It never selects keyboard LEDs. Release to apply a
+change or press Escape during the drag to cancel. Left and Right step
+by about 5%. Home and End choose the minimum and maximum. The lower
+limit is 1% rounded to the device range, with at least one raw step.
+Displayed percentages use the reported levels and maximum. Check the
+actual device for minimum visible brightness.
+
+Settings checks the name, value and maximum immediately before a write
+and reads the result back. A stale value, removal, failed command or
+unconfirmed level requires Refresh or F5. The helper operations are
+separate, so simultaneous hardware changes still require testing. If the
+helper is absent or the inventory is invalid, the kernel snapshot and
+full Settings link remain available. The list accepts up to 32 unique
+backlights and shows four per page.
+
+Run `python3 tests/check-native-wayland.py rust/target/release build/backlights --brightness-fixture`
+with a fresh directory. Repeat with `--dark --scale 2`. Five simulated
+backlights exercise paging, absolute levels, conflicting edits, denial,
+unplugging and readback. The compact Sway review also used separate
+x86_64 and emulated AArch64 builds of brightnessctl 0.5.1 with the device
+directory redirected to temporary files. All nine keyboard and click
+captures and six drag captures matched across both architectures.
+Escape kept the previous level. Releasing a second drag saved the
+previewed 81% and left the keyboard LED alone. All four five-device
+reviews issued the same 28 commands. Neither test measures a physical
+panel or exercises live device permissions.
 
 The integrated build adds **Size of text and apps** to Display. Like the
 existing app, the grid writes one of ten desktop scales, 75% through 300%
@@ -586,7 +616,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, mode and brightness controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

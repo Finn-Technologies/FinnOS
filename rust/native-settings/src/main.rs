@@ -5,6 +5,8 @@ mod appearance;
 mod assistant;
 mod bluetooth;
 #[cfg(feature = "sdk-preferences")]
+mod brightness;
+#[cfg(feature = "sdk-preferences")]
 mod compatibility;
 mod details;
 mod display;
@@ -183,6 +185,8 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     scale: scale::Panel,
     #[cfg(feature = "sdk-preferences")]
+    brightness: brightness::Panel,
+    #[cfg(feature = "sdk-preferences")]
     schedules: Option<schedules::Editor>,
     #[cfg(feature = "sdk-preferences")]
     wallpaper: Option<wallpaper::Editor>,
@@ -210,6 +214,8 @@ impl Settings {
             mouse: mouse::Page::default(),
             #[cfg(feature = "sdk-preferences")]
             scale: scale::Panel::default(),
+            #[cfg(feature = "sdk-preferences")]
+            brightness: brightness::Panel::default(),
             #[cfg(feature = "sdk-preferences")]
             schedules: None,
             #[cfg(feature = "sdk-preferences")]
@@ -269,6 +275,7 @@ impl Settings {
             self.schedules = None;
             self.wallpaper = None;
             self.scale.visible = false;
+            self.brightness.visible = false;
             self.language.leave();
         }
         self.page = page;
@@ -278,6 +285,8 @@ impl Settings {
             list.refresh();
         }
         match page {
+            #[cfg(feature = "sdk-preferences")]
+            DISPLAY => self.brightness.refresh(),
             #[cfg(feature = "sdk-preferences")]
             LANGUAGE => self.language.refresh(),
             #[cfg(feature = "sdk-preferences")]
@@ -413,6 +422,7 @@ impl Client for Settings {
     fn work_pending(&self) -> bool {
         self.pending.is_some()
             || self.scale.pending()
+            || self.brightness.pending()
             || self.language.pending()
             || self.mouse.pending()
             || self
@@ -511,8 +521,10 @@ impl Client for Settings {
             );
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
-            let editing =
-                self.schedules.is_some() || self.wallpaper.is_some() || self.scale.visible;
+            let editing = self.schedules.is_some()
+                || self.wallpaper.is_some()
+                || self.scale.visible
+                || self.brightness.visible;
             #[cfg(not(feature = "sdk-preferences"))]
             let editing = false;
             if !editing {
@@ -526,7 +538,20 @@ impl Client for Settings {
                     }
                 }
                 #[cfg(feature = "sdk-preferences")]
-                self.scale.paint(f, i, sidebar, w - sidebar, busy);
+                {
+                    let width = w - sidebar;
+                    if !self.brightness.visible {
+                        let other = if !self.scale.visible && self.brightness.available() {
+                            129.
+                        } else {
+                            0.
+                        };
+                        self.scale.paint(f, i, sidebar, width - other, busy);
+                    }
+                    if !self.scale.visible {
+                        self.brightness.paint(f, i, sidebar, width, busy);
+                    }
+                }
             } else if let Some(list) = self.list() {
                 if page == USERS {
                     list.paint_with(f, i, sidebar, w - sidebar, busy, users::paint);
@@ -591,6 +616,35 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == DISPLAY
+            && self.pending.is_none()
+            && !self.scale.visible
+            && id > MENU
+            && id != search::CLEAR
+        {
+            if self.brightness.visible || id == brightness::OPEN {
+                self.menu = false;
+                self.error = None;
+                self.brightness.activate(
+                    if id == navigation::BACK {
+                        brightness::CLOSE
+                    } else {
+                        id
+                    },
+                    i,
+                );
+                if !self.brightness.visible {
+                    if let Some(list) = self.list() {
+                        list.refresh();
+                    }
+                }
+                return;
+            }
+            if id == details::REFRESH {
+                self.brightness.refresh();
+            }
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == DISPLAY
             && self.pending.is_none()
@@ -753,6 +807,7 @@ impl Client for Settings {
         {
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
+            device_changed |= self.brightness.poll() && self.page == DISPLAY;
             device_changed |= self.language.poll() && self.page == LANGUAGE;
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
@@ -863,6 +918,17 @@ impl Client for Settings {
             if let Key::Named(k) = key {
                 if self.scale.key(*k, i) {
                     return;
+                }
+                if self.brightness.key(*k, i) {
+                    if !self.brightness.visible {
+                        if let Some(list) = self.list() {
+                            list.refresh();
+                        }
+                    }
+                    return;
+                }
+                if *k == NamedKey::F5 {
+                    self.brightness.refresh();
                 }
             }
         }

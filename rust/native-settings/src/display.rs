@@ -34,7 +34,7 @@ fn snapshot(root: &Path, lights: Vec<BacklightInfo>) -> Snapshot {
     let mut rows: Vec<_> = lights.into_iter().filter_map(backlight).collect();
     let Ok(entries) = fs::read_dir(root) else {
         if rows.is_empty() {
-            return Err("Display information unavailable");
+            return Err("Cannot read display connectors");
         }
         rows.push(Row {
             title: "Displays".into(),

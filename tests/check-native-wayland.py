@@ -1212,6 +1212,116 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified ten display presets, concurrent edit protection, refresh and Back")
 
 
+def brightness_fixture(client, desktop, env, root, pause):
+    """Exercise a multi-panel inventory with a private helper and no host devices."""
+    from PIL import Image
+
+    directory = root / "lights"
+    directory.mkdir()
+    state = directory / "levels.json"
+    mode = directory / "mode"
+    log = directory / "calls"
+    expected = {f"panel-{n}": [n * 120, 1200] for n in range(1, 6)}
+    state.write_text(json.dumps(expected))
+    mode.write_text("normal")
+    log.touch()
+    helper = directory / "brightnessctl"
+    helper.write_text(f"#!{sys.executable}\n" + r"""
+import json, pathlib, sys
+root = pathlib.Path(__file__).parent
+state = root / "levels.json"
+levels = json.loads(state.read_text())
+mode = (root / "mode").read_text()
+args = sys.argv[1:]
+with (root / "calls").open("a") as f:
+    print(" ".join(args), file=f)
+if args == ["--class=backlight", "--machine-readable", "--list"]:
+    for name, (value, limit) in reversed(list(levels.items())):
+        print(f"{name},backlight,{value},{round(value * 100 / limit)}%,{limit}")
+elif len(args) == 5 and args[0] == "--class=backlight" and args[2:4] == ["--quiet", "set"]:
+    name = args[1].removeprefix("--device=")
+    if mode == "denied" or name not in levels or not 1 <= int(args[4]) <= levels[name][1]:
+        sys.exit(1)
+    if mode != "ignored":
+        levels[name][0] = int(args[4])
+        state.write_text(json.dumps(levels))
+else:
+    sys.exit(2)
+""")
+    helper.chmod(0o700)
+    away = dict(action="pointer", x=150, y=120)
+    commands = []
+
+    def visible(data, count):
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+            warning = image.crop((502, 259, 910, 283)).convert("RGB")
+
+        def ink(x, y):
+            low, high = frame.crop((x, y, x + 92, y + 22)).getextrema()
+            return high - low > 80
+
+        if count == -1:
+            return ink(922, 575)
+        rows = [ink(512, 293 + n * 65) for n in range(4)]
+        red = any(r - max(g, b) > 60 for r, g, b in
+                  (warning.getpixel((x, y)) for y in range(warning.height)
+                   for x in range(warning.width)))
+        return rows == [i < count for i in range(4)] and red == (count == 0) and ink(924, 570)
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def step(name, action, count, target=None, operation="normal", reads=1):
+        mode.write_text(operation)
+        previous = log.read_text().count("--list")
+        desktop.act(action, away)
+        if target:
+            device, raw = target
+            commands.append(f"--class=backlight --device={device} --quiet set {raw}")
+            if operation == "normal":
+                expected[device][0] = raw
+                reads = 2
+        wait_until(lambda: log.read_text().count("--list") >= previous + reads,
+                   f"Missing backlight query during {name}")
+        pause(0.5)
+        desktop.capture("brightness-" + name, lambda data: visible(data, count))
+        actual = [line for line in log.read_text().splitlines() if not line.endswith("--list")]
+        if actual != commands or json.loads(state.read_text()) != expected:
+            raise RuntimeError(f"Unexpected brightness command or state after {name}: {actual}")
+
+    with process([client, "--page=displays"], dict(env, PATH=str(directory))) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        wait_until(lambda: "--list" in log.read_text(), "Private brightness helper unavailable")
+        pause(0.7)
+        desktop.capture("brightness-overview", lambda data: visible(data, -1))
+        step("initial", click(965, 586), 4)
+        step("half", click(765, 330), 4, ("panel-1", 600))
+        step("more", key("Right"), 4, ("panel-1", 660))
+        step("minimum", key("Home"), 4, ("panel-1", 12))
+        step("maximum", key("End"), 4, ("panel-1", 1200))
+        step("second", key("PageDown"), 1, reads=0)
+        step("last", click(642, 330), 1, ("panel-5", 300))
+        expected["panel-5"][0] = 333
+        state.write_text(json.dumps(expected))
+        step("changed", click(765, 330), 0)
+        step("reload", key("F5"), 4)
+        step("denied", click(765, 395), 0, ("panel-2", 600), "denied")
+        step("retry", click(961, 580), 4)
+        step("ignored", click(765, 460), 0, ("panel-3", 600), "ignored", 2)
+        step("recovery", key("F5"), 4)
+        del expected["panel-4"]
+        state.write_text(json.dumps(expected))
+        step("unplugged", click(765, 525), 0)
+        step("reconnected", key("F5"), 4)
+        step("return", key("Ctrl+["), -1, reads=0)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Brightness review exited abnormally")
+    (desktop.destination / "brightness-commands.txt").write_text(log.read_text())
+    print("Verified backlight selection, steps, paging, hotplug, stale state, refusal and readback")
+
+
 def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
     """Toggle the shared appearance preference with both native clients running."""
     from PIL import Image
@@ -1274,7 +1384,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
-           radios=False):
+           radios=False, brightness=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -1313,6 +1423,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if brightness:
+            return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if radios:
             return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
@@ -1457,6 +1569,8 @@ if __name__ == "__main__":
                         help="exercise output switching with simulated WirePlumber devices")
     parser.add_argument("--radio-fixture", action="store_true",
                         help="exercise power controls with simulated Wi-Fi and Bluetooth adapters")
+    parser.add_argument("--brightness-fixture", action="store_true",
+                        help="exercise brightness controls with simulated backlights")
     parser.add_argument("--schedule-fixture", action="store_true",
                         help="check a live local midnight transition in both clients")
     parser.add_argument("--schedule-editor", action="store_true",
@@ -1483,7 +1597,7 @@ if __name__ == "__main__":
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
-                     args.session_broker, args.radio_fixture))) > 1:
+                     args.session_broker, args.radio_fixture, args.brightness_fixture))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -1498,4 +1612,5 @@ if __name__ == "__main__":
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
                    args.session_broker.resolve() if args.session_broker else None,
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
-                   args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture)
+                   args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
+                   args.brightness_fixture)

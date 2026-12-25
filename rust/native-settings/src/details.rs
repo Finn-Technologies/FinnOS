@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const PREVIOUS: usize = 30;
 const NEXT: usize = 31;
-const REFRESH: usize = 32;
+pub const REFRESH: usize = 32;
 pub const MORE: usize = 33;
 const TURN_ON: usize = 36;
 const TURN_OFF: usize = 37;
