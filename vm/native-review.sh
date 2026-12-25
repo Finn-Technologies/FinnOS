@@ -39,7 +39,7 @@ cat >"$stage/README.md" <<'GUIDE'
 This Linux test bundle runs a private software compositor under a non-root
 account. It includes no operating system, installer, broker or bootloader.
 The host needs Python 3, xkbcli, libwayland-client, libxkbcommon and a
-compatible C library. Pillow is needed for the region checks. Run from the
+compatible C library. Install Pillow for the Wayland capture and region checks. Run from the
 extracted directory.
 
 ```sh

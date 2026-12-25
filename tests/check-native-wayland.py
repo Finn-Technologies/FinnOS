@@ -3,6 +3,7 @@
 import argparse
 import base64
 import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -80,11 +81,23 @@ class Desktop:
     def windows(self):
         return json.loads(self.call("desktop_state")[0]["text"])["windows"]
 
-    def capture(self, name):
+    def screenshot(self):
         reply = self.call("screenshot", maxWidth=1280)
         data = base64.b64decode(next(c["data"] for c in reply if c["type"] == "image"), validate=True)
         if not data:
             raise RuntimeError("Empty frame")
+        return data
+
+    def capture(self, name, ready=None):
+        # MCP acknowledges the input before the client submits its next buffer.
+        # Only publish the frame that satisfied the visual condition.
+        data = self.screenshot()
+        if ready is not None and not ready(data):
+            def presented():
+                nonlocal data
+                data = self.screenshot()
+                return ready(data)
+            wait_until(presented, f"Timed out waiting for the {name} frame")
         (self.destination / (name + ".jpg")).write_bytes(data)
         windows = self.windows()
         (self.destination / (name + ".json")).write_text(json.dumps(windows, indent=2))
@@ -112,6 +125,21 @@ def click(x, y):
 
 
 def review(bin_dir, destination, dark, root, scale, settle):
+    from PIL import Image, ImageChops, ImageStat
+
+    def changed(before, rect, minimum):
+        # Both scales are captured at the same logical resolution. Ignore
+        # transient hover/focus feedback outside the area under test.
+        def crop(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                return frame.crop(rect).convert("RGB")
+        baseline = crop(before)
+
+        def visible(data):
+            delta = ImageChops.difference(baseline, crop(data)).convert("L")
+            return ImageStat.Stat(delta).mean[0] > minimum
+        return visible
+
     def pause(seconds):
         time.sleep(max(seconds, settle))
 
@@ -121,6 +149,7 @@ def review(bin_dir, destination, dark, root, scale, settle):
     marker.write_text(f"review\n{os.getuid()}\n")
     path = root / "wayland"
     env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
+               FINN_SESSION_SOCK=str(root / "session.sock"),
                WAYLAND_DISPLAY=str(path), FINN_WAYLAND_SOCK=str(path))
     server = [bin_dir / "finn-comp-rs", "--headless", "--socket", path,
               "--state-dir", root, "--login-marker", marker, "--width", str(1280 * scale),
@@ -140,13 +169,16 @@ def review(bin_dir, destination, dark, root, scale, settle):
         about = desktop.capture("about")
         desktop.act(dict(action="pointer", x=320, y=558))
         pause(0.4)
-        wait_until(lambda: desktop.capture("hover") != about, "Hover made no visible change")
+        desktop.capture("hover", changed(about, (352, 546, 470, 570), 4))
         desktop.act(click(320, 558))
         pause(1.3)
-        sound = desktop.capture("sound")
+        detail = (502, 230, 1028, 390)
+        sound = desktop.capture("sound", changed(about, detail, 2))
         desktop.act(click(330, 247), dict(action="type", text="abo"))
         pause(0.6)
-        filtered = desktop.capture("filtered")
+        # A focused search box alone also changes the JPEG. Wait for the
+        # nonmatching rows below the first result to actually disappear.
+        filtered = desktop.capture("filtered", changed(sound, (252, 320, 480, 640), 3))
         if len({rest, about, sound, filtered}) != 4:
             raise RuntimeError("Expected distinct wallpaper, About, Sound and filtered frames")
         desktop.act(dict(action="key", chord="Enter"), click(960, 186))
@@ -159,8 +191,7 @@ def review(bin_dir, destination, dark, root, scale, settle):
         restored = desktop.capture("restored")
         desktop.act(click(320, 380))
         pause(1.5)
-        if desktop.capture("network") == restored:
-            raise RuntimeError("Network did not replace About")
+        desktop.capture("network", changed(restored, detail, 2))
         desktop.act(click(950, 493))
         pause(1.5)
         desktop.capture("network-refresh")
@@ -176,7 +207,7 @@ def review(bin_dir, destination, dark, root, scale, settle):
             pause(1.5)
 
         change_theme(not dark)
-        wait_until(lambda: desktop.capture("live-theme") != original, "No live theme update")
+        desktop.capture("live-theme", changed(original, (507, 550, 995, 610), 80))
         change_theme(dark)
         desktop.act(click(990, 186))
         desktop.expect(minimized=True, focused=False)

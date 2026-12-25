@@ -23,15 +23,11 @@ components.lock intact until each replacement passes installed tests.
   interactive setup. Complete x86_64 builds and run clean installs on both
   architectures. Virtual outputs and firmware handoff checks cover only
   part of the installed system.
-- [ ] Inspect the [Figma source](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63)
-  directly in the UI. Check Settings 20:64, sidebar 21:131 (250×500),
-  content 21:119 (550×500), Sound 71:54, launcher 144:169, Control Center
-  11:19 and Search 4:226, then all remaining frames, properties, components
-  and interaction states. Compare new VM captures with the baselines below
-  and Figma at matching scales. Iterate to visual and motion parity.
-  Where frames are missing, open the closest macOS app and reproduce its
-  layout and behavior with Finn SDK controls. Only Calculator has had this
-  macOS comparison in this pass.
+- [ ] Preserve the existing FinnOS layouts, features, SDK styling and motion.
+  Skip Figma access. Where available, use the closest macOS application to
+  check interactions, keyboard shortcuts and layout for remaining work.
+  Compare new captures against existing FinnOS baselines at matching scales.
+  Record which application, system and states were actually observed.
 - [ ] Finish every row in [Remaining parity gates](#remaining-parity-gates),
   including the Rust compositor, shell, SDK, all Settings pages and apps,
   session, hardware, services, tools, boot and compatibility layers. Use
@@ -42,6 +38,35 @@ components.lock intact until each replacement passes installed tests.
   packaging and registry one component at a time. Remove obsolete Finn-owned
   C++, Qt, QML and GTK code only after parity and regression tests on fresh
   ARM64 and x86_64 installations. Retain external runtime dependencies.
+
+## Linux review after the SDK pin change
+
+At `8a72b4c`, the default Rust members pass on Debian x86_64 with Rust
+1.85.1, but a native build stops before compilation. The locked image and
+libloading versions require at least 1.88 and wayland-protocols requires
+1.86. Use current stable Rust for the full review. The native preference
+writer also uses stable file locking. Keep Cargo.lock unchanged.
+
+- [x] Rust 1.101.0 built the x86_64 debug bundle. The workspace excluding
+  `finn-terminal` passed 250 tests with one ignored. Fetching the pinned
+  libghostty-vt release for that separate app returned HTTP 403. The ignored
+  GTK/VTE shell test passed separately with US and German layouts.
+  Calculator transfers to the independent reader and focused VTE passed,
+  as did selection, replacement, cut and scientific resizing under Sway.
+- [x] On a busy debug build, the search field gained focus before the
+  filtered list was presented. A changed JPEG alone accepted the wrong
+  frame. The Wayland review now checks the affected regions with Pillow
+  before saving the frames. On x86_64 the light and dark checks passed at
+  1× in debug and at both 1× and 2× in release. These are virtual output
+  checks. No direct macOS comparison was available on this host.
+- [x] Under QEMU user mode on x86_64, 68 AArch64 tests passed across
+  `finn-native`, `finn-settings-native`, `finn-calculator` and `finn-comp-rs`.
+  These tests do not exercise an installed Qt session or a GPU.
+- [ ] Separate x86_64 Release failures with Qt 6.8.2 and GCC 14.2 remain.
+  `ninja -C build -k0 finn-store finn-darwin` fails at the QByteArray to
+  string_view conversions in `apps/store/store_controller.cpp` (438, 461)
+  and an inline assembly constraint at `src/darwin/swiftui/foundation_overlay.cpp`
+  (54) during LTO. Both are outside the native review bundle.
 
 ## Virtual seat and clipboard
 
@@ -212,8 +237,8 @@ No ownership changes were posted.
 ## Earlier checkpoint (historical)
 
 The installed desktop at the first checkpoint was the shipping Qt shell.
-Reopen the [Figma file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63)
-in computer use and inspect Desktop, Home, Search and Control Center again.
+The original review plan included Desktop, Home, Search and Control Center.
+The current review brief at the top supersedes the old design access step.
 Check contributor claims before editing. Compare the wallpaper, four dock
 groups, icon sizes, insets, blur and shadows at 1280×832 before polishing
 more app pages. Preserve the click-through mask and live dock targets.
