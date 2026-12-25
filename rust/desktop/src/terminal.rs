@@ -39,6 +39,8 @@ struct Api {
     copy: unsafe extern "C" fn(Terminal, c_int),
     selected_text: Option<SelectedText>,
     paste: unsafe extern "C" fn(Terminal),
+    set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
+    feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
     select_all: unsafe extern "C" fn(Terminal),
     has_selection: unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean,
     _library: Library,
@@ -60,6 +62,8 @@ impl Api {
                     .ok()
                     .map(|f| *f),
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
+                set_font: *lib.get(b"vte_terminal_set_font\0")?,
+                feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
                 has_selection: *lib.get(b"vte_terminal_get_has_selection\0")?,
                 _library: lib,
@@ -209,7 +213,7 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
             glib::Propagation::Stop
         }
     });
-    panel.add(&bar);
+    panel.add(&View::toolbar(api, &terminal, &bar));
     panel.pack_start(&terminal, true, true, 0);
     let exited = Rc::new(Cell::new(false));
     terminal.connect_local("child-exited", false, {
@@ -259,6 +263,177 @@ fn start(panel: &Panel, status: &Label) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+// TerminalApp.qml starts at 13 and caps zoom at 24. The Qt view clamps
+// the lower end to 10 pixels even if the shortcut requests 9.
+const DEFAULT_PX: i32 = 13;
+const MIN_PX: i32 = 10;
+const MAX_PX: i32 = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewAction {
+    Smaller,
+    Reset,
+    Larger,
+    Clear,
+}
+
+impl ViewAction {
+    fn key(key: gtk::gdk::keys::Key, mods: gtk::gdk::ModifierType) -> Option<Self> {
+        use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+        let ctrl = Mod::CONTROL_MASK;
+        let both = ctrl | Mod::SHIFT_MASK;
+        match key {
+            k::equal | k::plus if mods == ctrl || mods == both => Some(Self::Larger),
+            k::KP_Add if mods == ctrl => Some(Self::Larger),
+            k::minus | k::KP_Subtract if mods == ctrl => Some(Self::Smaller),
+            k::_0 | k::KP_0 if mods == ctrl => Some(Self::Reset),
+            k::k | k::K if mods == both => Some(Self::Clear),
+            _ => None,
+        }
+    }
+
+    fn size(self, pixels: i32) -> i32 {
+        match self {
+            Self::Smaller => (pixels - 1).max(MIN_PX),
+            Self::Larger => (pixels + 1).min(MAX_PX),
+            Self::Reset => DEFAULT_PX,
+            Self::Clear => pixels,
+        }
+    }
+}
+
+struct View {
+    pixels: Cell<i32>,
+    smaller: Button,
+    larger: Button,
+    reset: Button,
+    clear: Button,
+}
+
+impl View {
+    fn button(&self, action: ViewAction) -> &Button {
+        match action {
+            ViewAction::Smaller => &self.smaller,
+            ViewAction::Larger => &self.larger,
+            ViewAction::Reset => &self.reset,
+            ViewAction::Clear => &self.clear,
+        }
+    }
+
+    fn resize(&self, api: &Api, terminal: &Widget, px: i32) {
+        let mut font = gtk::pango::FontDescription::new();
+        font.set_family("JetBrains Mono,monospace");
+        font.set_absolute_size(f64::from(px * gtk::pango::SCALE));
+        // VTE copies the description and updates the PTY grid on allocation.
+        unsafe { (api.set_font)(terminal.as_ptr(), font.to_glib_none().0) };
+        self.pixels.set(px);
+        self.smaller.set_sensitive(px > MIN_PX);
+        self.larger.set_sensitive(px < MAX_PX);
+        self.reset.set_label(&format!("{px} px"));
+        self.reset.set_sensitive(px != DEFAULT_PX);
+    }
+
+    fn toolbar(api: &'static Api, terminal: &Widget, bar: &Panel) -> gtk::Overlay {
+        let view = Rc::new(Self {
+            pixels: Cell::new(DEFAULT_PX),
+            smaller: Button::with_label("−"),
+            larger: Button::with_label("+"),
+            reset: Button::new(),
+            clear: Button::with_label("Clear"),
+        });
+        let zoom = Panel::new(Orientation::Horizontal, 6);
+        bar.add(&view.clear);
+        for button in [&view.smaller, &view.reset, &view.larger] {
+            zoom.add(button);
+        }
+        // Keep the optional controls out of GTK's minimum width. Otherwise
+        // the first wide allocation clamps a subsequent narrow configure.
+        let toolbar = gtk::Overlay::new();
+        toolbar.add(bar);
+        zoom.set_halign(gtk::Align::End);
+        zoom.set_valign(gtk::Align::Center);
+        toolbar.add_overlay(&zoom);
+        view.resize(api, terminal, DEFAULT_PX);
+        zoom.show_all();
+        let needed = zoom.preferred_width().1 + 6;
+        zoom.set_no_show_all(true);
+        zoom.hide();
+        bar.connect_size_allocate(move |row, rect| {
+            zoom.set_visible(rect.width() >= 560.max(needed + row.preferred_width().1));
+        });
+        for (action, hint) in [
+            (ViewAction::Smaller, "Zoom out (Ctrl+-)"),
+            (ViewAction::Reset, "Reset text size (Ctrl+0)"),
+            (ViewAction::Larger, "Zoom in (Ctrl+=)"),
+            (ViewAction::Clear, "Clear screen (Ctrl+Shift+K)"),
+        ] {
+            let button = view.button(action);
+            button.set_tooltip_text(Some(hint));
+            let widget = terminal.downgrade();
+            let owner = Rc::downgrade(&view);
+            button.connect_clicked(move |button| {
+                let (Some(terminal), Some(view)) = (widget.upgrade(), owner.upgrade()) else {
+                    return;
+                };
+                if !button.is_sensitive() {
+                    return;
+                }
+                if action == ViewAction::Clear {
+                    // Feed display control sequences only to VTE's renderer.
+                    // Do not send a command or a keystroke to the running job.
+                    let data = b"\x1b[2J\x1b[H";
+                    unsafe {
+                        (api.feed)(terminal.as_ptr(), data.as_ptr().cast(), data.len() as isize)
+                    };
+                } else {
+                    view.resize(api, &terminal, action.size(view.pixels.get()));
+                }
+                terminal.grab_focus();
+            });
+        }
+        terminal.connect_key_press_event(move |_, event| {
+            let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
+            let Some(action) = ViewAction::key(event.keyval(), modifiers) else {
+                return glib::Propagation::Proceed;
+            };
+            let button = view.button(action);
+            if button.is_sensitive() {
+                button.emit_clicked();
+            }
+            glib::Propagation::Stop
+        });
+        toolbar
+    }
+}
+
+#[test]
+fn view_shortcuts_and_bounds_match_the_existing_terminal() {
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    let ctrl = Mod::CONTROL_MASK;
+    let both = ctrl | Mod::SHIFT_MASK;
+    for (key, mods, action) in [
+        (k::plus, both, ViewAction::Larger),
+        (k::equal, ctrl, ViewAction::Larger),
+        (k::equal, both, ViewAction::Larger),
+        (k::KP_Add, ctrl, ViewAction::Larger),
+        (k::minus, ctrl, ViewAction::Smaller),
+        (k::KP_Subtract, ctrl, ViewAction::Smaller),
+        (k::_0, ctrl, ViewAction::Reset),
+        (k::KP_0, ctrl, ViewAction::Reset),
+        (k::K, both, ViewAction::Clear),
+    ] {
+        assert_eq!(ViewAction::key(key, mods), Some(action));
+        assert_eq!(ViewAction::key(key, mods | Mod::MOD1_MASK), None);
+        assert_eq!(ViewAction::key(key, Mod::empty()), None);
+    }
+    for key in [k::k, k::c, k::d, k::l, k::v] {
+        assert_eq!(ViewAction::key(key, ctrl), None);
+    }
+    assert_eq!(ViewAction::Smaller.size(MIN_PX), MIN_PX);
+    assert_eq!(ViewAction::Larger.size(MAX_PX), MAX_PX);
+    assert_eq!(ViewAction::Reset.size(MAX_PX), DEFAULT_PX);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,9 +523,13 @@ fn launch_shell() {
     window.set_default_size(800, 500);
     let panel = page();
     let status = panel.children()[0].clone().downcast::<Label>().unwrap();
-    let bar = panel.children()[1].clone().downcast::<Panel>().unwrap();
+    let toolbar = panel.children()[1]
+        .clone()
+        .downcast::<gtk::Overlay>()
+        .unwrap();
+    let bar = toolbar.child().unwrap().downcast::<Panel>().unwrap();
     let buttons = bar.children();
-    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons.len(), 4);
     assert!(!buttons[0].is_sensitive() && !buttons[1].is_sensitive());
     window.add(&panel);
     window.show_all();
@@ -385,6 +564,33 @@ fn launch_shell() {
         }
     }
 
+    let zoom = toolbar.children()[1].clone().downcast::<Panel>().unwrap();
+    let controls: Vec<_> = zoom
+        .children()
+        .into_iter()
+        .map(|w| w.downcast::<Button>().unwrap())
+        .collect();
+    let [smaller, reset, larger] = controls.as_slice() else {
+        panic!("Expected the three text size controls")
+    };
+    assert!(zoom.is_visible());
+    assert_eq!(toolbar.preferred_width().0, bar.preferred_width().0);
+    assert_eq!(reset.label().as_deref(), Some("13 px"));
+    assert!(!reset.is_sensitive());
+    for _ in 0..4 {
+        smaller.emit_clicked();
+    }
+    assert_eq!(reset.label().as_deref(), Some("10 px"));
+    assert!(!smaller.is_sensitive());
+    for _ in 0..15 {
+        larger.emit_clicked();
+    }
+    assert_eq!(reset.label().as_deref(), Some("24 px"));
+    assert!(!larger.is_sensitive());
+    reset.emit_clicked();
+    assert_eq!(reset.label().as_deref(), Some("13 px"));
+    assert!(larger.is_sensitive() && smaller.is_sensitive());
+    assert!(!reset.is_sensitive());
     window.close();
     for _ in 0..10 {
         context.iteration(false);

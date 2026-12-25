@@ -147,6 +147,27 @@ multi-output moves, touch input and hardware presentation separately.
   on x86_64 and on AArch64 under QEMU user mode with GTK 3 and VTE 0.80.
   The shell and independent reader ran on the host. This exercises the
   desktop preview only. The separate production Terminal remains in place.
+- [x] The GTK terminal preview handles Ctrl+=, Ctrl++ and Ctrl+- for
+  one-pixel text steps and Ctrl+0 to return to 13 px. The effective
+  10–24 px bounds combine the existing Qt view's minimum and the
+  QML toolbar's maximum. The font request is JetBrains Mono with a
+  monospace fallback. The review host resolved DejaVu Sans Mono.
+  On a toolbar narrower than 560 px the zoom group is hidden and
+  shortcuts remain active. It does not increase the minimum width.
+  Clear and Ctrl+Shift+K erase the visible grid and home the cursor
+  through VTE's display input. The shell and its foreground job stay
+  live. This is separate from clearing terminal scrollback or history.
+
+  Run `python3 tests/check-native-clipboard.py BIN_DIR --terminal-bin DESKTOP --terminal-controls NEW_DIR`
+  with Pillow, a C compiler, GTK 3, VTE and an interactive shell with
+  `stty` and `dd`. The test saves the PTY sizes and before/after images
+  from the private Wayland session. An unmodified preview stayed at
+  20×95 for every step. At 800×500 the updated x86_64 and emulated
+  AArch64 clients both reported 20×95, 17×76, 26×127 and 20×95 rows
+  by columns. A foreground reader in raw mode received only the typed
+  marker after Clear. The separate Sway check used the toolbar at
+  800×500 and the keyboard at 360×480. The narrow PTY changed from
+  18×40 to 16×32 and returned to 18×40 on both architectures.
 - [ ] Reconcile the existing standalone System UI lockfile before export.
   At `daab4de` with SDK `d496f1f`, Cargo 1.101 rejects the unchanged
   workspace with `--frozen`. An offline resolution in a disposable copy

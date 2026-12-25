@@ -146,8 +146,73 @@ class ClipboardReader:
             raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
 
 
+def verify_terminal_controls(desktop, window, root, output, wait_checked, pause):
+    """Verify actual PTY sizes and the visible grid, independently of the UI labels."""
+    import io
+    from PIL import Image
+
+    output.mkdir(parents=True, exist_ok=False)
+    x, y = window["x"], window["y"]
+    area = (x, y, x + window["width"], y + window["height"])
+
+    def capture(name):
+        data = desktop.screenshot()
+        (output / f"{name}.jpg").write_bytes(data)
+        with Image.open(io.BytesIO(data)) as frame:
+            grid = frame.crop(area).convert("RGB")
+        colors = grid.getcolors(maxcolors=grid.width * grid.height)
+        return sum(count for count, (r, g, b) in colors if r - max(g, b) > 55)
+
+    def command(text):
+        desktop.act(dict(action="type", text=text), dict(action="key", chord="Enter"))
+
+    def size(name, chord=None, count=1):
+        if chord:
+            desktop.act(*(dict(action="key", chord=chord) for _ in range(count)))
+            pause(0.4)
+            # A preview missing the shortcut can leave literal characters
+            # on the shell prompt. Measure the grid even in this case.
+            desktop.act(dict(action="key", chord="Ctrl+U"))
+        path = root / name
+        command(f"stty size > {name}")
+        wait_checked(lambda: path.exists() and len(path.read_text().split()) == 2,
+                     "The terminal did not return its dimensions")
+        grid = tuple(map(int, path.read_text().split()))
+        (output / f"{name}.txt").write_text(path.read_text())
+        print(name, grid, flush=True)
+        return grid
+
+    normal = size("normal")
+    large = size("larger", "Ctrl+=", 3)
+    small = size("smaller", "Ctrl+-", 6)
+    restored = size("restored", "Ctrl+0")
+    if restored != normal or not all(a < b < c for a, b, c in zip(large, normal, small)):
+        raise RuntimeError("Zoom did not resize the PTY and restore the original grid")
+    command(r"printf '\033[41m%48s\033[0m\n' a b c d && touch stripes")
+    wait_checked(lambda: (root / "stripes").is_file(), "Missing colored output")
+    # A raw one-byte foreground reader detects even keys that a line
+    # discipline would otherwise consume. Only the final z should arrive.
+    command("stty raw -echo && touch vte-raw && dd bs=1 count=1 of=vte-key 2>/dev/null"
+            " && stty sane && touch vte-restored")
+    wait_checked(lambda: (root / "vte-raw").is_file(), "Raw foreground reader missing")
+    pause(0.4)
+    before = capture("before-clear")
+    desktop.act(dict(action="key", chord="Ctrl+Shift+K"))
+    pause(0.5)
+    after = capture("cleared")
+    if before - after < 3500:
+        raise RuntimeError(f"Clear left the visible terminal output in place ({before}, {after})")
+    desktop.act(dict(action="type", text="z"))
+    wait_checked(lambda: (root / "vte-restored").is_file(), "Foreground reader did not exit")
+    if (root / "vte-key").read_bytes() != b"z":
+        raise RuntimeError("Clear sent data to the foreground job")
+    if size("after-clear") != normal:
+        raise RuntimeError("Clear changed the PTY size")
+    print("Verified zoom, reset and visible clear with a live foreground shell")
+
+
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
-                     settings_paste=False):
+                     settings_paste=False, terminal_controls=None):
     os.chmod(root, 0o700)
     marker = root / "login-user"
     marker.write_text(f"review\n{os.getuid()}\n")
@@ -504,6 +569,9 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 "Focused GTK VTE did not receive pasted Calculator value '14'",
             )
 
+            if terminal_controls:
+                verify_terminal_controls(desktop, term_win, root, terminal_controls, wait_checked, pause)
+
             # Keep Ctrl+C available to the shell. Print a value that does
             # not occur literally in the input, so echo alone cannot pass.
             desktop.act(
@@ -792,6 +860,12 @@ def parse_args(argv=None):
         help="test the integrated Settings paste receiver and cancellation",
     )
     parser.add_argument(
+        "--terminal-controls",
+        type=Path,
+        metavar="DIR",
+        help="check live Terminal zoom and Clear, saving evidence in a new directory",
+    )
+    parser.add_argument(
         "--no-terminal",
         action="store_true",
         help="skip the focused GTK VTE paste stage even if finn-desktop-rs is present",
@@ -816,6 +890,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.no_terminal and args.require_terminal:
         parser.error("Cannot pass both --no-terminal and --require-terminal")
+    if args.terminal_controls and args.no_terminal:
+        parser.error("--terminal-controls needs the GTK VTE terminal")
     return args
 
 
@@ -853,7 +929,7 @@ def main(argv=None):
         )
         if candidate.is_file():
             terminal_bin = candidate
-        elif args.require_terminal or args.terminal_bin is not None:
+        elif args.require_terminal or args.terminal_controls or args.terminal_bin is not None:
             raise SystemExit(f"Missing GTK VTE terminal binary: {candidate}")
 
     compiler = resolve_compiler(args.cc)
@@ -868,6 +944,7 @@ def main(argv=None):
             compiler,
             args.settle,
             args.settings_paste,
+            args.terminal_controls,
         )
 
 
