@@ -105,7 +105,7 @@ pub(super) struct Presenter {
     surface: WlSurface,
     compositor: WlCompositor,
     effect: Option<Effect>,
-    region_size: Option<(i32, i32)>,
+    region_size: Option<(i32, i32, i32)>,
     events: Events,
     queue: EventQueue<Events>,
     // Drop all proxies before their owning display and window.
@@ -216,7 +216,7 @@ impl Presenter {
         self.events.blur
     }
 
-    pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32) -> Result<()> {
+    pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32, fit: f32) -> Result<()> {
         self.queue.dispatch_pending(&mut self.events)?;
         let width = i32::try_from(pixels.width())?;
         let height = i32::try_from(pixels.height())?;
@@ -249,11 +249,12 @@ impl Presenter {
             let size = (
                 (width as f32 / scale).round() as i32,
                 (height as f32 / scale).round() as i32,
+                (R_LG * fit).round() as i32,
             );
             if self.region_size != Some(size) {
                 let region = self.compositor.create_region(&self.queue.handle(), ());
-                let (w, h) = size;
-                let r = (R_LG as i32).min(w / 2).min(h / 2);
+                let (w, h, radius) = size;
+                let r = radius.min(w / 2).min(h / 2);
                 if h > r * 2 {
                     region.add(0, r, w, h - 2 * r);
                 }

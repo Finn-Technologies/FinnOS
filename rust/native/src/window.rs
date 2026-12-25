@@ -21,6 +21,20 @@ use winit::{
 
 const FRAME_STEP: Duration = Duration::from_millis(16);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+const MIN_WIDTH: u32 = 360;
+const MIN_HEIGHT: u32 = 480;
+
+// A maximized or tiled configure can be smaller than the requested minimum,
+// particularly after a live DPI change. Keep the compositor's buffer size
+// and surface coordinates. Fit only the client layout into the available area.
+fn layout_fit(width: u32, height: u32, scale: f32) -> f32 {
+    let available = (width as f32 / MIN_WIDTH as f32).min(height as f32 / MIN_HEIGHT as f32);
+    (available / scale).min(1.)
+}
+
+fn content_point((x, y): (f32, f32), fit: f32) -> (f32, f32) {
+    (x / fit, y / fit)
+}
 
 fn accent_ink(background: u32) -> Pair {
     let [_, r, g, b] = background.to_be_bytes();
@@ -657,6 +671,7 @@ struct App<C> {
     #[cfg(not(target_os = "linux"))]
     surface_size: (u32, u32),
     pixels: Option<Pixmap>,
+    fit: f32,
     cursor: (f32, f32),
     scroll: PageScroll,
     modified: bool,
@@ -677,6 +692,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         #[cfg(not(target_os = "linux"))]
         surface_size: (0, 0),
         pixels: None,
+        fit: 1.,
         cursor: (-1., -1.),
         scroll: PageScroll::default(),
         modified: false,
@@ -700,7 +716,7 @@ impl<C: Client> App<C> {
             .with_decorations(false)
             .with_transparent(cfg!(target_os = "linux"))
             .with_inner_size(LogicalSize::new(width, height))
-            .with_min_inner_size(LogicalSize::new(360, 480));
+            .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT));
         #[cfg(target_os = "linux")]
         let attrs = {
             use winit::platform::wayland::WindowAttributesExtWayland;
@@ -747,7 +763,9 @@ impl<C: Client> App<C> {
         };
         let now = Instant::now();
         let _ = self.input.step_transitions(now, self.theme);
-        let scale = win.scale_factor() as f32;
+        let surface_scale = win.scale_factor() as f32;
+        self.fit = layout_fit(w.get(), h.get(), surface_scale);
+        let scale = surface_scale * self.fit;
         let pixmap = match self.pixels.take() {
             Some(px) if px.width() == w.get() && px.height() == h.get() => px,
             _ => Pixmap::new(w.get(), h.get()).ok_or("Cannot allocate frame")?,
@@ -779,7 +797,8 @@ impl<C: Client> App<C> {
         );
         let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
-        let hover = self.input.hit(self.cursor.0, self.cursor.1);
+        let (x, y) = content_point(self.cursor, self.fit);
+        let hover = self.input.hit(x, y);
         if self.input.hover != hover {
             win.set_cursor(if self.input.fields.contains(hover) {
                 CursorIcon::Text
@@ -801,7 +820,7 @@ impl<C: Client> App<C> {
             return Ok(());
         };
         #[cfg(target_os = "linux")]
-        surface.present(&pixels, scale)?;
+        surface.present(&pixels, surface_scale, self.fit)?;
         #[cfg(not(target_os = "linux"))]
         {
             if self.surface_size != (w.get(), h.get()) {
@@ -897,6 +916,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         };
         let now = Instant::now();
         let theme = self.theme;
+        let cursor = content_point(self.cursor, self.fit);
         let i = &mut self.input;
         #[cfg(target_os = "linux")]
         if matches!(
@@ -904,6 +924,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::Focused(false)
                 | WindowEvent::MouseInput { .. }
                 | WindowEvent::MouseWheel { .. }
+                | WindowEvent::ScaleFactorChanged { .. }
                 | WindowEvent::Resized(_)
         ) || matches!(&event,WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
         {
@@ -925,21 +946,29 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.scroll = PageScroll::default();
+                // Ignore pointer presses between configure and repaint. The
+                // old hit targets may now be under entirely different controls.
+                i.targets.clear();
+                i.sliders.clear();
+                i.fields.clear();
                 i.fields.cancel();
                 i.sliding = None;
                 i.pressed = Action::None;
+                i.hover = Action::None;
+                win.set_cursor(CursorIcon::Default);
                 let _ = i.sync_transitions(now, theme);
                 true
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
                 self.cursor = (p.x, p.y);
-                let mut dragging = i.slide(p.x);
-                if let Some((id, selection)) = i.fields.drag(p.x) {
+                let (x, y) = content_point(self.cursor, self.fit);
+                let mut dragging = i.slide(x);
+                if let Some((id, selection)) = i.fields.drag(x) {
                     self.client.select_text(id, selection);
                     dragging = true;
                 }
-                let next = i.hit(p.x, p.y);
+                let next = i.hit(x, y);
                 if !dragging && next == i.hover {
                     return;
                 }
@@ -974,18 +1003,17 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme) || cancelled
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if self.modified
-                    || i.pressed != Action::None
-                    || self.cursor.0 < 0.
-                    || self.cursor.1 < 54.
-                {
+                if self.modified || i.pressed != Action::None || cursor.0 < 0. || cursor.1 < 54. {
                     self.scroll = PageScroll::default();
                     return;
                 }
-                let Some(key) = self.scroll.update(now, delta, phase, win.scale_factor()) else {
+                let Some(key) =
+                    self.scroll
+                        .update(now, delta, phase, win.scale_factor() * f64::from(self.fit))
+                else {
                     return;
                 };
-                self.client.scroll_page(self.cursor, key, i);
+                self.client.scroll_page(cursor, key, i);
                 true
             }
             WindowEvent::MouseInput {
@@ -1000,14 +1028,13 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 i.pressed = i.hover;
-                if let Some((id, selection)) = i.fields.press(i.pressed, self.cursor, i.shift, now)
-                {
+                if let Some((id, selection)) = i.fields.press(i.pressed, cursor, i.shift, now) {
                     i.focus = i.pressed;
                     self.client.select_text(id, selection);
                     self.request_redraw(&win);
                     return;
                 }
-                let sliding = i.slide(self.cursor.0);
+                let sliding = i.slide(cursor.0);
                 if i.pressed == Action::Drag {
                     let _ = win.drag_window();
                     return;
@@ -1118,6 +1145,30 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fitting_preserves_the_requested_density_when_possible() {
+        for (width, height, scale) in [(360, 480, 1.), (450, 600, 1.25), (1600, 1000, 2.)] {
+            assert_eq!(layout_fit(width, height, scale), 1.);
+        }
+        for (width, height, scale) in [(800, 700, 2.), (320, 600, 1.), (800, 700, 3.)] {
+            let fit = layout_fit(width, height, scale);
+            let (w, h) = content_point((width as f32 / scale, height as f32 / scale), fit);
+            assert!(w >= 359.99 && h >= 479.99);
+            assert!(w < 360.01 || h < 480.01);
+        }
+    }
+
+    #[test]
+    fn fitted_pointer_hits_the_drawn_control_in_surface_coordinates() {
+        let fit = layout_fit(800, 700, 2.);
+        let mut input = Input::default();
+        input.register(Area(478., 346., 52., 44.), Action::Control(1));
+        assert_eq!(input.hit(364., 268.), Action::None);
+        let (x, y) = content_point((364., 268.), fit);
+        assert_eq!(input.hit(x, y), Action::Control(1));
+        assert!(content_point((-1., -1.), fit).0 < 0.);
+    }
 
     #[test]
     fn slider_clamps_preview_and_cancels_when_disabled() {

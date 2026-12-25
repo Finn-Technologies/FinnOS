@@ -142,7 +142,7 @@ def submitted(trace, wait_for_frame, start=0):
     return bool(frame and frame[1] + ".done(" in events)
 
 
-def qt_disconnects(compositor, bin_dir, root, cycles):
+def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
     """Stress queued Qt teardown on a disposable socket, without an installed session."""
     path = root / "wayland"
     env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
@@ -180,17 +180,36 @@ def qt_disconnects(compositor, bin_dir, root, cycles):
                     child = group.enter_context(process([bin_dir / name], clients, stderr=log))
                     running.append((child, trace))
 
-                def ready():
+                def ready(preferred=None):
                     alive()
                     for child, trace in running:
                         events = trace.read_text(errors="replace")
                         if child.poll() is not None or re.search(r"wl_display[#@]1\.error\(", events):
                             raise RuntimeError(f"{trace.stem} failed in Qt cycle {n + 1}\n{events[-1500:]}")
-                        if not submitted(events, final or n % 2 == 0, offsets.get(trace, 0)):
+                        start = offsets.get(trace, 0)
+                        if preferred is not None:
+                            # A repaint from the previous resize may already
+                            # be queued. Count only a buffer submitted after
+                            # this client's new fractional preference.
+                            start = events.find(f".preferred_scale({preferred})", start)
+                            if start < 0:
+                                return False
+                        if not submitted(events, final or n % 2 == 0, start):
                             return False
                     return True
 
                 wait_until(ready, f"No Qt client frame in cycle {n + 1}")
+                if live_scale and n == 0:
+                    for percent in (125, 150, 175, 200, 225, 250, 275, 300, 75, 100):
+                        for _, trace in running:
+                            offsets[trace] = len(trace.read_text(errors="replace"))
+                        temp = prefs.with_suffix(".tmp")
+                        temp.write_text(f"dark={int(dark)}\nscale={percent / 100:.2f}\n")
+                        temp.replace(prefs)
+                        # wp_fractional_scale_v1 uses units of 1/120.
+                        wait_until(lambda: ready(percent * 120 // 100),
+                                   f"No paired Qt callbacks at {percent}%")
+                        print(f"Settings and Calculator frame callbacks at {percent}%", flush=True)
                 if not final and n % 2 == 0:
                     # A single frame may never exercise the next shared-memory
                     # buffer. Force another redraw while Qt owns the first one.
@@ -1196,6 +1215,8 @@ if __name__ == "__main__":
     parser.add_argument("--wallpaper-editor", type=Path, metavar="DIR",
                         help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
+    parser.add_argument("--live-scale", action="store_true",
+                        help="require live fractional preferences and callbacks on offscreen Qt")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
     args = parser.parse_args()
@@ -1203,6 +1224,8 @@ if __name__ == "__main__":
         parser.error("Use an unprivileged Linux review account")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
+    if args.live_scale and not args.qt_compositor:
+        parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.session_broker))) > 1:
         parser.error("Run each review mode separately")
@@ -1211,7 +1234,7 @@ if __name__ == "__main__":
             if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
                 parser.error("Capture options cannot be combined with --qt-compositor")
             qt_disconnects(args.qt_compositor.resolve(), args.bin_dir.resolve(),
-                           Path(runtime), args.cycles or 10)
+                           Path(runtime), args.cycles or 10, args.live_scale)
         else:
             if not args.output:
                 parser.error("Specify a capture directory or --qt-compositor")

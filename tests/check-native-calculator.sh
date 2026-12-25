@@ -225,5 +225,55 @@ PY
         expect_copy 'aice nord '
         grep -qx 'custom=retained' "$prefs"
         echo 'Verified pointer word selection, reverse drag, insertion and keyboard word editing'
+
+        # A small tiled output can configure clients below the requested
+        # minimum. Match the 400×350 logical size seen at 2× on offscreen Qt.
+        wtype -k Escape -s 300
+        swaymsg -q 'output * resolution 800x700 scale 2'
+        swaymsg -q 'floating disable'
+        wait_for_width 400
+        sleep 1.5
+        swaymsg -q seat seat0 cursor set 140 130
+        grim "$dest/fitted-before.png"
+        region="353,263 27x11"
+        grim -g "$region" "$dest/fitted-switch-on.png"
+        grim -g '20,300 45x15' "$dest/fitted-refresh.png"
+        swaymsg -q seat seat0 cursor set 364 268
+        click_text
+        swaymsg -q seat seat0 cursor set 140 130
+        for _ in {1..60}; do
+            if grep -qx 'natural_scroll=0' "$prefs"; then break; fi
+            sleep .1
+        done
+        grep -qx 'natural_scroll=0' "$prefs" || { echo 'Fitted switch missed' >&2; exit 1; }
+        grep -qx 'pointer_speed=3\.00' "$prefs"
+        grep -qx 'custom=retained' "$prefs"
+        # The file can be visible before Settings has presented the new
+        # position. Wait for the track to change and Refresh to return.
+        wait_region fitted-switch-off fitted-switch-on different
+        region="20,300 45x15"
+        wait_region fitted-ready fitted-refresh same
+        grim "$dest/fitted-mouse.png"
+        kill "$client"
+        wait "$client" || true
+        "$bin" >"$dest/fitted-client.log" 2>&1 &
+        client=$!
+        wait_for_width 380
+        swaymsg -q 'floating disable'
+        wait_for_width 400
+        sleep 1
+        # Click 7 × 3 = using surface coordinates and read the result back.
+        for xy in '141 206' '259 206' '220 285' '259 324'; do
+            read -r key_x key_y <<< "$xy"
+            swaymsg -q seat seat0 cursor set "$key_x" "$key_y"
+            click_text
+            sleep .2
+        done
+        expect_copy '21'
+        swaymsg -q seat seat0 cursor set 100 250
+        # Let the previous key's press feedback settle before comparison.
+        sleep 1
+        grim "$dest/fitted-calculator.png"
+        echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
     fi
 fi

@@ -102,6 +102,26 @@ on both targets (46 on x86_64 and 69 including the AArch64 compositor
 tests). A symbolized trace from an installed ARM64 session is still
 needed to investigate the separate server failure.
 
+### Live scaling and small windows
+
+Offscreen Qt configured an 800×700 output at 200% as a 400×350 logical
+window, below the clients' requested 360×480 minimum. General lost its last
+controls, and Calculator's keys could shrink until their labels were
+clipped. The SDK now fits the layout uniformly when either dimension falls
+below that minimum. It keeps the compositor's buffer size and viewport,
+adjusts the blur radius and maps pointer input back to the fitted controls.
+The effective zoom inside a constrained window can therefore be smaller
+than the preferred zoom. At or above the minimum the preference is unchanged.
+
+Add `--live-scale` to the Qt command above to require a fractional scale
+event and a subsequent frame callback from **each** client at all ten
+presets from 75% to 300%. This passed on x86_64 and emulated AArch64
+with 15 and 8 paired disconnects respectively. Separately, the Sway
+review with Settings tiles each app at 400×350. It clicks Natural
+scrolling in a temporary profile, then clicks 7 × 3 = and reads back
+21 from the clipboard. Both targets passed with host Sway. Check real
+multi-output moves, touch input and hardware presentation separately.
+
 ## Virtual seat and clipboard
 
 - [x] On ARM64 the GTK preview now binds a keyboard after the compositor

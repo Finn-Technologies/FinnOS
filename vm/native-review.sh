@@ -82,6 +82,10 @@ client receives a frame callback. It does not connect to an installed seat.
 python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 30
 ```
 
+Add `--live-scale` when the Qt build supports fractional scaling. The first
+pair of clients must receive scale updates and frame callbacks at each of
+the ten display presets. The test writes only temporary user preferences.
+
 To check page routing, supply a matching build of the Rust session broker.
 This mode uses a temporary registry and records launch arguments without
 opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
