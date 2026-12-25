@@ -1688,7 +1688,49 @@ set -eu
 test "$LC_ALL" = C.UTF-8
 mode=$(cat "$HOME/network-mode")
 id=ce253b94-06d3-48ba-9cac-6714cd596ef4
+first=e1285c26-4f23-4514-8a01-113d374bef77
+second=9bba7f04-7d82-4c21-b606-45f3483b2681
 case "$*" in
+    '-t -f DEVICE,TYPE,STATE,CONNECTION dev status')
+        echo adapters >>"$HOME/network-actions"
+        echo 'review0:wifi:disconnected:' ;;
+    '-t -f WIFI-HW,WIFI general')
+        echo power >>"$HOME/network-actions"
+        echo 'enabled:disabled' ;;
+    '-t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show')
+        echo saved >>"$HOME/network-actions"
+        test "$mode" != empty || exit 0
+        test "$mode" != missing || exit 1
+        printf '%s\n' "Wired:$id:802-3-ethernet:yes:yes" \
+            "Üniversite\: Nord\\\\West:$first:802-11-wireless:yes:no" \
+            'Settings:9bba7f04-7d82-4c21-b606-45f3483b2680:802-11-wireless:no:no' \
+            'İş:9bba7f04-7d82-4c21-b606-45f3483b2682:802-11-wireless:yes:no' \
+            '個人:9bba7f04-7d82-4c21-b606-45f3483b2683:802-11-wireless:no:no' \
+            "Üniversite\: Nord\\\\West:$second:802-11-wireless:no:no" ;;
+    '-t -e no -m multiline -f connection.id,connection.uuid,connection.type,connection.autoconnect,connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,802-11-wireless-security.key-mgmt connection show uuid '*)
+        case "$*" in
+            *" uuid $first")
+                echo first >>"$HOME/network-actions"
+                uuid=$first; ssid='Review café'; auto=yes; rank=20 ;;
+            *" uuid $second")
+                echo second >>"$HOME/network-actions"
+                uuid=$second; ssid='Manual copy'; auto=no; rank=-10 ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 1 ;;
+        esac
+        test "$mode" != missing || exit 1
+        if test "$mode" = changed; then uuid=$id; fi
+        printf '%s\n' 'connection.id:Üniversite: Nord\West' "connection.uuid:$uuid" \
+            "connection.autoconnect:$auto" "connection.autoconnect-priority:$rank" \
+            "802-11-wireless.ssid:$ssid"
+        cat <<'END'
+connection.type:802-11-wireless
+connection.metered:yes
+802-11-wireless.hidden:yes
+802-11-wireless.cloned-mac-address:stable
+802-11-wireless.mode:infrastructure
+802-11-wireless-security.key-mgmt:sae
+END
+        ;;
     '-t -e yes -f NAME,DEVICE,TYPE,UUID connection show --active')
         echo active >>"$HOME/network-actions"
         test "$mode" != empty || exit 0
@@ -1800,6 +1842,40 @@ esac
         if settings.wait(timeout=10):
             raise RuntimeError("Settings did not close normally")
         wait_until(lambda: not desktop.windows(), "Settings still mapped")
+
+    # A disabled radio should still expose saved profiles without
+    # searching for an access point or asking for a credential.
+    with process([client, "--page=wifi"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        expected.extend(["adapters", "power"])
+        pause(.6)
+        previous = desktop.still("wifi-off", presented(rows=2))
+        step("saved", click(757, 584), "saved", pages="n", rows=4)
+        first = step("profile", click(974, 256), "first", pages="n", rows=4)
+        step("options", key("PageDown"), pages="p", rows=4)
+        step("profile-changed", key("F5"), "first", "changed")
+        step("profile-missing", key("F5"), "first", "missing")
+        restored = step("profile-restored", key("F5"), "first", pages="n", rows=4)
+        if changed(first, (505, 235, 1027, 468), .1)(restored):
+            raise RuntimeError("Saved profile did not recover")
+        step("saved-return", key("Escape"), pages="n", rows=4)
+        step("profile-keyboard", key("Enter"), "first", pages="n", rows=4)
+        step("saved-keyboard-return", key("Escape"), pages="n", rows=4)
+        step("saved-other", key("PageDown"), pages="p")
+        # The second page starts with the same name but a different UUID.
+        second = step("profile-other", click(974, 256), "second", pages="n", rows=4)
+        if not changed(first, (507, 292, 850, 344), .2)(second):
+            raise RuntimeError("Saved profiles with the same name showed the same SSID")
+        step("options-other", key("PageDown"), pages="p", rows=4)
+        step("saved-other-return", click(754, 584), pages="p")
+        step("saved-empty", key("F5"), "saved", "empty")
+        step("saved-missing", key("F5"), "saved", "missing")
+        step("saved-restored", key("F5"), "saved", pages="n", rows=4)
+        step("saved-back", key("Escape"), rows=2)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("Wi-Fi did not close normally")
+        wait_until(lambda: not desktop.windows(), "Wi-Fi still mapped")
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
@@ -2560,7 +2636,7 @@ if __name__ == "__main__":
     parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",
                         help="exercise tools/finn-proxy in a temporary home without using a network")
     parser.add_argument("--network-panels", type=Path, metavar="HELPER",
-                        help="check active connection details and tools/finn-vpn list with synthetic data")
+                        help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")

@@ -12,6 +12,23 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Saved networks
+Saved network
+No saved networks
+Connects automatically
+Priority
+Metered network
+Metered
+Not metered
+MAC address
+Random
+Stable
+Hardware
+Hidden network
+Low
+Normal
+High
+Could not read the saved network.
 Details
 Network Details
 VPN
@@ -137,6 +154,19 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Back to Wi-Fi": ("Zurück zu WLAN", "Wi-Fi ayarlarına dön"),
+    "Back to Network": ("Zurück zu Netzwerk", "Ağ ayarlarına dön"),
+    "Back to saved networks": ("Zurück zu gespeicherten Netzwerken", "Kayıtlı ağlara dön"),
+    "Infrastructure": ("Infrastruktur", "Altyapı"),
+    "Access point": ("Zugangspunkt", "Erişim noktası"),
+    "Ad hoc": ("Ad-hoc", "Ad hoc"),
+    "Mesh": ("Mesh", "Örgü ağ"),
+    "Stable per SSID": ("Pro SSID stabil", "Her SSID için sabit"),
+    "SSID": ("SSID", "SSID"),
+    "Reading saved networks…": ("Gespeicherte Netzwerke werden gelesen…", "Kayıtlı ağlar okunuyor…"),
+    "Reading profile…": ("Profil wird gelesen…", "Profil okunuyor…"),
+    "Keep current address": ("Aktuelle Adresse beibehalten", "Geçerli adresi koru"),
+    "Key management": ("Schlüsselverwaltung", "Anahtar yönetimi"),
     "No active Ethernet or Wi-Fi connection": ("Keine aktive Ethernet- oder WLAN-Verbindung", "Etkin Ethernet veya Wi-Fi bağlantısı yok"),
     "Reading connection details…": ("Verbindungsdetails werden gelesen…", "Bağlantı ayrıntıları okunuyor…"),
     "Reading VPN profiles…": ("VPN-Profile werden gelesen…", "VPN profilleri okunuyor…"),

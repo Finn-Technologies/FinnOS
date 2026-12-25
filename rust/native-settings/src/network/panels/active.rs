@@ -1,15 +1,11 @@
 //! Inspect the first active wired or wireless profile, matching Settings.
 //! Request only the display fields, never secrets or unrelated sections.
+use super::profile::{self, uuid, CHANGED, INVALID, UNAVAILABLE};
 use crate::{
     details::{Cell, Row, Snapshot},
     network::terse,
     probe,
 };
-use std::collections::BTreeMap;
-
-const INVALID: &str = "Invalid connection details";
-const CHANGED: &str = "Connection changed. Refresh to check.";
-const UNAVAILABLE: &str = "NetworkManager unavailable";
 const FIELDS: &str = concat!(
     "connection.id,connection.type,connection.uuid,connection.autoconnect,",
     "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,",
@@ -22,18 +18,6 @@ struct Profile {
     device: String,
     kind: String,
     uuid: String,
-}
-
-fn uuid(text: &str) -> bool {
-    text.len() == 36
-        && text != "00000000-0000-0000-0000-000000000000"
-        && text.bytes().enumerate().all(|(n, b)| {
-            if matches!(n, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
 }
 
 fn selected(text: &str) -> Result<Option<Profile>, &'static str> {
@@ -73,23 +57,7 @@ pub(super) fn snapshot() -> Snapshot {
     let Some(profile) = selected(&current)? else {
         return Ok(Vec::new());
     };
-    let data = probe::run(
-        "nmcli",
-        &[
-            "-t",
-            "-e",
-            "no",
-            "-m",
-            "multiline",
-            "-f",
-            FIELDS,
-            "connection",
-            "show",
-            "uuid",
-            &profile.uuid,
-        ],
-        UNAVAILABLE,
-    )?;
+    let data = profile::query(&profile.uuid, FIELDS, UNAVAILABLE)?;
     profile.rows(&data)
 }
 
@@ -105,25 +73,9 @@ fn method(name: &str) -> Cell {
 
 impl Profile {
     fn rows(self, text: &str) -> Snapshot {
-        // Multiline mode with escaping disabled preserves colons inside
-        // names and IPv6 addresses. Indexed IP fields can occur repeatedly.
-        let mut fields = BTreeMap::new();
-        for line in text.lines().filter(|s| !s.is_empty()) {
-            let (key, value) = line.split_once(':').ok_or(INVALID)?;
-            if key.is_empty()
-                || line.chars().any(char::is_control)
-                || fields.insert(key, value).is_some()
-                || fields.len() > 256
-            {
-                return Err(INVALID);
-            }
-        }
+        let fields = profile::fields(text, &self.uuid, &self.name, &self.kind)?;
         let get = |key: &str| fields.get(key).copied().unwrap_or("");
-        if get("connection.id") != self.name
-            || get("connection.type") != self.kind
-            || get("connection.uuid") != self.uuid
-            || get("GENERAL.DEVICES") != self.device
-        {
+        if get("GENERAL.DEVICES") != self.device {
             return Err(CHANGED);
         }
         let autoconnect = match get("connection.autoconnect") {

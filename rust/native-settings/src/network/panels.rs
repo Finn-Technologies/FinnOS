@@ -1,6 +1,8 @@
 //! Read-only subpages. The installed Settings app still owns changes
 //! to system connections, including VPN activation and import.
 mod active;
+mod profile;
+mod saved;
 use crate::{
     details::{List, Reader, Row, Snapshot, Source},
     i18n::Language,
@@ -11,6 +13,17 @@ use finn_native::{tokens::*, window::Input, Area, Frame};
 pub const DETAILS: usize = 260;
 pub const VPN: usize = DETAILS + 1;
 pub const BACK: usize = VPN + 1;
+pub const SAVED: usize = BACK + 1;
+
+pub fn saved_link(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Language) {
+    i.button(
+        f,
+        Area(left + SP_3, 400., width - SP_6, 36.),
+        SAVED,
+        labels.text("Saved networks"),
+        false,
+    );
+}
 
 pub fn links(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Language) {
     let w = (width - SP_6 - 2. * SP_2) / 3.;
@@ -32,11 +45,21 @@ pub struct Panel {
     pub entry: usize,
     pub title: &'static str,
     pub list: List,
+    previous: Option<Box<Panel>>,
 }
 
 impl Panel {
     pub fn open(entry: usize) -> Option<Self> {
         let (title, source) = match entry {
+            SAVED => (
+                "Saved networks",
+                Source {
+                    read: Reader::Links(saved::list),
+                    loading: "Reading saved networks…",
+                    empty: "No saved networks",
+                    more: crate::wifi::SOURCE.more,
+                },
+            ),
             DETAILS => (
                 "Network Details",
                 Source {
@@ -59,7 +82,40 @@ impl Panel {
         };
         let mut list = List::new(source);
         list.refresh();
-        Some(Self { entry, title, list })
+        Some(Self {
+            entry,
+            title,
+            list,
+            previous: None,
+        })
+    }
+
+    pub fn open_item(&mut self, id: usize) -> bool {
+        let Some(query) = self.list.item(id) else {
+            return false;
+        };
+        let mut list = List::new(Source {
+            read: Reader::Item(query),
+            loading: "Reading profile…",
+            empty: "Could not read the saved network.",
+            more: crate::wifi::SOURCE.more,
+        });
+        list.refresh();
+        let old = std::mem::replace(
+            self,
+            Self {
+                entry: id,
+                title: "Saved network",
+                list,
+                previous: None,
+            },
+        );
+        self.previous = Some(Box::new(old));
+        true
+    }
+
+    pub fn back(&mut self) -> Option<Self> {
+        self.previous.take().map(|panel| *panel)
     }
 
     pub fn paint(
@@ -73,11 +129,18 @@ impl Panel {
     ) {
         self.list.paint(f, i, left, width, busy, labels);
         if !busy {
+            // In German "Previous" and "Back" both read "Zurück".
+            // Keep the destination clear when both buttons are visible.
+            let back = match self.entry {
+                SAVED => "Back to Wi-Fi",
+                DETAILS | VPN => "Back to Network",
+                _ => "Back to saved networks",
+            };
             i.button(
                 f,
                 Area(left + SP_3, 400., width - SP_6, 36.),
                 BACK,
-                labels.text("Back"),
+                labels.text(back),
                 false,
             );
         }

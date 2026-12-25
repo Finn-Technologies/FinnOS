@@ -5,7 +5,7 @@ use std::net::IpAddr;
 #[cfg(feature = "sdk-preferences")]
 mod panels;
 #[cfg(feature = "sdk-preferences")]
-pub use panels::{links, Panel, BACK, DETAILS, VPN};
+pub use panels::{links, saved_link, Panel, BACK, DETAILS, SAVED, VPN};
 
 // nmcli's terse mode escapes both colon and backslash in profile names.
 pub fn terse<const N: usize>(

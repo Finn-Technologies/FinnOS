@@ -138,6 +138,13 @@ impl Language {
             #[cfg(feature = "sdk-preferences")]
             "network" => &["Network Details", "DNS", "VPN", "Proxy", "Ethernet"],
             #[cfg(feature = "sdk-preferences")]
+            "wifi" => &[
+                "Saved networks",
+                "SSID",
+                "Metered network",
+                "Hidden network",
+            ],
+            #[cfg(feature = "sdk-preferences")]
             "general" => &[
                 "Hostname",
                 "Security",

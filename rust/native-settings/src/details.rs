@@ -48,10 +48,27 @@ pub fn is_radio_target(id: usize) -> bool {
     matches!(id, TURN_ON | TURN_OFF)
 }
 
-#[derive(Clone, Copy)]
+#[cfg(feature = "sdk-preferences")]
+const FIRST_ITEM: usize = 270;
+#[cfg(feature = "sdk-preferences")]
+pub type Query = std::sync::Arc<dyn Fn() -> Snapshot + Send + Sync>;
+#[cfg(feature = "sdk-preferences")]
+pub type Links = Result<Vec<(Row, Query)>, &'static str>;
+
+#[derive(Clone)]
 pub enum Reader {
     Rows(fn() -> Snapshot),
     Radio(Kind),
+    #[cfg(feature = "sdk-preferences")]
+    Links(fn() -> Links),
+    #[cfg(feature = "sdk-preferences")]
+    Item(Query),
+}
+
+enum ResultSet {
+    Rows(Reading),
+    #[cfg(feature = "sdk-preferences")]
+    Links(Links),
 }
 
 pub struct Source {
@@ -64,7 +81,9 @@ pub struct Source {
 pub struct List {
     source: Source,
     data: Option<Snapshot>,
-    pending: Option<Receiver<Reading>>,
+    pending: Option<Receiver<ResultSet>>,
+    #[cfg(feature = "sdk-preferences")]
+    items: Vec<Query>,
     power: Option<Power>,
     warning: Option<&'static str>,
     restore_switch: bool,
@@ -77,11 +96,26 @@ impl List {
         self.pending.is_some()
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn footer_available(&self) -> bool {
+        self.warning.is_none() && !self.pending()
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn item(&self, id: usize) -> Option<Query> {
+        // Only expose the four links currently displayed. Refresh drops
+        // both the rows and their queries before the worker is started.
+        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < PAGE)?;
+        self.items.get(self.offset + n).cloned()
+    }
+
     pub fn new(source: Source) -> Self {
         Self {
             source,
             data: None,
             pending: None,
+            #[cfg(feature = "sdk-preferences")]
+            items: Vec::new(),
             power: None,
             warning: None,
             restore_switch: false,
@@ -112,14 +146,23 @@ impl List {
         self.warning = None;
         self.restore_switch = request.is_some();
         self.offset = 0;
-        let read = self.source.read;
+        #[cfg(feature = "sdk-preferences")]
+        self.items.clear();
+        let read = self.source.read.clone();
         std::thread::spawn(move || {
-            let result = match read {
-                Reader::Rows(rows) => Reading {
-                    scan: rows().map(|rows| (rows, None)),
+            let snapshot = |rows: Snapshot| {
+                ResultSet::Rows(Reading {
+                    scan: rows.map(|rows| (rows, None)),
                     warning: None,
-                },
-                Reader::Radio(kind) => kind.read(request),
+                })
+            };
+            let result = match read {
+                Reader::Rows(rows) => snapshot(rows()),
+                Reader::Radio(kind) => ResultSet::Rows(kind.read(request)),
+                #[cfg(feature = "sdk-preferences")]
+                Reader::Links(list) => ResultSet::Links(list()),
+                #[cfg(feature = "sdk-preferences")]
+                Reader::Item(query) => snapshot(query()),
             };
             let _ = tx.send(result);
         });
@@ -130,7 +173,13 @@ impl List {
             return false;
         };
         self.data = Some(match rx.try_recv() {
-            Ok(result) => {
+            #[cfg(feature = "sdk-preferences")]
+            Ok(ResultSet::Links(entries)) => entries.map(|entries| {
+                let (rows, items) = entries.into_iter().unzip();
+                self.items = items;
+                rows
+            }),
+            Ok(ResultSet::Rows(result)) => {
                 self.warning = result.warning;
                 result.scan.map(|(rows, power)| {
                     self.power = power;
@@ -224,6 +273,18 @@ impl List {
                     let y = 64. + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
+                    #[cfg(feature = "sdk-preferences")]
+                    if !busy && !self.items.is_empty() {
+                        draw(f, row, Area(x, y, w - 98., 54.));
+                        i.button(
+                            f,
+                            Area(x + w - 94., y + 10., 84., 34.),
+                            FIRST_ITEM + n,
+                            labels.text("Open"),
+                            false,
+                        );
+                        continue;
+                    }
                     if n + self.offset == 0 {
                         if let Some(power) = self.power.as_ref().filter(|_| !busy) {
                             let id = if power.on { TURN_OFF } else { TURN_ON };
@@ -371,6 +432,51 @@ mod tests {
                 list.key(NamedKey::PageUp);
             }
         }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn selection_and_focus_targets_follow_only_the_visible_snapshot() {
+        let mut list = List::new(Source {
+            read: Reader::Links(|| Ok(vec![])),
+            loading: "",
+            empty: "",
+            more: "",
+        });
+        let row = |n: usize| Row {
+            title: n.to_string().into(),
+            state: "".into(),
+            detail: "".into(),
+        };
+        list.data = Some(Ok((0..5).map(row).collect()));
+        list.items = (0..5)
+            .map(|n| std::sync::Arc::new(move || Ok(vec![row(n)])) as Query)
+            .collect();
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, busy| {
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, &mut input, 0., 360., busy, Language::German);
+            [input.hit(304., 90.), input.hit(304., 150.)]
+        };
+        assert_eq!(
+            paint(&mut list, false),
+            [Action::Control(FIRST_ITEM), Action::Control(FIRST_ITEM + 1)]
+        );
+        assert!(list.item(FIRST_ITEM + 4).is_none());
+        assert!(list.item(FIRST_ITEM - 1).is_none());
+        list.key(NamedKey::PageDown);
+        assert_eq!(
+            paint(&mut list, false),
+            [Action::Control(FIRST_ITEM), Action::None]
+        );
+        assert!(list.item(FIRST_ITEM + 1).is_none());
+        assert_eq!(list.item(FIRST_ITEM).unwrap()().unwrap(), [row(4)]);
+        assert_eq!(paint(&mut list, true), [Action::None; 2]);
+        list.refresh();
+        assert!(list.item(FIRST_ITEM).is_none());
+        assert_eq!(paint(&mut list, false), [Action::None; 2]);
     }
 
     #[test]

@@ -121,11 +121,12 @@ interactive review, Change opens the wallpaper chooser on Lock Screen.
 The private compositor cannot verify installed session locking or resume.
 
 Run `python3 check-native-wayland.py bin profiles --network-panels /path/to/FinnOS/tools/finn-vpn`
-to check Network Details and VPN. This uses the trusted helper's list
+to check Network Details, VPN and saved Wi-Fi networks. This uses the trusted helper's list
 command with synthetic NetworkManager responses. Check the live and
 configured addresses, paging, refresh after replacement and empty or
-unavailable profiles. No network connection or administrator access
-is required.
+unavailable profiles. Check that the two saved networks with the same
+name show different SSIDs. No network connection or administrator
+access is required.
 
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,

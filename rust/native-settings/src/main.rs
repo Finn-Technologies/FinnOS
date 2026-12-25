@@ -314,7 +314,7 @@ impl Settings {
                 return false;
             }
             let related = match *key {
-                "wifi" => "wireless wlan",
+                "wifi" => "wireless wlan saved ssid",
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress proxy http https socks5 vpn wireguard dns ipv4 ipv6",
@@ -695,7 +695,7 @@ impl Client for Settings {
                             .paint(f, i, sidebar, width, busy, self.labels);
                     }
                 }
-            } else if page == NETWORK && editing {
+            } else if matches!(page, NETWORK | WIFI) && editing {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &self.proxy {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
@@ -710,6 +710,10 @@ impl Client for Settings {
                     #[cfg(feature = "sdk-preferences")]
                     if page == NETWORK && !busy {
                         network::links(f, i, sidebar, w - sidebar, labels);
+                    }
+                    #[cfg(feature = "sdk-preferences")]
+                    if page == WIFI && !busy && list.footer_available() {
+                        network::saved_link(f, i, sidebar, w - sidebar, labels);
                     }
                 }
             } else if self.page == GENERAL {
@@ -791,22 +795,35 @@ impl Client for Settings {
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
         #[cfg(feature = "sdk-preferences")]
-        if self.page == NETWORK && self.pending.is_none() && self.proxy.is_none() {
-            if let Some(panel) = &self.network {
+        if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.proxy.is_none() {
+            if let Some(panel) = &mut self.network {
                 match id {
                     network::BACK | navigation::BACK => {
                         self.error = None;
                         i.focus = Action::Control(panel.entry);
-                        self.network = None;
+                        self.network = panel.back();
                         return;
                     }
-                    navigation::FORWARD | network::DETAILS | network::VPN | proxy::OPEN => return,
+                    navigation::FORWARD
+                    | network::DETAILS
+                    | network::VPN
+                    | network::SAVED
+                    | proxy::OPEN => return,
+                    _ if panel.open_item(id) => {
+                        self.error = None;
+                        i.focus = Action::None;
+                        return;
+                    }
                     _ => {}
                 }
-            } else if let Some(panel) = network::Panel::open(id) {
+            } else if (self.page == NETWORK && matches!(id, network::DETAILS | network::VPN))
+                || (self.page == WIFI
+                    && id == network::SAVED
+                    && self.list().is_some_and(|list| list.footer_available()))
+            {
                 self.menu = false;
                 self.error = None;
-                self.network = Some(panel);
+                self.network = network::Panel::open(id);
                 i.focus = Action::None;
                 return;
             }
