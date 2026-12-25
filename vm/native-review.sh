@@ -91,6 +91,9 @@ exercises Mouse & Touchpad saves and retries after a conflicting edit.
 It checks the Users controls without saving the account list.
 Compatibility uses a separate private socket to check session flags,
 paging and executable discovery when the broker lacks that command.
+The FinnIntelligence check returns to General after the full-page handoff.
+It does not open the assistant. In an interactive session, each Open button
+asks the installed app for Profile, Models or Providers.
 Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 
 ```sh

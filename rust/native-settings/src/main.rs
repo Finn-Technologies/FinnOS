@@ -1,6 +1,8 @@
 //! Independently runnable native client during the staged Settings migration.
 #![forbid(unsafe_code)]
 mod appearance;
+#[cfg(feature = "sdk-preferences")]
+mod assistant;
 mod bluetooth;
 #[cfg(feature = "sdk-preferences")]
 mod compatibility;
@@ -66,6 +68,7 @@ const ABOUT: usize = 7;
 const LANGUAGE: usize = 8;
 const MOUSE: usize = 9;
 const USERS: usize = 10;
+const INTELLIGENCE: usize = 11;
 const POWER: usize = 12;
 #[cfg(feature = "sdk-preferences")]
 const COMPAT: usize = 13;
@@ -88,7 +91,7 @@ fn source(page: usize) -> Option<details::Source> {
 fn is_native(page: usize) -> bool {
     matches!(page, GENERAL | ABOUT | SOUND | APPEARANCE)
         || source(page).is_some()
-        || (cfg!(feature = "sdk-preferences") && matches!(page, LANGUAGE | MOUSE))
+        || (cfg!(feature = "sdk-preferences") && matches!(page, LANGUAGE | MOUSE | INTELLIGENCE))
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -155,11 +158,21 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
     Ok(start)
 }
 
+#[derive(PartialEq)]
+enum Operation {
+    OpenSettings,
+    SaveAppearance,
+    #[cfg(feature = "sdk-preferences")]
+    OpenAssistant,
+}
+
 struct Settings {
     facts: Facts,
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
+    #[cfg(feature = "sdk-preferences")]
+    assistant: assistant::Page,
     #[cfg(feature = "sdk-preferences")]
     language: language::Page,
     #[cfg(feature = "sdk-preferences")]
@@ -172,7 +185,7 @@ struct Settings {
     hostname: String,
     search: search::Search,
     menu: bool,
-    saving: bool,
+    operation: Operation,
     pending: Option<Receiver<Result<(), String>>>,
     error: Option<String>,
 }
@@ -183,6 +196,8 @@ impl Settings {
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
+            #[cfg(feature = "sdk-preferences")]
+            assistant: assistant::Page::default(),
             #[cfg(feature = "sdk-preferences")]
             language: language::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -195,7 +210,7 @@ impl Settings {
             hostname: String::new(),
             search: search::Search::default(),
             menu: false,
-            saving: false,
+            operation: Operation::OpenSettings,
             pending: None,
             error: None,
         }
@@ -221,6 +236,7 @@ impl Settings {
                 "general" => "hostname device",
                 "power" => "battery charging energy",
                 "users" => "accounts profile",
+                "deepsystem" => "assistant profile models ondevice providers api apiproviders",
                 "compat" => "runtime windows linux android wine flatpak macos darwin openharmony appimage xwayland",
                 "language" => "layout region locale variant",
                 "mouse" => "pointer trackpad",
@@ -255,6 +271,8 @@ impl Settings {
             LANGUAGE => self.language.refresh(),
             #[cfg(feature = "sdk-preferences")]
             MOUSE => self.mouse.refresh(),
+            #[cfg(feature = "sdk-preferences")]
+            INTELLIGENCE => self.assistant.refresh(),
             SOUND => self.audio.refresh(),
             GENERAL => self.hostname = general::hostname(),
             ABOUT => self.facts = Facts::read(),
@@ -264,7 +282,7 @@ impl Settings {
     fn save_appearance(&mut self, change: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         self.error = None;
-        self.saving = true;
+        self.operation = Operation::SaveAppearance;
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
@@ -506,17 +524,23 @@ impl Client for Settings {
             } else if self.page == MOUSE {
                 #[cfg(feature = "sdk-preferences")]
                 self.mouse.paint(f, i, sidebar, w - sidebar, busy);
+            } else if self.page == INTELLIGENCE {
+                #[cfg(feature = "sdk-preferences")]
+                self.assistant.paint(f, i, sidebar, w - sidebar, busy);
             } else {
                 self.about(f, sidebar, w - sidebar);
             }
         }
-        if let Some(msg) = self.error.as_deref().or(self.pending.as_ref().map(|_| {
-            if self.saving {
-                "Saving appearance…"
-            } else {
-                "Opening Settings…"
-            }
-        })) {
+        if let Some(msg) =
+            self.error
+                .as_deref()
+                .or(self.pending.as_ref().map(|_| match self.operation {
+                    Operation::SaveAppearance => "Saving appearance…",
+                    Operation::OpenSettings => "Opening Settings…",
+                    #[cfg(feature = "sdk-preferences")]
+                    Operation::OpenAssistant => "Opening FinnIntelligence…",
+                }))
+        {
             let (x, y) = if compact && self.menu {
                 (120., 43.)
             } else {
@@ -626,6 +650,16 @@ impl Client for Settings {
             self.mouse.activate(id, i);
             return;
         }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == INTELLIGENCE && id > MENU && id != assistant::MORE && self.pending.is_none()
+        {
+            if !self.menu {
+                self.error = None;
+                self.pending = self.assistant.activate(id);
+                self.operation = Operation::OpenAssistant;
+            }
+            return;
+        }
         let more = (self.list().is_some() && id == details::MORE)
             || matches!(
                 (self.page, id),
@@ -634,6 +668,7 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         let more = more
             || (self.page == MOUSE && id == mouse::MORE)
+            || (self.page == INTELLIGENCE && id == assistant::MORE && !self.menu)
             || (self.page == LANGUAGE
                 && !self.language.editing()
                 && !self.language.pending()
@@ -655,6 +690,7 @@ impl Client for Settings {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        self.operation = Operation::OpenSettings;
         self.pending = Some(rx);
         let page = PAGES[if more { self.page } else { id }].1;
         std::thread::spawn(move || {
@@ -688,11 +724,14 @@ impl Client for Settings {
             Ok(result) => self.error = result.err(),
         }
         #[cfg(feature = "sdk-preferences")]
-        if self.saving && self.error.is_none() {
+        if self.operation == Operation::SaveAppearance && self.error.is_none() {
             self.schedules = None;
             self.wallpaper = None;
         }
-        self.saving = false;
+        #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::OpenAssistant && self.error.is_some() {
+            self.assistant.refresh();
+        }
         self.pending = None;
         true
     }
@@ -772,6 +811,11 @@ impl Client for Settings {
             {
                 if let Some(list) = self.list() {
                     list.key(*k);
+                }
+                #[cfg(feature = "sdk-preferences")]
+                if self.page == INTELLIGENCE && *k == NamedKey::F5 {
+                    self.error = None;
+                    self.assistant.refresh();
                 }
             }
             Key::Named(NamedKey::Escape) => {
@@ -868,6 +912,7 @@ mod tests {
         assert_eq!(start(&["--list-native-pages"]), Ok(Start::NativePages));
         assert_eq!(is_native(MOUSE), cfg!(feature = "sdk-preferences"));
         assert_eq!(is_native(LANGUAGE), cfg!(feature = "sdk-preferences"));
+        assert_eq!(is_native(INTELLIGENCE), cfg!(feature = "sdk-preferences"));
         assert_eq!(start(&[]), Ok(Start::Native(ABOUT)));
         assert_eq!(start(&["--page", " Sound "]), Ok(Start::Native(SOUND)));
         assert_eq!(start(&["-p", "APPEARANCE"]), Ok(Start::Native(APPEARANCE)));

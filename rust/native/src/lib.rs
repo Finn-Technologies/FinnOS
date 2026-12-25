@@ -10,6 +10,9 @@ mod wayland;
 use resvg::{tiny_skia::*, usvg};
 use rustybuzz::{ttf_parser::OutlineBuilder, Face, UnicodeBuffer};
 use std::collections::HashMap;
+/// The installed assistant entry point shared with FinnUI.
+pub const ASSISTANT_BINARY: &str = env!("kDeepSystemBinary");
+
 pub mod tokens {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Pair(pub u32, pub u32);

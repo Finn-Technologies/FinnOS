@@ -244,8 +244,8 @@ the integrated preference controls. To build these directly, add
 `--features finn-settings-native/sdk-preferences` to the workspace build.
 Leave the feature off for a standalone export against SDK `ccb9753`,
 which predates the controls and runtime query. That build delegates
-Language & Keyboard, Mouse & Touchpad and Compatibility to the existing
-Settings app.
+Language & Keyboard, Mouse & Touchpad, Compatibility and FinnIntelligence
+to the existing Settings app.
 
 Build the review executables and `finn-session-rs` from the same checkout.
 Run the private broker test as a regular user.
@@ -269,6 +269,26 @@ cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
 and AArch64 under QEMU user mode at 1× light. The recorder ran on the
 host. Both clients, MCP, compositor and broker used target builds.
+
+### FinnIntelligence
+
+With the integrated SDK, open `--page=deepsystem` or search for
+“assistant”. Visiting the page and pressing Refresh or F5 only check the
+installed executable. An explicit Open starts that user app with
+`--open profile`, `--open models` or `--open providers`, matching the
+existing FinnUI bridge. No draft, instruction, chat or model is requested.
+Missing apps have no Open targets. A failed spawn or immediate unsuccessful
+exit displays an error. Shortcuts describe the existing desktop entry
+points. Full Settings still uses the user session broker.
+
+The opt-in build tests use a temporary argument recorder for all three
+targets, a missing interpreter, an early failure and removal between paint
+and click. The broker review checks Refresh, the full-page handoff and
+Back. A separate test harness used the Settings hit targets on x86_64
+and emulated AArch64 to open the same locally built x86_64 Qt app
+offscreen in disposable homes. It supplied screenshot options through a
+test launcher. The production path has no launcher override. Verify the
+installed app on each architecture and check global shortcuts separately.
 
 ### Wi-Fi and Bluetooth
 
@@ -504,7 +524,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, language, keyboard and pointer preferences, Users, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, intelligence, wallpaper import and live output, power controls and updates |
+| Settings | Native sidebar, General, About, Sound, Appearance, WebP wallpapers, language, keyboard and pointer preferences, Users, FinnIntelligence links, device snapshots and broker handoff | Radio, network and display controls, proxy, VPN, General edits, translation, physical input, account management, installed assistant and shortcut checks, wallpaper import and live output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

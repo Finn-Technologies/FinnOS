@@ -12,6 +12,7 @@ fn main() {
         "kWallpaperDir",
         "kDefaultWallpaperPath",
         "kUserWallpapersRel",
+        "kDeepSystemBinary",
         "kSessionDirectory",
         "kSessionSocket",
     ] {

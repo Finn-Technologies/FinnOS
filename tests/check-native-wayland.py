@@ -489,15 +489,17 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     check_mouse()
                 else:
                     desktop.act(click(650, y))
-                    if page in ("users", "language", "compat") and page in native:
+                    if page in ("users", "language", "compat", "deepsystem") and page in native:
                         wait_until(list_actions, f"{page} did not finish loading")
                         desktop.act(key("F5"))
                         pause(0.4)
                         wait_until(list_actions, f"{page} did not refresh")
+                        if page == "deepsystem":
+                            desktop.capture("route-assistant", left_general)
                         desktop.act(click(720, 539))
                 received(page)
                 pause(1.3)
-                if page in ("mouse", "users", "language", "compat") and page in native:
+                if page in ("mouse", "users", "language", "compat", "deepsystem") and page in native:
                     desktop.act(key("Ctrl+["))
                     wait_until(lambda: not left_general(desktop.screenshot()), "Missing General")
             desktop.act(click(650, 465))

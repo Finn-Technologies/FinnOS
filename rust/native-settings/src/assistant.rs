@@ -1,0 +1,332 @@
+//! Match the installed Settings links without starting a model, submitting a
+//! prompt or reading the user's profile when the page is visited.
+use finn_native::{tokens::*, window::Input, Area, Frame, ASSISTANT_BINARY};
+use rustix::fs::{access, Access};
+use std::{
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::mpsc::{self, Receiver},
+};
+
+const FIRST: usize = 160;
+const PANELS: [(&str, &str); 3] = [
+    ("Profile", "profile"),
+    ("On-device models", "models"),
+    ("API providers", "providers"),
+];
+const REFRESH: usize = FIRST + PANELS.len();
+pub const MORE: usize = REFRESH + 1;
+
+pub struct Page {
+    binary: PathBuf,
+    available: bool,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            binary: ASSISTANT_BINARY.into(),
+            available: false,
+        }
+    }
+}
+
+impl Page {
+    pub fn refresh(&mut self) {
+        self.available = self.binary.is_absolute()
+            && self.binary.is_file()
+            && access(&self.binary, Access::EXEC_OK).is_ok();
+    }
+
+    pub fn activate(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
+        if id == REFRESH {
+            self.refresh();
+            return None;
+        }
+        let &(_, panel) = PANELS.get(id.checked_sub(FIRST)?)?;
+        if !self.available {
+            return None;
+        }
+        // A package may have been removed since the last paint.
+        self.refresh();
+        if !self.available {
+            return None;
+        }
+
+        // Like FinnAssistant.open, this is a two-argument request to the
+        // installed user app. The session broker only carries one argument.
+        let binary = self.binary.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            match Command::new(binary)
+                .args(["--open", panel])
+                .env_remove("FINN_DEEPSYSTEM_INSTRUCTION")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    // Some launchers report a missing interpreter or library
+                    // through an immediate exit even when spawn succeeds.
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    let result = match child.try_wait() {
+                        Ok(Some(status)) if !status.success() => {
+                            Err(format!("Cannot open FinnIntelligence — {status}"))
+                        }
+                        Err(e) => Err(format!("Cannot check FinnIntelligence — {e}")),
+                        _ => Ok(()),
+                    };
+                    let _ = tx.send(result);
+                    // Reap the app independently of the Settings window.
+                    let _ = child.wait();
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(format!("Cannot open FinnIntelligence — {e}")));
+                }
+            }
+        });
+        Some(rx)
+    }
+
+    pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, busy: bool) {
+        let x = left + SP_3;
+        let w = width - 2. * SP_3;
+        f.label("Assistant", x, 72., BODY, w, WINDOW_INK);
+        f.card(Area(x, 88., w, 126.), false);
+        for (n, (title, _)) in PANELS.iter().enumerate() {
+            let y = 109. + 42. * n as f32;
+            if n != 0 {
+                f.rect(
+                    Area(x + SP_3, y - 21., w - 2. * SP_3, 1.),
+                    0.,
+                    HAIR_SOFT,
+                    None,
+                );
+            }
+            f.label(title, x + SP_3, y, BODY, w - 106., WINDOW_INK);
+            let area = Area(x + w - SP_3 - 72., y - 15., 72., 30.);
+            if self.available && !busy {
+                i.button(f, area, FIRST + n, "Open", false);
+            } else {
+                f.label(
+                    "Open",
+                    area.0 + (72. - f.measure("Open", BODY)) / 2.,
+                    y,
+                    BODY,
+                    68.,
+                    WINDOW_CAPTION,
+                );
+            }
+        }
+        f.label("Shortcuts", x, 231., BODY, w, WINDOW_INK);
+        f.card(Area(x, 246., w, 60.), false);
+        for (n, (title, hint)) in [
+            ("Ask from an app", "Ctrl + Shift + Space"),
+            ("Ask from Search", "Start with ?"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 261. + n as f32 * 30.;
+            let key_width = f.measure(hint, LABEL).ceil();
+            f.label(
+                title,
+                x + SP_3,
+                y,
+                BODY,
+                w - key_width - 3. * SP_3,
+                WINDOW_INK,
+            );
+            f.label(
+                hint,
+                x + w - SP_3 - key_width,
+                y,
+                LABEL,
+                key_width,
+                WINDOW_CAPTION,
+            );
+        }
+        let cell = (w - 12.) / 3.;
+        if !self.available {
+            f.label(
+                "FinnIntelligence unavailable",
+                x,
+                327.,
+                LABEL,
+                w - cell - 6.,
+                WINDOW_HINT,
+            );
+        }
+        if !busy {
+            i.button(
+                f,
+                Area(x + w - cell, 310., cell, 34.),
+                REFRESH,
+                "Refresh",
+                false,
+            );
+            i.button(
+                f,
+                Area(x, 355., w, 36.),
+                MORE,
+                "Open full FinnIntelligence settings",
+                false,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Settings, INTELLIGENCE};
+    use finn_native::{
+        window::{Action, Client, Key, NamedKey},
+        Renderer, Theme,
+    };
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+        time::{Duration, Instant},
+    };
+
+    fn fixture(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("finn-{}-{name}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn disabled_and_pending_controls_have_no_targets() {
+        let mut renderer = Renderer::new().unwrap();
+        for (left, width) in [(0., 360.), (250., 550.)] {
+            let mut frame = renderer
+                .frame((left + width) as u32, 480, 1., Theme::default())
+                .unwrap();
+            for (available, busy) in [(true, true), (false, false), (true, false)] {
+                let mut i = Input::default();
+                let page = Page {
+                    available,
+                    ..Page::default()
+                };
+                page.paint(&mut frame, &mut i, left, width, busy);
+                for n in 0..3 {
+                    let target = i.hit(left + width - 60., 109. + n as f32 * 42.);
+                    assert_eq!(
+                        target,
+                        if available && !busy {
+                            Action::Control(FIRST + n)
+                        } else {
+                            Action::None
+                        }
+                    );
+                }
+                assert_eq!(i.hit(left + 90., 259.), Action::None);
+                assert_eq!(
+                    i.hit(left + width - 60., 327.),
+                    if busy {
+                        Action::None
+                    } else {
+                        Action::Control(REFRESH)
+                    }
+                );
+                assert_eq!(
+                    i.hit(left + 90., 374.),
+                    if busy {
+                        Action::None
+                    } else {
+                        Action::Control(MORE)
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_deliberate_opens_dispatch_two_fixed_arguments() {
+        let dir = fixture("assistant-links");
+        let binary = dir.join("test assistant");
+        let output = dir.join("test assistant.out");
+        fs::write(
+            &binary,
+            r#"#!/bin/sh
+test -z "$FINN_DEEPSYSTEM_INSTRUCTION" || exit 1
+if read -r line; then exit 2; fi
+printf '%s\n' "$#" "$@" >> "$0.out"
+"#,
+        )
+        .unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.assistant.binary = binary.clone();
+        s.open(INTELLIGENCE);
+        assert!(!s.assistant.available);
+        s.activate(FIRST, &mut i);
+        assert!(s.pending.is_none());
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        s.key(&Key::Named(NamedKey::F5), &mut i);
+        assert!(s.assistant.available);
+        s.activate(REFRESH, &mut i);
+        s.activate(usize::MAX, &mut i);
+        assert!(s.pending.is_none());
+        assert!(!output.exists());
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut expected = String::new();
+        for (n, panel) in ["profile", "models", "providers"].iter().enumerate() {
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            let mut input = Input::default();
+            s.paint(&mut frame, &mut input, 360., 480.);
+            let Action::Control(id) = input.hit(301., 109. + 42. * n as f32) else {
+                panic!("Missing Open")
+            };
+            s.activate(id, &mut input);
+            assert!(s.pending.is_some());
+            s.activate(id, &mut input);
+            expected.push_str(&format!("2\n--open\n{panel}\n"));
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while s.pending.is_some() || fs::read_to_string(&output).unwrap_or_default() != expected
+            {
+                s.poll();
+                assert!(s.error.is_none(), "{:?}", s.error);
+                assert!(
+                    Instant::now() < deadline,
+                    "Missing or unexpected panel request"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        fs::remove_file(&binary).unwrap();
+        s.activate(FIRST, &mut i);
+        assert!(!s.assistant.available);
+        assert!(s.pending.is_none());
+        assert_eq!(fs::read_to_string(output).unwrap(), expected);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bad_interpreter_and_early_exit_report_launch_errors() {
+        let dir = fixture("assistant-error");
+        let mut page = Page {
+            binary: dir.clone(),
+            available: false,
+        };
+        page.refresh();
+        assert!(!page.available);
+        page.binary = dir.join("broken");
+        for contents in ["#!/missing/finn/interpreter\n", "#!/bin/sh\nexit 17\n"] {
+            fs::write(&page.binary, contents).unwrap();
+            fs::set_permissions(&page.binary, fs::Permissions::from_mode(0o700)).unwrap();
+            page.refresh();
+            let err = page
+                .activate(FIRST)
+                .unwrap()
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .unwrap_err();
+            assert!(err.contains("Cannot open FinnIntelligence"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
