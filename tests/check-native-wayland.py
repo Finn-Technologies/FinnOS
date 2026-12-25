@@ -273,7 +273,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             has_message = changed(about, footer, 0.5)
             desktop.capture("route-retry", lambda data: not has_message(data))
             pause(0.4)
-            for page, y in (("bluetooth", 339), ("general", 436), ("displays", 518)):
+            for page, y in (("bluetooth", 339), ("general", 436)):
                 desktop.act(click(320, y))
                 received(page)
                 pause(1.3)
@@ -281,11 +281,15 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             if settings.wait(timeout=30):
                 raise RuntimeError("Settings failed during sidebar routing")
             wait_until(lambda: not desktop.windows(), "Settings route surface leaked")
-        for page, y in (("network", 539), ("appearance", 552), ("sound", 539)):
+        for page, y in (("network", 539), ("appearance", 552), ("sound", 539), ("displays", 539)):
             with process([client, "--page=" + page], env) as settings:
                 desktop.expect(x=240, y=166, width=800, height=500, focused=True)
                 pause(1.3)
                 desktop.capture("route-" + page)
+                if page == "displays":
+                    desktop.act(click(950, 493))
+                    pause(1.3)
+                    desktop.capture("route-displays-refresh")
                 desktop.act(click(720, y))
                 received(page)
                 desktop.act(click(1020, 186))

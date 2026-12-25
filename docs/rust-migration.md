@@ -203,7 +203,7 @@ needed to investigate the separate server failure.
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [x] About, Sound, Network and Appearance open natively with `--page=KEY`,
+- [x] About, Sound, Network, Display and Appearance open natively with `--page=KEY`,
   `--page KEY` or `-p KEY`. For other known destinations the review client
   asks the session to launch the registered Settings with a single normalized
   argument. Unknown pages and extra arguments fail before dispatch. Snapshot
@@ -227,13 +227,27 @@ python3 tests/check-native-wayland.py rust/target/release build/routes \
 
 The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
-the missing-app error, keyboard retry, four sidebar destinations, three
+the missing-app error, keyboard retry, three sidebar destinations, four
 full-settings buttons, nine other page keys and invalid arguments.
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
 and AArch64 under QEMU user mode at 1× light. The recorder ran on the
 host. Both clients, MCP, compositor and broker used target builds.
+
+### Display and Network
+
+Display (`--page=displays`) lists reported backlight settings, connected
+DRM connectors and available resolutions. Refresh rates appear only with
+timing data. The order of available modes cannot establish the active
+resolution or scale. The native page never applies a mode. Use the full
+Settings button to open the existing controls. Network and Display share
+paginated cards, Page Up, Page Down and F5 for a fresh snapshot.
+
+The Linux review host exposes no DRM or backlight class. Tests cover
+multiple connector directories, missing and duplicate modes, disconnected
+outputs and brightness bounds. Check hotplug, live modes, scaling and
+physical brightness separately on a device with a display service.
 
 ### Sound
 
@@ -285,7 +299,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native About, Sound, Appearance, Network snapshot and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, displays, power and updates |
+| Settings | Native About, Sound, Appearance, Network and Display snapshots and broker handoff | Wi-Fi, Bluetooth, network, proxy, VPN, General, language, mouse, accounts, intelligence, wallpaper, display controls, power and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

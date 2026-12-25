@@ -1,6 +1,8 @@
 //! Independently runnable native client during the staged Settings migration.
 #![forbid(unsafe_code)]
 mod appearance;
+mod details;
+mod display;
 mod facts;
 mod network;
 mod search;
@@ -29,12 +31,13 @@ const PAGES: [(&str, &str, &str, Pair); 8] = [
 const SEARCH: usize = PAGES.len();
 const NETWORK: usize = 2;
 const APPEARANCE: usize = 4;
+const DISPLAY: usize = 5;
 const SOUND: usize = 6;
 const ABOUT: usize = 7;
 const MENU: usize = SEARCH + 1;
 
 fn is_native(page: usize) -> bool {
-    matches!(page, NETWORK | ABOUT | SOUND | APPEARANCE)
+    matches!(page, NETWORK | ABOUT | SOUND | APPEARANCE | DISPLAY)
 }
 
 // Keep the existing Settings registration until every destination is native.
@@ -113,7 +116,8 @@ struct Settings {
     facts: Facts,
     page: usize,
     audio: sound::Sound,
-    network: network::Network,
+    network: details::List,
+    display: details::List,
     search: search::Search,
     menu: bool,
     saving: bool,
@@ -126,7 +130,8 @@ impl Settings {
             facts: Facts::read(),
             page: ABOUT,
             audio: sound::Sound::default(),
-            network: network::Network::default(),
+            network: details::List::new(network::SOURCE),
+            display: details::List::new(display::SOURCE),
             search: search::Search::default(),
             menu: false,
             saving: false,
@@ -150,12 +155,21 @@ impl Settings {
                 || (q.len() >= 2 && related.split_whitespace().any(|s| s.starts_with(&q)))
         })
     }
+    fn list(&mut self) -> Option<&mut details::List> {
+        match self.page {
+            NETWORK => Some(&mut self.network),
+            DISPLAY => Some(&mut self.display),
+            _ => None,
+        }
+    }
     fn open(&mut self, page: usize) {
         self.page = page;
         self.menu = false;
         self.search.clear();
+        if let Some(list) = self.list() {
+            list.refresh();
+        }
         match page {
-            NETWORK => self.network.refresh(),
             SOUND => self.audio.refresh(),
             ABOUT => self.facts = Facts::read(),
             _ => {}
@@ -307,11 +321,10 @@ impl Client for Settings {
         }
         if !compact || !self.menu {
             f.label(
-                match self.page {
-                    NETWORK => "Network",
-                    SOUND => "Sound",
-                    APPEARANCE => "Appearance",
-                    _ => "About this device",
+                if self.page == ABOUT {
+                    "About this device"
+                } else {
+                    PAGES[self.page].0
                 },
                 sidebar + SP_3,
                 if compact { 49. } else { 43. },
@@ -319,9 +332,9 @@ impl Client for Settings {
                 w - sidebar - 24.,
                 WINDOW_INK,
             );
-            if self.page == NETWORK {
-                self.network
-                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+            let busy = self.pending.is_some();
+            if let Some(list) = self.list() {
+                list.paint(f, i, sidebar, w - sidebar, busy);
             } else if self.page == APPEARANCE {
                 appearance::paint(f, i, sidebar, w - sidebar, self.pending.is_some());
             } else if self.page == SOUND {
@@ -368,9 +381,11 @@ impl Client for Settings {
             i.focus = Action::Control(SEARCH);
             return;
         }
-        if self.page == NETWORK && id > MENU && id != network::MORE {
-            self.network.activate(id);
-            return;
+        if id > MENU && id != details::MORE && self.pending.is_none() {
+            if let Some(list) = self.list() {
+                list.activate(id);
+                return;
+            }
         }
         if self.page == SOUND && id > MENU && id != sound::MORE {
             self.audio.activate(id);
@@ -392,10 +407,11 @@ impl Client for Settings {
                 return;
             }
         }
-        let more = matches!(
-            (self.page, id),
-            (NETWORK, network::MORE) | (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
-        );
+        let more = (self.list().is_some() && id == details::MORE)
+            || matches!(
+                (self.page, id),
+                (SOUND, sound::MORE) | (APPEARANCE, appearance::MORE)
+            );
         if id == SEARCH || self.pending.is_some() || (!more && !self.matches(id)) {
             return;
         }
@@ -413,7 +429,7 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
-        let device_changed = self.audio.poll() | self.network.poll();
+        let device_changed = self.audio.poll() | self.network.poll() | self.display.poll();
         let Some(rx) = &self.pending else {
             return device_changed;
         };
@@ -438,6 +454,13 @@ impl Client for Settings {
             return;
         }
         match key {
+            Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
+                if !self.menu && self.pending.is_none() =>
+            {
+                if let Some(list) = self.list() {
+                    list.key(*k);
+                }
+            }
             Key::Named(NamedKey::Escape) => {
                 self.search.clear();
                 self.menu = false;
