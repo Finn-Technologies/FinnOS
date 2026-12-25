@@ -192,6 +192,30 @@ impl Page {
         }
     }
 
+    fn edit_filter(&mut self, edit: impl FnOnce(&mut Search)) {
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        let old = picker.query.text().to_owned();
+        edit(&mut picker.query);
+        if picker.query.text() != old {
+            picker.offset = 0;
+            picker.selected = None;
+            self.error = None;
+        }
+    }
+
+    pub fn paste(&mut self, control: usize, text: &str) {
+        if self.pending() {
+            return;
+        }
+        match control {
+            TEST if !self.editing() => self.sample.paste(text),
+            FILTER => self.edit_filter(|query| query.paste(text)),
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, key: &Key, input: &mut Input) -> bool {
         if self.pending() {
             return false;
@@ -200,19 +224,13 @@ impl Page {
             self.refresh();
             return true;
         }
-        if let Some(picker) = self.picker.as_mut() {
+        if self.editing() {
             match key {
                 Key::Named(NamedKey::Escape) => self.activate(CANCEL, input),
                 Key::Named(NamedKey::PageDown) => self.activate(NEXT, input),
                 Key::Named(NamedKey::PageUp) => self.activate(PREVIOUS, input),
                 _ if input.focus == Action::Control(FILTER) && edits_text(key) => {
-                    let old = picker.query.text().to_owned();
-                    picker.query.edit(key, input);
-                    if picker.query.text() != old {
-                        picker.offset = 0;
-                        picker.selected = None;
-                        self.error = None;
-                    }
+                    self.edit_filter(|query| query.edit(key, input));
                 }
                 _ => return false,
             }
@@ -342,6 +360,7 @@ fn edits_text(key: &Key) -> bool {
             | Key::Named(
                 NamedKey::ArrowLeft
                     | NamedKey::ArrowRight
+                    | NamedKey::Space
                     | NamedKey::Home
                     | NamedKey::End
                     | NamedKey::Backspace
@@ -506,6 +525,29 @@ mod tests {
         assert!(!page.pending());
         assert!(page.key(&Key::Named(NamedKey::Escape), &mut i));
         assert!(!page.editing());
+    }
+
+    #[test]
+    fn paste_is_confined_to_the_active_language_field() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.paste(TEST, "café");
+        assert_eq!(page.sample.text(), "café");
+        page.activate(OPEN + 1, &mut input);
+        page.activate(NEXT, &mut input);
+        page.paste(TEST, "unrelated");
+        page.paste(FILTER, "germ");
+        assert!(page.sample.text().is_empty());
+        let picker = page.picker.as_ref().unwrap();
+        assert_eq!(picker.offset, 0);
+        assert_eq!(
+            picker.options(page.current.as_ref().unwrap()),
+            [("de", "German")]
+        );
+        assert!(!page.pending());
     }
 
     #[test]

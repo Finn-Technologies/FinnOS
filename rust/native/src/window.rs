@@ -149,6 +149,8 @@ pub struct Input {
     pub shift: bool,
     clipboard_available: bool,
     pending_copy: Option<String>,
+    #[cfg(target_os = "linux")]
+    pending_paste: Option<(usize, usize)>,
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
     sliders: Vec<(usize, Area)>,
@@ -168,6 +170,16 @@ impl Input {
         if self.can_copy() {
             self.pending_copy = Some(text.to_owned());
         }
+    }
+    /// Request plain text only in response to the user's paste action.
+    /// A later edit, focus loss or a change of selection cancels delivery.
+    pub fn request_paste(&mut self, limit: usize) {
+        #[cfg(target_os = "linux")]
+        if let Action::Control(id) = self.focus {
+            self.pending_paste = Some((id, limit));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = limit;
     }
     pub fn request_width(&mut self, width: u32) {
         self.requested_width = Some(width);
@@ -492,6 +504,10 @@ pub trait Client {
     fn wants_clipboard(&self) -> bool {
         false
     }
+    fn wants_paste(&self) -> bool {
+        false
+    }
+    fn paste(&mut self, _control: usize, _text: &str) {}
     fn initial_size(&self) -> (u32, u32) {
         (800, 500)
     }
@@ -686,8 +702,11 @@ impl<C: Client> App<C> {
         let win = Rc::new(events.create_window(attrs)?);
         #[cfg(target_os = "linux")]
         {
-            let presenter =
-                super::wayland::Presenter::new(win.clone(), self.client.wants_clipboard())?;
+            let presenter = super::wayland::Presenter::new(
+                win.clone(),
+                self.client.wants_clipboard(),
+                self.client.wants_paste(),
+            )?;
             self.input.clipboard_available = presenter.clipboard().is_some();
             self.surface = Some(presenter);
         }
@@ -794,6 +813,24 @@ impl<C: Client> ApplicationHandler for App<C> {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let now = Instant::now();
         let due = now >= self.scheduler.next_check;
+        #[cfg(target_os = "linux")]
+        let paste_pending = if let Some(surface) = self.surface.as_mut() {
+            let reply = surface.poll_paste(now);
+            let pending = surface.paste_pending();
+            if let Some((control, text)) = reply {
+                if self.input.focus == Action::Control(control) {
+                    self.client.paste(control, &text);
+                    if let Some(win) = self.window.clone() {
+                        self.request_redraw(&win);
+                    }
+                }
+            }
+            pending
+        } else {
+            false
+        };
+        #[cfg(not(target_os = "linux"))]
+        let paste_pending = false;
         let polled = (due || self.client.work_pending()) && self.client.poll();
         if due || polled {
             self.scheduler.next_check = now + POLL_INTERVAL;
@@ -828,11 +865,13 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
         }
         let wake = self.scheduler.next_wakeup();
-        events.set_control_flow(ControlFlow::WaitUntil(if self.client.work_pending() {
-            wake.min(now + FRAME_STEP)
-        } else {
-            wake
-        }))
+        events.set_control_flow(ControlFlow::WaitUntil(
+            if self.client.work_pending() || paste_pending {
+                wake.min(now + FRAME_STEP)
+            } else {
+                wake
+            },
+        ))
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(win) = self.window.clone() else {
@@ -841,6 +880,19 @@ impl<C: Client> ApplicationHandler for App<C> {
         let now = Instant::now();
         let theme = self.theme;
         let i = &mut self.input;
+        #[cfg(target_os = "linux")]
+        if matches!(
+            event,
+            WindowEvent::Focused(false)
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::Resized(_)
+        ) || matches!(&event,WindowEvent::KeyboardInput{event,..} if event.state.is_pressed())
+        {
+            if let Some(surface) = self.surface.as_mut() {
+                surface.cancel_paste();
+            }
+        }
         let redraw = match event {
             WindowEvent::CloseRequested => {
                 events.exit();
@@ -988,6 +1040,12 @@ impl<C: Client> ApplicationHandler for App<C> {
         if let Some(text) = i.pending_copy.take() {
             if let Some(clipboard) = self.surface.as_ref().and_then(|s| s.clipboard()) {
                 clipboard.store(text);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((control, limit)) = i.pending_paste.take() {
+            if let Some(surface) = self.surface.as_mut() {
+                surface.request_paste(control, limit);
             }
         }
         if let Some(width) = i

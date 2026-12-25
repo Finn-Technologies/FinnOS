@@ -50,11 +50,20 @@ impl Search {
         self.move_to(end, false);
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn paste(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.replace(text);
+        }
+    }
+
     pub fn edit(&mut self, key: &Key, input: &mut Input) {
         if input.shortcut {
             if let Key::Character(c) = key {
                 match c.to_ascii_lowercase().as_str() {
                     "a" => self.select_all(),
+                    #[cfg(feature = "sdk-preferences")]
+                    "v" => input.request_paste(LIMIT),
                     "c" | "x" if !self.range().is_empty() && input.can_copy() => {
                         input.copy(&self.text[self.range()]);
                         if c.eq_ignore_ascii_case("x") {
@@ -239,6 +248,21 @@ mod tests {
         search.edit(&Key::Named(NamedKey::End), &mut input);
         search.edit(&Key::Named(NamedKey::Backspace), &mut input);
         assert_eq!(search.text(), "A");
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn paste_replaces_one_selection_and_rejects_the_entire_invalid_input() {
+        let mut field = Search::default();
+        field.paste("äb");
+        field.select_all();
+        for text in ["", "x\ny", "a\0b", &"ö".repeat(65)] {
+            field.paste(text);
+            assert_eq!(&field.text()[field.range()], "äb");
+        }
+        field.paste(&"ö".repeat(64));
+        assert_eq!(field.text().len(), LIMIT);
+        assert!(field.range().is_empty());
     }
 
     #[test]

@@ -65,7 +65,9 @@ bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-se
 
 To test Calculator and Settings clipboard ownership and transfers in the software compositor
 with a C compiler and an independent Wayland reader, run
-`python3 check-native-clipboard.py bin --no-terminal`. The optional GTK
+`python3 check-native-clipboard.py bin --settings-paste --no-terminal`.
+The Settings check includes UTF-8 replacement, size limits, cancellation
+and recovery from a stalled selection owner. The optional GTK
 terminal stage requires a separate desktop preview and VTE runtime.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 

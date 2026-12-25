@@ -146,7 +146,8 @@ class ClipboardReader:
             raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
 
 
-def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle):
+def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
+                     settings_paste=False):
     os.chmod(root, 0o700)
     marker = root / "login-user"
     marker.write_text(f"review\n{os.getuid()}\n")
@@ -650,6 +651,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         # Stage 6: Read the selection, then the text left after a cut. This
         # independently checks the edited query as well as Wayland ownership.
         settings_bin = bin_dir / "finn-settings-native"
+        if settings_paste and not settings_bin.is_file():
+            raise RuntimeError("The paste review requires native Settings")
         if settings_bin.is_file():
             settings_log = root / "settings.log"
             with settings_log.open("w") as log, process(
@@ -676,6 +679,68 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     if payload != expected:
                         raise RuntimeError(f"Expected {expected!r} from Settings, got {payload!r}")
                     focus_window(settings_id, "Settings")
+                if settings_paste:
+                    def chord(value):
+                        return dict(action="key", chord=value)
+
+                    def paste(source, expected, select="Ctrl+A", hold=None):
+                        focus_window(reader_id, READER_TITLE)
+                        reader.claim(source)
+                        wait_checked(lambda: reader.status()["has_source"],
+                                     "Test source was not accepted")
+                        sent = reader.status()["sends"]
+                        if hold and reader.cmd("HOLD_NEXT") != "HOLDING":
+                            raise RuntimeError("Cannot defer clipboard completion")
+                        focus_window(settings_id, "Settings")
+                        # Collapse any previous Ctrl+A selection first.
+                        desktop.act(chord("End"), chord(select))
+                        if reader.status()["sends"] != sent:
+                            raise RuntimeError("Settings fetched text before Ctrl+V")
+                        requested = time.monotonic()
+                        desktop.act(chord("Ctrl+V"))
+                        wait_checked(lambda: reader.status()["sends"] == sent + 1,
+                                     "Settings did not request the selection")
+                        if hold:
+                            if hold == "focus":
+                                focus_window(reader_id, READER_TITLE)
+                            elif hold == "owner":
+                                reader.destroy_source()
+                            elif hold == "edit":
+                                desktop.act(chord("End"), dict(action="type", text="x"))
+                            wait_checked(lambda: reader.cmd("HELD") == "CLOSED",
+                                         "Pending paste did not release its transfer")
+                            elapsed = time.monotonic() - requested
+                            if hold != "timeout" and elapsed >= 2:
+                                raise RuntimeError(f"{hold} failed to cancel before timeout")
+                            if hold == "timeout" and elapsed < 1.95:
+                                raise RuntimeError("Transfer ended before the timeout")
+                            if reader.cmd("RELEASE") != "RELEASED":
+                                raise RuntimeError("Could not release clipboard fixture")
+                            if hold == "focus":
+                                focus_window(settings_id, "Settings")
+                        else:
+                            time.sleep(max(0.25, settle * 0.25))
+                        before = count_in(settings_log, ".set_selection(")
+                        desktop.act(chord("Ctrl+A"), chord("Ctrl+C"))
+                        wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
+                                     "Settings stopped responding after paste")
+                        focus_window(reader_id, READER_TITLE)
+                        wait_checked(lambda: (st := reader.status())["offer"] != 0
+                                     and not st["has_source"], "Missing Settings readback")
+                        actual = reader.read(UTF8_MIME)
+                        if actual != expected.encode("utf-8"):
+                            raise RuntimeError(f"Expected {expected!r} after paste, got {actual!r}")
+                        focus_window(settings_id, "Settings")
+
+                    paste("é", "volumé", "Shift+Left")
+                    paste("two\nlines", "volumé")
+                    paste("a" * 129, "volumé")
+                    paste("discard", "volumé", hold="focus")
+                    paste("discard", "volumé", hold="owner")
+                    paste("discard", "voluméx", hold="edit")
+                    paste("discard", "voluméx", hold="timeout")
+                    paste("Türkçe", "Türkçe")
+                    print("Verified Settings paste, cancellation, size limit and timeout")
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: reader.status()["offer"] == 0, "Settings clipboard survived exit")
             print("Verified Settings search selection, cut, copy and ownership cleanup")
@@ -719,6 +784,11 @@ def parse_args(argv=None):
         type=Path,
         default=None,
         help="optional directory containing libvte-2.91.so.0 for GTK VTE paste",
+    )
+    parser.add_argument(
+        "--settings-paste",
+        action="store_true",
+        help="test the integrated Settings paste receiver and cancellation",
     )
     parser.add_argument(
         "--no-terminal",
@@ -796,6 +866,7 @@ def main(argv=None):
             vte_lib_dir,
             compiler,
             args.settle,
+            args.settings_paste,
         )
 
 

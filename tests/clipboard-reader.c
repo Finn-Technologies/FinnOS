@@ -78,6 +78,8 @@ struct client {
     size_t source_payload_len;
     uint32_t cancelled_count;
     uint32_t send_count;
+    bool hold_next;
+    int held_fd;
 
     uint32_t destroyed_sources[MAX_DESTROYED_SOURCES];
     size_t destroyed_source_count;
@@ -671,6 +673,12 @@ static void dispatch_message(struct client *c, uint32_t obj_id, uint16_t opcode,
                  strcmp(mime, "text/plain") == 0)) {
                 write_all_fd(fd, c->source_payload, c->source_payload_len);
                 c->send_count++;
+                /* Keep the transfer incomplete without blocking the seat. */
+                if (c->hold_next) {
+                    c->hold_next = false;
+                    c->held_fd = fd;
+                    return;
+                }
             }
             close(fd);
         } else if (opcode == 2 && obj_id == c->active_source_id) {
@@ -1057,6 +1065,7 @@ static void shutdown_client(struct client *c) {
         close(c->rx_fds[i]);
     }
     c->rx_fd_count = 0;
+    if (c->held_fd >= 0) close(c->held_fd);
     free(c->source_payload);
     c->source_payload = NULL;
     close(c->fd);
@@ -1110,6 +1119,21 @@ static bool handle_command_line(struct client *c, char *line) {
         handle_read(c, line + 5);
     } else if (strncmp(line, "CLAIM ", 6) == 0) {
         handle_claim(c, line + 6);
+    } else if (strcmp(line, "HOLD_NEXT") == 0 && c->held_fd < 0) {
+        c->hold_next = true;
+        puts("HOLDING");
+        fflush(stdout);
+    } else if (strcmp(line, "HELD") == 0) {
+        struct pollfd check = { .fd = c->held_fd, .events = 0 };
+        if (c->held_fd < 0) puts("IDLE");
+        else if (poll(&check, 1, 0) > 0 && (check.revents & (POLLERR | POLLHUP))) puts("CLOSED");
+        else puts("OPEN");
+        fflush(stdout);
+    } else if (strcmp(line, "RELEASE") == 0 && c->held_fd >= 0) {
+        close(c->held_fd);
+        c->held_fd = -1;
+        puts("RELEASED");
+        fflush(stdout);
     } else if (strcmp(line, "DESTROY_SOURCE") == 0) {
         handle_destroy_source(c);
     } else if (strcmp(line, "CLEAR") == 0) {
@@ -1197,6 +1221,7 @@ int main(int argc, char **argv) {
 
     struct client c;
     memset(&c, 0, sizeof(c));
+    c.held_fd = -1;
     c.fd = connect_wayland();
     c.next_id = 2;
 

@@ -389,6 +389,18 @@ impl Client for Settings {
     fn wants_clipboard(&self) -> bool {
         true
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn wants_paste(&self) -> bool {
+        true
+    }
+    #[cfg(feature = "sdk-preferences")]
+    fn paste(&mut self, control: usize, text: &str) {
+        if control == SEARCH {
+            self.search.paste(text);
+        } else if self.page == LANGUAGE && !self.menu && self.pending.is_none() {
+            self.language.paste(control, text);
+        }
+    }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;
         let sidebar = if compact {

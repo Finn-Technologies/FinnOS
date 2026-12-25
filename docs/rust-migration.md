@@ -451,6 +451,16 @@ devices with the installed compositor.
   search text. Without one, Cut preserves it. The clipboard test uses an
   independent Wayland reader to check both the cut suffix and the remaining
   query, then checks that the offer disappears on exit.
+- [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
+  UTF-8 selection into the focused search, layout test or picker field.
+  The SDK only requests bytes on the shortcut, on a single seat. It waits
+  for a complete transfer without blocking the window. Settings leaves
+  the text and selection intact on empty, malformed, multiline, control
+  or oversized input. The two-second timeout, a new selection, further
+  editing or loss of focus cancels a pending paste.
+  Add `--settings-paste` to the clipboard check to exercise replacement,
+  rejection and cancellation with a slow owner. The pinned standalone SDK
+  lacks the receive API. Its Settings build keeps copy and cut.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 

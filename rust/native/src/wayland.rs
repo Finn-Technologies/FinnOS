@@ -1,5 +1,6 @@
 //! Present premultiplied pixels to winit's existing surface. The shared memory
 //! slots become writable again only after the compositor releases them.
+mod paste;
 use super::tokens::R_LG;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::shm::{
@@ -33,6 +34,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Default)]
 struct Events {
     blur: bool,
+    paste: Option<paste::Receiver>,
 }
 delegate_noop!(Events: ignore WlShm);
 delegate_noop!(Events: ignore WlRegion);
@@ -40,13 +42,24 @@ delegate_noop!(Events: ignore WlCompositor);
 delegate_noop!(Events: ignore Effect);
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
+        event: wl_registry::Event,
         _: &GlobalListContents,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_registry::Event::GlobalRemove { name }
+                if state.paste.as_ref().is_some_and(|p| p.removed(name)) =>
+            {
+                state.paste = None
+            }
+            wl_registry::Event::Global { interface, .. } if interface == "wl_seat" => {
+                state.paste = None
+            }
+            _ => {}
+        }
     }
 }
 impl Dispatch<Manager, ()> for Events {
@@ -102,7 +115,11 @@ pub(super) struct Presenter {
 
 impl Presenter {
     #[allow(unsafe_code)]
-    pub(super) fn new(window: Rc<Window>, wants_clipboard: bool) -> Result<Self> {
+    pub(super) fn new(
+        window: Rc<Window>,
+        wants_clipboard: bool,
+        wants_paste: bool,
+    ) -> Result<Self> {
         let RawDisplayHandle::Wayland(display) = window.display_handle()?.as_raw() else {
             return Err("A Wayland display is required".into());
         };
@@ -129,6 +146,9 @@ impl Presenter {
         } else {
             None
         };
+        if wants_paste {
+            events.paste = paste::Receiver::bind(&globals, &qh);
+        }
         let clipboard = if wants_clipboard
             && globals.contents().with_list(|list| {
                 list.iter().any(|g| g.interface == "wl_data_device_manager")
@@ -157,6 +177,39 @@ impl Presenter {
 
     pub(super) fn clipboard(&self) -> Option<&smithay_clipboard::Clipboard> {
         self.clipboard.as_ref()
+    }
+
+    pub(super) fn request_paste(&mut self, target: usize, limit: usize) {
+        if self.queue.dispatch_pending(&mut self.events).is_err() {
+            return;
+        }
+        if let Some(paste) = self.events.paste.as_mut() {
+            if paste.request(target, limit).is_some() {
+                let _ = self.queue.flush();
+            }
+        }
+    }
+
+    pub(super) fn cancel_paste(&mut self) {
+        if let Some(receiver) = self.events.paste.as_mut() {
+            receiver.transfer = None;
+        }
+    }
+
+    pub(super) fn paste_pending(&self) -> bool {
+        self.events
+            .paste
+            .as_ref()
+            .is_some_and(|p| p.transfer.is_some())
+    }
+
+    pub(super) fn poll_paste(&mut self, now: std::time::Instant) -> Option<(usize, String)> {
+        self.events.paste.as_ref()?;
+        if self.queue.dispatch_pending(&mut self.events).is_err() {
+            self.cancel_paste();
+            return None;
+        }
+        self.events.paste.as_mut()?.poll(now)
     }
 
     pub(super) fn blur_supported(&self) -> bool {
