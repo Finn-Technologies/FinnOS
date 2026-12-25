@@ -12,6 +12,15 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Current
+Alert sound
+Alert volume
+Play sound on startup
+Play UI sound effects
+Play feedback when volume is changed
+Output volume
+Muted
+Change
 Installed
 Ready
 Connected
@@ -82,6 +91,24 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Checking outputs…": ("Ausgaben werden geprüft…", "Çıkışlar denetleniyor…"),
+    "Back to Sound": ("Zurück zu Ton", "Ses ayarlarına dön"),
+    "Checking output…": ("Ausgabe wird geprüft…", "Çıkış denetleniyor…"),
+    "Output unavailable": ("Ausgabe nicht verfügbar", "Çıkış kullanılamıyor"),
+    "Unmute": ("Ton an", "Sesi aç"),
+    "Open full sound settings": ("Alle Toneinstellungen öffnen", "Tüm ses ayarlarını aç"),
+    "Unknown output level": ("Ausgabelautstärke unbekannt", "Çıkış sesi düzeyi bilinmiyor"),
+    "Cannot access audio output": ("Kein Zugriff auf die Audioausgabe", "Ses çıkışına erişilemiyor"),
+    "Audio request interrupted": ("Audioanfrage unterbrochen", "Ses isteği kesintiye uğradı"),
+    "Cannot identify audio outputs": ("Audioausgaben nicht erkannt", "Ses çıkışları belirlenemedi"),
+    "No audio output available": ("Keine Audioausgabe verfügbar", "Kullanılabilir ses çıkışı yok"),
+    "No default output": ("Keine Standardausgabe", "Varsayılan çıkış yok"),
+    "Outputs changed. Choose an output again.": ("Ausgaben geändert. Erneut auswählen.", "Çıkışlar değişti. Yeniden seçin."),
+    "Output change could not be confirmed": ("Ausgabewechsel nicht bestätigt", "Çıkış değişikliği doğrulanamadı"),
+    "Device query timed out": ("Zeitüberschreitung bei Geräteabfrage", "Aygıt sorgusu zaman aşımına uğradı"),
+    "Invalid device response": ("Ungültige Geräteantwort", "Geçersiz aygıt yanıtı"),
+    "Output level changed. Try again.": ("Lautstärke geändert. Erneut versuchen.", "Ses düzeyi değişti. Yeniden deneyin."),
+    "Volume change could not be confirmed": ("Lautstärkeänderung nicht bestätigt", "Ses değişikliği doğrulanamadı"),
     "Configured": ("Eingerichtet", "Yapılandırıldı"),
     "Checking compatibility runtimes…": ("Laufzeitumgebungen werden geprüft…", "Çalışma ortamları denetleniyor…"),
     "Darwin runtime · Mach-O, SwiftUI and AppKit": ("Darwin-Laufzeit · Mach-O, SwiftUI und AppKit", "Darwin ortamı · Mach-O, SwiftUI ve AppKit"),

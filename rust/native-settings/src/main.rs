@@ -668,7 +668,7 @@ impl Client for Settings {
                 }
             } else if self.page == SOUND {
                 self.audio
-                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some());
+                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some(), labels);
             } else if self.page == LANGUAGE {
                 #[cfg(feature = "sdk-preferences")]
                 self.language.paint(f, i, sidebar, w - sidebar, busy);
@@ -834,7 +834,7 @@ impl Client for Settings {
             }
         }
         if self.page == SOUND && id > MENU && id != sound::MORE && self.pending.is_none() {
-            self.audio.activate(id);
+            self.audio.control(id, i);
             return;
         }
         if self.page == APPEARANCE && self.pending.is_none() {
@@ -1038,7 +1038,7 @@ impl Client for Settings {
         }
         if self.page == SOUND && !self.menu && self.pending.is_none() {
             if let Key::Named(k) = key {
-                if self.audio.key(*k) {
+                if self.audio.key(*k, i) {
                     return;
                 }
             }

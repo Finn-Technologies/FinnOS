@@ -1,11 +1,14 @@
 //! Keep device I/O off the Wayland thread and confirm every write with a fresh query.
 mod outputs;
+use crate::i18n::{self, Language};
+#[cfg(feature = "sdk-preferences")]
+use finn_native::window::Action;
 use finn_native::{
     tokens::*,
     window::{Input, NamedKey},
     Area, Frame,
 };
-use outputs::{Reading, Sink};
+use outputs::{Change, Reading, Sink};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
@@ -18,6 +21,8 @@ const SELECT: usize = 55;
 const BACK: usize = 56;
 const PREVIOUS: usize = 57;
 const NEXT: usize = 58;
+#[cfg(feature = "sdk-preferences")]
+const LEVEL: usize = 59;
 const FIRST_OUTPUT: usize = 100;
 const PAGE: usize = 4;
 type Output = Result<(f32, bool), &'static str>;
@@ -48,6 +53,23 @@ fn command(args: &[&str]) -> Result<String, &'static str> {
     crate::probe::run("wpctl", args, "Cannot access audio output")
 }
 
+// Without a slider, keep the actual level and mute state visible
+// even when the full title and device picker cannot fit together.
+fn caption(f: &Frame, labels: Language, level: f32, silent: bool, width: f32) -> String {
+    let gain = labels.percent(level.round());
+    let status = if silent {
+        format!("{gain}   {}", labels.text("Muted"))
+    } else {
+        gain
+    };
+    let full = format!("{}   {status}", labels.text("Output volume"));
+    if f.measure(&full, BODY) <= width {
+        full
+    } else {
+        status
+    }
+}
+
 #[derive(Default)]
 pub struct Sound {
     output: Option<Output>,
@@ -56,6 +78,8 @@ pub struct Sound {
     message: Option<&'static str>,
     choosing: bool,
     offset: usize,
+    #[cfg(feature = "sdk-preferences")]
+    restore: Option<Sink>,
 }
 impl Sound {
     #[cfg(feature = "sdk-preferences")]
@@ -96,11 +120,60 @@ impl Sound {
             LOWER => level > 0.,
             RAISE => level < 100.,
             MUTE => true,
+            #[cfg(feature = "sdk-preferences")]
+            LEVEL => self.devices.iter().any(|sink| sink.selected),
             _ => false,
         }
     }
 
-    pub fn key(&mut self, key: NamedKey) -> bool {
+    #[cfg(feature = "sdk-preferences")]
+    fn set_level(&mut self, percent: u8) {
+        if !self.enabled(LEVEL) {
+            return;
+        }
+        let Some(Ok(previous)) = self.output else {
+            return;
+        };
+        if (previous.1 && percent == 0) || (!previous.1 && previous.0.round() == f32::from(percent))
+        {
+            return;
+        }
+        if let Some(sink) = self.devices.iter().find(|sink| sink.selected).cloned() {
+            self.restore = Some(sink.clone());
+            self.start(move || Change::Level(percent).apply(Some(sink), previous));
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    fn adjust(&mut self, key: NamedKey) -> bool {
+        let Some(Ok((gain, muted))) = self.output else {
+            return false;
+        };
+        let level = if muted {
+            0
+        } else {
+            gain.round().min(100.) as u8
+        };
+        let percent = match key {
+            NamedKey::Home => 0,
+            NamedKey::End => 100,
+            NamedKey::ArrowLeft => level.saturating_sub(5),
+            NamedKey::ArrowRight => (level + 5).min(100),
+            _ => return false,
+        };
+        self.set_level(percent);
+        true
+    }
+
+    pub fn key(&mut self, key: NamedKey, _input: &Input) -> bool {
+        #[cfg(feature = "sdk-preferences")]
+        if _input.focus == Action::Control(LEVEL)
+            && self.enabled(LEVEL)
+            && _input.slider_fraction(LEVEL).is_none()
+            && self.adjust(key)
+        {
+            return true;
+        }
         let action = match key {
             NamedKey::F5 => REFRESH,
             NamedKey::Escape if self.choosing => BACK,
@@ -112,37 +185,65 @@ impl Sound {
         true
     }
 
-    pub fn activate(&mut self, id: usize) {
+    pub fn control(&mut self, id: usize, _input: &Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if id == LEVEL {
+            if let Some(position) = _input.slider_fraction(id) {
+                self.set_level((position * 100.).round() as u8);
+            }
+            return;
+        }
+        self.activate(id);
+    }
+
+    fn activate(&mut self, id: usize) {
         if !self.enabled(id) {
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        {
+            self.restore = None;
         }
         match id {
             SELECT | BACK => {
                 self.choosing = id == SELECT;
                 self.offset = 0;
-                return;
             }
             PREVIOUS => {
                 self.offset -= PAGE;
-                return;
             }
             NEXT => {
                 self.offset += PAGE;
-                return;
+            }
+            REFRESH => self.start(outputs::read),
+            LOWER | RAISE | MUTE => {
+                let Some(Ok(previous)) = self.output else {
+                    return;
+                };
+                let sink = self.devices.iter().find(|sink| sink.selected).cloned();
+                let change = match id {
+                    LOWER => Change::Lower,
+                    RAISE => Change::Raise,
+                    _ => Change::Mute,
+                };
+                self.start(move || change.apply(sink, previous));
+            }
+            FIRST_OUTPUT.. => {
+                self.choosing = false;
+                if let Some(sink) = self.devices.get(id - FIRST_OUTPUT).cloned() {
+                    self.start(move || outputs::select(sink));
+                }
             }
             _ => {}
         }
-        let target = if let Some(index) = id.checked_sub(FIRST_OUTPUT) {
-            self.choosing = false;
-            self.devices.get(index).cloned()
-        } else {
-            self.devices.iter().find(|sink| sink.selected).cloned()
-        };
+    }
+
+    fn start(&mut self, operation: impl FnOnce() -> Reading + Send + 'static) {
         self.message = None;
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(outputs::request(id, target));
+            let _ = tx.send(operation());
         });
     }
     pub fn poll(&mut self) -> bool {
@@ -167,10 +268,17 @@ impl Sound {
         true
     }
 
-    fn chooser(&self, f: &mut Frame, i: &mut Input, x: f32, w: f32) {
-        f.label("Output device", x, 78., BODY, w, WINDOW_INK);
+    fn chooser(&self, f: &mut Frame, i: &mut Input, x: f32, w: f32, labels: Language) {
+        f.label(labels.text("Output device"), x, 78., BODY, w, WINDOW_INK);
         if self.pending.is_some() {
-            f.label("Checking outputs…", x, 122., LABEL, w, WINDOW_HINT);
+            f.label(
+                labels.text("Checking outputs…"),
+                x,
+                122.,
+                LABEL,
+                w,
+                WINDOW_HINT,
+            );
             return;
         }
         for (n, sink) in self.devices.iter().enumerate().skip(self.offset).take(PAGE) {
@@ -186,7 +294,7 @@ impl Sound {
                     WINDOW_INK,
                 );
                 f.label(
-                    "Current",
+                    labels.text("Current"),
                     x + w - 70.,
                     area.1 + 20.,
                     LABEL,
@@ -207,23 +315,102 @@ impl Sound {
                     f,
                     Area(x + n as f32 * (cell + 6.), 310., cell, 34.),
                     id,
-                    label,
+                    labels.text(label),
                     false,
                 );
             }
         }
-        i.button(f, Area(x, 355., w, 36.), BACK, "Back to Sound", false);
+        i.button(
+            f,
+            Area(x, 355., w, 36.),
+            BACK,
+            labels.text("Back to Sound"),
+            false,
+        );
     }
-    pub fn paint(&self, f: &mut Frame, i: &mut Input, left: f32, width: f32, broker_busy: bool) {
+    fn output_card(
+        &mut self,
+        f: &mut Frame,
+        _i: &mut Input,
+        (x, w): (f32, f32),
+        _busy: bool,
+        labels: Language,
+    ) {
+        let sink = self
+            .devices
+            .iter()
+            .find(|s| s.selected && self.pending.is_none());
+        #[cfg(feature = "sdk-preferences")]
+        if let (Some(device), Some(Ok((level, silent)))) = (sink, self.output) {
+            let title = labels.text("Output volume");
+            let muted = labels.text("Muted");
+            let enabled = !_busy && self.enabled(LEVEL);
+            if enabled && self.restore.take().as_ref() == Some(device) && _i.focus == Action::None {
+                _i.focus = Action::Control(LEVEL);
+            }
+            let position = _i.slider(
+                f,
+                Area(x, 260., w, 26.),
+                LEVEL,
+                if silent { 0. } else { level / 100. },
+                enabled,
+            );
+            let value = if enabled && _i.slider_fraction(LEVEL).is_some() {
+                labels.percent((position * 100.).round())
+            } else if silent {
+                muted.to_string()
+            } else {
+                labels.percent(level.round())
+            };
+            let tw = f.measure(&value, LABEL).ceil();
+            let space = w - tw - SP_2;
+            let full = format!("{title} · {}", device.label);
+            let name = if f.measure(&full, LABEL) <= space {
+                &full
+            } else {
+                &device.label
+            };
+            f.label(name, x, 250., LABEL, space, WINDOW_HINT);
+            f.label(&value, x + w - tw, 250., LABEL, tw, WINDOW_INK);
+            return;
+        }
+        let text = match self.output {
+            _ if self.pending.is_some() => labels.text("Checking output…").into(),
+            Some(Ok((level, silent))) => caption(f, labels, level, silent, w),
+            Some(Err(e)) => labels.text(e).into(),
+            None => labels.text("Output unavailable").into(),
+        };
+        let size = if f.measure(&text, BODY) <= w {
+            BODY
+        } else {
+            LABEL
+        };
+        if let Some(sink) = sink {
+            f.label(&sink.label, x, 251., LABEL, w, WINDOW_HINT);
+            f.label(&text, x, 272., size, w, WINDOW_INK);
+        } else {
+            f.label(&text, x, 261., size, w, WINDOW_INK);
+        }
+    }
+
+    pub fn paint(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        left: f32,
+        width: f32,
+        broker_busy: bool,
+        labels: Language,
+    ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         if self.choosing {
-            self.chooser(f, i, x, w);
+            self.chooser(f, i, x, w, labels);
             return;
         }
         let row_height = 32.;
         f.card(Area(x, 64., w, row_height * 5.), false);
-        let status = "Unavailable";
+        let status = labels.text("Unavailable");
         let status_width = f.measure(status, LABEL).ceil();
         let status_x = x + w - 10. - status_width;
         // No interface sound service or packaged alerts exist. Disabled rows have no input targets.
@@ -238,7 +425,14 @@ impl Sound {
         .enumerate()
         {
             let y = 64. + row_height * (n as f32 + 0.5);
-            f.label(title, x + 10., y, LABEL, status_x - x - 20., WINDOW_HINT);
+            let space = status_x - x - 20.;
+            let (first, second) = i18n::lines(f, labels.text(title), LABEL, space);
+            if let Some(second) = second {
+                f.label(first, x + 10., y - 7., LABEL, space, WINDOW_HINT);
+                f.label(second, x + 10., y + 7., LABEL, space, WINDOW_HINT);
+            } else {
+                f.label(first, x + 10., y, LABEL, space, WINDOW_HINT);
+            }
             f.label(status, status_x, y, LABEL, status_width, WINDOW_CAPTION);
             if n < 4 {
                 f.rect(
@@ -250,38 +444,20 @@ impl Sound {
             }
         }
         f.card(Area(x, 236., w, 105.), false);
-        let text = match self.output {
-            _ if self.pending.is_some() => "Checking output…".into(),
-            Some(Ok((level, muted))) => format!(
-                "Output volume   {level:.0}%{}",
-                if muted { "   Muted" } else { "" }
-            ),
-            Some(Err(e)) => e.into(),
-            None => "Output unavailable".into(),
-        };
         let change = !broker_busy && self.enabled(SELECT);
         let available = w - 24. - if change { 92. } else { 0. };
-        if let Some(sink) = self
-            .devices
-            .iter()
-            .find(|s| s.selected && self.pending.is_none())
-        {
-            f.label(&sink.label, x + SP_3, 251., LABEL, available, WINDOW_HINT);
-            f.label(&text, x + SP_3, 272., BODY, available, WINDOW_INK);
-        } else {
-            f.label(&text, x + SP_3, 261., BODY, available, WINDOW_INK);
-        }
+        self.output_card(f, i, (x + SP_3, available), broker_busy, labels);
         if change {
             i.button(
                 f,
                 Area(x + w - 96., 246., 84., 32.),
                 SELECT,
-                "Change",
+                labels.text("Change"),
                 false,
             );
         }
         if let Some(message) = self.message {
-            f.label(message, x, 415., LABEL, w, DANGER);
+            f.label(labels.text(message), x, 415., LABEL, w, DANGER);
         }
         let mute = if matches!(self.output, Some(Ok((_, true)))) {
             "Unmute"
@@ -289,16 +465,17 @@ impl Sound {
             "Mute"
         };
         let cell = (w - 42.) / 4.;
-        for (n, (id, label)) in [
-            (LOWER, "−"),
-            (RAISE, "+"),
-            (MUTE, mute),
-            (REFRESH, "Refresh"),
-        ]
-        .into_iter()
-        .enumerate()
+        let refresh = if f.measure(labels.text("Refresh"), LABEL) <= cell - 8. {
+            "Refresh"
+        } else {
+            "Reload"
+        };
+        for (n, (id, label)) in [(LOWER, "−"), (RAISE, "+"), (MUTE, mute), (REFRESH, refresh)]
+            .into_iter()
+            .enumerate()
         {
             let a = Area(x + 12. + n as f32 * (cell + 6.), 289., cell, 36.);
+            let label = labels.text(label);
             if !broker_busy && self.enabled(id) {
                 i.button(f, a, id, label, false)
             } else {
@@ -319,7 +496,7 @@ impl Sound {
                 f,
                 Area(x, 355., w, 36.),
                 MORE,
-                "Open full sound settings",
+                labels.text("Open full sound settings"),
                 false,
             )
         }
@@ -329,6 +506,19 @@ impl Sound {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+    #[test]
+    fn compact_caption_never_truncates_mute_or_level_in_the_pinned_client() {
+        let mut r = Renderer::new().unwrap();
+        let f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        for labels in [Language::English, Language::German, Language::Turkish] {
+            let text = caption(&f, labels, 100., true, 220.);
+            assert!(text.contains(&labels.percent(100)));
+            assert!(text.ends_with(labels.text("Muted")));
+            assert!(f.measure(&text, BODY) <= 220.);
+            assert!(caption(&f, labels, 100., true, 410.).starts_with(labels.text("Output volume")));
+        }
+    }
+
     #[test]
     fn chooser_pages_only_offer_visible_noncurrent_devices() {
         let mut s = Sound {
@@ -346,29 +536,53 @@ mod tests {
         for (width, left) in [(360., 0.), (800., 250.)] {
             let mut f = r.frame(width as u32, 480, 1., Theme::default()).unwrap();
             let mut input = Input::default();
-            s.paint(&mut f, &mut input, left, width - left, false);
+            s.paint(
+                &mut f,
+                &mut input,
+                left,
+                width - left,
+                false,
+                Language::English,
+            );
             assert_eq!(input.hit(width - 56., 260.), Action::Control(SELECT));
+            #[cfg(feature = "sdk-preferences")]
+            assert_eq!(input.hit(left + 48., 273.), Action::Control(LEVEL));
             s.activate(SELECT);
             assert!(!s.enabled(LOWER));
             assert!(!s.enabled(FIRST_OUTPUT));
             assert!(s.enabled(FIRST_OUTPUT + 1));
             assert!(!s.enabled(FIRST_OUTPUT + 4));
-            s.paint(&mut f, &mut input, left, width - left, false);
+            s.paint(
+                &mut f,
+                &mut input,
+                left,
+                width - left,
+                false,
+                Language::English,
+            );
             assert_eq!(input.hit(left + 60., 120.), Action::None);
             assert_eq!(
                 input.hit(left + 60., 168.),
                 Action::Control(FIRST_OUTPUT + 1)
             );
-            s.key(NamedKey::PageDown);
+            s.key(NamedKey::PageDown, &input);
             assert!(s.enabled(FIRST_OUTPUT + 4) && !s.enabled(FIRST_OUTPUT + 1));
-            s.key(NamedKey::PageUp);
+            s.key(NamedKey::PageUp, &input);
             assert_eq!(s.offset, 0);
-            assert!(s.key(NamedKey::Escape));
+            assert!(s.key(NamedKey::Escape, &input));
             assert!(!s.choosing);
             let mut busy = Input::default();
-            s.paint(&mut f, &mut busy, left, width - left, true);
+            s.paint(
+                &mut f,
+                &mut busy,
+                left,
+                width - left,
+                true,
+                Language::English,
+            );
             assert_eq!(busy.hit(width - 56., 260.), Action::None);
             assert_eq!(busy.hit(left + 48., 307.), Action::None);
+            assert_eq!(busy.hit(left + 48., 273.), Action::None);
         }
     }
     #[test]
@@ -404,6 +618,35 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn slider_needs_a_named_default_and_a_real_change() {
+        let mut s = Sound {
+            output: Some(Ok((52., false))),
+            ..Default::default()
+        };
+        assert!(!s.enabled(LEVEL));
+        s.devices.push(Sink {
+            id: 6,
+            label: "Display".into(),
+            selected: true,
+        });
+        assert!(s.enabled(LEVEL));
+        let mut i = Input::default();
+        assert!(!s.key(NamedKey::Home, &i));
+        s.set_level(52);
+        s.control(LEVEL, &i);
+        assert!(s.pending.is_none());
+        i.focus = Action::Control(LEVEL);
+        s.output = Some(Ok((98., true)));
+        assert!(s.key(NamedKey::Home, &i));
+        assert!(s.key(NamedKey::ArrowLeft, &i));
+        assert!(s.pending.is_none());
+        s.choosing = true;
+        assert!(!s.key(NamedKey::ArrowRight, &i));
+        assert!(s.pending.is_none());
+    }
+
+    #[test]
     fn absent_audio_has_no_mutating_targets() {
         let mut r = Renderer::new().unwrap();
         let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
@@ -412,7 +655,7 @@ mod tests {
             ..Default::default()
         };
         let mut i = Input::default();
-        s.paint(&mut f, &mut i, 0., 360., false);
+        s.paint(&mut f, &mut i, 0., 360., false, Language::English);
         for id in [LOWER, RAISE, MUTE] {
             s.activate(id);
             assert!(s.pending.is_none())

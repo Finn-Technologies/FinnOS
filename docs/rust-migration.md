@@ -505,7 +505,7 @@ and physical input on an installed desktop.
 The integrated review client uses the user's saved language, then the
 session language. English, German and Turkish cover the window title,
 sidebar, destination titles, search, General, About, Language & Keyboard,
-Mouse & Touchpad, Display, Network, Wi-Fi, Bluetooth, Users, Power,
+Mouse & Touchpad, Display, Sound, Network, Wi-Fi, Bluetooth, Users, Power,
 Compatibility and the main Appearance controls. Other languages fall
 back to English. Changing the user locale while Settings is open refreshes
 labels and the window title. The app ID, current page, history, input
@@ -617,12 +617,35 @@ devices with the installed compositor.
   default and its volume. An unrecognized status format leaves only
   the previous default-volume path. No source, video or placeholder
   output is offered in the picker.
+- [x] The integrated build adds the SDK slider for a named default sink
+  with a known level. Drag to preview, release to apply once, or press
+  Escape to cancel. Left and Right move five points. Home and End set
+  the limits of 0% and 100%. A muted slider starts at zero. A positive
+  slider edit sets the gain first and unmutes only after the same output
+  reports the requested level. The step buttons preserve mute. Both
+  builds recheck the output, gain and mute state before editing and
+  compare the readback to the requested whole percentage. A stale edit,
+  refused command or unexpected readback leaves the reported state
+  visible with an explanation. The standalone SDK still uses buttons.
 - [x] Run `python3 tests/check-native-wayland.py BIN_DIR build/audio --sound-fixture`
   to drive the picker, 100% cap, mute, volume reduction, replacement of a
   device under the same ID and removal. This mode isolates the PipeWire
   runtime, supplies a temporary `wpctl` and checks the command sequence.
-  The captures and command list describe simulated devices.
-- [ ] Check live WirePlumber versions, hotplug during a change, physical
+  The integrated fixture also checks pointer and keyboard adjustment,
+  ignored and denied writes, external updates and the order of gain and
+  unmute commands. The captures and command list describe simulated devices.
+- [x] In a separate headless Sway session, run PipeWire 1.4.2 and
+  WirePlumber 0.5.8 with the policy profile, private runtime and no
+  hardware monitors. Two `support.null-audio-sink` adapters with DSP
+  ports and `node.always-process` enabled accepted changes. Settings
+  and `wpctl` ran as x86_64 and then emulated AArch64 clients of the
+  x86_64 services. Independent reads confirmed 11 states, including a
+  cancelled drag at 55%, a muted external change to 39%, a retry and
+  a default switch. A second run without the adapter port configuration
+  returned success on writes but retained 100%. Both clients showed
+  the actual value and a warning. All 15 compact captures matched,
+  including German and Turkish. No physical output was exercised.
+- [ ] Check installed WirePlumber versions, hotplug during a change, physical
   output levels and the installed handoff. The client reads on entry,
   after a change and on explicit refresh. Devices can change between
   calls. The ID and name check cannot identify a replacement with the

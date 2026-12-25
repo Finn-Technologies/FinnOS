@@ -1,5 +1,5 @@
 //! Only the Audio/Sinks section of wpctl is a source of output targets.
-use super::{command, parse, Output, LOWER, MUTE, RAISE, REFRESH, SINK};
+use super::{command, parse, Output, SINK};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Sink {
@@ -102,7 +102,94 @@ pub(super) struct Reading {
     pub message: Option<&'static str>,
 }
 
-fn read() -> Reading {
+impl Reading {
+    fn warn(mut self, message: &'static str) -> Self {
+        self.message = Some(message);
+        self
+    }
+
+    fn confirms(&self, target: Option<&Sink>, expected: (f32, bool)) -> bool {
+        current(&self.sinks) == target
+            && self.volume.is_ok_and(|(level, muted)| {
+                level.round() == expected.0.round() && muted == expected.1
+            })
+    }
+}
+
+const REPLACED: &str = "Outputs changed. Choose an output again.";
+const UNCONFIRMED: &str = "Volume change could not be confirmed";
+
+pub(super) enum Change {
+    Lower,
+    Raise,
+    Mute,
+    #[cfg(feature = "sdk-preferences")]
+    Level(u8),
+}
+
+impl Change {
+    fn expected(&self, (level, muted): (f32, bool)) -> (f32, bool) {
+        match self {
+            Self::Lower => ((level - 5.).max(0.), muted),
+            Self::Raise => ((level + 5.).min(100.), muted),
+            Self::Mute => (level, !muted),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Level(percent) => (f32::from((*percent).min(100)), muted),
+        }
+    }
+
+    pub fn apply(self, target: Option<Sink>, previous: (f32, bool)) -> Reading {
+        // wpctl can reuse a numeric ID. Check the name, default role,
+        // level and mute state again before replacing the visible value.
+        let before = read();
+        if current(&before.sinks) != target.as_ref() {
+            return before.warn(REPLACED);
+        }
+        if before.volume != Ok(previous) {
+            return before.warn("Output level changed. Try again.");
+        }
+        let device = target
+            .as_ref()
+            .map_or_else(|| SINK.to_owned(), |s| s.id.to_string());
+        let expected = self.expected(previous);
+        let outcome = match self {
+            Self::Lower => command(&["set-volume", &device, "5%-"]),
+            Self::Raise => command(&["set-volume", "--limit", "1.0", &device, "5%+"]),
+            Self::Mute => command(&["set-mute", &device, if expected.1 { "1" } else { "0" }]),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Level(_) => {
+                if target.is_none() {
+                    return before.warn(REPLACED);
+                }
+                let gain = format!("{:.2}", expected.0 / 100.);
+                command(&["set-volume", "--limit", "1.0", &device, &gain])
+            }
+        };
+        let changed = read();
+        if let Err(error) = outcome {
+            return changed.warn(error);
+        }
+        if !changed.confirms(target.as_ref(), expected) {
+            return changed.warn(UNCONFIRMED);
+        }
+        // Moving the slider above zero restores sound. Never unmute at
+        // the old (possibly much higher) gain on a failed or deferred write.
+        #[cfg(feature = "sdk-preferences")]
+        if matches!(self, Self::Level(_)) && previous.1 && expected.0 > 0. {
+            if let Err(error) = command(&["set-mute", &device, "0"]) {
+                return read().warn(error);
+            }
+            let audible = read();
+            if !audible.confirms(target.as_ref(), (expected.0, false)) {
+                return audible.warn(UNCONFIRMED);
+            }
+            return audible;
+        }
+        changed
+    }
+}
+
+pub(super) fn read() -> Reading {
     let (devices, target) = match inventory() {
         Ok(devices) => {
             let Some(sink) = current(&devices) else {
@@ -130,49 +217,24 @@ fn read() -> Reading {
     }
 }
 
-fn change(id: usize, target: Option<&Sink>) -> Result<(), &'static str> {
-    let mut device = SINK.to_owned();
-    if let Some(last) = target {
-        // PipeWire can reuse a numeric id after hot-unplug. Compare it with
-        // the visible output again, including its default role, before use.
-        if !inventory()?.contains(last) {
-            return Err("Outputs changed. Choose an output again.");
-        }
-        device = last.id.to_string();
-        if !last.selected {
-            command(&["set-default", &device])?;
-            // WirePlumber applies the new default asynchronously.
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            return Ok(());
-        }
-    }
-    match id {
-        LOWER => command(&["set-volume", &device, "5%-"])?,
-        RAISE => command(&["set-volume", "--limit", "1.0", &device, "5%+"])?,
-        MUTE => command(&["set-mute", &device, "toggle"])?,
-        _ => return Err("Unknown audio control"),
+pub(super) fn select(mut sink: Sink) -> Reading {
+    let devices = match inventory() {
+        Ok(list) => list,
+        Err(error) => return read().warn(error),
     };
-    Ok(())
-}
-
-pub(super) fn request(id: usize, target: Option<Sink>) -> Reading {
-    if id == REFRESH {
-        return read();
+    if sink.selected || !devices.contains(&sink) {
+        return read().warn(REPLACED);
     }
-    let result = change(id, target.as_ref());
-    let mut observed = read();
-    observed.message = match result {
-        Err(message) => Some(message),
-        Ok(())
-            if target.as_ref().is_some_and(|expected| {
-                !current(&observed.sinks)
-                    .is_some_and(|s| s.id == expected.id && s.label == expected.label)
-            }) =>
-        {
-            Some("Output change could not be confirmed")
-        }
-        _ => None,
-    };
+    if let Err(error) = command(&["set-default", &sink.id.to_string()]) {
+        return read().warn(error);
+    }
+    // WirePlumber applies the new default asynchronously.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let observed = read();
+    sink.selected = true;
+    if current(&observed.sinks) != Some(&sink) {
+        return observed.warn("Output change could not be confirmed");
+    }
     observed
 }
 
@@ -190,6 +252,36 @@ mod tests {
         assert_eq!(selected.label, "Desk 2.0");
         assert!(current(&sinks(&STATUS.replace("* 28.", "28.")).unwrap()).is_none());
         assert!(sinks("Audio\nSinks:\n* 3. auto_null").unwrap().is_empty());
+    }
+
+    #[test]
+    fn steps_are_bounded_and_mute_keeps_the_gain() {
+        assert_eq!(Change::Raise.expected((98., true)), (100., true));
+        assert_eq!(Change::Lower.expected((2., true)), (0., true));
+        assert_eq!(Change::Mute.expected((68., false)), (68., true));
+        assert_eq!(Change::Mute.expected((68., true)), (68., false));
+        #[cfg(feature = "sdk-preferences")]
+        assert_eq!(Change::Level(240).expected((61., true)), (100., true));
+    }
+
+    #[test]
+    fn readback_requires_the_same_device_level_and_mute_state() {
+        let mut reading = Reading {
+            volume: parse("Volume: 0.29 [MUTED]"),
+            sinks: sinks(STATUS).unwrap(),
+            message: None,
+        };
+        let sink = current(&reading.sinks).unwrap().clone();
+        assert!(reading.confirms(Some(&sink), (29., true)));
+        assert!(!reading.confirms(Some(&sink), (29., false)));
+        assert!(!reading.confirms(Some(&sink), (30., true)));
+        assert!(!reading.confirms(None, (29., true)));
+        reading.sinks[0].label.push('2');
+        assert!(!reading.confirms(Some(&sink), (29., true)));
+        reading.sinks.clear();
+        assert!(reading.confirms(None, (29., true)));
+        reading.volume = Err("Offline");
+        assert!(!reading.confirms(None, (29., true)));
     }
 
     #[test]

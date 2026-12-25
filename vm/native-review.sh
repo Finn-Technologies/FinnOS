@@ -123,9 +123,11 @@ This mode uses disposable command helpers and test adapters. In an
 interactive session the switches operate real radios and may disconnect
 the current network or input device.
 
-Exercise the output picker, mute, volume and hotplug handling against
+Exercise the output picker, mute, volume slider and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.
+In a live session, dragging previews the level. Escape cancels the drag.
+Releasing above zero may unmute the selected output after gain confirmation.
 
 Check scheduled themes in Settings and Calculator with
 `python3 check-native-wayland.py bin midnight --schedule-fixture`.

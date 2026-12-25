@@ -684,6 +684,8 @@ def sound_fixture(client, desktop, env, root, pause):
 
     directory = root / "audio"
     directory.mkdir()
+    slider = "mouse" in subprocess.check_output(
+        [client, "--list-native-pages"], env=env, text=True, timeout=20).splitlines()
     state = directory / "devices.json"
     calls = directory / "calls"
     state.write_text(json.dumps(dict(active=11, volume=95, muted=False,
@@ -697,6 +699,7 @@ path = root / "devices.json"
 data = json.loads(path.read_text())
 args = sys.argv[1:]
 active = str(data["active"])
+mode = data.get("mode", "normal")
 if args == ["status"]:
     print("Audio\n ├─ Sinks:")
     for number, name in data["names"].items():
@@ -710,8 +713,12 @@ elif args == ["set-volume", "--limit", "1.0", active, "5%+"]:
     data["volume"] = min(100, data["volume"] + 5)
 elif args == ["set-volume", active, "5%-"]:
     data["volume"] -= 5
-elif args == ["set-mute", active, "toggle"]:
-    data["muted"] = not data["muted"]
+elif args in (["set-mute", active, "1"], ["set-mute", active, "0"]):
+    if mode == "normal":
+        data["muted"] = args[-1] == "1"
+elif len(args) == 5 and args[:4] == ["set-volume", "--limit", "1.0", active]:
+    if mode == "normal":
+        data["volume"] = round(float(args[4]) * 100)
 else:
     with (root / "calls").open("a") as log:
         print("unexpected", *args, file=log)
@@ -720,6 +727,8 @@ if args[0].startswith("set-"):
     path.write_text(json.dumps(data))
 with (root / "calls").open("a") as log:
     print(*args, file=log)
+if mode == "denied" and args[0].startswith("set-"):
+    sys.exit(1)
 ''')
     helper.chmod(0o700)
     isolated = dict(env, PATH=str(directory), PIPEWIRE_RUNTIME_DIR=str(root),
@@ -733,18 +742,41 @@ with (root / "calls").open("a") as log:
             low, high = image.crop(rect).convert("L").getextrema()
             return high - low > 100
 
-    change = (942, 415, 1008, 441)
+    # With one device the slider spans the row. Inspect the center of
+    # the Change caption, between the level label and the slider track.
+    change = (942, 425, 1008, 430)
     message = (504, 570, 850, 596)
+    away = dict(action="pointer", x=140, y=120)
 
-    def ready(name, before, can_change=True):
-        wait_until(lambda: count() > before, f"No fixture readback for {name}")
-        pause(1.2)
-        desktop.capture("fixture-" + name, lambda data: has_ink(data, change) == can_change)
+    def ready(name, before, can_change=True, reads=1):
+        wait_until(lambda: count() >= before + reads, f"No fixture readback for {name}")
+        pause(0.7)
+        # The pending frame also has no Change button. Require the
+        # device name row above the track before accepting a refresh.
+        desktop.capture("fixture-" + name, lambda data: has_ink(data, change) == can_change
+                        and has_ink(data, (515, 409, 610, 418)))
 
     def choose(name):
-        desktop.act(click(972, 428))
+        desktop.act(click(972, 428), away)
         desktop.capture("fixture-" + name, lambda data: not has_ink(data, change)
                         and has_ink(data, (505, 260, 1024, 355)))
+
+    expected = ["set-default 22", "set-volume --limit 1.0 22 5%+",
+                "set-mute 22 1", "set-volume 22 5%-"]
+
+    def level(name, action, value, muted, *commands, mode="normal", warning=False):
+        original = json.loads(state.read_text())
+        original["mode"] = mode
+        state.write_text(json.dumps(original))
+        before = count()
+        desktop.act(action, away)
+        ready(name, before, reads=1 + len(commands))
+        if warning:
+            desktop.capture("fixture-" + name + "-warning", lambda image: has_ink(image, message))
+        data = json.loads(state.read_text())
+        expected.extend(commands)
+        if (data["volume"], data["muted"]) != (value, muted):
+            raise RuntimeError(f"Wrong level or mute state after {name}: {data}")
 
     with process([client, "--page=sound"], isolated) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -753,17 +785,37 @@ with (root / "calls").open("a") as log:
         for name, x, y in (("headphones", 725, 334), ("limit", 700, 473),
                            ("mute", 832, 473), ("lower", 570, 473)):
             before = count()
-            desktop.act(click(x, y))
-            ready(name, before)
+            desktop.act(click(x, y), away)
+            ready(name, before, reads=1 if name == "headphones" else 2)
         data = json.loads(state.read_text())
         if (data["active"], data["volume"], data["muted"]) != (22, 95, True):
             raise RuntimeError("Unexpected fixture output, volume or mute")
+        level("ignored-mute", click(832, 473), 95, True, "set-mute 22 0",
+              mode="ignored", warning=True)
+        if slider:
+            half = click(719, 439)
+            gain = "set-volume --limit 1.0 22 "
+            # A command that failed or did nothing must never unmute the old gain.
+            level("denied", half, 95, True, gain + "0.50", mode="denied", warning=True)
+            level("ignored", half, 95, True, gain + "0.50", mode="ignored", warning=True)
+            data["volume"] = 69
+            state.write_text(json.dumps(data))
+            level("external", half, 69, True, warning=True)
+            data["names"]["22"] = "Display"
+            state.write_text(json.dumps(data))
+            level("replaced", half, 69, True, warning=True)
+            level("half", half, 50, False, gain + "0.50", "set-mute 22 0")
+            for chord, value in (("Right", 55), ("Left", 50), ("Home", 0), ("End", 100)):
+                level(chord.lower(), dict(action="key", chord=chord),
+                      value, False, gain + f"{value / 100:.2f}")
+            level("remute", click(832, 473), 100, True, "set-mute 22 1")
+            data = json.loads(state.read_text())
         choose("new-default")
         # Simulate unplug and id reuse after the picker was drawn.
         data["names"]["11"] = "Replacement output"
         state.write_text(json.dumps(data))
         before = count()
-        desktop.act(click(725, 286))
+        desktop.act(click(725, 286), away)
         ready("stale-output", before)
         desktop.capture("fixture-stale-warning", lambda image: has_ink(image, message))
         del data["names"]["11"]
@@ -776,11 +828,12 @@ with (root / "calls").open("a") as log:
             raise RuntimeError("Sound fixture client exited abnormally")
     actual = calls.read_text().splitlines()
     mutations = [s for s in actual if not s.startswith(("status", "get-volume "))]
-    if mutations != ["set-default 22", "set-volume --limit 1.0 22 5%+",
-                     "set-mute 22 toggle", "set-volume 22 5%-"]:
+    if mutations != expected:
         raise RuntimeError(f"Unexpected audio commands: {actual}")
     (desktop.destination / "audio-commands.txt").write_text(calls.read_text())
     print("Verified output switch, volume, mute, hot-unplug and id reuse with a private fixture")
+    if slider:
+        print("Verified gain, unmute ordering, write failures, stale edits and keyboard adjustment")
 
 
 def schedule_fixture(bin_dir, desktop, env, root, dark):

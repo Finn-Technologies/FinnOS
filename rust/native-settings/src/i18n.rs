@@ -85,7 +85,7 @@ impl Language {
             return true;
         }
         let terms: &[&str] = match key {
-            "sound" => &["Output device", "Mute"],
+            "sound" => &["Output device", "Output volume", "Mute", "Alert sound"],
             "displays" => &["Brightness", "Size of text and apps"],
             "appearance" => &[
                 "Light",
