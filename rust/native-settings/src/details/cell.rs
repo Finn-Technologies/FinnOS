@@ -3,7 +3,7 @@
 use crate::i18n::Language;
 use std::borrow::Cow;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
     Literal(String),
     Label(&'static str),

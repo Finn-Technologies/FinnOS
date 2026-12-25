@@ -136,6 +136,8 @@ impl Language {
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
             #[cfg(feature = "sdk-preferences")]
+            "network" => &["Network Details", "DNS", "VPN", "Proxy", "Ethernet"],
+            #[cfg(feature = "sdk-preferences")]
             "general" => &[
                 "Hostname",
                 "Security",

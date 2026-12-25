@@ -524,6 +524,34 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+With `sdk-preferences`, **Network → Details** reads the first active
+Ethernet or Wi-Fi profile. The interface overview remains available when
+NetworkManager is missing. Details requests a small set of fields from
+`nmcli`, then checks the profile ID, UUID, type and device before
+displaying them. Refresh after switching connections. Live IPv4 addresses,
+gateway, DNS and search domains take precedence. A value from the saved
+profile is labelled as configured. The page also lists reported IPv6
+addresses, gateway and DNS, autoconnect and the profile MTU setting.
+
+**Network → VPN** uses `finn-vpn list` to show VPN and WireGuard
+profiles. Active means the profile is active in NetworkManager. Internet
+access and tunnel reachability are untested. Both views support Refresh,
+Page Up, Page Down and Escape to return. Open full network settings for
+connection changes, VPN import or activation and administrator prompts.
+The native views never request secrets. The helpers run with a UTF-8
+locale so non-ASCII network names survive terse output.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/profiles --network-panels tools/finn-vpn`.
+The review uses the real list helper with a private `nmcli` fixture and
+checks its arguments, output, empty states, missing tools, a changed
+device, keyboard and pointer paging, recovery and return navigation.
+The capture waits for the rows and enabled controls to be presented.
+Separate 360×480 headless Sway runs used NetworkManager 1.52.1 command
+line tools on a private test bus with a simulated service. The German
+and Turkish compact runs produced 16 matching x86_64 and emulated ARM64
+frame pairs. Verify real DHCP, VPN routing, policy and adapter changes
+on an installed system.
+
 **Network → Proxy** is available with `sdk-preferences`. Use Off or
 Manual, then Apply. The editor uses the existing `finn-proxy` helper
 as the signed-in user. Its environment file affects new desktop sessions.
@@ -968,7 +996,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy login behavior, VPN, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, display modes and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

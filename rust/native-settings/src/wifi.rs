@@ -16,24 +16,7 @@ pub const SOURCE: Source = Source {
 const INVALID: &str = "Invalid Wi-Fi response";
 
 fn fields<const N: usize>(line: &str) -> Result<[String; N], &'static str> {
-    let mut values = std::array::from_fn(|_| String::new());
-    let mut index = 0;
-    let mut chars = line.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => match chars.next() {
-                Some(c @ (':' | '\\')) => values[index].push(c),
-                _ => return Err(INVALID),
-            },
-            ':' if index + 1 < N => index += 1,
-            c if c == ':' || c.is_control() => return Err(INVALID),
-            c => values[index].push(c),
-        }
-    }
-    if index + 1 != N {
-        return Err(INVALID);
-    }
-    Ok(values)
+    crate::network::terse(line, INVALID)
 }
 
 fn adapters(text: &str) -> Snapshot {

@@ -224,6 +224,8 @@ struct Settings {
     security: Option<security::Editor>,
     #[cfg(feature = "sdk-preferences")]
     proxy: Option<proxy::Editor>,
+    #[cfg(feature = "sdk-preferences")]
+    network: Option<network::Panel>,
     lists: [Option<details::List>; PAGES.len()],
     hostname: Option<String>,
     search: search::Search,
@@ -261,6 +263,8 @@ impl Settings {
             security: None,
             #[cfg(feature = "sdk-preferences")]
             proxy: None,
+            #[cfg(feature = "sdk-preferences")]
+            network: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: None,
             search: search::Search::default(),
@@ -313,7 +317,7 @@ impl Settings {
                 "wifi" => "wireless wlan",
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
-                "network" => "ethernet ipaddress proxy http https socks5",
+                "network" => "ethernet ipaddress proxy http https socks5 vpn wireguard dns ipv4 ipv6",
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
                 "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
                 "about" => "storage memory ram cpu gpu system",
@@ -336,6 +340,10 @@ impl Settings {
         })
     }
     fn list(&mut self) -> Option<&mut details::List> {
+        #[cfg(feature = "sdk-preferences")]
+        if let Some(panel) = &mut self.network {
+            return Some(&mut panel.list);
+        }
         self.lists[self.page].as_mut()
     }
     fn open(&mut self, page: usize) {
@@ -346,6 +354,7 @@ impl Settings {
             self.wallpaper = None;
             self.security = None;
             self.proxy = None;
+            self.network = None;
             self.scale.visible = false;
             self.brightness.visible = false;
             self.language.leave();
@@ -529,6 +538,7 @@ impl Client for Settings {
             || self.brightness.pending()
             || self.language.pending()
             || self.proxy.as_ref().is_some_and(proxy::Editor::pending)
+            || self.network.as_ref().is_some_and(|p| p.list.pending())
             || self.mouse.pending()
             || self
                 .security
@@ -631,12 +641,15 @@ impl Client for Settings {
             f.label(&title, 18., 20., BODY, width - 14., WINDOW_INK);
         }
         if !compact || !self.menu {
+            let heading = if self.page == ABOUT {
+                "About this device"
+            } else {
+                PAGES[self.page].0
+            };
+            #[cfg(feature = "sdk-preferences")]
+            let heading = self.network.as_ref().map_or(heading, |panel| panel.title);
             f.label(
-                self.labels.text(if self.page == ABOUT {
-                    "About this device"
-                } else {
-                    PAGES[self.page].0
-                }),
+                self.labels.text(heading),
                 sidebar + SP_3,
                 if compact { 49. } else { 43. },
                 SECTION,
@@ -647,6 +660,7 @@ impl Client for Settings {
             #[cfg(feature = "sdk-preferences")]
             let editing = self.schedules.is_some()
                 || self.proxy.is_some()
+                || self.network.is_some()
                 || self.security.is_some()
                 || self.wallpaper.is_some()
                 || self.scale.visible
@@ -685,6 +699,8 @@ impl Client for Settings {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &self.proxy {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
+                } else if let Some(panel) = &mut self.network {
+                    panel.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
             } else if let Some(list) = self.list() {
                 if page == USERS {
@@ -693,7 +709,7 @@ impl Client for Settings {
                     list.paint(f, i, sidebar, w - sidebar, busy, labels);
                     #[cfg(feature = "sdk-preferences")]
                     if page == NETWORK && !busy {
-                        proxy::link(f, i, sidebar, w - sidebar, labels);
+                        network::links(f, i, sidebar, w - sidebar, labels);
                     }
                 }
             } else if self.page == GENERAL {
@@ -774,6 +790,27 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == NETWORK && self.pending.is_none() && self.proxy.is_none() {
+            if let Some(panel) = &self.network {
+                match id {
+                    network::BACK | navigation::BACK => {
+                        self.error = None;
+                        i.focus = Action::Control(panel.entry);
+                        self.network = None;
+                        return;
+                    }
+                    navigation::FORWARD | network::DETAILS | network::VPN | proxy::OPEN => return,
+                    _ => {}
+                }
+            } else if let Some(panel) = network::Panel::open(id) {
+                self.menu = false;
+                self.error = None;
+                self.network = Some(panel);
+                i.focus = Action::None;
+                return;
+            }
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == NETWORK
             && self.pending.is_none()
@@ -1031,6 +1068,9 @@ impl Client for Settings {
             if let Some(editor) = &mut self.proxy {
                 device_changed |= editor.poll();
             }
+            if let Some(panel) = &mut self.network {
+                device_changed |= panel.list.poll();
+            }
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();
             }
@@ -1084,6 +1124,15 @@ impl Client for Settings {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.network.is_some()
+            && !self.menu
+            && i.focus != Action::Control(SEARCH)
+            && self.pending.is_none()
+            && matches!(key, Key::Named(NamedKey::Escape))
+        {
+            return self.activate(network::BACK, i);
         }
         #[cfg(feature = "sdk-preferences")]
         if let Some(editor) = &mut self.proxy {

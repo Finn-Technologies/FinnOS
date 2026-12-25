@@ -12,6 +12,21 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Details
+Network Details
+VPN
+WireGuard
+No VPN profiles
+Active
+Automatic
+Disabled
+Ethernet
+Not reported
+IPv4
+DNS
+Search domains
+IPv6
+Connect automatically
 Proxy
 Applies to new sessions.
 Manual
@@ -122,6 +137,25 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "No active Ethernet or Wi-Fi connection": ("Keine aktive Ethernet- oder WLAN-Verbindung", "Etkin Ethernet veya Wi-Fi bağlantısı yok"),
+    "Reading connection details…": ("Verbindungsdetails werden gelesen…", "Bağlantı ayrıntıları okunuyor…"),
+    "Reading VPN profiles…": ("VPN-Profile werden gelesen…", "VPN profilleri okunuyor…"),
+    "Cannot read VPN profiles.": ("VPN-Profile nicht lesbar.", "VPN profilleri okunamadı."),
+    "Invalid VPN response": ("Ungültige VPN-Antwort", "Geçersiz VPN yanıtı"),
+    "Inactive": ("Inaktiv", "Etkin değil"),
+    "Invalid connection details": ("Ungültige Verbindungsdetails", "Geçersiz bağlantı ayrıntıları"),
+    "Connection changed. Refresh to check.": ("Verbindung geändert. Bitte aktualisieren.", "Bağlantı değişti. Kontrol etmek için yenileyin."),
+    "IPv4 gateway": ("IPv4-Gateway", "IPv4 ağ geçidi"),
+    "IPv6 gateway": ("IPv6-Gateway", "IPv6 ağ geçidi"),
+    "IPv6 DNS": ("IPv6-DNS", "IPv6 DNS"),
+    "Automatic MTU": ("Automatische MTU", "Otomatik MTU"),
+    "MTU  %1": ("MTU  %1", "MTU  %1"),
+    "Configured IPv4": ("Konfigurierte IPv4-Adresse", "Yapılandırılan IPv4"),
+    "Configured gateway": ("Konfiguriertes Gateway", "Yapılandırılan ağ geçidi"),
+    "Configured DNS": ("Konfiguriertes DNS", "Yapılandırılan DNS"),
+    "Configured domains": ("Konfigurierte Domains", "Yapılandırılan alan adları"),
+    "Custom only": ("Nur eigene", "Yalnızca özel"),
+    "Auto DNS allowed": ("Auto-DNS erlaubt", "Otomatik DNS açık"),
     "Proxy mode": ("Proxy-Modus", "Proxy modu"),
     "Apply to clear the FinnOS proxy.": ("Zum Entfernen des FinnOS-Proxys anwenden.", "FinnOS proxy ayarını kaldırmak için uygulayın."),
     "Cannot read proxy settings.": ("Proxy-Einstellungen nicht lesbar.", "Proxy ayarları okunamadı."),

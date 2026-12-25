@@ -22,16 +22,6 @@ const APPLY: usize = OPEN + 5;
 const HTTP: usize = OPEN + 6;
 const CLEAR: usize = HTTP + 3;
 
-pub fn link(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Language) {
-    i.button(
-        f,
-        Area(left + SP_3, 400., width - SP_6, 36.),
-        OPEN,
-        labels.text("Proxy"),
-        false,
-    );
-}
-
 #[derive(Default)]
 pub struct Editor {
     loading: Option<Receiver<Result<Snapshot, &'static str>>>,

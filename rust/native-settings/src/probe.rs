@@ -58,8 +58,14 @@ fn capture(
     data: &[u8],
     timeout: Duration,
 ) -> io::Result<Vec<u8>> {
+    // nmcli converts profile names to the locale's codeset. With plain
+    // C, even its terse output loses non-ASCII characters as '?'.
+    let locale = match command.get_program().to_str() {
+        Some("nmcli" | "finn-vpn") => "C.UTF-8",
+        _ => "C",
+    };
     let mut child = command
-        .env("LC_ALL", "C")
+        .env("LC_ALL", locale)
         .env("NO_COLOR", "1")
         .stdin(input)
         .stdout(Stdio::piped())

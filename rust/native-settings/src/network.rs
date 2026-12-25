@@ -1,7 +1,39 @@
-//! Read-only kernel interface snapshot. Link state alone cannot establish
-//! Internet access or whether a connection is managed by NetworkManager.
+//! Keep the kernel interface snapshot independent of the NetworkManager
+//! and VPN subpages. Neither link nor profile activity proves Internet access.
 use crate::details::{Row, Snapshot};
 use std::net::IpAddr;
+#[cfg(feature = "sdk-preferences")]
+mod panels;
+#[cfg(feature = "sdk-preferences")]
+pub use panels::{links, Panel, BACK, DETAILS, VPN};
+
+// nmcli's terse mode escapes both colon and backslash in profile names.
+pub fn terse<const N: usize>(
+    line: &str,
+    invalid: &'static str,
+) -> Result<[String; N], &'static str> {
+    if N == 0 {
+        return Err(invalid);
+    }
+    let mut values = std::array::from_fn(|_| String::new());
+    let mut index = 0;
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some(c @ (':' | '\\')) => values[index].push(c),
+                _ => return Err(invalid),
+            },
+            ':' if index + 1 < N => index += 1,
+            c if c == ':' || c.is_control() => return Err(invalid),
+            c => values[index].push(c),
+        }
+    }
+    if index + 1 != N {
+        return Err(invalid);
+    }
+    Ok(values)
+}
 
 pub const SOURCE: crate::details::Source = crate::details::Source {
     read: crate::details::Reader::Rows(snapshot),

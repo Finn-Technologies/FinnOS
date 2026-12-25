@@ -1659,6 +1659,150 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
+def network_panels(client, desktop, env, root, helper, pause, changed):
+    """Run only finn-vpn list and modeled, read-only nmcli queries."""
+    from PIL import Image, ImageStat
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        raise RuntimeError("Pass the executable FinnOS tools/finn-vpn")
+    commands = root / "network-bin"
+    commands.mkdir()
+    config = root / ".config/finn/settings"
+    keep = config.read_bytes()
+    mode = root / "network-mode"
+    log = root / "network-actions"
+    log.touch()
+    mode.write_text("normal")
+    ip = commands / "ip"
+    ip.write_text("#!/bin/sh\n[ \"$*\" = '-brief address show' ] || exit 1\necho 'review0 UP 192.0.2.8/24'\n")
+    ip.chmod(0o700)
+    vpn = commands / "finn-vpn"
+    vpn.write_text("""#!/bin/sh
+set -eu
+test "$*" = list && test "$NMCLI" = "$HOME/network-bin/nmcli" || exit 1
+exec "$FINN_TEST_VPN" list
+""")
+    vpn.chmod(0o700)
+    fixture = commands / "nmcli"
+    fixture.write_text(r"""#!/bin/sh
+set -eu
+test "$LC_ALL" = C.UTF-8
+mode=$(cat "$HOME/network-mode")
+id=ce253b94-06d3-48ba-9cac-6714cd596ef4
+case "$*" in
+    '-t -e yes -f NAME,DEVICE,TYPE,UUID connection show --active')
+        echo active >>"$HOME/network-actions"
+        test "$mode" != empty || exit 0
+        test "$mode" != missing || exit 1
+        printf '%s:%s\n' 'Geschäft\: Nord\\West:review0:802-3-ethernet' "$id" ;;
+    "-t -e no -m multiline -f connection.id,connection.type,connection.uuid,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,ipv6.method,802-3-ethernet.mtu,802-11-wireless.mtu,GENERAL.DEVICES,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP4.DOMAIN,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS connection show uuid $id")
+        echo details >>"$HOME/network-actions"
+        device=review0
+        if test "$mode" = changed; then device=other0; fi
+        printf '%s\n' 'connection.id:Geschäft: Nord\West' "connection.uuid:$id" "GENERAL.DEVICES:$device"
+        cat <<'END'
+connection.type:802-3-ethernet
+connection.autoconnect:no
+ipv4.method:manual
+ipv4.addresses:192.0.2.89/24
+ipv4.gateway:192.0.2.1
+ipv4.dns:192.0.2.53
+ipv4.dns-search:dept.test,docs.test
+ipv4.ignore-auto-dns:yes
+ipv6.method:auto
+802-3-ethernet.mtu:1432
+END
+        if test "$mode" = normal; then
+            cat <<'END'
+IP4.ADDRESS[1]:192.0.2.8/24
+IP4.GATEWAY:192.0.2.1
+IP4.DNS[1]:192.0.2.54
+IP4.DNS[2]:192.0.2.55
+IP4.DOMAIN[1]:dept.test
+IP6.ADDRESS[1]:2001:db8::89/64
+IP6.GATEWAY:fe80::1
+IP6.DNS[1]:2001:db8::53
+END
+        fi ;;
+    '-t -f NAME,TYPE,ACTIVE connection show')
+        echo profiles >>"$HOME/network-actions"
+        test "$mode" != empty || exit 0
+        test "$mode" != missing || exit 1
+        printf '%s\n' 'Other:802-3-ethernet:yes' 'Campus\: staff:vpn:yes' 'Studio\\Review:vpn:no' \
+            'İstanbul:wireguard:no' 'Büro:vpn:no' '個人:wireguard:yes' ;;
+    *) echo unexpected >>"$HOME/network-actions"; exit 1 ;;
+esac
+""")
+    fixture.chmod(0o700)
+    private = dict(env, PATH=str(commands) + os.pathsep + env["PATH"],
+                   NMCLI=str(fixture), FINN_TEST_VPN=str(helper.resolve()))
+    expected = []
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def presented(pages="", rows=1):
+        # Refresh is absent while waiting for a helper. A settled loading
+        # caption is not a snapshot, even if the helper has already exited.
+        def ready(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                mono = frame.convert("L")
+
+                def text(box):
+                    return ImageStat.Stat(mono.crop(box)).stddev[0] > 6
+
+                visible = (text((522, 478, 662, 507)), text((702, 478, 842, 507)),
+                           text((875, 478, 1015, 507)))
+                return (visible == ("p" in pages, "n" in pages, True)
+                        and all(text((505, y, 1027, y + 45)) == (n < rows)
+                                for n, y in enumerate((233, 293, 353, 413))))
+        return ready
+
+    def step(name, action, reads="", state="normal", pages="", rows=1):
+        nonlocal previous
+        mode.write_text(state)
+        desktop.form_action(action)
+        expected.extend(reads.split())
+        wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                   f"No Network response for {name}")
+        pause(.35)
+        result = presented(pages, rows)
+        updated = changed(previous, (505, 225, 1027, 468), .15)
+        previous = desktop.still(name, lambda data: result(data) and updated(data))
+        if expected != log.read_text().splitlines() or keep != config.read_bytes():
+            raise RuntimeError(f"Unexpected commands or preference writes on {name}")
+        return previous
+
+    with process([client, "--page=network"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(.6)
+        previous = desktop.still("network", presented())
+        first = step("details", click(577, 584), "active details", pages="n", rows=4)
+        step("details-dns", key("PageDown"), pages="pn", rows=4)
+        step("details-mtu", click(762, 493), pages="p", rows=2)
+        step("details-previous", key("PageUp"), pages="pn", rows=4)
+        step("details-configured", key("F5"), "active details", "configured", "n", 4)
+        step("details-changed", click(943, 493), "active details", "changed")
+        step("details-empty", key("F5"), "active", "empty")
+        step("details-missing", key("F5"), "active", "missing")
+        restored = step("details-restored", key("F5"), "active details", pages="n", rows=4)
+        if changed(first, (505, 235, 1027, 468), .1)(restored):
+            raise RuntimeError("Connection details did not recover")
+        step("details-back", key("Escape"))
+        first = step("vpn", click(946, 584), "profiles", pages="n", rows=4)
+        step("vpn-next", key("PageDown"), pages="p")
+        step("vpn-missing", key("F5"), "profiles", "missing")
+        step("vpn-empty", key("F5"), "profiles", "empty")
+        restored = step("vpn-restored", key("F5"), "profiles", pages="n", rows=4)
+        if changed(first, (505, 235, 1027, 468), .1)(restored):
+            raise RuntimeError("VPN profiles did not recover")
+        step("vpn-back", click(733, 584))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("Settings did not close normally")
+        wait_until(lambda: not desktop.windows(), "Settings still mapped")
+    (desktop.destination / "network-commands.txt").write_text(log.read_text())
+
+
 def proxy_editor(client, desktop, env, root, helper, pause, changed):
     """Exercise a local user helper without configuring the running session."""
     from PIL import Image
@@ -2191,7 +2335,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False, bitmaps=False, proxy=None):
+           security=False, bitmaps=False, proxy=None, network=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -2230,6 +2374,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if network:
+            return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
+                                  network, pause, changed)
         if proxy:
             return proxy_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                 proxy, pause, changed)
@@ -2412,6 +2559,8 @@ if __name__ == "__main__":
                         help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",
                         help="exercise tools/finn-proxy in a temporary home without using a network")
+    parser.add_argument("--network-panels", type=Path, metavar="HELPER",
+                        help="check active connection details and tools/finn-vpn list with synthetic data")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -2428,7 +2577,7 @@ if __name__ == "__main__":
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
-                     args.security_editor, args.bitmap_formats, args.proxy_editor))) > 1:
+                     args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2445,4 +2594,5 @@ if __name__ == "__main__":
                    args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.language_editor,
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
-                   args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor)
+                   args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
+                   args.network_panels)
