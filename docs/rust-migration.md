@@ -591,8 +591,21 @@ presentation latency and sustained frame rate still need measurement.
   schedule and checks both directions, preserving start and end times,
   Eye Care, comments and unrelated preferences. Changing motion or
   accent alone leaves the schedule enabled.
-- [ ] Follow automatic dark-mode transitions in local time in the native
-  SDK. Use full Settings to configure schedules and Eye Care.
+- [x] Follow daily dark mode in local time on 64-bit Linux x86_64 and
+  AArch64. The SDK uses the user's complete schedule when a user file
+  exists, retaining fallback colors and motion. It includes the start
+  minute and excludes the end, including for overnight intervals.
+  If local time is unavailable it keeps the manual mode. The Linux
+  clock binding uses the system timezone rules. Other targets keep
+  manual mode. Use full Settings to configure schedules and Eye Care.
+- [x] Run `python3 tests/check-native-wayland.py BIN_DIR build/midnight --schedule-fixture`
+  and repeat with a separate output directory and `--dark --scale 2`.
+  A process-local timezone places midnight inside the test. Settings
+  and Calculator remain open, change together without rewriting the
+  settings file and follow a manual override. Both directions passed
+  on x86_64 and AArch64 under QEMU user mode. These runs used the GNU
+  C library. Other C libraries and installed timezone changes need
+  separate checks.
 - [x] On ARM64, test both directions of live scheme changes within a
   single process at 1280×832 and 2560×1664. The wallpaper stays on the
   theme chosen by the test compositor's command line. The window updates

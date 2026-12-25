@@ -1,6 +1,7 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
 #![deny(unsafe_code)]
 pub mod preferences;
+mod schedule;
 #[cfg(target_os = "linux")]
 mod wayland;
 use resvg::{tiny_skia::*, usvg};
@@ -68,16 +69,12 @@ pub struct Theme {
 }
 impl Theme {
     pub fn load() -> Self {
-        let mut theme = Self::default();
         let user = preferences::user_path();
-        for path in [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
+        let sources = [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
             .into_iter()
             .flatten()
-        {
-            if let Ok(data) = std::fs::read_to_string(path) {
-                theme.merge(&data);
-            }
-        }
+            .filter_map(|p| std::fs::read_to_string(p).ok());
+        let mut theme = Self::from_sources(sources, schedule::local_minute);
         if matches!(
             std::env::var("FINN_REDUCED_MOTION").as_deref(),
             Ok(v) if {
@@ -86,6 +83,23 @@ impl Theme {
             }
         ) {
             theme.reduced = true;
+        }
+        theme
+    }
+    fn from_sources(
+        sources: impl IntoIterator<Item = impl AsRef<str>>,
+        now: impl FnOnce() -> Option<u16>,
+    ) -> Self {
+        let mut theme = Self::default();
+        let mut schedule = None;
+        for data in sources {
+            // Preserve SDK fallback colors and motion. Like the installed
+            // desktop, take the whole schedule from the most specific file.
+            theme.merge(data.as_ref());
+            schedule = Some(schedule::DarkSchedule::parse(data.as_ref()));
+        }
+        if let Some(schedule) = schedule {
+            theme.dark = schedule.resolve(theme.dark, now);
         }
         theme
     }
@@ -436,6 +450,18 @@ pub mod window;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn user_times_replace_the_system_schedule_without_losing_the_accent() {
+        let system =
+            "dark_schedule=1\ndark_start=500\ndark_end=700\naccent=#ffaa00\nreduced_motion=1";
+        let theme = |user| Theme::from_sources([system, user], || Some(600));
+        assert!(Theme::from_sources([system], || Some(600)).dark);
+        assert!(!theme("dark_schedule=1").dark);
+        let manual = theme("dark=0");
+        assert!(!manual.dark && manual.reduced);
+        assert_eq!(manual.accent, Some(0xffffaa00));
+        assert!(theme("dark_schedule=1\ndark_start=0\ndark_end=601").dark);
+    }
     #[test]
     fn user_preferences_overlay_system_without_losing_valid_accent() {
         let mut t = Theme::default();

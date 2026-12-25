@@ -94,6 +94,12 @@ Exercise the output picker, mute, volume and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.
 
+Check scheduled themes in Settings and Calculator with
+`python3 check-native-wayland.py bin midnight --schedule-fixture`.
+Run it again with a different output directory and `--dark --scale 2` to
+check the opposite transition. The test adjusts only the clients' timezone
+and waits for local midnight, about 22 seconds after launch.
+
 Use a disposable session for interactive testing. The Settings client
 can edit user preferences, change the default audio level and ask the
 installed user broker to open other pages.

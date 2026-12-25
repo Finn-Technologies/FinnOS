@@ -587,7 +587,61 @@ with (root / "calls").open("a") as log:
     print("Verified output switch, volume, mute, hot-unplug and id reuse with a private fixture")
 
 
-def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False):
+def schedule_fixture(bin_dir, desktop, env, root, dark):
+    """Cross midnight in a private process timezone without changing the host clock."""
+    from PIL import Image, ImageStat
+
+    prefs = root / ".config/finn/settings"
+    start, end = (1200, 0) if dark else (0, 420)
+    original = (f"dark={int(not dark)}\ndark_schedule=1\ndark_start={start}\n"
+                f"dark_end={end}\neye_schedule=1\nother=preserve\n")
+    prefs.write_text(original)
+    stamp = prefs.stat().st_mtime_ns
+    # POSIX TZ gives the amount to add to local civil time to obtain UTC.
+    midnight = int(time.time()) + 22
+    offset = (midnight + 43200) % 86400 - 43200
+    h, rem = divmod(abs(offset), 3600)
+    m, s = divmod(rem, 60)
+    clients = dict(env, TZ=f"FST{'-' if offset < 0 else '+'}{h:02}:{m:02}:{s:02}")
+
+    def both(expected):
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as img:
+                frame = img.convert("L")
+            # Exposed sidebar of Settings and the Calculator keypad.
+            levels = [ImageStat.Stat(frame.crop(rect)).mean[0]
+                      for rect in ((298, 265, 423, 612), (480, 320, 790, 649))]
+            return all(level < 95 if expected else level > 165 for level in levels)
+        return visible
+
+    with contextlib.ExitStack() as stack:
+        settings = stack.enter_context(process([bin_dir / "finn-settings-native"], clients))
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], clients))
+        wait_until(lambda: len(desktop.windows()) == 2, "Expected both scheduled clients")
+        desktop.capture("schedule-before", both(dark))
+        if time.time() >= midnight:
+            raise RuntimeError("Missed the initial schedule window")
+        time.sleep(max(0, midnight - time.time()))
+        desktop.capture("schedule-after", both(not dark))
+        if (prefs.read_text() != original or prefs.stat().st_mtime_ns != stamp):
+            raise RuntimeError("Scheduled transition wrote the shared preferences")
+        manual = prefs.with_name("manual")
+        manual.write_text(f"dark={int(dark)}\ndark_schedule=0\n")
+        manual.replace(prefs)
+        desktop.capture("schedule-manual", both(dark))
+        desktop.act(click(810, 166))
+        if calc.wait(timeout=30):
+            raise RuntimeError("Scheduled Calculator exited abnormally")
+        desktop.expect(focused=True)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Scheduled Settings exited abnormally")
+        wait_until(lambda: not desktop.windows(), "Scheduled surface leaked")
+    print("Verified local midnight, unchanged settings and manual override in both clients")
+
+
+def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False, schedule=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -626,6 +680,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if schedule:
+            return schedule_fixture(bin_dir, desktop, env, root, dark)
         if audio:
             return sound_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if broker:
@@ -751,6 +807,8 @@ if __name__ == "__main__":
                         help="check Settings routes with a private finn-session-rs and test registry")
     parser.add_argument("--sound-fixture", action="store_true",
                         help="exercise output switching with simulated WirePlumber devices")
+    parser.add_argument("--schedule-fixture", action="store_true",
+                        help="check a live local midnight transition in both clients")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
                         help="minimum seconds between input and capture on slow emulators")
@@ -759,8 +817,9 @@ if __name__ == "__main__":
         parser.error("Use an unprivileged Linux review account")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
-    if args.sound_fixture and (args.qt_compositor or args.session_broker):
-        parser.error("--sound-fixture runs separately from the Qt and broker reviews")
+    if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.qt_compositor,
+                     args.session_broker))) > 1:
+        parser.error("Run the sound, schedule, Qt and broker reviews separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
             if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
@@ -772,4 +831,5 @@ if __name__ == "__main__":
                 parser.error("Specify a capture directory or --qt-compositor")
             args.output.mkdir(parents=True, exist_ok=True)
             review(args.bin_dir.resolve(), args.output, args.dark, Path(runtime), args.scale, args.settle,
-                   args.session_broker.resolve() if args.session_broker else None, args.sound_fixture)
+                   args.session_broker.resolve() if args.session_broker else None,
+                   args.sound_fixture, args.schedule_fixture)
