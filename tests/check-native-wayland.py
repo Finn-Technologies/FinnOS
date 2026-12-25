@@ -365,7 +365,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 pause(1.3)
             desktop.act(click(650, 465))
             pause(1.3)
-            desktop.capture("route-power", changed(general, (502, 292, 1028, 493), 1))
+            # Keep the hovered Power row out of the General comparison.
+            differs = changed(general, (502, 292, 1028, 410), 1)
+            power = desktop.capture("route-power", differs)
+            # Delegated launches must never become entries in native history.
+            desktop.act(dict(action="pointer", x=320, y=436), key("Ctrl+["))
+            desktop.capture("route-back", lambda frame: not differs(frame))
+            desktop.act(key("Ctrl+]"))
+            pause(1.3)
+            left_power = changed(power, (502, 230, 1028, 290), 1)
+            desktop.capture("route-forward", lambda frame: differs(frame) and not left_power(frame))
             desktop.act(click(720, 539))
             received("power")
             desktop.act(click(1020, 186))
@@ -562,6 +571,13 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         pause(1.3)
         detail = (502, 230, 1028, 390)
         sound = desktop.capture("sound", changed(about, detail, 2))
+        # The same process must present both prior pages, independently of
+        # the toolbar hover and sidebar transitions.
+        for x, label, reference in ((890, "back", about), (922, "forward", sound)):
+            differs = changed(reference, detail, 1)
+            desktop.act(click(x, 186))
+            pause(1.3)
+            desktop.capture(label, lambda frame: not differs(frame))
         desktop.act(click(330, 247), dict(action="type", text="abo"))
         pause(0.6)
         # A focused search box alone also changes the JPEG. Wait for the

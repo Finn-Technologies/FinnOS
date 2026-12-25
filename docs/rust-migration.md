@@ -230,6 +230,8 @@ The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
 the missing-app error, keyboard navigation, retry, six General links,
 eight full-settings buttons, two aliases and invalid arguments.
+The test returns from Power to General and forward again by keyboard,
+checking page content and the exact launch list to catch replayed requests.
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
@@ -307,6 +309,14 @@ Battery changes, adapter events and sleep require hardware.
   exact same name and ID or make the sequence atomic.
 
 ### Keyboard and history
+
+- [x] Settings keeps up to 32 native page visits in each window. Back and
+  Forward appear beside the window controls after the first page change.
+  Ctrl+[ and Ctrl+] (or the corresponding Super shortcuts) and dedicated
+  Back and Forward keys navigate without repeating a broker request.
+  Direct launches start without history. A new destination drops the
+  forward branch. The Wayland review compares About and Sound before
+  and after pointer navigation. It excludes transient toolbar highlights.
 
 - [x] Settings search supports Home, End, Left, Right, Shift selection,
   Delete, Backspace, Ctrl+A and an inline clear button. Ctrl+F selects

@@ -6,6 +6,7 @@ mod details;
 mod display;
 mod facts;
 mod general;
+mod navigation;
 mod network;
 mod power;
 mod probe;
@@ -134,6 +135,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
 struct Settings {
     facts: Facts,
     page: usize,
+    history: navigation::History,
     audio: sound::Sound,
     lists: [Option<details::List>; PAGES.len()],
     hostname: String,
@@ -148,6 +150,7 @@ impl Settings {
         Self {
             facts: Facts::read(),
             page: ABOUT,
+            history: navigation::History::default(),
             audio: sound::Sound::default(),
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: String::new(),
@@ -371,6 +374,7 @@ impl Client for Settings {
                 WINDOW_INK,
             );
             let busy = self.pending.is_some();
+            self.history.paint(f, i, w, busy);
             if let Some(list) = self.list() {
                 list.paint(f, i, sidebar, w - sidebar, busy);
             } else if self.page == GENERAL {
@@ -411,6 +415,16 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        if matches!(id, navigation::BACK | navigation::FORWARD) {
+            if self.pending.is_none() {
+                if let Some(page) = self.history.take(self.page, id) {
+                    self.error = None;
+                    self.open(page);
+                    i.focus = Action::None;
+                }
+            }
+            return;
+        }
         if id == search::CLEAR {
             self.search.clear();
             i.focus = Action::Control(SEARCH);
@@ -463,6 +477,7 @@ impl Client for Settings {
         let id = link.unwrap_or(id);
         self.error = None;
         if is_native(id) && !more {
+            self.history.visit(self.page, id);
             self.open(id);
             i.focus = Action::None;
             return;
@@ -494,6 +509,10 @@ impl Client for Settings {
         true
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
+        if let Some(action) = navigation::shortcut(key, i) {
+            self.activate(action, i);
+            return;
+        }
         if i.shortcut {
             if matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")) {
                 self.menu = true;
@@ -765,6 +784,73 @@ mod tests {
         s.activate(button, &mut i);
         assert_eq!(s.page, POWER);
         assert!(s.pending.is_none());
+    }
+    #[test]
+    fn page_navigation_resets_search_and_cannot_repeat_a_session_request() {
+        use navigation::{BACK, FORWARD};
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        // A deep link opens directly, with no synthesized About visit.
+        s.open(APPEARANCE);
+        s.key(&Key::Named(NamedKey::BrowserBack), &mut i);
+        assert_eq!(s.page, APPEARANCE);
+        s.activate(GENERAL, &mut i);
+        s.key(&Key::Character("about".into()), &mut i);
+        let (tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        s.activate(BACK, &mut i);
+        assert_eq!(s.page, GENERAL);
+        tx.send(Err("Service unavailable".into())).unwrap();
+        assert!(s.poll());
+        assert!(s.error.is_some());
+        i.shortcut = true;
+        s.key(&Key::Character("[".into()), &mut i);
+        assert_eq!(s.page, APPEARANCE);
+        assert!(!s.menu && s.error.is_none() && s.search.text().is_empty());
+        assert_eq!(i.focus, Action::None);
+        s.key(&Key::Character("]".into()), &mut i);
+        assert_eq!(s.page, GENERAL);
+        i.shortcut = false;
+        s.key(&Key::Named(NamedKey::BrowserBack), &mut i);
+        s.key(&Key::Named(NamedKey::BrowserForward), &mut i);
+        assert_eq!(s.page, GENERAL);
+        s.activate(BACK, &mut i);
+        s.activate(ABOUT, &mut i);
+        s.activate(FORWARD, &mut i);
+        assert_eq!(s.page, ABOUT);
+        assert!(s.pending.is_none());
+    }
+    #[test]
+    fn history_targets_respect_compact_menu_and_window_controls() {
+        let mut r = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.activate(APPEARANCE, &mut i);
+        for (w, scale) in [(360., 1.), (620., 1.25), (800., 2.)] {
+            let mut f = r
+                .frame(
+                    (w * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            s.paint(&mut f, &mut i, w, 480.);
+            assert_eq!(i.hit(w - 150., 20.), Action::Control(navigation::BACK));
+            assert_eq!(i.hit(w - 118., 20.), Action::None);
+            assert_eq!(i.hit(w - 82., 20.), Action::Maximize);
+            s.activate(navigation::BACK, &mut i);
+            s.paint(&mut f, &mut i, w, 480.);
+            assert_eq!(i.hit(w - 150., 20.), Action::None);
+            assert_eq!(i.hit(w - 118., 20.), Action::Control(navigation::FORWARD));
+            if w < 620. {
+                s.activate(MENU, &mut i);
+                s.paint(&mut f, &mut i, w, 480.);
+                assert_eq!(i.hit(w - 118., 20.), Action::Drag);
+                s.key(&Key::Named(NamedKey::Escape), &mut i);
+            }
+            s.activate(navigation::FORWARD, &mut i);
+        }
     }
     #[test]
     fn appearance_uses_live_theme_and_disables_controls_while_saving() {
