@@ -595,8 +595,8 @@ and cached networks. List reads pass `--rescan no`, never ask for credentials
 and keep distinct security modes separate. Bluetooth reads the default
 controller with `bluetoothctl` and separately requests paired and connected
 devices. Unknown, off and unavailable states are distinct. Both pages use
-the same Refresh and paging controls as Display. Use full Settings for
-Bluetooth discovery and pairing, new Wi-Fi profiles and credential entry.
+the same Refresh and paging controls as Display. Bluetooth pairing, new
+Wi-Fi profiles and credential entry remain outside the native preview.
 
 The Wi-Fi switch shows the network name when exactly one adapter is
 connected and the cache marks just one named access point in use.
@@ -662,6 +662,25 @@ service over private buses. The duplicate name on the next page kept
 its own address. Clicking the unpaired row sent no command. The eight
 German light and Turkish dark Sway frame pairs matched across 360×480
 and 800×500. No physical devices were queried.
+
+Choose **Scan** to request Bluetooth discovery for five seconds. The
+button requires a powered controller with an unambiguous idle state
+and a readable cache. Settings checks the controller address, power
+and discovery status again before starting the request. During the
+scan, repeated clicks and F5 cannot start another read. The session
+ends when the helper exits. Settings sends no request to stop another
+scan, pair a device or change discoverability. If BlueZ reports
+that discovery is still active, refresh to check again.
+
+The command is `bluetoothctl --timeout 5 scan on`, with an eight-second
+limit on the process. On a private bus, BlueZ 5.82 clients on both
+architectures exited with status zero even when the service rejected
+`StartDiscovery`. Settings checks for the explicit start response and
+reads the lists again. A rejection, missing response or inconsistent
+readback raises a warning. The list can contain older cached devices.
+There is no claim that a scan found a particular device. Verify actual
+radio timing, client disconnect cleanup, simultaneous discovery and
+controller replacement during a request on installed systems.
 
 Before sending a command, Settings checks the address, alias, pairing
 and connection against `bluetoothctl info`. Connect also requires an
@@ -846,13 +865,28 @@ two pages, an unpaired connection, a cached namesake, a malformed or
 unavailable cache, renamed and forgotten devices, external changes and
 an unconfirmed request. The capture check waits for the active switch
 as well as the rows when returning from a read-only controller.
-German 1× and Turkish 2× runs produced 76 matching frame pairs on
-x86_64 and emulated ARM64, with four matching command traces.
+In the scan check, a new unpaired device appears on page two.
+Space repeats the scan. The fixture also exercises a rejected request
+with a zero exit code, a missing acknowledgment, a process failure,
+adapter changes before and after the command, an external discovery
+and a controller with no discovery state. German 1× and Turkish 2× runs
+on x86_64 and emulated AArch64 matched across 98 frame pairs and four
+pairs of command traces.
 Separately, Sway runs used both architectures' real BlueZ 5.82 clients
 on private buses with simulated devices. One service fixture persisted
 the connected flag across queries. The other reported success without
 updating that flag, which produced the expected warning. All ten
 compact and wide frame pairs matched, including keyboard activation.
+
+For discovery, the simulated service accepted or rejected the actual
+client's request. Test code added a new unpaired device during one
+request. The service kept its active flag set until the fixture cleared
+it. The page accepted no duplicate request during the scan or while
+the service reported discovery in progress. Fourteen compact and wide
+frame pairs matched on both targets. With a deliberately stalled scan
+helper, the client ended the process, read the controller again and
+accepted F5. Including that read, recovery took nine seconds on x86_64
+and ten on emulated AArch64.
 
 The broker review supplies temporary command fixtures. Images named
 `fixture-*` show test data. The capture checks wait for the expected row

@@ -742,6 +742,19 @@ with (root / "calls").open("a") as f:
 if args == ["show"]:
     address = "02:00:00:00:01:00" if mode == "swapped" else "02:00:00:00:00:00"
     print(f"Controller {address} (public)\n Alias: Test adapter\n Powered: yes")
+    if mode != "unknown":
+        print(" Discovering: " + ("yes" if mode == "active" else "no"))
+elif args == ["--timeout", "5", "scan", "on"]:
+    if mode == "rejected":
+        # BlueZ 5.82 can time out with status zero after this rejection.
+        print("Failed to start discovery: org.bluez.Error.Rejected")
+    elif mode == "missing":
+        print("SetDiscoveryFilter success")
+    elif mode == "exit":
+        sys.exit(1)
+    else:
+        print("Discovery started")
+        (root / "mode").write_text("swapped" if mode == "removed" else "cached")
 elif args == ["devices", "Paired"]:
     for n in range(1, 5):
         print(f"Device 02:00:00:00:00:0{n} Headphones")
@@ -847,11 +860,43 @@ else:
             pause(.4)
             if calls() != previous:
                 raise RuntimeError("A cache-only device exposed a connection action")
+        scan = click(960, 539)
+        command = "--timeout 5 scan on"
+
+        def inactive():
+            previous = calls()
+            desktop.form_action(scan)
+            pause(.4)
+            if calls() != previous:
+                raise RuntimeError("An inactive controller accepted a discovery request")
+
+        inactive()
+        mode.write_text("unknown")
+        step("unknown", key("F5"), False)
+        inactive()
+        mode.write_text("normal")
+        step("scan-ready", key("F5"), False)
+        expected.append(command)
+        step("scan", scan, False)
+        step("scan-result", key("PageDown"), True, read=False, cached=True)
+        for case in ("rejected", "missing", "exit", "removed"):
+            mode.write_text(case)
+            expected.append(command)
+            step("scan-" + case, key("Space"), False, warning=True)
+        # The page now shows the replacement. Reject another change
+        # before sending, then reject an already active external scan.
+        mode.write_text("normal")
+        step("scan-stale", scan, False, warning=True)
+        mode.write_text("active")
+        step("scan-busy", scan, False, warning=True)
+        inactive()
+        mode.write_text("normal")
+        step("scan-reset", key("F5"), False)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Bluetooth Settings exited abnormally")
     (desktop.destination / "device-commands.txt").write_text(log.read_text())
-    print("Verified Bluetooth pairing checks, controller identity, paging, keyboard and readback")
+    print("Verified Bluetooth pairing, identity, paging, scan requests, rejection and discovery state")
 
 
 def settings_routes(broker, client, desktop, env, root, pause, changed):

@@ -241,6 +241,70 @@ pub fn current() -> Option<Power> {
     controller(&bluez(&["show"]).ok()?).ok()?.1
 }
 
+fn discovering(text: &str) -> Option<bool> {
+    let mut fields = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Discovering:"))
+        .map(str::trim);
+    match (fields.next(), fields.next()) {
+        (Some("yes"), None) => Some(true),
+        (Some("no"), None) => Some(false),
+        _ => None,
+    }
+}
+
+const FAILED: &str = "Could not scan for Bluetooth devices.";
+const UNCONFIRMED: &str = "Bluetooth scan unconfirmed. Refresh to check.";
+
+fn discovery_result(output: &[u8]) -> Result<(), &'static str> {
+    // bluetoothctl 5.82 also exits zero after a rejected StartDiscovery
+    // when --timeout expires. Require a single explicit acknowledgment.
+    let mut started = 0;
+    for line in output.split(|b| *b == b'\n').map(<[u8]>::trim_ascii) {
+        if line.starts_with(b"Failed to start discovery") {
+            return Err(FAILED);
+        }
+        if line == b"Discovery started" {
+            started += 1;
+        }
+    }
+    (started == 1).then_some(()).ok_or(UNCONFIRMED)
+}
+
+fn discover(expected: &Power) -> Result<(), &'static str> {
+    let text = bluez(&["show"])?;
+    if !expected.on
+        || controller(&text)?.1.as_ref() != Some(expected)
+        || discovering(&text) != Some(false)
+    {
+        return Err("Radio changed. Review the latest status.");
+    }
+    // The client owns one short BlueZ discovery session. Let it exit
+    // instead of trying to stop another application's discovery.
+    let output = probe::bytes(
+        Command::new("bluetoothctl").args(["--timeout", "5", "scan", "on"]),
+        Duration::from_secs(8),
+    )
+    .map_err(|_| FAILED)?;
+    discovery_result(&output)
+}
+
+pub fn request_scan(expected: Power) -> Reading {
+    let result = discover(&expected);
+    let scan = snapshot();
+    let warning = result.err().or_else(|| {
+        let confirmed = scan.as_ref().is_ok_and(|(rows, power)| {
+            power.as_ref() == Some(&expected)
+                && matches!(
+                    rows.first().map(|row| &row.title),
+                    Some(Cell::BluetoothDiscovery { .. })
+                )
+        });
+        (!confirmed).then_some(UNCONFIRMED)
+    });
+    Reading { scan, warning }
+}
+
 pub fn snapshot() -> Scan {
     let (adapter, power) = controller(&bluez(&["show"])?)?;
     let mut rows = vec![adapter];
@@ -250,12 +314,16 @@ pub fn snapshot() -> Scan {
         if let (Some(expected), Ok(items)) = (&power, &mut list) {
             // A missing or malformed auxiliary list must not remove the
             // paired devices. Never mix rows across a controller change.
-            if let Ok(cache) = bluez(&["devices"]) {
-                let _ = append_cached(items, &cache);
-            }
-            if current().as_ref() != Some(expected) {
+            let cache = bluez(&["devices"]).and_then(|text| append_cached(items, &text));
+            let text = bluez(&["show"])?;
+            let (mut adapter, observed) = controller(&text)?;
+            if observed.as_ref() != Some(expected) {
                 return Err("Radio changed. Review the latest status.");
             }
+            if let (Ok(()), Some(active)) = (cache, discovering(&text)) {
+                adapter.title = Cell::BluetoothDiscovery { active };
+            }
+            rows[0] = adapter;
         }
         match list {
             Ok(items) if !items.is_empty() => rows.extend(items),
@@ -275,6 +343,46 @@ pub fn snapshot() -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_requires_an_unambiguous_state_and_explicit_acknowledgment() {
+        assert_eq!(
+            discovering("Alias: Discovering: yes\n Discovering: no"),
+            Some(false)
+        );
+        assert_eq!(discovering("Discovering: yes"), Some(true));
+        for state in [
+            "",
+            "Discovering:",
+            "Discovering: unknown",
+            "Discovering: no\nDiscovering: no",
+            "Discovering: no\nDiscovering: yes",
+        ] {
+            assert_eq!(discovering(state), None);
+        }
+        assert!(
+            discovery_result(b"SetDiscoveryFilter success\nDiscovery started\r\n[CHG] Device")
+                .is_ok()
+        );
+        assert_eq!(
+            discovery_result(b"Failed to start discovery: org.bluez.Error.Rejected"),
+            Err(FAILED)
+        );
+        assert_eq!(
+            discovery_result(b"SetDiscoveryFilter success"),
+            Err(UNCONFIRMED)
+        );
+        for text in [
+            "",
+            "SetDiscoveryFilter success",
+            "Failed to start discovery: org.bluez.Error.Rejected",
+            "[NEW] Device 02:00:00:00:00:01 Discovery started",
+            "Discovery started\nFailed to start discovery: org.bluez.Error.Failed",
+            "Discovery started\nDiscovery started",
+        ] {
+            assert!(discovery_result(text.as_bytes()).is_err());
+        }
+    }
+
     #[test]
     fn cached_peers_cannot_replace_filtered_entries_or_acquire_actions() {
         let original = || {

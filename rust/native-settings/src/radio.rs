@@ -1,4 +1,4 @@
-//! Explicit radio power, Wi-Fi scan and paired Bluetooth connection requests.
+//! Explicit radio power, discovery and paired Bluetooth connection requests.
 //! Only a fresh, matching adapter and state can authorize the command.
 use crate::{bluetooth, details::Row, probe, wifi};
 
@@ -20,6 +20,7 @@ pub enum Request {
     Power(Power),
     Device(Power, bluetooth::Device),
     WifiScan(Power, String),
+    BluetoothScan(Power),
 }
 
 pub struct Reading {
@@ -36,6 +37,9 @@ impl Kind {
         let expected = match request {
             Some(Request::WifiScan(power, name)) if matches!(self, Self::Wifi) => {
                 return wifi::request_scan(power, &name);
+            }
+            Some(Request::BluetoothScan(power)) if matches!(self, Self::Bluetooth) => {
+                return bluetooth::request_scan(power);
             }
             Some(Request::Device(power, device)) if matches!(self, Self::Bluetooth) => {
                 return device.change(power);

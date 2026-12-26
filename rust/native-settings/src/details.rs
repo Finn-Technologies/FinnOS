@@ -23,6 +23,7 @@ const DISCONNECT: usize = CONNECT + PAGE;
 const END_DEVICE: usize = DISCONNECT + PAGE;
 const SCAN: usize = 370;
 const END_SCAN: usize = SCAN + PAGE;
+const BLUETOOTH_SCAN: usize = END_SCAN;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
 pub struct Stat {
@@ -104,7 +105,9 @@ pub fn is_connection_target(id: usize) -> bool {
 }
 
 pub fn is_radio_target(id: usize) -> bool {
-    matches!(id, TURN_ON | TURN_OFF) || is_connection_target(id) || (SCAN..END_SCAN).contains(&id)
+    matches!(id, TURN_ON | TURN_OFF | BLUETOOTH_SCAN)
+        || is_connection_target(id)
+        || (SCAN..END_SCAN).contains(&id)
 }
 
 #[cfg(feature = "sdk-preferences")]
@@ -150,6 +153,7 @@ pub struct List {
     power: Option<Power>,
     warning: Option<&'static str>,
     restore_switch: bool,
+    restore_scan: bool,
     restore_device: Option<String>,
     restore_refresh: bool,
     offset: usize,
@@ -230,6 +234,7 @@ impl List {
             power: None,
             warning: None,
             restore_switch: false,
+            restore_scan: false,
             restore_device: None,
             restore_refresh: false,
             offset: 0,
@@ -276,6 +281,7 @@ impl List {
         self.power = None;
         self.warning = None;
         self.restore_switch = matches!(request, Some(Request::Power(_)));
+        self.restore_scan = matches!(request, Some(Request::BluetoothScan(_)));
         self.restore_device = match &request {
             Some(Request::Device(_, peer)) => Some(peer.address.clone()),
             Some(Request::WifiScan(_, name)) => Some(name.clone()),
@@ -402,6 +408,16 @@ impl List {
         })
     }
 
+    fn scan_controller(&self) -> Option<&Power> {
+        if !matches!(self.source.read, Reader::Radio(Kind::Bluetooth)) || self.pending.is_some() {
+            return None;
+        }
+        let adapter = self.data.as_ref()?.as_ref().ok()?.first()?;
+        self.power.as_ref().filter(|power| {
+            power.on && matches!(adapter.title, Cell::BluetoothDiscovery { active: false })
+        })
+    }
+
     pub fn activate(&mut self, id: usize) {
         match id {
             REFRESH => self.refresh(),
@@ -412,6 +428,11 @@ impl List {
                     if power.on == (id == TURN_OFF) {
                         self.start(Some(Request::Power(power.clone())));
                     }
+                }
+            }
+            BLUETOOTH_SCAN => {
+                if let Some(power) = self.scan_controller() {
+                    self.start(Some(Request::BluetoothScan(power.clone())));
                 }
             }
             _ if (SCAN..END_SCAN).contains(&id) => {
@@ -496,6 +517,7 @@ impl List {
             .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
+            None if self.restore_scan => "Scanning for Bluetooth devices…",
             None if self.restore_device.is_some()
                 && matches!(self.source.read, Reader::Radio(Kind::Wifi)) =>
             {
@@ -669,7 +691,12 @@ impl List {
         } else if std::mem::take(&mut self.restore_refresh) {
             i.focus = Action::Control(REFRESH);
         }
+        let scan = self.scan_controller().is_some();
         if self.pending.is_none() {
+            if self.restore_scan && scan && !busy && i.focus == Action::None {
+                i.focus = Action::Control(BLUETOOTH_SCAN);
+            }
+            self.restore_scan = false;
             self.restore_switch = false;
             self.restore_device = None;
         }
@@ -696,20 +723,26 @@ impl List {
             }
         }
         if !busy {
-            let width = if self.extra.is_some() { w - 144. } else { w };
+            // Keep the scan area separate even when discovery becomes
+            // unavailable. Repeated clicks must never open full Settings.
+            let extra = matches!(self.source.read, Reader::Radio(Kind::Bluetooth))
+                .then_some((BLUETOOTH_SCAN, "Scan"))
+                .or(self.extra);
+            let width = if extra.is_some() { w - 144. } else { w };
             let mut more = labels.text(self.source.more);
-            if self.extra.is_some() && f.measure(more, BODY) > width - SP_6 {
+            if extra.is_some() && f.measure(more, BODY) > width - SP_6 {
                 more = labels.text("Open Settings");
             }
             i.button(f, Area(x, 355., width, 36.), MORE, more, false);
-            if let Some((id, label)) = self.extra {
-                i.button(
-                    f,
-                    Area(x + width + SP_2, 355., 136., 36.),
-                    id,
-                    labels.text(label),
-                    false,
-                );
+            if let Some((id, label)) = extra {
+                let area = Area(x + width + SP_2, 355., 136., 36.);
+                let enabled = id != BLUETOOTH_SCAN || scan;
+                #[cfg(feature = "sdk-preferences")]
+                i.button_enabled(f, area, id, labels.text(label), false, enabled);
+                #[cfg(not(feature = "sdk-preferences"))]
+                if enabled {
+                    i.button(f, area, id, labels.text(label), false);
+                }
             }
         }
     }
@@ -918,6 +951,43 @@ mod tests {
         assert_eq!(paint(&mut list, false, 151.).1, Action::None);
         list.activate(SCAN + 1);
         assert!(list.pending.is_none());
+    }
+
+    #[test]
+    fn only_an_idle_powered_bluetooth_controller_offers_discovery() {
+        let mut list = List::new(crate::bluetooth::SOURCE);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut target = |list: &mut List, busy| {
+            let mut input = Input::default();
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, &mut input, 0., 360., busy, Language::German);
+            input.hit(280., 373.)
+        };
+        for (active, on) in [(true, true), (false, false), (false, true)] {
+            let row = Row {
+                title: Cell::BluetoothDiscovery { active },
+                state: (if on { "On" } else { "Off" }).into(),
+                detail: "Test adapter".into(),
+            };
+            list.power = Some(Power {
+                adapters: vec!["02:00:00:00:00:01".into()],
+                on,
+            });
+            list.data = Some(Ok(vec![row]));
+            assert_eq!(target(&mut list, true), Action::None);
+            if on && !active {
+                assert_eq!(target(&mut list, false), Action::Control(BLUETOOTH_SCAN));
+            } else {
+                assert_eq!(target(&mut list, false), Action::None);
+                list.activate(BLUETOOTH_SCAN);
+                assert!(list.pending.is_none());
+            }
+            list.data.as_mut().unwrap().as_mut().unwrap()[0].title = "Bluetooth".into();
+            assert_eq!(target(&mut list, false), Action::None);
+            list.activate(BLUETOOTH_SCAN);
+            assert!(list.pending.is_none());
+        }
     }
 
     #[test]

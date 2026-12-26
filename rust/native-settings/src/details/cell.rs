@@ -14,6 +14,9 @@ pub enum Cell {
     Percent(u32),
     Measures(&'static str, Vec<f64>),
     Joined(&'static str, Vec<Cell>),
+    BluetoothDiscovery {
+        active: bool,
+    },
     Bluetooth(crate::bluetooth::Device),
     #[cfg(feature = "sdk-preferences")]
     Saved(Box<crate::network::Profile>),
@@ -62,6 +65,11 @@ impl Cell {
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
             Self::Percent(level) => Cow::Owned(lang.percent(level)),
+            Self::BluetoothDiscovery { active } => Cow::Borrowed(lang.text(if *active {
+                "Bluetooth scan active"
+            } else {
+                "Bluetooth"
+            })),
             Self::Bluetooth(device) if device.connected && device.paired => {
                 Cow::Owned(format!("{}  ·  {}", lang.text("Paired"), device.address))
             }
