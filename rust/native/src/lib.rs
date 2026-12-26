@@ -255,6 +255,10 @@ impl Renderer {
                 include_bytes!("../../ui/icons/language-skill.svg"),
             ),
             ("Profile", avatar::PROFILE.as_bytes()),
+            (
+                "ChevronRight",
+                include_bytes!("../../ui/icons/chevron-right.svg"),
+            ),
             ("Power", include_bytes!("../../ui/icons/power.svg")),
             #[cfg(has_folder_icon)]
             (
@@ -670,11 +674,12 @@ mod tests {
     #[test]
     fn figma_assets_and_colors_are_present() {
         let r = Renderer::new().unwrap();
-        assert_eq!(r.icons.len(), 18 + usize::from(cfg!(has_folder_icon)));
+        assert_eq!(r.icons.len(), 19 + usize::from(cfg!(has_folder_icon)));
         for (&name, tree) in &r.icons {
             let expected = match name {
                 "Info" => 15.,
                 "Language" => 46.,
+                "ChevronRight" => 36.,
                 "Power" | "Folder" => 24.,
                 "Profile" => 60.,
                 "Intelligence" => 72.,

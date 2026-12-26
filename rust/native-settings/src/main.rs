@@ -1205,6 +1205,12 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == USERS && self.pending.is_none() && !self.menu {
+            if users::directory::handles(id) {
+                if let Some(list) = self.list() {
+                    list.account_action(id, i);
+                }
+                return;
+            }
             if id == users::directory::CLEAR && self.edit_accounts(search::Search::clear) {
                 i.focus = Action::Control(users::directory::FILTER);
                 return;
@@ -1544,7 +1550,21 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == USERS && !self.menu && self.pending.is_none() && !i.shortcut {
+            if matches!(key, Key::Named(NamedKey::Escape))
+                && i.focus != Action::Control(SEARCH)
+                && self
+                    .list()
+                    .is_some_and(|list| list.account_action(users::directory::CLOSE, i))
+            {
+                return;
+            }
             if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+                if *k == NamedKey::F5 && users::directory::handles(id) {
+                    // A new snapshot can put another user under the same
+                    // row index, even if the read finishes before repaint.
+                    i.focus = Action::Control(details::REFRESH);
+                    return self.activate(details::REFRESH, i);
+                }
                 if id == users::directory::FILTER && *k == NamedKey::Escape {
                     self.edit_accounts(search::Search::clear);
                     i.focus = Action::None;
@@ -1553,7 +1573,9 @@ impl Client for Settings {
                 if users::avatar::navigate(*k, i) {
                     return;
                 }
-                if *k == NamedKey::Space && users::avatar::choice(id).is_some() {
+                if *k == NamedKey::Space
+                    && (users::avatar::choice(id).is_some() || users::directory::handles(id))
+                {
                     return self.activate(id, i);
                 }
             }

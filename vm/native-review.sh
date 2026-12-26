@@ -242,8 +242,12 @@ On a separate test installation with six or more visible accounts,
 open General → Users. Filter by part of a name or username. Check that
 the signed-in card remains on page one, the count excludes it and the
 other rows follow the filter. Check Page Down and Page Up, clearing,
-Escape and F5. With five or fewer accounts the field and its query
-should disappear. Keep real account lists out of test captures.
+Escape and F5. Click a row with a chevron. Check its username, numeric
+ID and account type. Page Down should stay in the detail. Escape or
+the close icon should restore the same filtered row. Reopen it using
+Space and Enter. F5 should close the detail and reload the list.
+With five or fewer accounts the field and its query should disappear.
+Keep real account lists out of test captures.
 Compatibility uses a separate private socket to check session flags,
 paging and executable discovery when the broker lacks that command.
 The FinnIntelligence check returns to General after the full-page handoff.

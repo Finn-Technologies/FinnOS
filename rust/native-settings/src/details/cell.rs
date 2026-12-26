@@ -8,6 +8,7 @@ pub enum Cell {
     Literal(String),
     Label(&'static str),
     CurrentUser,
+    Account(crate::users::Identity),
     #[cfg(feature = "sdk-preferences")]
     Button(&'static str, usize, &'static str),
     Format(&'static str, String),
@@ -63,6 +64,7 @@ impl Cell {
             Self::Literal(value) => Cow::Borrowed(value),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             Self::CurrentUser => Cow::Borrowed(lang.text("You")),
+            Self::Account(account) => Cow::Owned(account.summary(lang)),
             #[cfg(feature = "sdk-preferences")]
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),

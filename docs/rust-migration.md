@@ -1757,6 +1757,15 @@ field to reset it. Page Up and Page Down navigate the results. F5 applies
 the query to the new list. If the field disappears the query clears too.
 The pinned SDK retains the original paged list.
 
+Select another account with a click, Enter or Space to see its username,
+numeric user ID and account type. The chevron and close icon come from
+the existing FinnOS artwork. The compact detail replaces the list in
+the same space. Press Escape or click the close icon to restore the
+filter, page and row focus. Page keys have no effect inside the detail.
+F5 dismisses the selection and refreshes the snapshot. A row cannot
+open again until the new list is drawn. These details use the same
+public data as the list. Use **Open full user settings** to manage accounts.
+
 For the reference, Qt 6.8.2 loaded the existing AccountsPage on Linux
 with a synthetic controller. Both x86_64 and emulated ARM64 returned the
 expected names for accented text, a login, a shared surname, a Japanese
@@ -1768,6 +1777,14 @@ paging. Refresh exercised lists of one, five, six and eight accounts.
 All 35 English, German and Turkish captures matched between targets,
 including the localized edit menu and the single-account empty state.
 The release builds also passed the broker and avatar checks below.
+
+For the detail view, 63 more frame pairs matched across the two targets
+in English, German and Turkish. The private test seats opened rows by
+pointer and keyboard, resized the window with a selection, and reloaded
+after the selected synthetic entry disappeared. Aligned captures showed
+the same username and user ID at 360×480 and 800×500. The English filter
+and clipboard regression added 15 matching pairs. No real account list
+was captured. Check the installed session and its account policy separately.
 
 The account filter uses FinnSearchField's compact size, input surface
 and tinted icons. Comparing aligned interiors of the unfocused light

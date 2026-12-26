@@ -305,6 +305,10 @@ impl List {
         self.restore_refresh = false;
         self.offset = 0;
         #[cfg(feature = "sdk-preferences")]
+        if let Some(directory) = &mut self.directory {
+            directory.invalidate();
+        }
+        #[cfg(feature = "sdk-preferences")]
         self.items.clear();
         let read = self.source.read.clone();
         std::thread::spawn(move || {
@@ -402,8 +406,26 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub fn account_action(&mut self, id: usize, i: &mut Input) -> bool {
+        let (Some(directory), Some(Ok(rows)), None) =
+            (&mut self.directory, &self.data, &self.pending)
+        else {
+            return false;
+        };
+        directory.activate(id, rows, i)
+    }
+
+    fn account_detail(&self) -> bool {
+        #[cfg(feature = "sdk-preferences")]
+        if let Some(directory) = &self.directory {
+            return directory.detail_open();
+        }
+        false
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn avatar_visible(&self) -> bool {
-        self.offset == 0 && !self.pending() && self.account_palette()
+        self.offset == 0 && !self.pending() && self.account_palette() && !self.account_detail()
     }
 
     fn page_size(&self) -> usize {
@@ -464,6 +486,19 @@ impl List {
     }
 
     pub fn activate(&mut self, id: usize) {
+        // A selection must always belong to the last painted page. A key
+        // repeat can arrive before a paging or refresh redraw.
+        #[cfg(feature = "sdk-preferences")]
+        if matches!(id, PREVIOUS | NEXT) {
+            if self.account_detail() {
+                return;
+            }
+            if (id == PREVIOUS && self.offset > 0) || (id == NEXT && self.has_next()) {
+                if let Some(directory) = &mut self.directory {
+                    directory.invalidate();
+                }
+            }
+        }
         match id {
             REFRESH => self.refresh(),
             PREVIOUS => self.offset = self.offset.saturating_sub(self.page_size()),
@@ -578,11 +613,12 @@ impl List {
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
             #[cfg(feature = "sdk-preferences")]
             Some(Ok(rows)) if self.directory.is_some() => {
-                if let Some(directory) = &self.directory {
+                let end = self.offset + self.page_size();
+                if let Some(directory) = &mut self.directory {
                     directory.paint(
                         f,
                         i,
-                        (rows, self.offset..self.offset + self.page_size()),
+                        (rows, self.offset..end),
                         Area(x, top, w, 278.),
                         busy,
                         labels,
@@ -780,8 +816,12 @@ impl List {
         };
         let cell = (w - 12.) / 3.;
         for (index, (id, label, enabled)) in [
-            (PREVIOUS, "Previous", self.offset > 0),
-            (NEXT, "Next", self.has_next()),
+            (
+                PREVIOUS,
+                "Previous",
+                self.offset > 0 && !self.account_detail(),
+            ),
+            (NEXT, "Next", self.has_next() && !self.account_detail()),
             (REFRESH, "Refresh", self.pending.is_none()),
         ]
         .into_iter()

@@ -55,6 +55,30 @@ fn policy(defs: &str) -> AccountPolicy {
     policy
 }
 
+/// Read-only facts from the public account snapshot. Keep the login and
+/// numeric ID separate from localized captions and derived group badges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Identity {
+    username: String,
+    uid: u32,
+    kind: &'static str,
+    admin_group: bool,
+    primary: bool,
+}
+
+impl Identity {
+    pub fn summary(&self, labels: crate::i18n::Language) -> String {
+        let mut parts = vec![self.username.as_str(), labels.text(self.kind)];
+        if self.admin_group {
+            parts.push(labels.text("Admin group"));
+        }
+        if self.primary {
+            parts.push(labels.text("Primary"));
+        }
+        parts.join(" · ")
+    }
+}
+
 fn rows(
     passwd: &str,
     groups: Option<&str>,
@@ -104,25 +128,21 @@ fn rows(
             } else {
                 a.full_name
             };
-            let mut parts = vec![if a.is_managed { "Managed" } else { "Local" }];
-            if a.is_admin || admin_gids.contains(&a.gid) {
-                parts.push("Admin group");
-            }
-            if a.is_primary {
-                parts.push("Primary");
-            }
             let state = if current {
                 Cell::CurrentUser
             } else {
                 Cell::Label("")
             };
-            let detail = std::iter::once(Cell::Literal(a.username))
-                .chain(parts.into_iter().map(Cell::Label))
-                .collect();
             Some(Row {
                 title: title.into(),
                 state,
-                detail: Cell::Joined(" · ", detail),
+                detail: Cell::Account(Identity {
+                    username: a.username,
+                    uid: a.uid,
+                    kind: if a.is_managed { "Managed" } else { "Local" },
+                    admin_group: a.is_admin || admin_gids.contains(&a.gid),
+                    primary: a.is_primary,
+                }),
             })
         })
         .collect()

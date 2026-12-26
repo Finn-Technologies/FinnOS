@@ -165,6 +165,7 @@ Users
 Accounts
 Filter accounts
 No other accounts yet
+Username
 FinnIntelligence
 Power
 Compatibility
@@ -510,6 +511,9 @@ NATIVE = {
     "Wireless charging": ("Kabelloses Laden", "Kablosuz şarj"),
     "Multiple sources": ("Mehrere Stromquellen", "Birden çok kaynak"),
     "Admin group": ("Administratorgruppe", "Yönetici grubu"),
+    "User ID": ("Benutzer-ID", "Kullanıcı kimliği"),
+    "Account type": ("Kontotyp", "Hesap türü"),
+    "Manage accounts in full Settings.": ("Konten in den vollständigen Einstellungen verwalten.", "Hesapları tam Ayarlar uygulamasında yönetin."),
     "Local": ("Lokal", "Yerel"),
     "Managed": ("Verwaltet", "Yönetilen"),
     "No local user accounts found": ("Keine lokalen Benutzerkonten gefunden", "Yerel kullanıcı hesabı bulunamadı"),
