@@ -699,6 +699,23 @@ PY
         expect_copy askyZ
         echo 'Verified grouped typing, selection recovery, paste, redo and branching after undo'
 
+        # Holding a paste chord must not insert copies or cancel the
+        # transfer. A repeating Cut must not consume the trailing Z.
+        wtype 'abc' -M ctrl -k a -k Insert -m ctrl
+        expect_offer abc
+        wtype 'XZ' -k Left -M shift -P Insert -s 1400 -p Insert -m shift
+        wtype -M ctrl -k a -m ctrl
+        expect_copy XabcZ
+        wtype -k End -k Left -M shift -k Left -k Left -k Left -P Delete -s 1400 -p Delete -m shift
+        expect_offer abc
+        wtype -M ctrl -k a -m ctrl
+        expect_copy XZ
+        wtype -k End -k Left -M shift -k Delete -m shift
+        expect_offer XZ
+        wtype -M ctrl -k a -m ctrl
+        expect_copy X
+        echo 'Verified held Insert and Delete shortcuts and unselected forward deletion'
+
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
             region="252,230 226x30"
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850

@@ -1277,6 +1277,18 @@ impl<C: Client> ApplicationHandler for App<C> {
             None
         };
         let stamp = gesture::Stamp(now, press_time);
+        let alternate = match &event {
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                let command = self.input.alternate(&event.logical_key, self.modifiers);
+                // A held key must not cancel an outstanding paste or
+                // delete the text following a successful cut.
+                if event.repeat && command.is_some() {
+                    return;
+                }
+                command
+            }
+            _ => None,
+        };
         #[cfg(target_os = "linux")]
         if matches!(
             event,
@@ -1313,7 +1325,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 shortcut::resolve(&mut event.logical_key, event.physical_key, self.modifiers);
             }
         }
-        let menu_redraw = match self.edit_event(&event, &win) {
+        let menu_redraw = match self.edit_event(&event, &win, alternate) {
             edit::Route::Consumed => return,
             edit::Route::Redraw => true,
             edit::Route::Forward => false,
@@ -1544,7 +1556,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                         i.focus != prev || cancelled
                     }
                     ref key => {
-                        self.client.key(key, i);
+                        if let Some(index) = alternate {
+                            i.alternate_key(&mut self.client, index);
+                        } else {
+                            self.client.key(key, i);
+                        }
                         true
                     }
                 }

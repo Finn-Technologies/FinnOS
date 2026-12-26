@@ -56,6 +56,52 @@ impl Input {
 
 const SHORTCUTS: [&str; 4] = ["x", "c", "v", "a"];
 const HINTS: [&str; 4] = ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"];
+const CUT: usize = 0;
+const COPY: usize = 1;
+const PASTE: usize = 2;
+
+impl Input {
+    /// Only editors that have opted into the edit menu claim these
+    /// keys. Leave other clients and modified word deletion alone.
+    pub(super) fn alternate(&self, key: &Key, mods: ModifiersState) -> Option<usize> {
+        let index = match key {
+            Key::Named(NamedKey::Delete) if mods == ModifiersState::SHIFT => CUT,
+            Key::Named(NamedKey::Insert) if mods == ModifiersState::CONTROL => COPY,
+            Key::Named(NamedKey::Insert) if mods == ModifiersState::SHIFT => PASTE,
+            _ => return None,
+        };
+        self.fields.editor(self.visible_focus())?;
+        Some(index)
+    }
+
+    // Use the client's own validation, selection and paste limits.
+    // Restore the real modifiers before processing another event.
+    fn invoke(&mut self, client: &mut impl Client, index: usize) {
+        let modifiers = (self.shortcut, self.shift);
+        self.shortcut = true;
+        self.shift = false;
+        client.key(&Key::Character(SHORTCUTS[index].into()), self);
+        (self.shortcut, self.shift) = modifiers;
+    }
+
+    pub(super) fn alternate_key(&mut self, client: &mut impl Client, index: usize) {
+        let Some(field) = self
+            .fields
+            .editor(self.visible_focus())
+            .and_then(|f| f.current(client))
+        else {
+            return;
+        };
+        if index == PASTE || (field.state == EditState::Selected && self.can_copy()) {
+            self.invoke(client, index);
+        } else if index == CUT && field.state != EditState::Selected {
+            // Like the Qt field, Shift+Delete without a selection
+            // deletes forward. Never discard a selection we can't offer.
+            client.key(&Key::Named(NamedKey::Delete), self);
+        }
+    }
+}
+
 // FinnContextMenu uses four 30px rows, a 9px divider, 2px gaps and
 // 6px insets. Measure the captions before laying out the shortcuts.
 const HEIGHT: f32 = 149.;
@@ -90,17 +136,17 @@ impl Menu {
     }
 
     pub(super) fn offer(&mut self, available: bool) -> bool {
-        if self.enabled[2] == available {
+        if self.enabled[PASTE] == available {
             return false;
         }
         // An owner change must not arm Paste under a stationary pointer.
-        if self.pointer.and_then(|p| self.row_at(p)) == Some(2) {
+        if self.pointer.and_then(|p| self.row_at(p)) == Some(PASTE) {
             self.pointer = None;
         }
-        self.enabled[2] = available;
+        self.enabled[PASTE] = available;
         if !available {
             for current in [&mut self.pressed, &mut self.keyboard] {
-                if *current == Some(2) {
+                if *current == Some(PASTE) {
                     *current = None;
                 }
             }
@@ -359,7 +405,12 @@ impl<C: Client> App<C> {
 
     /// Route only input events through the open menu. Lifecycle events
     /// still reach the normal resize, focus, redraw and close handlers.
-    pub(super) fn edit_event(&mut self, event: &WindowEvent, win: &Window) -> Route {
+    pub(super) fn edit_event(
+        &mut self,
+        event: &WindowEvent,
+        win: &Window,
+        alternate: Option<usize>,
+    ) -> Route {
         let cursor = content_point(self.cursor, self.fit);
         if matches!(
             event,
@@ -414,7 +465,15 @@ impl<C: Client> App<C> {
             }
             WindowEvent::MouseInput { button, state, .. } => menu.mouse(cursor, *button, *state),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
-                menu.key(&event.logical_key, self.input.shortcut, event.repeat)
+                if let Some(index) = alternate {
+                    if menu.enabled[index] {
+                        Response::Invoke(index)
+                    } else {
+                        Response::Stay
+                    }
+                } else {
+                    menu.key(&event.logical_key, self.input.shortcut, event.repeat)
+                }
             }
             WindowEvent::MouseWheel { .. } => Response::Close,
             // The IME is disconnected for the duration of the menu.
@@ -448,19 +507,11 @@ impl<C: Client> App<C> {
                 .editor(self.input.visible_focus())
                 .and_then(|field| field.current(&mut self.client))
                 != Some(field)
-                || (index == 2 && !self.text_offered())
+                || (index == PASTE && !self.text_offered())
             {
                 return Route::Redraw;
             }
-            // Use the client's existing command path, including form
-            // validation, selection ownership and paste limits. Restore
-            // the actual seat modifiers before processing another event.
-            let i = &mut self.input;
-            let modifiers = (i.shortcut, i.shift);
-            i.shortcut = true;
-            i.shift = false;
-            self.client.key(&Key::Character(SHORTCUTS[index].into()), i);
-            (i.shortcut, i.shift) = modifiers;
+            self.input.invoke(&mut self.client, index);
         }
         Route::Redraw
     }
@@ -491,7 +542,7 @@ impl Menu {
         {
             return false;
         }
-        *self = Self::new(field, self.anchor, self.enabled[2], input.can_copy());
+        *self = Self::new(field, self.anchor, self.enabled[PASTE], input.can_copy());
         true
     }
 }
@@ -660,6 +711,86 @@ mod tests {
         assert_eq!(menu.key(&Key::Character("a".into()), true, false), Stay);
         client.0 = None;
         assert!(selected.current(&mut client).is_none());
+    }
+
+    #[test]
+    fn alternate_chords_belong_only_to_the_visible_editor() {
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let field = field(true, true);
+        let insert = Key::Named(NamedKey::Insert);
+        let delete = Key::Named(NamedKey::Delete);
+        let ctrl = ModifiersState::CONTROL;
+        let shift = ModifiersState::SHIFT;
+        i.focus = Action::Control(field.id);
+        assert_eq!(i.alternate(&insert, ctrl), None);
+        i.edit_labels(field.labels);
+        let line = TextLine::new(&frame, 30., LABEL, "abc", 0..3);
+        i.register_editor(field.area, field.id, line, true);
+        assert_eq!(i.alternate(&insert, ctrl), Some(COPY));
+        assert_eq!(i.alternate(&insert, shift), Some(PASTE));
+        assert_eq!(i.alternate(&delete, shift), Some(CUT));
+        assert_eq!(i.alternate(&delete, ctrl), None);
+        for mods in [
+            ModifiersState::empty(),
+            ModifiersState::SUPER,
+            ctrl | shift,
+            shift | ModifiersState::ALT,
+        ] {
+            assert_eq!(i.alternate(&insert, mods), None);
+            assert_eq!(i.alternate(&delete, mods), None);
+        }
+        i.inactive = true;
+        assert_eq!(i.alternate(&insert, shift), None);
+        i.inactive = false;
+        i.focus = Action::Control(70);
+        assert_eq!(i.alternate(&delete, shift), None);
+    }
+
+    #[test]
+    fn alternate_cut_preserves_unavailable_selections_and_restores_modifiers() {
+        struct Field(Option<EditState>, Vec<(Key, bool, bool)>);
+        impl Client for Field {
+            fn paint(&mut self, _: &mut Frame, _: &mut Input, _: f32, _: f32) {}
+            fn activate(&mut self, _: usize, _: &mut Input) {}
+            fn key(&mut self, key: &Key, i: &mut Input) {
+                self.1.push((key.clone(), i.shortcut, i.shift));
+            }
+            fn edit_state(&mut self, _: usize, _: EditState) -> Option<EditState> {
+                self.0
+            }
+        }
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let field = field(true, false);
+        i.edit_labels(field.labels);
+        i.focus = Action::Control(field.id);
+        i.shift = true;
+        let line = TextLine::new(&frame, 30., LABEL, "abc", 0..3);
+        i.register_editor(field.area, field.id, line, false);
+        let mut client = Field(Some(EditState::Selected), Vec::new());
+        i.alternate_key(&mut client, CUT);
+        assert!(client.1.is_empty());
+        i.clipboard_available = true;
+        i.alternate_key(&mut client, CUT);
+        assert_eq!((i.shortcut, i.shift), (false, true));
+        client.0 = Some(EditState::Filled);
+        i.alternate_key(&mut client, CUT);
+        i.alternate_key(&mut client, COPY);
+        i.alternate_key(&mut client, PASTE);
+        client.0 = None;
+        i.alternate_key(&mut client, PASTE);
+        assert_eq!(
+            client.1,
+            [
+                (Key::Character("x".into()), true, false),
+                (Key::Named(NamedKey::Delete), false, true),
+                (Key::Character("v".into()), true, false),
+            ]
+        );
+        assert_eq!((i.shortcut, i.shift), (false, true));
     }
 
     #[test]

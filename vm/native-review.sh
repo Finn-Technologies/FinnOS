@@ -141,6 +141,10 @@ Press End and then Ctrl+A, Shift+F10 and Ctrl+C in rapid succession.
 Paste into a separate scratch field to confirm that the entire query
 was copied. Reverse the selection with End before opening the menu
 again and check that Copy stays disabled.
+With the menu closed, use Ctrl+Insert to copy a selection. Move to
+the middle of some text and hold Shift+Insert. Check for one insertion.
+Select that insertion and hold Shift+Delete. Check the surrounding
+text and paste the cut selection in a separate scratch field.
 
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.

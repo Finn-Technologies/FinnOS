@@ -704,10 +704,10 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
     def shortcut(letter):
         return key("Ctrl+" + letter)
 
-    def check(expected, *actions):
+    def check(expected, *actions, transfer=None):
         # Check each new offer even if undo restores a previous value.
         before = count_in(log, ".set_selection(")
-        desktop.act(*actions, shortcut(copy))
+        desktop.act(*actions, key(transfer) if transfer else shortcut(copy))
         wait(lambda: count_in(log, ".set_selection(") > before,
              f"{layout} failed to offer {expected!r}")
         focus(reader_id, READER_TITLE)
@@ -742,8 +742,19 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
         # Escape clears the query and the final Copy has no selection.
         check(query + "1", key("End"), key("Shift+F10"), shortcut(copy),
               key("Escape"), shortcut(select))
+        # Named keys are independent of the active layout. Exercise
+        # both the focused editor and the open menu with a real offer.
+        check(query + "1", transfer="Ctrl+Insert")
+        check(query + "1", key("Shift+F10"), transfer="Ctrl+Insert")
+        check(query + "1", transfer="Shift+Delete")
+        receives = count_in(log, ".receive(")
+        desktop.act(dict(action="type", text="2"), key("Shift+Insert"))
+        wait(lambda: count_in(log, ".receive(") > receives,
+             f"{layout} Shift+Insert did not request the clipboard")
+        pause(0.4)
+        check("2" + query + "1", shortcut(select))
     print(f"Verified {layout} Calculator Copy and Settings typing, Find, Select All, "
-          "undo, redo and edit menu Copy")
+          "undo, redo, edit menu Copy, Ctrl+Insert, Shift+Delete and Shift+Insert")
 
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,

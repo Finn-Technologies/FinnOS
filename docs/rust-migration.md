@@ -2325,6 +2325,23 @@ devices with the installed compositor.
   requesting a transition to observing the final frame across four opens
   and four closes went from 145 to 129 ms on x86_64 and 338 to 183 ms on
   emulated ARM64. These small samples include input and capture overhead.
+- [x] In a native Settings text field, try Ctrl+Insert to copy,
+  Shift+Insert to paste and Shift+Delete to cut. These Linux shortcuts
+  use the same offer, validation, length limit and undo history as the
+  menu. The SDK only claims the exact chords in a focused editor that
+  registered text actions. With no selection, Shift+Delete deletes
+  forward in the field and Cut stays disabled in the menu. Without a
+  copy provider a selected range is preserved. A held shortcut invokes
+  its command once.
+
+  On isolated Linux seats the Qt 6.8.2 Settings search field copied
+  `one`, pasted after `onetwo` and offered `e` after cutting the last
+  letter. The native field previously offered nothing and ended at
+  `onetw`. On x86_64 and emulated ARM64, the release client now ends
+  at `onetwoon` and the reader received `e`. The layout check reads
+  back the exact UTF-8 after each transfer across six layouts.
+  The Sway check holds Shift+Insert and Shift+Delete with text on
+  both sides of the caret.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests bytes only on the shortcut or menu action, on a
