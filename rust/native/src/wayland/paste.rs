@@ -23,6 +23,13 @@ use wayland_client::{
 const TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_REQUEST: usize = 64 * 1024;
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReadState {
+    Pending,
+    Complete,
+    Rejected,
+}
+
 pub(super) struct Transfer {
     target: usize,
     limit: usize,
@@ -47,28 +54,50 @@ impl Transfer {
         ))
     }
 
-    fn poll(&mut self, now: Instant) -> Poll<Option<String>> {
+    fn drain(&mut self, now: Instant) -> ReadState {
         if now >= self.expires {
-            return Poll::Ready(None);
+            return ReadState::Rejected;
         }
         let mut buffer = [0; 4096];
         loop {
             let count = buffer.len().min(self.limit - self.bytes.len() + 1);
             match self.stream.read(&mut buffer[..count]) {
-                Ok(0) => {
-                    let result = String::from_utf8(std::mem::take(&mut self.bytes))
-                        .ok()
-                        .filter(|s| !s.is_empty());
-                    return Poll::Ready(result);
-                }
+                Ok(0) => return ReadState::Complete,
                 Ok(n) if self.bytes.len() + n <= self.limit => {
                     self.bytes.extend_from_slice(&buffer[..n])
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Poll::Pending,
-                _ => return Poll::Ready(None),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return ReadState::Pending,
+                _ => return ReadState::Rejected,
             }
         }
     }
+
+    fn poll(&mut self, now: Instant) -> Poll<Option<String>> {
+        match self.drain(now) {
+            ReadState::Pending => Poll::Pending,
+            ReadState::Rejected => Poll::Ready(None),
+            ReadState::Complete => Poll::Ready(
+                String::from_utf8(std::mem::take(&mut self.bytes))
+                    .ok()
+                    .filter(|s| !s.is_empty()),
+            ),
+        }
+    }
+}
+
+// A single-use owner can finish writing and clear the selection before
+// our next frame. Preserve only an already complete reply on withdrawal.
+// A replacement offer always cancels, as does an incomplete transfer.
+// Delivery still checks the deadline, focus and field constraints.
+fn selection_changed(transfer: &mut Option<Transfer>, withdrawn: bool, now: Instant) {
+    if withdrawn
+        && transfer
+            .as_mut()
+            .is_some_and(|t| t.drain(now) == ReadState::Complete)
+    {
+        return;
+    }
+    *transfer = None;
 }
 
 fn rank(mime: &str) -> Option<usize> {
@@ -191,7 +220,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
         match event {
             Event::DataOffer { id } => receiver.announced = Some(Offer { id, mime: None }),
             Event::Selection { id } => {
-                receiver.transfer = None;
+                selection_changed(&mut receiver.transfer, id.is_none(), Instant::now());
                 receiver.selection = receiver
                     .announced
                     .take()
@@ -246,6 +275,48 @@ impl Dispatch<WlDataOffer, ()> for Events {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn withdrawn_offer_preserves_only_a_finished_reply() {
+        let now = Instant::now();
+        for (eof, withdrawn) in [(true, true), (false, true), (true, false), (false, false)] {
+            let (incoming, mut writer) = Transfer::new(25, 4, now).unwrap();
+            writer.write_all(b"old").unwrap();
+            let mut transfer = Some(incoming);
+            assert_eq!(transfer.as_mut().unwrap().poll(now), Poll::Pending);
+            writer.write_all(b"!").unwrap();
+            if eof {
+                writer.shutdown(std::net::Shutdown::Write).unwrap();
+            }
+            selection_changed(&mut transfer, withdrawn, now);
+            if eof && withdrawn {
+                let mut kept = transfer.unwrap();
+                assert_eq!(kept.target, 25);
+                assert_eq!(kept.poll(now), Poll::Ready(Some("old!".into())));
+            } else {
+                assert!(transfer.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn single_use_sources_are_subject_to_the_same_limits() {
+        let now = Instant::now();
+        for bytes in [b"".as_slice(), b"\xff", b"12345", b"late"] {
+            let (incoming, mut writer) = Transfer::new(25, 4, now).unwrap();
+            writer.write_all(bytes).unwrap();
+            drop(writer);
+            let mut transfer = Some(incoming);
+            selection_changed(&mut transfer, true, now);
+            if bytes == b"12345" {
+                assert!(transfer.is_none());
+            } else {
+                let at = if bytes == b"late" { now + TIMEOUT } else { now };
+                assert_eq!(transfer.unwrap().poll(at), Poll::Ready(None));
+            }
+        }
+    }
+
     #[test]
     fn only_plain_utf8_text_is_accepted() {
         assert_eq!(rank("text/plain;charset=UTF-8"), Some(0));

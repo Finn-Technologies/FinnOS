@@ -1936,15 +1936,25 @@ devices with the installed compositor.
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests bytes only on the shortcut or menu action, on a
   single seat. It waits for a complete transfer without blocking the
-  window. Settings leaves
-  the text and selection intact on empty, malformed, multiline, control
-  or oversized input. The two-second timeout, a new selection, further
-  editing or loss of focus cancels a pending paste.
+  window. Settings leaves the text and selection intact on empty,
+  malformed, multiline, control or oversized input. The two-second
+  timeout, a replacement selection, further editing or loss of focus
+  cancels a pending paste.
   Add `--settings-paste` to the clipboard check to exercise replacement,
   rejection and cancellation with a slow owner, including the menu.
-  A one-shot owner that clears the seat before delivery can cancel
-  the paste. On Sway, `wl-copy --paste-once` sent its bytes, but the
-  field kept the old selection for both triggers on both architectures.
+  A single-use owner can clear the seat immediately after writing and
+  closing its descriptor. On withdrawal, a nonblocking read must reach
+  EOF within the byte limit. An open writer still cancels the paste.
+  The receiver rechecks the deadline and focus before delivery.
+
+  On a private Sway seat, `wl-copy --paste-once` sent the sample once
+  in every trial. Before the fix, the old selection survived all four
+  Ctrl+V and four menu attempts per architecture. The updated builds
+  inserted the expected sample in all 16 attempts on x86_64 and
+  emulated ARM64. Each check appended a character and used a separate
+  clipboard reader. The private compositor test also distinguishes
+  closing the writer before destroying its source from destroying a
+  source that still holds its writer open.
   The pinned standalone SDK lacks the receive API. Its Settings build
   keeps copy and cut.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.

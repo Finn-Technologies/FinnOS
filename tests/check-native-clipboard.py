@@ -1046,6 +1046,13 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     desktop.act(dict(action="key", chord="Ctrl+Shift+C"))
                     wait_checked(lambda: count_in(term_err, ".set_selection(") > prior,
                                  "Terminal did not publish the selected search match")
+                    # WAYLAND_DEBUG logs the request before GTK flushes it.
+                    # Keep focus until the compositor sends the new offer
+                    # back to its owner, or a slow client can lose the seat
+                    # before its request is processed.
+                    wait_checked(lambda: ".selection(wl_data_offer" in
+                                 term_err.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
+                                 "Terminal did not receive the compositor's search match offer")
                     focus_window(reader_id, READER_TITLE)
                     wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                                  "Reader did not receive the search match offer")
@@ -1295,7 +1302,7 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     def chord(value):
                         return dict(action="key", chord=value)
 
-                    def paste(source, expected, select="Ctrl+A", hold=None, *, menu=False):
+                    def paste(source, expected, select="Ctrl+A", hold=None, *, menu=False, once=False):
                         focus_window(reader_id, READER_TITLE)
                         reader.claim(source)
                         wait_checked(lambda: reader.status()["has_source"],
@@ -1303,6 +1310,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                         sent = reader.status()["sends"]
                         if hold and reader.cmd("HOLD_NEXT") != "HOLDING":
                             raise RuntimeError("Cannot defer clipboard completion")
+                        if once and reader.cmd("RETIRE_NEXT") != "RETIRING":
+                            raise RuntimeError("Cannot arm a single-use owner")
                         focus_window(settings_id, "Settings")
                         # Collapse any previous Ctrl+A selection first.
                         desktop.act(chord("End"), chord(select))
@@ -1320,6 +1329,9 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                         desktop.act(chord("Enter" if menu else "Ctrl+V"))
                         wait_checked(lambda: reader.status()["sends"] == sent + 1,
                                      "Settings did not request the selection")
+                        if once:
+                            wait_checked(lambda: not reader.status()["has_source"],
+                                         "One-shot owner did not close after sending")
                         if hold:
                             if hold == "focus":
                                 focus_window(reader_id, READER_TITLE)
@@ -1362,7 +1374,10 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     paste("Türkçe", "Türkçe")
                     paste("Café", "Café", menu=True)
                     paste("discard", "Café", hold="owner", menu=True)
-                    print("Verified Settings paste by shortcut and menu, cancellation, size limit and timeout")
+                    paste("Olé", "Olé", once=True)
+                    paste("Öykü", "Öykü", menu=True, once=True)
+                    print("Verified Settings paste by shortcut and menu, single-use owners, "
+                          "cancellation, size limit and timeout")
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: reader.status()["offer"] == 0, "Settings clipboard survived exit")
             print("Verified Settings search selection, cut, copy and ownership cleanup")

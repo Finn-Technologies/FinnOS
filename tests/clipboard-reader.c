@@ -81,6 +81,7 @@ struct client {
     uint32_t cancelled_count;
     uint32_t send_count;
     bool hold_next;
+    bool retire_next;
     int held_fd;
 
     uint32_t destroyed_sources[MAX_DESTROYED_SOURCES];
@@ -367,6 +368,17 @@ static void track_destroyed_source(struct client *c, uint32_t id) {
         c->destroyed_source_count = MAX_DESTROYED_SOURCES - 1;
     }
     c->destroyed_sources[c->destroyed_source_count++] = id;
+}
+
+static void retire_source(struct client *c) {
+    if (c->active_source_id == 0) return;
+    struct wire_buf wb;
+    wb_init(&wb, c->active_source_id, 1); /* wl_data_source.destroy */
+    wb_send(c, &wb, NULL, 0);
+    track_destroyed_source(c, c->active_source_id);
+    c->active_source_id = 0;
+    c->retire_next = false;
+    c->hold_next = false;
 }
 
 static bool is_destroyed_source(const struct client *c, uint32_t id) {
@@ -690,15 +702,18 @@ static void dispatch_message(struct client *c, uint32_t obj_id, uint16_t opcode,
                     c->held_fd = fd;
                     return;
                 }
+                if (c->retire_next) {
+                    /* Complete the reply before withdrawing the offer,
+                     * as a single-use Wayland clipboard owner would. */
+                    close(fd);
+                    retire_source(c);
+                    return;
+                }
             }
             close(fd);
         } else if (opcode == 2 && obj_id == c->active_source_id) {
             c->cancelled_count++;
-            struct wire_buf wb;
-            wb_init(&wb, c->active_source_id, 1); /* wl_data_source.destroy */
-            wb_send(c, &wb, NULL, 0);
-            track_destroyed_source(c, c->active_source_id);
-            c->active_source_id = 0;
+            retire_source(c);
         }
         return;
     }
@@ -975,13 +990,7 @@ static void handle_claim(struct client *c, const char *hex) {
             payload[i] = (uint8_t)((hi << 4) | lo);
         }
     }
-    if (c->active_source_id != 0) {
-        struct wire_buf wb;
-        wb_init(&wb, c->active_source_id, 1); /* wl_data_source.destroy */
-        wb_send(c, &wb, NULL, 0);
-        track_destroyed_source(c, c->active_source_id);
-        c->active_source_id = 0;
-    }
+    retire_source(c);
     free(c->source_payload);
     c->source_payload = payload;
     c->source_payload_len = out_len;
@@ -1013,13 +1022,7 @@ static void handle_claim(struct client *c, const char *hex) {
 }
 
 static void handle_destroy_source(struct client *c) {
-    if (c->active_source_id != 0) {
-        struct wire_buf wb;
-        wb_init(&wb, c->active_source_id, 1); /* wl_data_source.destroy */
-        wb_send(c, &wb, NULL, 0);
-        track_destroyed_source(c, c->active_source_id);
-        c->active_source_id = 0;
-    }
+    retire_source(c);
     wl_roundtrip(c);
     puts("DESTROYED");
     fflush(stdout);
@@ -1130,7 +1133,11 @@ static bool handle_command_line(struct client *c, char *line) {
         handle_read(c, line + 5);
     } else if (strncmp(line, "CLAIM ", 6) == 0) {
         handle_claim(c, line + 6);
-    } else if (strcmp(line, "HOLD_NEXT") == 0 && c->held_fd < 0) {
+    } else if (strcmp(line, "RETIRE_NEXT") == 0 && !c->hold_next && c->active_source_id) {
+        c->retire_next = true;
+        puts("RETIRING");
+        fflush(stdout);
+    } else if (strcmp(line, "HOLD_NEXT") == 0 && c->held_fd < 0 && !c->retire_next) {
         c->hold_next = true;
         puts("HOLDING");
         fflush(stdout);

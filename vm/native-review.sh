@@ -88,8 +88,9 @@ In Settings, right-click a selection or press Shift+F10. Verify Cut, Copy,
 Paste and Select All. Switch to another window while the menu is open,
 then return and check the selection. The combined test checks clipboard
 contents after editing and dismisses the popup over the Clear button.
-The private compositor test with `--settings-paste` also verifies that
-opening the menu does not request the clipboard text.
+The private compositor test with `--settings-paste` verifies that opening
+the menu does not request clipboard text. It covers owners that close
+after a single reply and owners that withdraw an incomplete reply.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It reads back a selected accent, flag and joined emoji after editing.
