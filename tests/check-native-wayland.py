@@ -314,6 +314,190 @@ elif command == "bluetoothctl show":
     return dict(env, PATH=path), verify
 
 
+def wifi_devices(client, desktop, env, root):
+    """Keep every discovery and link request inside two private command fixtures."""
+    from PIL import Image, ImageStat
+
+    home = root / "devices"
+    home.mkdir()
+    mode, log = home / "mode", home / "calls"
+    mode.write_text("normal")
+    log.touch()
+    helper = f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import sys
+home = Path(__file__).parent
+command = " ".join(sys.argv[1:])
+mode = (home / "mode").read_text()
+active = home / "linked"
+connected = active.exists()
+uuid = "e1285c26-4f23-4514-8a01-113d374bef77"
+device = "guest0"
+root = "/org/freedesktop/NetworkManager"
+daemon = "org.freedesktop.NetworkManager"
+owner = ":1.49" if mode == "restart" else ":1.42"
+path = root + "/Settings/5"
+adapter = root + ("/Devices/22" if mode == "removed" else "/Devices/2")
+current = root + "/ActiveConnection/21"
+name = "Review"
+yes = "yes" if connected else "no"
+state = "connected" if connected else "disconnected"
+if mode == "busy":
+    state = "connecting"
+def record(action):
+    with (home / "calls").open("a") as log:
+        print(action, file=log)
+def unexpected():
+    record("unexpected " + command)
+    sys.exit(2)
+
+if Path(__file__).name == "busctl":
+    first = "--system --no-pager --allow-interactive-authorization=no --timeout=5s "
+    if not command.startswith(first):
+        unexpected()
+    args = command[len(first):]
+    prefix = f"call {owner} {root} {daemon} "
+    if args == f"call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s {daemon}":
+        record("owner")
+        print(f's "{owner}"')
+    elif args == f"get-property {owner} {adapter} {daemon}.Device AvailableConnections":
+        record("available")
+        print(f'ao 1 "{path}0"' if mode == "absent" else f'ao 1 "{path}"')
+    elif args == prefix + f"ActivateConnection ooo {path} {adapter} /" and not connected:
+        record("activate")
+        if mode == "denied":
+            sys.exit(1)
+        if mode == "normal":
+            active.touch()
+        elif mode != "unchanged":
+            unexpected()
+        print(f'o "{current}"')
+    elif args == prefix + f"DeactivateConnection o {current}" and connected and mode in ("normal", "denied"):
+        record("deactivate")
+        if mode == "denied":
+            sys.exit(1)
+        active.unlink()
+    else:
+        unexpected()
+elif command == "-t -f DEVICE,TYPE,STATE,CONNECTION dev status":
+    record("adapters")
+    print(f"{device}:wifi:{state}:" + (name if connected else ""))
+elif command == "-t -f WIFI-HW,WIFI general":
+    record("radio")
+    print("disabled:enabled" if mode == "blocked" else "enabled:enabled")
+elif command == "-t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no":
+    record("cache")
+    print(("*" if connected else "") + ":Campus:66:WPA3")
+elif command == "-t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show":
+    record("saved")
+    print(f"{name}:{uuid}:802-11-wireless:no:{yes}")
+elif command == "-t -e no -m multiline -f connection.id,connection.uuid,connection.type,connection.autoconnect,connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,802-11-wireless-security.key-mgmt,GENERAL.STATE,GENERAL.DEVICES,GENERAL.UUID connection show uuid " + uuid:
+    record("profile")
+    print(f"connection.id:{name}\nconnection.uuid:{uuid}\nconnection.type:802-11-wireless")
+    print("connection.autoconnect:no\nconnection.autoconnect-priority:0\nconnection.metered:no")
+    print("802-11-wireless.ssid:" + ("Other" if mode == "replaced" else "Campus"))
+    print("802-11-wireless.hidden:no\n802-11-wireless.mode:infrastructure")
+    print("802-11-wireless.cloned-mac-address:stable\n802-11-wireless-security.key-mgmt:sae")
+    if connected:
+        print(f"GENERAL.STATE:activated\nGENERAL.DEVICES:{device}\nGENERAL.UUID:{uuid}")
+elif command == "-t -f NAME,UUID,TYPE,ACTIVE,STATE,DBUS-PATH,ACTIVE-PATH connection show":
+    record("identities")
+    print(f"{name}:{uuid}:802-11-wireless:{yes}:" + (f"activated:{path}:{current}" if connected else f":{path}:"))
+    # Identical profile names are legal, including a UUID which is not available.
+    print(f"{name}:9bba7f04-7d82-4c21-b606-45f3483b2680:802-11-wireless:no::{root}/Settings/50:")
+elif command == "-t -f DEVICE,TYPE,STATE,CON-UUID,DBUS-PATH dev status":
+    record("devices")
+    target = f"{device}:wifi:{state}:" + (uuid if connected else "") + ":" + adapter
+    other = f"w0:wifi:unmanaged::{root}/Devices/1"
+    print(other + "\n" + target if connected else target + "\n" + other)
+else:
+    unexpected()
+'''
+    for tool in ("busctl", "nmcli"):
+        path = home / tool
+        path.write_text(helper)
+        path.chmod(0o700)
+    prefs = root / ".config/finn/settings"
+    keep = prefs.read_bytes()
+    private = dict(env, PATH=str(home), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/missing")
+    expected = []
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def step(name, action, checks, rows, scenario="normal", warning=False, button=None):
+        mode.write_text(scenario)
+        expected.extend(checks.split())
+        if action is not None:
+            desktop.form_action(action)
+        wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                   f"No NetworkManager response for {name}")
+
+        def ready(data):
+            if form_error(data) != warning:
+                return False
+            with Image.open(io.BytesIO(data)) as frame:
+                mono = frame.convert("L")
+
+                def ink(box):
+                    return ImageStat.Stat(mono.crop(box)).stddev[0] > 7
+
+                if not ink((874, 478, 1015, 507)):
+                    return False
+                for n, y in enumerate((234, 294, 354, 414), 1):
+                    if ink((509, y, 706, y + 42)) != (n <= rows):
+                        return False
+                if button is not None:
+                    for n, y in enumerate((354, 414), 3):
+                        if ink((918, y + 11, 1016, y + 36)) != (button == n):
+                            return False
+            return True
+
+        desktop.still("wifi-" + name, ready)
+        if expected != log.read_text().splitlines() or prefs.read_bytes() != keep:
+            raise RuntimeError(f"Unexpected connection request or preference write in {name}")
+
+    with process([client, "--page=wifi"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        base = "owner profile identities radio devices owner"
+        idle = base + " available"
+        start = idle + " owner activate " + base
+        stop = base + " owner deactivate " + base
+        connect, disconnect = click(962, 377), click(965, 437)
+        step("initial", None, "adapters radio cache", 3)
+        step("saved", click(780, 584), "saved", 1)
+        step("profile", click(979, 256), "profile", 4)
+        step("devices", click(971, 256), idle, 4, button=3)
+        step("unmanaged", disconnect, "", 4, button=3)
+        for scenario in ("blocked", "busy", "absent", "removed", "restart", "replaced"):
+            before = "owner profile" if scenario == "replaced" else (
+                idle if scenario in ("absent", "restart") else base)
+            after = "owner profile" if scenario == "replaced" else (
+                idle if scenario in ("absent", "removed", "restart") else base)
+            enabled = scenario in ("removed", "restart")
+            step(scenario, connect, f"{before} {after}", 1 if scenario == "replaced" else 4,
+                 scenario, True, 3 if enabled else 0)
+            step(scenario + "-refresh", key("F5"), idle, 4, button=3)
+        for scenario in ("denied", "unchanged"):
+            step(scenario, connect, f"{start} {idle}", 4, scenario, True, 3)
+            step(scenario + "-refresh", key("F5"), idle, 4, button=3)
+        step("active", connect, f"{start} {base}", 4, button=4)
+        if not (home / "linked").exists():
+            raise RuntimeError("Activation did not reach the selected profile")
+        # The connected device moved down a row. Follow its object path.
+        step("disconnect-denied", key("Space"), f"{stop} {base}", 4, "denied", True, 4)
+        step("inactive", key("Enter"), f"{stop} {idle}", 4, button=3)
+        if (home / "linked").exists():
+            raise RuntimeError("The selected link was not disconnected")
+        step("reconnect", key("Space"), f"{start} {base}", 4, button=4)
+        step("back-profile", key("Escape"), "profile", 4)
+        step("back-saved", key("Escape"), "saved", 1)
+        step("back-wifi", key("Escape"), "adapters radio cache", 3)
+        if settings.poll() is not None:
+            raise RuntimeError("Settings exited during Wi-Fi connection review")
+        (desktop.destination / "device-commands.txt").write_bytes(log.read_bytes())
+
+
 def wifi_scan(client, desktop, env, root):
     """Keep all radio queries, including scan requests, inside one fixture."""
     from PIL import Image
@@ -3484,7 +3668,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False, hostname=False, keyboard=False, scan=False):
+           addresses=False, hostname=False, keyboard=False, scan=False, devices=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3544,6 +3728,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, keyboard)
         if scan:
             return wifi_scan(bin_dir / "finn-settings-native", desktop, env, root)
+        if devices:
+            return wifi_devices(bin_dir / "finn-settings-native", desktop, env, root)
         if radios:
             return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
@@ -3729,6 +3915,8 @@ if __name__ == "__main__":
                         help="check keyboard lighting with a private LED inventory")
     parser.add_argument("--wifi-scan", action="store_true",
                         help="test explicit Wi-Fi requests against a private command fixture")
+    parser.add_argument("--wifi-devices", action="store_true",
+                        help="test saved Wi-Fi connections with isolated nmcli and busctl fixtures")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3749,7 +3937,7 @@ if __name__ == "__main__":
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
-                     args.keyboard_brightness, args.wifi_scan))) > 1:
+                     args.keyboard_brightness, args.wifi_scan, args.wifi_devices))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3768,4 +3956,4 @@ if __name__ == "__main__":
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
-                   args.hostname_editor, args.keyboard_brightness, args.wifi_scan)
+                   args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices)

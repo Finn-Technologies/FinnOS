@@ -184,7 +184,7 @@ impl List {
         let rows = self.data.as_ref()?.as_ref().ok()?;
         let n = rows
             .iter()
-            .position(|row| matches!(row.title,Cell::Editable(_,item) if item==id))?;
+            .position(|row| matches!(row.title,Cell::Button(_,item,_) if item==id))?;
         Some(n / self.page_size() * self.page_size())
     }
 
@@ -244,22 +244,20 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn tunnel(&self, id: usize) -> Option<crate::network::Tunnel> {
+    pub fn connection(&self, id: usize) -> Option<&Cell> {
         if !is_connection_target(id) {
             return None;
         }
         let index = self.offset + (id - CONNECT) % PAGE;
         let row = self.data.as_ref()?.as_ref().ok()?.get(index)?;
-        match &row.detail {
-            Cell::Tunnel(t) if t.active == (id >= DISCONNECT) => Some(t.as_ref().clone()),
-            _ => None,
-        }
+        let (_, connected) = row.detail.connection(None)?;
+        (connected == (id >= DISCONNECT)).then_some(&row.detail)
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn refresh_tunnel(&mut self, uuid: String) {
+    pub fn refresh_connection(&mut self, key: String) {
         self.refresh();
-        self.restore_device = Some(uuid);
+        self.restore_device = Some(key);
     }
 
     fn start(&mut self, request: Option<Request>) {
@@ -334,6 +332,10 @@ impl List {
         if let (Some(address), Some(Ok(rows))) = (&self.restore_device, &self.data) {
             // A changed connection or adapter may move to another page.
             if let Some(index) = rows.iter().position(|row| {
+                #[cfg(feature = "sdk-preferences")]
+                if let Cell::SavedStatus(id, _) = &row.state {
+                    return id == address;
+                }
                 self.device_action(row)
                     .is_some_and(|(key, _, _)| key == address)
             }) {
@@ -508,7 +510,7 @@ impl List {
                     }
                     if !busy {
                         #[cfg(feature = "sdk-preferences")]
-                        if let Cell::Editable(_, id) = row.title {
+                        if let Cell::Button(_, id, caption) = row.title {
                             let mut cell = row.visible(labels);
                             let width = w - 100.;
                             // Keep the source of an address visible on
@@ -528,7 +530,7 @@ impl List {
                                 f,
                                 Area(x + w - 100., y + 10., 90., 34.),
                                 id,
-                                labels.text("Edit"),
+                                labels.text(caption),
                                 false,
                             );
                             continue;
@@ -549,6 +551,15 @@ impl List {
                                 false,
                             );
                             continue;
+                        }
+                    }
+                    #[cfg(feature = "sdk-preferences")]
+                    if let Cell::SavedStatus(id, _) = &row.state {
+                        if !busy
+                            && self.restore_device.as_ref() == Some(id)
+                            && i.focus == Action::None
+                        {
+                            i.focus = Action::Control(FIRST_ITEM + n);
                         }
                     }
                     let row = &row.visible(labels);
@@ -915,7 +926,7 @@ mod tests {
         list.data = Some(Ok((0..6)
             .map(|n| Row {
                 title: if n == 5 {
-                    Cell::Editable("DNS", edit)
+                    Cell::Button("DNS", edit, "Edit")
                 } else {
                     "IPv4".into()
                 },

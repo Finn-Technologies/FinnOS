@@ -184,6 +184,12 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Wi-Fi devices": ("WLAN-Geräte", "Wi-Fi aygıtları"),
+    "Back to saved network": ("Zurück zum gespeicherten Netzwerk", "Kayıtlı ağa dön"),
+    "Another connection is active": ("Andere Verbindung aktiv", "Başka bir bağlantı etkin"),
+    "Available": ("Verfügbar", "Kullanılabilir"),
+    "Checking Wi-Fi connection…": ("WLAN-Verbindung wird geprüft…", "Wi-Fi bağlantısı kontrol ediliyor…"),
+    "Could not change the Wi-Fi connection.": ("WLAN-Verbindung konnte nicht geändert werden.", "Wi-Fi bağlantısı değiştirilemedi."),
     "Current hostname": ("Aktueller Hostname", "Geçerli makine adı"),
     "Static hostname": ("Statischer Hostname", "Sabit makine adı"),
     "Not set": ("Nicht festgelegt", "Ayarlanmadı"),

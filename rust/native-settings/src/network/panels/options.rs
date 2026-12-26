@@ -72,6 +72,33 @@ impl Profile {
         &self.0["connection.id"]
     }
 
+    pub(super) fn uuid(&self) -> &str {
+        &self.0["connection.uuid"]
+    }
+
+    pub(super) fn ssid(&self) -> &str {
+        &self.0["802-11-wireless.ssid"]
+    }
+
+    pub(super) fn live(&self) -> Option<(&str, &str, &str)> {
+        let get = |k: &str| self.0.get(k).map_or("", String::as_str);
+        let fields = (
+            get("GENERAL.STATE"),
+            get("GENERAL.DEVICES"),
+            get("GENERAL.UUID"),
+        );
+        (fields != ("", "", "")).then_some(fields)
+    }
+
+    pub(super) fn same_settings(&self, other: &Self) -> bool {
+        // Association changes the live fields. A saved policy edit or
+        // profile replacement still invalidates the user's selection.
+        FIELDS
+            .split(',')
+            .filter(|k| !k.starts_with("GENERAL."))
+            .all(|k| self.0.get(k) == other.0.get(k))
+    }
+
     pub fn automatic(&self) -> bool {
         self.0[SETTINGS[0]] == "yes"
     }
@@ -95,7 +122,7 @@ impl Profile {
         }
     }
 
-    fn reread(&self) -> Option<Self> {
+    pub(super) fn reread(&self) -> Option<Self> {
         let id = &self.0["connection.uuid"];
         let text = profile::query(id, FIELDS, profile::FAILED).ok()?;
         Self::parse(&profile::fields(&text, id, self.name(), WIFI).ok()?)

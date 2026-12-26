@@ -391,7 +391,7 @@ pub fn controls(rows: &mut [Row]) {
                     (id, title),
                     (IPV4, "IPv4" | "Configured IPv4") | (DNS, "DNS" | "Configured DNS")
                 ) {
-                    row.title = Cell::Editable(title, id);
+                    row.title = Cell::Button(title, id, "Edit");
                     break;
                 }
             }

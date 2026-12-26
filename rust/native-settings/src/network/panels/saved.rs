@@ -62,7 +62,7 @@ fn profiles(text: &str) -> Links {
         }
         let row = Row {
             title: name.clone().into(),
-            state: if active { "Active" } else { "Inactive" }.into(),
+            state: Cell::SavedStatus(id.clone(), active),
             detail: if auto {
                 "Connects automatically"
             } else {
@@ -151,12 +151,16 @@ fn details(text: &str, id: &str, name: &str) -> Snapshot {
         state: "".into(),
         detail,
     };
+    let selected = super::Profile::parse(&fields);
     Ok(vec![
         Row {
-            title: "Profile".into(),
+            title: if selected.is_some() {
+                Cell::Button("Profile", super::ADAPTERS, "Devices")
+            } else {
+                "Profile".into()
+            },
             state: mode,
-            detail: super::Profile::parse(&fields)
-                .map_or_else(|| name.to_owned().into(), |p| Cell::Saved(Box::new(p))),
+            detail: selected.map_or_else(|| name.to_owned().into(), |p| Cell::Saved(Box::new(p))),
         },
         Row {
             title: "SSID".into(),

@@ -580,7 +580,7 @@ and keep distinct security modes separate. Bluetooth reads the default
 controller with `bluetoothctl` and separately requests paired and connected
 devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Use full Settings for
-Bluetooth discovery and pairing and Wi-Fi connection changes.
+Bluetooth discovery and pairing, new Wi-Fi profiles and credential entry.
 
 The Wi-Fi switch shows the network name when exactly one adapter is
 connected and the cache marks just one named access point in use.
@@ -654,6 +654,46 @@ An inactive profile may omit the whole live section. The row then has
 no status and still shows the saved SSID. Automatic connection alone
 does not establish a live link.
 
+Choose **Devices** next to an infrastructure profile to see its saved
+name, SSID, radio power and adapters. **Connect** appears for a
+disconnected adapter only when NetworkManager lists this exact saved
+profile among its available connections and the profile is inactive.
+**Disconnect** requires a single connected device, a matching live UUID
+and an active connection object. Disconnect interrupts network access.
+Keep an independent way to control the machine. Use full Settings to
+switch away from a different active network.
+
+The native page uses `nmcli` for the inventory and `busctl` on the system
+bus for available profiles and the standard NetworkManager activation
+and deactivation methods. Requests run as the signed-in user, with
+interactive authorization disabled. NetworkManager enforces its own
+policy. Settings never reads, supplies or stores a password. Existing
+secret agents and authentication requirements still apply.
+
+Each action checks the service owner, profile fields, UUID, radio and
+device again. A request addresses the same service instance and object
+paths. A link can still change between the checks and the request.
+Settings checks the result once after a short delay. A slow transition
+can show an unconfirmed change. Use F5 before deciding whether to retry.
+Returning from Devices refreshes the profile, saved list and Wi-Fi
+page in turn after a request.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/wifi-devices --wifi-devices`
+as a normal user in a fresh directory. Repeat with `--dark --scale 2`.
+The private helpers check same-name profiles, adapter replacement,
+service restart, unavailable and blocked states, denied and unconfirmed
+requests, and keyboard focus after the device order changes. Also check
+on real hardware with multiple devices, a running secret agent, restricted
+profiles, a roaming connection and a slow access point.
+
+Separate 360×480 Sway runs on x86_64 and emulated ARM64 used real
+`nmcli` 1.52.1 and `busctl` clients with a simulated NetworkManager
+on a private bus. On each architecture the service received two
+activation requests and one deactivation in the successful sequence,
+and one activation in the denied sequence. These runs check the
+client protocol. Authentication and association with a physical
+access point still need an installed session.
+
 On a fully reported infrastructure profile, choose **Options** to edit
 automatic connection, priority, metering and MAC address policy. Check
 the profile name and SSID at the top. The three priority ranks follow
@@ -667,7 +707,7 @@ or Enter to select. Cancel, Escape and F5 discard unsaved changes.
 Save re-reads the selected UUID and compares all requested fields with
 the original snapshot. It sends only changed properties through one
 `nmcli connection modify uuid` request under the current user's permissions,
-then checks readback. The page never requests secrets, scans, activation,
+then checks readback. The editor never requests secrets, scans, activation,
 administrator credentials or profile deletion. NetworkManager may act
 on a new automatic connection policy. Another client can still change
 the profile during the request. On a warning, refresh and check the
@@ -1520,7 +1560,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

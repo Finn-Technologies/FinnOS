@@ -1,5 +1,6 @@
 //! Network details, saved Wi-Fi options and VPN profiles.
 mod active;
+mod adapters;
 mod options;
 mod profile;
 mod saved;
@@ -11,6 +12,7 @@ use crate::{
 };
 use active::address;
 pub use active::Link;
+pub use adapters::Binding;
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
@@ -24,6 +26,7 @@ pub const DETAILS: usize = 260;
 pub const VPN: usize = DETAILS + 1;
 pub const BACK: usize = VPN + 1;
 pub const SAVED: usize = BACK + 1;
+pub const ADAPTERS: usize = SAVED + 1;
 
 pub fn saved_link(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Language) {
     i.button(
@@ -73,7 +76,8 @@ pub struct Panel {
     previous: Option<Box<Panel>>,
     editor: Option<Editor>,
     restore_options: Option<usize>,
-    pending_tunnel: Option<String>,
+    pending_connection: Option<String>,
+    refresh_back: Option<String>,
 }
 
 impl Panel {
@@ -117,13 +121,27 @@ impl Panel {
             previous: None,
             editor: None,
             restore_options: None,
-            pending_tunnel: None,
+            pending_connection: None,
+            refresh_back: None,
         })
     }
 
     pub fn open_item(&mut self, id: usize) -> bool {
-        let Some(query) = self.list.item(id) else {
-            return false;
+        let (title, query): (_, crate::details::Query) = if id == ADAPTERS && self.list.editable(id)
+        {
+            let Some(Cell::Saved(p)) = self.list.first_detail() else {
+                return false;
+            };
+            let selected = p.clone();
+            (
+                "Wi-Fi devices",
+                std::sync::Arc::new(move || adapters::rows(&selected)),
+            )
+        } else {
+            let Some(query) = self.list.item(id) else {
+                return false;
+            };
+            ("Saved network", query)
         };
         let mut list = List::new(Source {
             read: Reader::Item(query),
@@ -136,33 +154,66 @@ impl Panel {
             self,
             Self {
                 entry: id,
-                title: "Saved network",
+                title,
                 list,
                 previous: None,
                 editor: None,
                 restore_options: None,
-                pending_tunnel: None,
+                pending_connection: None,
+                refresh_back: None,
             },
         );
         self.previous = Some(Box::new(old));
         true
     }
 
-    pub fn back(&mut self) -> Option<Self> {
-        self.previous.take().map(|panel| *panel)
+    pub fn back(&mut self, input: &mut Input, wifi: Option<&mut List>) -> Option<Self> {
+        let mut previous = self.previous.take().map(|panel| *panel);
+        input.focus = Action::Control(self.entry);
+        // Re-read suspended pages on return after any link request. An
+        // active profile may have moved to a different page of the list.
+        if let Some(uuid) = self.refresh_back.take() {
+            match &mut previous {
+                Some(parent) => {
+                    input.focus = Action::None;
+                    if parent.entry == SAVED {
+                        parent.list.refresh_connection(uuid.clone());
+                    } else {
+                        parent.list.refresh();
+                        parent.restore_options = Some(ADAPTERS);
+                    }
+                    parent.refresh_back = Some(uuid);
+                }
+                None => {
+                    if let Some(page) = wifi {
+                        page.refresh();
+                    }
+                }
+            }
+        }
+        previous
     }
 
     pub fn handles(&self, id: usize) -> bool {
         matches!(id, options::OPEN | address::DNS | address::IPV4) || self.editor.is_some()
     }
 
-    pub fn request_vpn(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
-        if self.entry != VPN || self.pending_tunnel.is_some() {
+    pub fn request_connection(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
+        if self.pending_connection.is_some() {
             return None;
         }
-        let tunnel = self.list.tunnel(id)?;
-        self.pending_tunnel = Some(tunnel.uuid.clone());
-        Some(tunnel.start())
+        match (self.entry, self.list.connection(id)?) {
+            (VPN, Cell::Tunnel(t)) => {
+                self.pending_connection = Some(t.uuid.clone());
+                Some(t.as_ref().clone().start())
+            }
+            (ADAPTERS, Cell::Binding(b)) => {
+                self.pending_connection = Some(b.key().to_owned());
+                self.refresh_back = Some(b.uuid().to_owned());
+                Some(b.as_ref().clone().start())
+            }
+            _ => None,
+        }
     }
 
     pub fn key(&mut self, key: NamedKey, i: &mut Input) -> Option<usize> {
@@ -232,8 +283,8 @@ impl Panel {
     }
 
     pub fn finished(&mut self, confirmed: bool) {
-        if let Some(uuid) = self.pending_tunnel.take() {
-            self.list.refresh_tunnel(uuid);
+        if let Some(key) = self.pending_connection.take() {
+            self.list.refresh_connection(key);
             return;
         }
         if let Some(editor) = self.editor.take() {
@@ -296,6 +347,7 @@ impl Panel {
             // Keep the destination clear when both buttons are visible.
             let back = match self.entry {
                 SAVED => "Back to Wi-Fi",
+                ADAPTERS => "Back to saved network",
                 DETAILS | VPN => "Back to Network",
                 _ => "Back to saved networks",
             };

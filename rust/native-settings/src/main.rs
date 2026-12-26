@@ -221,6 +221,8 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     ChangeVpn,
     #[cfg(feature = "sdk-preferences")]
+    ChangeWifi,
+    #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
 }
 
@@ -855,6 +857,8 @@ impl Client for Settings {
                 Operation::SaveProfile => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::ChangeVpn => "Checking VPN connection…",
+                #[cfg(feature = "sdk-preferences")]
+                Operation::ChangeWifi => "Checking Wi-Fi connection…",
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
@@ -883,10 +887,16 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.form.is_none() {
             if let Some(panel) = &mut self.network {
-                if panel.entry == network::VPN && details::is_connection_target(id) {
-                    if let Some(result) = panel.request_vpn(id) {
+                if matches!(panel.entry, network::VPN | network::ADAPTERS)
+                    && details::is_connection_target(id)
+                {
+                    if let Some(result) = panel.request_connection(id) {
                         self.error = None;
-                        self.operation = Operation::ChangeVpn;
+                        self.operation = if panel.entry == network::VPN {
+                            Operation::ChangeVpn
+                        } else {
+                            Operation::ChangeWifi
+                        };
                         self.pending = Some(result);
                     }
                     return;
@@ -906,8 +916,7 @@ impl Client for Settings {
                 match id {
                     network::BACK | navigation::BACK => {
                         self.error = None;
-                        i.focus = Action::Control(panel.entry);
-                        self.network = panel.back();
+                        self.network = panel.back(i, self.lists[WIFI].as_mut());
                         return;
                     }
                     navigation::FORWARD
@@ -1266,7 +1275,7 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if matches!(
             self.operation,
-            Operation::SaveProfile | Operation::ChangeVpn
+            Operation::SaveProfile | Operation::ChangeVpn | Operation::ChangeWifi
         ) {
             if let Some(panel) = &mut self.network {
                 panel.finished(self.error.is_none());

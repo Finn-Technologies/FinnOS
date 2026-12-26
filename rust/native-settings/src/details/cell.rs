@@ -8,7 +8,7 @@ pub enum Cell {
     Literal(String),
     Label(&'static str),
     #[cfg(feature = "sdk-preferences")]
-    Editable(&'static str, usize),
+    Button(&'static str, usize, &'static str),
     Format(&'static str, String),
     Percent(u32),
     Measures(&'static str, Vec<f64>),
@@ -16,6 +16,10 @@ pub enum Cell {
     Bluetooth(crate::bluetooth::Device),
     #[cfg(feature = "sdk-preferences")]
     Saved(Box<crate::network::Profile>),
+    #[cfg(feature = "sdk-preferences")]
+    SavedStatus(String, bool),
+    #[cfg(feature = "sdk-preferences")]
+    Binding(Box<crate::network::Binding>),
     #[cfg(feature = "sdk-preferences")]
     Link(Box<crate::network::Link>),
     #[cfg(feature = "sdk-preferences")]
@@ -42,6 +46,8 @@ impl Cell {
             }
             #[cfg(feature = "sdk-preferences")]
             Self::Tunnel(tunnel) => Some((&tunnel.uuid, tunnel.active)),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Binding(binding) => Some((binding.key(), binding.connected())),
             _ => None,
         }
     }
@@ -51,7 +57,7 @@ impl Cell {
             Self::Literal(value) => Cow::Borrowed(value),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             #[cfg(feature = "sdk-preferences")]
-            Self::Editable(key, _) => Cow::Borrowed(lang.text(key)),
+            Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
             Self::Percent(level) => Cow::Owned(lang.percent(level)),
             Self::Bluetooth(device) if device.connected && device.paired => {
@@ -60,6 +66,16 @@ impl Cell {
             Self::Bluetooth(device) => Cow::Borrowed(&device.address),
             #[cfg(feature = "sdk-preferences")]
             Self::Saved(profile) => Cow::Borrowed(profile.name()),
+            #[cfg(feature = "sdk-preferences")]
+            Self::SavedStatus(_, active) => {
+                Cow::Borrowed(lang.text(if *active { "Active" } else { "Inactive" }))
+            }
+            #[cfg(feature = "sdk-preferences")]
+            Self::Binding(binding) => Cow::Borrowed(lang.text(if binding.connected() {
+                "Connected"
+            } else {
+                "Available"
+            })),
             #[cfg(feature = "sdk-preferences")]
             Self::Link(link) => Cow::Borrowed(link.device()),
             #[cfg(feature = "sdk-preferences")]

@@ -201,6 +201,11 @@ This mode uses disposable command helpers and test adapters. It checks
 which device gets a request when several have the same name. Interactive
 controls operate real radios and may disconnect a network or input device.
 
+Run `python3 check-native-wayland.py bin wifi-devices --wifi-devices`
+as a regular user to exercise saved Wi-Fi connection requests with
+private command fixtures. Interactive Devices buttons use the system
+NetworkManager service. Disconnect interrupts active network access.
+
 Run `python3 check-native-wayland.py bin wifi-scan --wifi-scan`
 to check explicit discovery on two simulated adapters. Scan requests
 discovery on the chosen interface only. Refresh and F5 read cached

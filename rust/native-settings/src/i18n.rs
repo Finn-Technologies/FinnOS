@@ -84,6 +84,11 @@ impl Language {
                 | "Schedule read interrupted"
                 | "Could not change the saved network."
                 | "Could not change the VPN connection."
+                | "Could not change the Wi-Fi connection."
+                | "NetworkManager unavailable"
+                | "Invalid connection details"
+                | "Device query timed out"
+                | "Invalid device response"
                 | "Connection change unconfirmed. Refresh to check."
                 | "Connection changed. Refresh to check."
                 | "Change unconfirmed. Refresh to check."
@@ -273,6 +278,13 @@ mod tests {
         assert_eq!(Language::German.failure("Power"), "Power");
         for message in [
             "Could not change the saved network.",
+            "Could not change the Wi-Fi connection.",
+            "Could not change the VPN connection.",
+            "NetworkManager unavailable",
+            "Invalid connection details",
+            "Device query timed out",
+            "Invalid device response",
+            "Connection change unconfirmed. Refresh to check.",
             "Connection changed. Refresh to check.",
             "Change unconfirmed. Refresh to check.",
         ] {
