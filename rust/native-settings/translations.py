@@ -515,6 +515,7 @@ NATIVE = {
     "Default controller": ("Standardadapter", "Varsayılan denetleyici"),
     "Invalid Bluetooth device list": ("Ungültige Bluetooth-Geräteliste", "Geçersiz Bluetooth cihaz listesi"),
     "No Bluetooth controller reported": ("Kein Bluetooth-Adapter gemeldet", "Bluetooth denetleyicisi bildirilmedi"),
+    "Not paired": ("Nicht gekoppelt", "Eşleştirilmedi"),
     "No paired or connected devices reported": ("Keine gekoppelten oder verbundenen Geräte", "Eşleşmiş veya bağlı cihaz bildirilmedi"),
     "Open full Bluetooth settings": ("Alle Bluetooth-Einstellungen öffnen", "Tüm Bluetooth ayarlarını aç"),
     "Reading Bluetooth status…": ("Bluetooth-Status wird gelesen…", "Bluetooth durumu okunuyor…"),

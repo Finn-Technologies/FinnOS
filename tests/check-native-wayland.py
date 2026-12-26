@@ -261,6 +261,8 @@ def radio_fixtures(root, env, power=False):
         "bluetoothctl devices Paired":
             "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
         "bluetoothctl devices Connected": "Device 02:00:00:00:00:01 Test keyboard",
+        "bluetoothctl devices":
+            "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
     }
     directory = root / "fixtures"
     directory.mkdir()
@@ -641,9 +643,14 @@ def radio_power(client, desktop, env, root, pause):
     def commands():
         return [line for line in calls() if line.startswith(("nmcli radio ", "bluetoothctl power "))]
 
-    def visible(data, rows, warning):
+    def visible(data, rows, warning, switched_on):
         with Image.open(io.BytesIO(data)) as image:
             frame = image.convert("L")
+            # A legacy controller can show the same rows and power label
+            # as a restored controller before the switch is presented.
+            track = image.crop((973, 244, 1015, 270)).convert("RGB")
+            blue = sum(n for n, (r, g, b) in track.getcolors(track.width * track.height)
+                       if b > r + 70 and b > g + 30)
             notice = image.crop((505, 564, 866, 596)).convert("RGB")
             red = any(r - max(g, b) > 60 for r, g, b in
                       (notice.getpixel((x, y)) for y in range(notice.height)
@@ -653,7 +660,7 @@ def radio_power(client, desktop, env, root, pause):
             low, high = frame.crop(rect).getextrema()
             return high - low > 90
         titles = [ink((513, y, 759, y + 24)) for y in (234, 294, 354, 414)]
-        return (red == warning and ink((889, 479, 990, 505))
+        return (red == warning and (blue > 300) == switched_on and ink((889, 479, 990, 505))
                 and titles == [i < rows for i in range(4)])
 
     for page, query, prefix, count in (
@@ -666,7 +673,7 @@ def radio_power(client, desktop, env, root, pause):
             wait_until(lambda: query in calls(), "Private radio helper was not invoked")
             desktop.act(away)
             pause(0.8)
-            desktop.capture(page + "-initial", lambda data: visible(data, count, False))
+            desktop.capture(page + "-initial", lambda data: visible(data, count, False, True))
 
             def check(name, scenario, action, rows, value=None, warning=False):
                 mode.write_text(scenario)
@@ -680,7 +687,9 @@ def radio_power(client, desktop, env, root, pause):
                 if commands() != expected:
                     raise RuntimeError(f"Unexpected radio actions during {name}: {commands()}")
                 pause(0.35)
-                desktop.capture(page + "-" + name, lambda data: visible(data, rows, warning))
+                switched_on = rows == count and scenario != "legacy"
+                desktop.capture(page + "-" + name,
+                                lambda data: visible(data, rows, warning, switched_on))
 
             toggle = click(988, 257)
             refresh = dict(action="key", chord="F5")
@@ -740,6 +749,15 @@ elif args == ["devices", "Connected"]:
     print("Device 02:00:00:00:00:FF Unpaired")
     if connected == "yes":
         print(f"Device {target} Headphones")
+elif args == ["devices"]:
+    print("Device 02:00:00:00:00:ff Old connection")
+    print(f"Device {target} Stale alias")
+    if mode in ("cached", "invalid"):
+        print("Device 02:00:00:00:00:05 Headphones")
+    if mode == "invalid":
+        print("Device 02:00:00:00:00:05 Duplicate")
+    if mode == "unavailable":
+        sys.exit(1)
 elif args == ["info", target]:
     print(f"Device {target} (public)")
     print("Alias: " + ("Replacement" if mode == "renamed" else "Headphones"))
@@ -764,12 +782,12 @@ else:
         return log.read_text().splitlines()
 
     def verify():
-        reads = {"show", "devices Paired", "devices Connected", "info " + address}
+        reads = {"show", "devices Paired", "devices Connected", "devices", "info " + address}
         writes = [line for line in calls() if line not in reads]
         if writes != expected or state.read_text() != expected_state:
             raise RuntimeError(f"Unexpected Bluetooth state or commands: {calls()}")
 
-    def visible(data, second=False, warning=False):
+    def visible(data, second=False, warning=False, cached=False):
         with Image.open(io.BytesIO(data)) as image:
             frame = image.convert("L")
             notice = image.crop((505, 564, 860, 596)).convert("RGB")
@@ -781,6 +799,7 @@ else:
 
         return (red == warning and ink((511, 293, 711, 317))
                 and ink((510, 412, 711, 440)) != second
+                and ink((510, 353, 711, 378)) == (not second or cached)
                 and ink((516, 479, 650, 506)) == second
                 and ink((886, 479, 1009, 506)))
 
@@ -788,13 +807,13 @@ else:
     def key(chord):
         return dict(action="key", chord=chord)
 
-    def step(name, action, second, warning=False, read=True):
+    def step(name, action, second, warning=False, read=True, cached=False):
         before = calls().count("devices Connected")
         desktop.form_action(action)
         if read:
             wait_until(lambda: calls().count("devices Connected") > before,
                        f"Missing Bluetooth refresh during {name}")
-        desktop.still("device-" + name, lambda data: visible(data, second, warning))
+        desktop.still("device-" + name, lambda data: visible(data, second, warning, cached))
         verify()
 
     with process([client, "--page=bluetooth"], dict(env, PATH=str(directory))) as settings:
@@ -819,6 +838,15 @@ else:
             step(case, button, True, warning=True)
         mode.write_text("normal")
         step("recovered", key("F5"), False)
+        for case in ("cached", "invalid", "unavailable"):
+            mode.write_text(case)
+            step(case + "-first", key("F5"), False)
+            step(case + "-last", key("PageDown"), True, read=False, cached=case == "cached")
+            previous = calls()
+            desktop.act(click(965, 377))
+            pause(.4)
+            if calls() != previous:
+                raise RuntimeError("A cache-only device exposed a connection action")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Bluetooth Settings exited abnormally")

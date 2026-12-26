@@ -644,6 +644,25 @@ address on each row distinguishes identical names. After a change,
 keyboard focus follows that address even if the row moves to a different
 page. Disconnecting a keyboard or mouse may leave you without input.
 
+On a known powered controller, the page also reads the device cache.
+**Not paired** identifies addresses present only in the unfiltered
+`bluetoothctl devices` list. A cached name says nothing about current
+proximity. These rows have no connection action. Paired and connected
+readings take precedence even if a cached alias differs. An invalid or
+missing cache leaves those readings intact. If the controller address
+or power changes during a read, refresh before acting. Opening the page
+and pressing F5 do not start discovery.
+
+The existing Qt Settings page at 800×500 on Linux with Qt 6.8.2 showed
+all three fixture devices as paired with Connect buttons, including a
+disconnected, unpaired mouse. The native preview keeps the device list
+under the adapter switch and reports each state from its own filter.
+On x86_64 and emulated AArch64, real BlueZ 5.82 clients used a simulated
+service over private buses. The duplicate name on the next page kept
+its own address. Clicking the unpaired row sent no command. The eight
+German light and Turkish dark Sway frame pairs matched across 360×480
+and 800×500. No physical devices were queried.
+
 Before sending a command, Settings checks the address, alias, pairing
 and connection against `bluetoothctl info`. Connect also requires an
 explicit unblocked status. Settings rechecks the powered controller,
@@ -823,9 +842,12 @@ service refusal, stale adapters, blocked radios and older tool output.
 Repeat with a fresh directory and `--dark --scale 2`.
 
 The same test exercises four identically named paired devices across
-two pages, an unpaired connection, renamed and forgotten devices,
-external changes and an unconfirmed request. German 1× and Turkish 2×
-runs produced 64 matching frame pairs on x86_64 and emulated ARM64.
+two pages, an unpaired connection, a cached namesake, a malformed or
+unavailable cache, renamed and forgotten devices, external changes and
+an unconfirmed request. The capture check waits for the active switch
+as well as the rows when returning from a read-only controller.
+German 1× and Turkish 2× runs produced 76 matching frame pairs on
+x86_64 and emulated ARM64, with four matching command traces.
 Separately, Sway runs used both architectures' real BlueZ 5.82 clients
 on private buses with simulated devices. One service fixture persisted
 the connected flag across queries. The other reported success without

@@ -99,8 +99,10 @@ impl Device {
             },
             state: if self.connected {
                 "Connected"
-            } else {
+            } else if self.paired {
                 "Paired"
+            } else {
+                "Not paired"
             }
             .into(),
             detail: Cell::Bluetooth(self),
@@ -210,6 +212,27 @@ fn inventory(paired: &str, connected: &str) -> Snapshot {
     Ok(rows)
 }
 
+// The unfiltered BlueZ cache can also contain old discovery results.
+// Keep the filtered lists authoritative for state, names and actions.
+fn append_cached(rows: &mut Vec<Row>, text: &str) -> Result<(), &'static str> {
+    let mut cache = devices(text)?;
+    for row in rows.iter() {
+        if let Cell::Bluetooth(peer) = &row.detail {
+            cache.remove(&peer.address);
+        }
+    }
+    rows.extend(cache.into_iter().map(|(address, name)| {
+        Device {
+            address,
+            name,
+            paired: false,
+            connected: false,
+        }
+        .row()
+    }));
+    Ok(())
+}
+
 fn bluez(args: &[&str]) -> Result<String, &'static str> {
     probe::run("bluetoothctl", args, "Bluetooth service unavailable")
 }
@@ -222,8 +245,18 @@ pub fn snapshot() -> Scan {
     let (adapter, power) = controller(&bluez(&["show"])?)?;
     let mut rows = vec![adapter];
     if rows[0].state == Cell::Label("On") {
-        let list = bluez(&["devices", "Paired"])
+        let mut list = bluez(&["devices", "Paired"])
             .and_then(|paired| inventory(&paired, &bluez(&["devices", "Connected"])?));
+        if let (Some(expected), Ok(items)) = (&power, &mut list) {
+            // A missing or malformed auxiliary list must not remove the
+            // paired devices. Never mix rows across a controller change.
+            if let Ok(cache) = bluez(&["devices"]) {
+                let _ = append_cached(items, &cache);
+            }
+            if current().as_ref() != Some(expected) {
+                return Err("Radio changed. Review the latest status.");
+            }
+        }
         match list {
             Ok(items) if !items.is_empty() => rows.extend(items),
             result => rows.push(Row {
@@ -242,6 +275,43 @@ pub fn snapshot() -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_peers_cannot_replace_filtered_entries_or_acquire_actions() {
+        let original = || {
+            inventory(
+                "Device 00:00:00:00:00:aa Headphones",
+                "Device 00:00:00:00:00:bb Keyboard",
+            )
+            .unwrap()
+        };
+        let mut rows = original();
+        for bad in [
+            "Device 00:00:00:00:00:cc Mouse\nDevice 00:00:00:00:00:CC Mouse",
+            "Device 00:00:00:00:00:cc Mouse\nUnexpected reply",
+            "Device 00:00:00:00:00:cc Mouse\x1b[0m",
+        ] {
+            assert!(append_cached(&mut rows, bad).is_err());
+            assert_eq!(rows, original());
+        }
+        append_cached(
+            &mut rows,
+            "Device 00:00:00:00:00:AA Old name\nDevice 00:00:00:00:00:BB Old keyboard\n\
+             Device 00:00:00:00:00:cc Headphones\nDevice 00:00:00:00:00:dd",
+        )
+        .unwrap();
+        assert_eq!(&rows[..2], &original());
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[2].english().title, "Headphones");
+        assert_eq!(rows[2].english().detail, "00:00:00:00:00:CC");
+        assert_eq!(rows[3].english().title, "Unnamed device");
+        for row in &rows[2..] {
+            assert_eq!(row.english().state, "Not paired");
+            assert!(
+                matches!(&row.detail, Cell::Bluetooth(peer) if !peer.paired && !peer.connected)
+            );
+        }
+    }
+
     #[test]
     fn never_infer_an_active_radio_or_pairing() {
         assert!(controller("No default controller available").is_err());

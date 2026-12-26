@@ -364,6 +364,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Not found", "Nicht gefunden", "Bulunamadı"),
     ("Not metered", "Nicht getaktet", "Kotalı değil"),
     ("Not on PATH", "Nicht im PATH", "PATH içinde yok"),
+    ("Not paired", "Nicht gekoppelt", "Eşleştirilmedi"),
     ("Not ready", "Nicht bereit", "Hazır değil"),
     ("Not reported", "Nicht gemeldet", "Bildirilemedi"),
     ("Not set", "Nicht festgelegt", "Ayarlanmadı"),
