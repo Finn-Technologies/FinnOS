@@ -101,6 +101,8 @@ Play sound on startup
 Play UI sound effects
 Play feedback when volume is changed
 Output volume
+Internal speakers unavailable
+Speaker protection could not be verified. Try headphones or USB audio.
 Muted
 Change
 Installed

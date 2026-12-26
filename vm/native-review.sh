@@ -290,6 +290,10 @@ results. Use a physical adapter to check real coverage and timing.
 Exercise the output picker, mute, volume slider and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.
+On J713, Sound also checks the speaker supervisor. The isolated test
+does not verify protection or playback. A missing or inactive service
+should show the warning in both Sound and the picker. Keep the speakers
+muted until the separate hardware qualification checks pass.
 In a live session, dragging previews the level. Escape cancels the drag.
 Releasing above zero may unmute the selected output after gain confirmation.
 

@@ -848,8 +848,14 @@ impl Client for Settings {
                     appearance::paint(f, i, sidebar, w - sidebar, busy, self.labels);
                 }
             } else if self.page == SOUND {
-                self.audio
-                    .paint(f, i, sidebar, w - sidebar, self.pending.is_some(), labels);
+                self.audio.paint(
+                    f,
+                    i,
+                    (sidebar, w - sidebar),
+                    self.pending.is_some(),
+                    self.error.is_some(),
+                    labels,
+                );
             } else if self.page == LANGUAGE {
                 #[cfg(feature = "sdk-preferences")]
                 self.language.paint(f, i, sidebar, w - sidebar, busy);
@@ -1293,7 +1299,7 @@ impl Client for Settings {
         });
     }
     fn poll(&mut self) -> bool {
-        let mut device_changed = self.audio.poll();
+        let mut device_changed = self.audio.poll(self.page == SOUND && !self.menu);
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.refresh_language();

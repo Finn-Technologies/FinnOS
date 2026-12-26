@@ -1,5 +1,6 @@
 //! Keep device I/O off the Wayland thread and confirm every write with a fresh query.
 mod outputs;
+mod speakers;
 use crate::i18n::{self, Language};
 #[cfg(feature = "sdk-preferences")]
 use finn_native::window::Action;
@@ -72,6 +73,7 @@ fn caption(f: &Frame, labels: Language, level: f32, silent: bool, width: f32) ->
 
 #[derive(Default)]
 pub struct Sound {
+    speakers: speakers::Guard,
     output: Option<Output>,
     devices: Vec<Sink>,
     pending: Option<Receiver<Reading>>,
@@ -84,10 +86,11 @@ pub struct Sound {
 impl Sound {
     #[cfg(feature = "sdk-preferences")]
     pub fn pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.speakers.pending()
     }
 
     pub fn refresh(&mut self) {
+        self.speakers.enter();
         self.choosing = false;
         self.activate(REFRESH);
     }
@@ -215,7 +218,10 @@ impl Sound {
             NEXT => {
                 self.offset += PAGE;
             }
-            REFRESH => self.start(outputs::read),
+            REFRESH => {
+                self.speakers.refresh();
+                self.start(outputs::read);
+            }
             LOWER | RAISE | MUTE => {
                 let Some(Ok(previous)) = self.output else {
                     return;
@@ -246,12 +252,13 @@ impl Sound {
             let _ = tx.send(operation());
         });
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, visible: bool) -> bool {
+        let changed = self.speakers.poll(visible, std::time::Instant::now());
         let Some(rx) = &self.pending else {
-            return false;
+            return changed;
         };
         let reading = match rx.try_recv() {
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return changed,
             Err(_) => Reading {
                 volume: Err("Audio request interrupted"),
                 sinks: Vec::new(),
@@ -397,13 +404,20 @@ impl Sound {
         &mut self,
         f: &mut Frame,
         i: &mut Input,
-        left: f32,
-        width: f32,
+        (left, width): (f32, f32),
         broker_busy: bool,
+        broker_error: bool,
         labels: Language,
     ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
+        self.speakers.paint(
+            f,
+            x,
+            w,
+            labels,
+            broker_busy || broker_error || (!self.choosing && self.message.is_some()),
+        );
         if self.choosing {
             self.chooser(f, i, x, w, labels);
             return;
@@ -458,7 +472,8 @@ impl Sound {
             );
         }
         if let Some(message) = self.message {
-            f.label(labels.text(message), x, 415., LABEL, w, DANGER);
+            let y = if self.speakers.warning() { 443. } else { 415. };
+            f.label(labels.text(message), x, y, LABEL, w, DANGER);
         }
         let mute = if matches!(self.output, Some(Ok((_, true)))) {
             "Unmute"
@@ -540,8 +555,8 @@ mod tests {
             s.paint(
                 &mut f,
                 &mut input,
-                left,
-                width - left,
+                (left, width - left),
+                false,
                 false,
                 Language::English,
             );
@@ -556,8 +571,8 @@ mod tests {
             s.paint(
                 &mut f,
                 &mut input,
-                left,
-                width - left,
+                (left, width - left),
+                false,
                 false,
                 Language::English,
             );
@@ -576,9 +591,9 @@ mod tests {
             s.paint(
                 &mut f,
                 &mut busy,
-                left,
-                width - left,
+                (left, width - left),
                 true,
+                false,
                 Language::English,
             );
             assert_eq!(busy.hit(width - 56., 260.), Action::None);
@@ -656,7 +671,7 @@ mod tests {
             ..Default::default()
         };
         let mut i = Input::default();
-        s.paint(&mut f, &mut i, 0., 360., false, Language::English);
+        s.paint(&mut f, &mut i, (0., 360.), false, false, Language::English);
         for id in [LOWER, RAISE, MUTE] {
             s.activate(id);
             assert!(s.pending.is_none())

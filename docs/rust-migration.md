@@ -1860,6 +1860,44 @@ devices with the installed compositor.
   default and its volume. An unrecognized status format leaves only
   the previous default-volume path. No source, video or placeholder
   output is offered in the picker.
+- [x] On a device reporting the exact J713 compatible string, Sound and
+  the output picker show the installed Settings warning when the speaker
+  supervisor cannot be verified. Settings reads the system service's
+  ActiveState on entry, on refresh and about every ten seconds while the
+  page is visible. A missing helper, denial, timeout or any state except
+  active leaves the warning visible. The check requests neither service
+  activation nor authentication. Audio controls keep their positions.
+  The supervisor owns protection. Settings does not test playback,
+  install a profile or decide which sinks are safe.
+
+  Run the Sound tests with a fresh capture directory to inspect a simulated
+  unverified supervisor alongside the picker and a volume conflict.
+  Set `FINN_TEST_SPEAKER_CAPTURES` and run
+  `cargo test --locked --manifest-path rust/Cargo.toml -p finn-settings-native --features sdk-preferences sound::`.
+  An active service alone cannot establish that playback is safe.
+  Follow [Apple Silicon](apple-silicon.md) for the separate firmware,
+  silent checks and qualification requirements. Keep speakers muted
+  while protection is unverified.
+
+  On Linux, test copies substituted just the device-tree input. They used
+  a private system bus with a simulated unit, host busctl and a simulated
+  wpctl. The English, German and Turkish sessions covered inactive, active,
+  failed, denied, delayed and missing replies. The targets made no requests
+  for a similar model identifier or while another page was open. One early
+  emulated frame was still checking the output. Waiting for the device
+  readback and the settled output card gave 40 matching Sway frame pairs
+  across x86_64 and emulated ARM64. Six more offscreen frames matched at
+  1×, 1.25× and 2×. The reference was the existing SettingsRow with the
+  warning enabled in an offscreen Qt 6.8.2 test. At 336 and 526 px the
+  English line bounds matched at 1×. Mean absolute RGB differences over
+  the aligned rows were under five levels per channel. This covers the
+  warning only. No physical playback or speaker tuning was attempted.
+
+  A separate release regression with simulated outputs returned identical
+  command logs in German at 1×, Turkish at 2× and the extracted English
+  x86_64 bundle. Six of the original 26 Turkish frame pairs differed.
+  The picker capture on emulated ARM64 could still show a pending output
+  query. Command success alone does not verify presentation.
 - [x] The integrated build adds the SDK slider for a named default sink
   with a known level. Drag to preview, release to apply once, or press
   Escape to cancel. Left and Right move five points. Home and End set
