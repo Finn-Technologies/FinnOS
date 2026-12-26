@@ -1,19 +1,38 @@
 //! Appearance edits are saved for the signed-in user only.
-pub mod accents;
+mod accents;
 mod presets;
-use finn_native::{preferences::Preference, tokens::*, window::Input, Area, Frame};
+#[cfg(feature = "sdk-preferences")]
+mod scheme;
+use finn_native::{
+    preferences::Preference,
+    tokens::*,
+    window::{Action, Input, NamedKey},
+    Area, Frame,
+};
 
 const LIGHT: usize = 20;
 const DARK: usize = 21;
 const FULL: usize = 22;
 const REDUCED: usize = 23;
-#[cfg(feature = "sdk-preferences")]
-use finn_native::window::Action;
 pub const MORE: usize = 28;
 #[cfg(feature = "sdk-preferences")]
 pub const INCREASE_CONTRAST: usize = 34;
 #[cfg(feature = "sdk-preferences")]
 pub const NORMAL_CONTRAST: usize = 35;
+
+pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
+    let (first, last) = match i.focus {
+        Action::Control(LIGHT | DARK) => (LIGHT, DARK),
+        Action::Control(FULL | REDUCED) => (FULL, REDUCED),
+        _ => return accents::navigate(key, i),
+    };
+    i.focus = Action::Control(match key {
+        NamedKey::ArrowLeft | NamedKey::Home => first,
+        NamedKey::ArrowRight | NamedKey::End => last,
+        _ => return false,
+    });
+    true
+}
 
 pub fn preference(id: usize) -> Option<Preference> {
     Some(match id {
@@ -88,6 +107,12 @@ pub fn paint(
                 button,
                 36.,
             );
+            #[cfg(feature = "sdk-preferences")]
+            if first == LIGHT {
+                let target = Area(a.0, a.1 - SP_HALF, a.2, 44.);
+                scheme::button(f, i, target, index == 1, label, busy);
+                continue;
+            }
             if busy {
                 let tw = f.measure(label, BODY);
                 f.label(

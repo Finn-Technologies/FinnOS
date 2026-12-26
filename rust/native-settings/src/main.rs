@@ -1239,25 +1239,14 @@ impl Client for Settings {
                     _ if editor.key(key, i) => return,
                     _ => {}
                 }
-            } else if let (
-                Key::Named(NamedKey::Space),
-                Action::Control(id @ (appearance::INCREASE_CONTRAST | appearance::NORMAL_CONTRAST)),
-            ) = (key, i.focus)
-            {
-                return self.activate(id, i);
             }
         }
         if self.page == APPEARANCE && !self.menu && self.pending.is_none() && !i.shortcut {
             if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
-                if appearance::accents::navigate(*k, i) {
+                if appearance::navigate(*k, i) {
                     return;
                 }
-                if *k == NamedKey::Space
-                    && matches!(
-                        appearance::preference(id),
-                        Some(finn_native::preferences::Preference::Accent(_))
-                    )
-                {
+                if *k == NamedKey::Space && appearance::preference(id).is_some() {
                     return self.activate(id, i);
                 }
             }
@@ -1717,6 +1706,29 @@ mod tests {
             }
             s.activate(navigation::FORWARD, &mut i);
         }
+    }
+    #[test]
+    fn horizontal_navigation_keeps_scheme_and_motion_separate_without_saving() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.activate(APPEARANCE, &mut i);
+        for first in [20, 22] {
+            i.focus = Action::Control(first);
+            for (key, expected) in [
+                (NamedKey::ArrowRight, first + 1),
+                (NamedKey::ArrowRight, first + 1),
+                (NamedKey::Home, first),
+                (NamedKey::End, first + 1),
+                (NamedKey::ArrowLeft, first),
+                (NamedKey::ArrowLeft, first),
+            ] {
+                s.key(&Key::Named(key), &mut i);
+                assert_eq!(i.focus, Action::Control(expected));
+                assert!(s.pending.is_none());
+            }
+        }
+        i.focus = Action::Control(appearance::MORE);
+        assert!(!appearance::navigate(NamedKey::ArrowRight, &mut i));
     }
     #[test]
     fn appearance_uses_live_theme_and_disables_controls_while_saving() {

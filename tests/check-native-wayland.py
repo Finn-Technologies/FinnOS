@@ -2412,12 +2412,49 @@ def accent_fixture(client, desktop, env, root, source, dark, pause, changed):
             if prefs.read_bytes() != before:
                 raise RuntimeError("Navigating a swatch changed the current accent")
             previous = save(target, key(confirm), f"choose-{label}")
+
+        # Check the previews and the surrounding buttons independently of
+        # the file. Navigation alone must leave the active choices intact.
+        def choices(label, action, night, reduced):
+            desktop.form_action(action)
+            lines = [f"dark={int(night)}", f"reduced_motion={int(reduced)}", "dark_schedule=0",
+                     "high_contrast=0", "# keep", "unrelated=retained", f"accent={colors[-1]}"]
+            wait_until(lambda: sorted(prefs.read_text().splitlines()) == sorted(lines),
+                       f"Unexpected preferences after {label}")
+            pause(.25)
+
+            def presented(data):
+                with Image.open(io.BytesIO(data)) as image:
+                    # Both illustrated windows retain their own scheme.
+                    gray = image.convert("L")
+                    if gray.getpixel((622, 295)) < 180 or gray.getpixel((882, 295)) > 90:
+                        return False
+                    # Sample the two active fills away from labels and rings.
+                    expected = bytes.fromhex(colors[-1][1:])
+                    rgb = image.convert("RGB")
+                    for point in [(792 if night else 540, 290), (800 if reduced else 540, 388)]:
+                        if max(abs(a - b) for a, b in zip(rgb.getpixel(point), expected)) > 15:
+                            return False
+                    return True
+            return desktop.still(label, presented)
+
+        for label, pointer, arrow, confirm, before_dark, before_reduced, y in [
+                ("scheme", click(612 if dark else 868, 290), "Right" if dark else "Left",
+                 "Space", not dark, True, 290),
+                ("motion", click(600, 388), "End", "Enter", dark, False, 388)]:
+            previous = choices(label, pointer, before_dark, before_reduced)
+            before = prefs.read_bytes()
+            desktop.form_action(key(arrow))
+            desktop.still(f"focus-{label}", changed(previous, (510, y - 26, 1020, y + 26), 1))
+            if prefs.read_bytes() != before:
+                raise RuntimeError(f"Navigating {label} changed settings")
+            choices(f"restore-{label}", key(confirm), dark, True)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=10):
             raise RuntimeError("Appearance did not close normally")
         wait_until(lambda: not desktop.windows(), "Appearance still mapped")
     (desktop.destination / "accent-values.txt").write_text("\n".join(saved) + "\n")
-    print("Verified four SDK colors, eight Settings presets, focus traversal and live readback")
+    print("Verified twelve accents, theme previews, motion, keyboard focus and live readback")
 
 
 def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):

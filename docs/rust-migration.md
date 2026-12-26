@@ -1219,8 +1219,28 @@ presentation latency and sustained frame rate still need measurement.
   preference and accent on a worker thread. The SDK handles invalid
   settings files, concurrent updates from cooperating writers and
   private file permissions. Other clients observe changes on their
-  next theme poll. The full Appearance
-  button opens the installed app for additional controls.
+  next theme poll. The full Appearance button opens the installed app
+  for additional controls.
+- [x] The integrated SDK shows both Light and Dark previews in the
+  existing scheme row. The reference was FinnOS Qt Settings 6.8.2,
+  viewed offscreen under Linux at 800×500 and 360×480. Each preview
+  shows a miniature desktop and window with the live accent. Native
+  buttons keep their labels, fill, hover and focus feedback. The inner
+  outline marks the selection even when the accent matches the card.
+  High contrast replaces the gradient with a solid surface. The pinned
+  standalone SDK retains the text buttons.
+
+  Within Color scheme or Motion, Left and Right move focus between the
+  two options. Home and End go to the first and last. Click or press
+  Enter or Space to apply. The accent fixture below also clicks a
+  preview, changes motion and checks keyboard restoration, file contents
+  and repaint. Use the integrated SDK to run the preview checks.
+  On x86_64 and emulated ARM64 the extended fixture produced 54 matching
+  capture pairs in German at 1× and Turkish at 2×. In a separate
+  360×480 Sway session both targets saved the scheme and motion with
+  Space, preserved the accent and kept high contrast through the
+  motion changes. Offscreen Qt delivered a fresh frame after 12 paired
+  disconnects on x86_64 and eight on emulated ARM64.
 - [x] Accent color keeps the four SDK swatches and adds the eight
   preference values offered by the Qt app. The dot marks the active
   color. A custom hex value stays visible even if no swatch matches.

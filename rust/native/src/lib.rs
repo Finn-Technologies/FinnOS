@@ -309,30 +309,52 @@ impl Frame<'_> {
             );
         }
     }
+    /// Fill a rounded surface from top to bottom. The first color extends
+    /// to `start` (a fraction of the height), then blends into the second.
+    pub fn vertical_gradient(
+        &mut self,
+        area: Area,
+        radius: f32,
+        start: f32,
+        top: Pair,
+        bottom: Pair,
+    ) {
+        if area.2 <= 0.
+            || area.3 <= 0.
+            || !(0.0..1.0).contains(&start)
+            || ![area.0, area.1, area.0 + area.2, area.1 + area.3, radius]
+                .into_iter()
+                .all(f32::is_finite)
+        {
+            return;
+        }
+        let Some(shader) = LinearGradient::new(
+            Point::from_xy(0., area.1 + area.3 * start),
+            Point::from_xy(0., area.1 + area.3),
+            vec![
+                GradientStop::new(0., self.theme.color(top)),
+                GradientStop::new(1., self.theme.color(bottom)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) else {
+            return;
+        };
+        self.pixels.fill_path(
+            &area.path(radius.max(0.)),
+            &Paint {
+                shader,
+                ..Default::default()
+            },
+            FillRule::Winding,
+            self.transform(),
+            None,
+        );
+    }
     pub fn card(&mut self, area: Area, hero: bool) {
         self.rect(area, R_SM, TILE, Some(HAIR_SOFT));
         if hero && !self.theme.high_contrast {
-            let paint = Paint {
-                shader: LinearGradient::new(
-                    Point::from_xy(0., area.1 + area.3 * 0.5),
-                    Point::from_xy(0., area.1 + area.3),
-                    vec![
-                        GradientStop::new(0., self.theme.color(TILE)),
-                        GradientStop::new(1., self.theme.color(HERO_TINT)),
-                    ],
-                    SpreadMode::Pad,
-                    Transform::identity(),
-                )
-                .unwrap(),
-                ..Default::default()
-            };
-            self.pixels.fill_path(
-                &area.path(R_SM),
-                &paint,
-                FillRule::Winding,
-                self.transform(),
-                None,
-            );
+            self.vertical_gradient(area, R_SM, 0.5, TILE, HERO_TINT);
         }
     }
     pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
@@ -499,6 +521,32 @@ pub mod window;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gradients_respect_the_start_position_radius_and_scale() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let mut frame = renderer.frame(96, 96, scale, Theme::default()).unwrap();
+            let area = Area(4., 4., 40., 40.);
+            for start in [-1., 1., f32::NAN] {
+                frame.vertical_gradient(area, R_MD, start, FILL, WINDOW_INK);
+            }
+            frame.vertical_gradient(Area(f32::NAN, 4., 40., 40.), R_MD, 0., FILL, WINDOW_INK);
+            assert!(frame.pixels.data().iter().all(|&v| v == 0));
+            frame.vertical_gradient(area, R_MD, 0.5, FILL, WINDOW_INK);
+            let at = |x: f32, y: f32| {
+                frame
+                    .pixels
+                    .pixel((x * scale) as u32, (y * scale) as u32)
+                    .unwrap()
+            };
+            assert_eq!(at(4., 4.).alpha(), 0);
+            assert_eq!(at(24., 21.).red(), 255);
+            assert!((105..=150).contains(&at(24., 34.).red()));
+            assert!(at(24., 42.).red() < 40);
+            assert_eq!(at(24., 45.).alpha(), 0);
+        }
+    }
+
     #[test]
     fn user_times_replace_the_system_schedule_without_losing_the_accent() {
         let system =

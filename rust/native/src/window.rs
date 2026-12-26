@@ -581,20 +581,7 @@ impl Input {
         emphasis: bool,
         enabled: bool,
     ) {
-        let action = Action::Control(id);
-        if enabled {
-            self.register(area, action);
-            self.buttons.push(action);
-        }
-        let fill = if emphasis { f.theme.focus() } else { TILE };
-        f.rect(area, R_SM, fill, Some(HAIR_SOFT));
-        if let Some(fill) = self.highlight(action).filter(|_| enabled) {
-            f.rect(area, R_SM, fill, None)
-        }
-        let primary_ink = emphasis.then(|| accent_ink(fill.channel(f.theme.dark)));
-        if enabled {
-            f.button_ring(area, primary_ink, self.ring_opacity(action));
-        }
+        let ink = self.button_surface(f, area, id, emphasis, enabled);
         let size = if caption.chars().count() == 1 {
             SECTION
         } else if f.measure(caption, BODY) <= area.2 - 8. {
@@ -609,14 +596,34 @@ impl Input {
             area.1 + area.3 * 0.5,
             size,
             area.2 - 8.,
-            if let Some(ink) = primary_ink {
-                ink
-            } else if !enabled {
-                WINDOW_CAPTION
-            } else {
-                WINDOW_INK
-            },
+            ink,
         );
+    }
+    /// Draw a button and return its label color for custom content. This
+    /// keeps illustrated buttons on the standard hover and focus path.
+    pub fn button_surface(
+        &mut self,
+        f: &mut Frame,
+        area: Area,
+        id: usize,
+        emphasis: bool,
+        enabled: bool,
+    ) -> Pair {
+        let action = Action::Control(id);
+        if enabled {
+            self.register(area, action);
+            self.buttons.push(action);
+        }
+        let fill = if emphasis { f.theme.focus() } else { TILE };
+        f.rect(area, R_SM, fill, Some(HAIR_SOFT));
+        if let Some(fill) = self.highlight(action).filter(|_| enabled) {
+            f.rect(area, R_SM, fill, None)
+        }
+        let primary_ink = emphasis.then(|| accent_ink(fill.channel(f.theme.dark)));
+        if enabled {
+            f.button_ring(area, primary_ink, self.ring_opacity(action));
+        }
+        primary_ink.unwrap_or(if enabled { WINDOW_INK } else { WINDOW_CAPTION })
     }
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
         self.targets.clear();
@@ -1324,6 +1331,39 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_content_gets_the_standard_button_surface_ink_and_hit_area() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        let a = Area(8., 8., 144., 44.);
+        for (id, emphasis, enabled) in [(1, false, true), (2, true, true), (3, false, false)] {
+            let mut f = renderer.frame(160, 60, 1., Theme::default()).unwrap();
+            let ink = input.button_surface(&mut f, a, id, emphasis, enabled);
+            let expected = if emphasis {
+                accent_ink(ACCENT.0)
+            } else if enabled {
+                WINDOW_INK
+            } else {
+                WINDOW_CAPTION
+            };
+            assert_eq!(ink, expected);
+            assert_eq!(
+                input.hit(14., 24.),
+                if enabled {
+                    Action::Control(id)
+                } else {
+                    Action::None
+                }
+            );
+            let pixels = f.pixels.take();
+            input = Input::default();
+            let mut plain = renderer.frame(160, 60, 1., Theme::default()).unwrap();
+            input.button_enabled(&mut plain, a, id, "", emphasis, enabled);
+            assert_eq!(pixels, plain.pixels.data());
+            input = Input::default();
+        }
+    }
 
     #[test]
     fn fitting_preserves_the_requested_density_when_possible() {
