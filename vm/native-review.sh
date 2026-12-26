@@ -77,7 +77,10 @@ The optional clipboard test
 uses Pillow, a C11 compiler, Sway with its virtual pointer protocol,
 wtype, grim and wl-paste in a new headless session. It checks Calculator
 frames for History, error and selection feedback separately from the
-copied values. The optional Settings argument checks wheel navigation
+copied values. It also drags all four sides and corners of Calculator.
+Use `resize.txt` to check the origin changes and sizes, and `client.log`
+for Wayland requests and callbacks in this private session.
+The optional Settings argument checks wheel navigation
 with a private Wi-Fi fixture, keeps the detail page fixed while scrolling
 the sidebar and checks Home and End on a focused row. It exercises pointer
 speed preview, cancellation and release under a temporary home.

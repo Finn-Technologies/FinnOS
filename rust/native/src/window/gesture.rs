@@ -1,5 +1,27 @@
-//! Share the SDK's multi-click timing and distance in logical coordinates.
+//! Window gestures use logical surface coordinates, even in a fitted layout.
 use std::time::{Duration, Instant};
+use winit::window::ResizeDirection;
+
+/// Match the five-unit edges and twelve-unit corners of FinnApplicationWindow.
+pub(super) fn resize_at((x, y): (f32, f32), (w, h): (f32, f32)) -> Option<ResizeDirection> {
+    use ResizeDirection::*;
+    const CORNER: f32 = 12.;
+    const EDGE: f32 = 5.;
+    if !((0. ..w).contains(&x) && (0. ..h).contains(&y)) || w.min(h) < 2. * CORNER {
+        return None;
+    }
+    match (x, y) {
+        _ if x < CORNER && y < CORNER => Some(NorthWest),
+        _ if x >= w - CORNER && y < CORNER => Some(NorthEast),
+        _ if x < CORNER && y >= h - CORNER => Some(SouthWest),
+        _ if x >= w - CORNER && y >= h - CORNER => Some(SouthEast),
+        _ if x < EDGE => Some(West),
+        _ if x >= w - EDGE => Some(East),
+        _ if y < EDGE => Some(North),
+        _ if y >= h - EDGE => Some(South),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Stamp(pub Instant, pub Option<u32>);
@@ -66,6 +88,34 @@ impl Title {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_take_precedence_over_edges_and_stop_at_the_surface() {
+        use ResizeDirection::*;
+        let at = |x, y| resize_at((x, y), (800., 500.));
+        assert_eq!(at(0., 0.), Some(NorthWest));
+        assert_eq!(at(11.99, 11.99), Some(NorthWest));
+        assert_eq!(at(12., 11.), None);
+        assert_eq!(at(12., 4.99), Some(North));
+        assert_eq!(at(400., 5.), None);
+        assert_eq!(at(788., 11.), Some(NorthEast));
+        assert_eq!(at(795., 12.), Some(East));
+        assert_eq!(at(788., 488.), Some(SouthEast));
+        assert_eq!(at(400., 495.), Some(South));
+        assert_eq!(at(8., 488.), Some(SouthWest));
+        assert_eq!(at(4.99, 200.), Some(West));
+        assert_eq!(at(5., 200.), None);
+        for (x, y) in [
+            (-1., -1.),
+            (-0.1, 100.),
+            (800., 0.),
+            (4., 500.),
+            (f32::NAN, 0.),
+        ] {
+            assert_eq!(at(x, y), None);
+        }
+        assert_eq!(resize_at((1., 1.), (16., 24.)), None);
+    }
 
     #[test]
     fn use_the_button_interval_even_when_delivery_is_delayed_or_the_counter_wraps() {

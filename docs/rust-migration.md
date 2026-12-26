@@ -514,6 +514,31 @@ the interactive move and the test window moved 137 logical units to
 the left. In both environments the test input is virtual. Repeat on
 installed desktops with a real pointer, multiple seats and outputs.
 
+Drag a side or a corner of a floating window to resize it. The native
+SDK uses the five-unit sides and twelve-unit corners of the desktop
+`FinnApplicationWindow`. Edges use surface coordinates even when the
+content is scaled down to fit. Visible buttons and editors take priority
+where they overlap a handle. A drag that started in a slider or field
+stays with that control. Maximized and fullscreen windows have no resize
+handles. The pointer follows the direction of the handle, uses a hand
+on actions and an I-beam over text fields.
+
+On Linux, Qt 6.8.2 reported the directional cursors on the four sides
+and four corners of Settings and an arrow at the same edges when
+maximized. Previously only the lower right corner resized in the native
+clients. Under headless Sway, x86_64 and emulated ARM64 Settings resized
+in all eight directions at both 1× and 2×. The virtual pointer moved
+28 units right and 18 down. The test compared the resulting window
+origin and dimensions and checked each Wayland resize direction.
+
+Run `bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT`
+to repeat the eight drags in Calculator. The private Calculator trace
+in `OUT/client.log` lets the test wait for Sway's pointer grab and the
+client's frame callback, including on slower emulators. The original
+pointer movement can otherwise precede the resize request. Inspect
+`OUT/resize.txt` for the local grab coordinates, origin change and size.
+The compositor must support interactive resize for this check.
+
 ### Text rendering
 
 - [x] The integrated native SDK keeps Fixel Display for existing text glyphs.

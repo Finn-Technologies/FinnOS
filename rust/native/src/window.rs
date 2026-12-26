@@ -238,6 +238,8 @@ pub struct Input {
     pub shortcut: bool,
     pub shift: bool,
     maximized: bool,
+    resize_bounds: Option<(f32, f32)>,
+    resize: Option<ResizeDirection>,
     output_mode: Option<OutputMode>,
     clipboard_available: bool,
     pending_copy: Option<String>,
@@ -314,6 +316,40 @@ impl Input {
     pub fn register(&mut self, area: Area, action: Action) {
         self.targets.push((area, action))
     }
+    fn pointer_target(&self, at: (f32, f32), fit: f32) -> (Action, Option<ResizeDirection>) {
+        let (x, y) = content_point(at, fit);
+        let target = self.hit(x, y);
+        // In a compact layout the corner and a visible control can overlap.
+        // Keep the control usable, and never intercept an ongoing drag.
+        if !target.is_interactive() && self.pressed == Action::None {
+            if let Some(edge) = self.resize_bounds.and_then(|s| gesture::resize_at(at, s)) {
+                return (Action::None, Some(edge));
+            }
+        }
+        (target, None)
+    }
+
+    /// Moving between two edges only changes the cursor, not the frame.
+    fn update_pointer(&mut self, win: &Window, at: (f32, f32), fit: f32) -> bool {
+        let (hover, resize) = self.pointer_target(at, fit);
+        let changed = hover != self.hover;
+        if changed || resize != self.resize {
+            let icon = if let Some(edge) = resize {
+                edge.into()
+            } else if self.fields.contains(hover) {
+                CursorIcon::Text
+            } else if hover.is_interactive() {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
+            win.set_cursor(icon);
+            self.hover = hover;
+            self.resize = resize;
+        }
+        changed
+    }
+
     /// Live fraction during a drag, including its release callback. Keyboard
     /// actions do not inherit the pointer position from a previous drag.
     pub fn slider_fraction(&self, id: usize) -> Option<f32> {
@@ -999,6 +1035,13 @@ impl<C: Client> App<C> {
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
         self.input.ime.requested = None;
         self.input.maximized = win.is_maximized();
+        self.input.resize_bounds = (!self.input.maximized
+            && win.fullscreen().is_none()
+            && win.is_resizable())
+        .then_some((
+            w.get() as f32 / surface_scale,
+            h.get() as f32 / surface_scale,
+        ));
         self.input.output_mode = if self.client.wants_output_mode() {
             OutputMode::read(win)
         } else {
@@ -1036,22 +1079,11 @@ impl<C: Client> App<C> {
         }
         let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
-        let (x, y) = content_point(self.cursor, self.fit);
-        let hover = if self.menu.is_some() {
-            Action::None
-        } else {
-            self.input.hit(x, y)
-        };
-        if self.input.hover != hover {
-            win.set_cursor(if self.input.fields.contains(hover) {
-                CursorIcon::Text
-            } else {
-                CursorIcon::Default
-            });
-            self.input.hover = hover;
-            if self.input.sync_transitions(now, self.theme) {
-                self.request_redraw(win);
-            }
+        if self.menu.is_none()
+            && self.input.update_pointer(win, self.cursor, self.fit)
+            && self.input.sync_transitions(now, self.theme)
+        {
+            self.request_redraw(win);
         }
         self.input.prune_missing_targets();
         if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
@@ -1280,6 +1312,8 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sliding = None;
                 i.pressed = Action::None;
                 i.hover = Action::None;
+                i.resize = None;
+                i.resize_bounds = None;
                 win.set_cursor(CursorIcon::Default);
                 let _ = i.sync_transitions(now, theme);
                 true
@@ -1290,25 +1324,16 @@ impl<C: Client> ApplicationHandler for App<C> {
                 if self.title_gesture.start_move(self.cursor) {
                     let _ = win.drag_window();
                 }
-                let (x, y) = content_point(self.cursor, self.fit);
+                let (x, _) = content_point(self.cursor, self.fit);
                 let mut dragging = i.slide(x);
                 if let Some((id, selection)) = i.fields.drag(x) {
                     i.ime.cancel_draft(&win);
                     self.client.select_text(id, selection);
                     dragging = true;
                 }
-                let next = i.hit(x, y);
-                if !dragging && next == i.hover {
+                if !i.update_pointer(&win, self.cursor, self.fit) && !dragging {
                     return;
                 }
-                if next != i.hover {
-                    win.set_cursor(if i.fields.contains(next) {
-                        CursorIcon::Text
-                    } else {
-                        CursorIcon::Default
-                    });
-                }
-                i.hover = next;
                 i.sync_transitions(now, theme) || dragging
             }
             WindowEvent::Focused(false) => {
@@ -1333,6 +1358,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 win.set_cursor(CursorIcon::Default);
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
+                i.resize = None;
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
                 i.sync_transitions(now, theme) || cancelled
@@ -1358,9 +1384,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 ..
             } => {
                 self.scroll = PageScroll::default();
-                let size = win.inner_size().to_logical::<f32>(win.scale_factor());
-                if self.cursor.0 > size.width - 12. && self.cursor.1 > size.height - 12. {
-                    let _ = win.drag_resize_window(ResizeDirection::SouthEast);
+                if let Some(edge) = i.resize {
+                    i.fields.cancel();
+                    let _ = win.drag_resize_window(edge);
                     return;
                 }
                 i.pressed = i.hover;
@@ -1604,6 +1630,36 @@ mod tests {
             assert_eq!(input.hit(width - 35., 17.), Action::None);
             assert_eq!(input.hit(width - 20., 17.), Action::Close);
         }
+    }
+
+    #[test]
+    fn resize_targets_use_surface_units_and_leave_buttons_and_drags_alone() {
+        let mut i = Input {
+            resize_bounds: Some((400., 350.)),
+            ..Input::default()
+        };
+        i.register(Area(0., 0., 800., 54.), Action::Drag);
+        i.register(Area(766., 6., 28., 28.), Action::Close);
+        // The layout is fitted to half size. Pointers are still in logical
+        // surface units, including the five-unit band at the top.
+        let top = (200., 4.);
+        assert_eq!(
+            i.pointer_target(top, 0.5),
+            (Action::None, Some(ResizeDirection::North))
+        );
+        assert_eq!(i.pointer_target((200., 5.), 0.5), (Action::Drag, None));
+        assert_eq!(i.pointer_target((392., 8.), 0.5), (Action::Close, None));
+        assert_eq!(
+            i.pointer_target((399., 8.), 0.5).1,
+            Some(ResizeDirection::NorthEast)
+        );
+        i.pressed = Action::Control(3);
+        assert_eq!(i.pointer_target(top, 0.5), (Action::Drag, None));
+        i.pressed = Action::None;
+        // Maximized, fullscreen and unpainted surfaces have no handles.
+        i.resize_bounds = None;
+        assert_eq!(i.pointer_target(top, 0.5), (Action::Drag, None));
+        assert_eq!(i.pointer_target((399., 349.), 0.5), (Action::None, None));
     }
 
     #[test]

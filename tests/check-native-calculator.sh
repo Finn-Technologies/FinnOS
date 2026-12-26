@@ -53,21 +53,25 @@ if [[ ${FINN_TEST_OUTPUT:-0} == 1 && -z $settings ]]; then
     echo 'Output test needs the integrated Settings binary' >&2
     exit 1
 fi
-"$bin" >"$dest/client.log" 2>&1 &
+# Only this isolated Calculator receives the synthetic expressions. Keep
+# its protocol trace so resize gestures can wait for the compositor grab.
+WAYLAND_DEBUG=client "$bin" >"$dest/client.log" 2>&1 &
 client=$!
-wait_for_width() {
+wait_for_size() {
     for _ in {1..100}; do
         if read -r origin_x origin_y < <(swaymsg -rt get_tree | python3 -c '
 import json,sys
 def visit(n):
-    if n.get("pid") == int(sys.argv[1]) and n.get("focused") and n["rect"]["width"] == int(sys.argv[2]):
+    if (n.get("pid") == int(sys.argv[1]) and n.get("focused")
+            and n["rect"]["width"] == int(sys.argv[2])
+            and (len(sys.argv) == 3 or n["rect"]["height"] == int(sys.argv[3]))):
         print(n["rect"]["x"], n["rect"]["y"])
     for child in n["nodes"] + n["floating_nodes"]:
         visit(child)
-visit(json.load(sys.stdin))' "$client" "$1"); then return; fi
+visit(json.load(sys.stdin))' "$client" "$@"); then return; fi
         sleep .1
     done
-    echo "Missing focused client of width $1" >&2
+    echo "Missing focused client of size $*" >&2
     exit 1
 }
 expect_copy() {
@@ -128,7 +132,7 @@ else:
     raise SystemExit(f"Calculator did not present {label}")
 PY
 }
-wait_for_width 380
+wait_for_size 380
 # Keep a keyboard on the headless seat between input batches.
 wtype -s 180000 &
 keyboard=$!
@@ -136,13 +140,13 @@ sleep .4
 wtype '2+3*4' -k Return
 expect_copy 14
 wtype -M ctrl -k s -m ctrl
-wait_for_width 560
+wait_for_size 560
 wtype 'pow(3,4)' -k Return
 expect_copy 81
 wtype -M ctrl -k h -m ctrl
 capture_calculation scientific
 wtype -M ctrl -k s -m ctrl
-wait_for_width 380
+wait_for_size 380
 wtype '1/0' -k Return
 expect_copy 'Cannot divide by zero'
 capture_calculation error
@@ -197,6 +201,62 @@ echo finger >&"${POINTER[1]}"
 wait_region finger-up newest same
 echo 'Verified wheel and touchpad pages match keyboard history'
 
+# Use a floating size with room to shrink from any side. The same relative
+# motion must move only the grabbed edges and keep their opposites fixed.
+wait_resize_event() {
+    for _ in {1..100}; do
+        if awk -v start="$1" -v step="$2" '
+            NR <= start { next }
+            /xdg_toplevel/ && index($0, ".configure(" step ",") { configured = 1 }
+            configured && /wl_surface[#@][0-9]+\.commit\(/ { committed = 1 }
+            committed && /wl_callback.*\.done\(/ { ok = 1; exit }
+            step == "grab" && /xdg_toplevel.*\.resize\(/ { requested = 1 }
+            requested && /wl_pointer.*\.leave\(/ { ok = 1; exit }
+            END { exit !ok }
+        ' "$dest/client.log"; then return; fi
+        sleep .05
+    done
+    echo "No resize $2 after line $1" >&2
+    exit 1
+}
+resize_from() {
+    local x y moved line
+    swaymsg -q seat seat0 cursor set 1 1
+    line=$(wc -l <"$dest/client.log")
+    swaymsg -q 'resize set width 600 px height 580 px, move position center'
+    wait_for_size 600 580
+    x=$origin_x
+    y=$origin_y
+    wait_resize_event "$line" "600, 580"
+    line=$(wc -l <"$dest/client.log")
+    swaymsg -q seat seat0 cursor set "$((x + $1))" "$((y + $2))"
+    swaymsg -q seat seat0 cursor press button1
+    # On slow clients even the first motion can arrive before the press
+    # has been handled. Wait for Sway to take over the pointer.
+    wait_resize_event "$line" grab
+    echo resize >&"${POINTER[1]}"
+    read -r -t 5 -u "${POINTER[0]}" moved
+    [[ $moved == MOVED ]]
+    swaymsg -q seat seat0 cursor release button1
+    # get_tree can expose the requested size before the frame is accepted.
+    # Starting the next resize then can discard its first configure.
+    wait_resize_event "$line" "$5, $6"
+    wait_for_size "$5" "$6"
+    echo "$1 $2 $((origin_x - x)) $((origin_y - y)) $5 $6" >>"$dest/resize.txt"
+    [[ $origin_x == "$((x + $3))" && $origin_y == "$((y + $4))" ]]
+}
+# Grab x, y. Expected origin shift x, y. Expected width, height.
+resize_from   3   3   28 18   572 562
+resize_from 300   3    0 18   600 562
+resize_from 597   3    0 18   628 562
+resize_from 597 290    0  0   628 580
+resize_from 597 577    0  0   628 598
+resize_from 300 577    0  0   600 598
+resize_from   3 577   28  0   572 598
+resize_from   3 290   28  0   572 580
+swaymsg -q seat seat0 cursor set 1 1
+echo 'Verified all eight resize directions and their fixed opposite edges'
+
 if [[ -n $settings ]]; then
     kill "$client"
     wait "$client" || true
@@ -208,7 +268,7 @@ if [[ -n $settings ]]; then
         swaymsg -q seat seat0 cursor set 1 1
         "$settings" --page=displays >"$dest/display.log" 2>&1 &
         client=$!
-        wait_for_width 800
+        wait_for_size 800
         python3 -B - "$dest" "$origin_x" "$origin_y" <<'PY'
 import io
 import json
@@ -261,7 +321,7 @@ env, _ = fixture(Path(os.environ["HOME"]), os.environ)
 os.execve(sys.argv[2], [sys.argv[2], "--page=wifi"], env)
 PY
     client=$!
-    wait_for_width 800
+    wait_for_size 800
     for _ in {1..100}; do
         if grep -qs -- '--rescan no' "$runtime/fixtures/calls"; then break; fi
         sleep .1
@@ -649,7 +709,7 @@ PY
         wtype -k Escape -s 300
         swaymsg -q 'output * resolution 800x700 scale 2'
         swaymsg -q 'floating disable'
-        wait_for_width 400
+        wait_for_size 400
         sleep 1.5
         swaymsg -q seat seat0 cursor set 140 130
         grim "$dest/fitted-before.png"
@@ -676,9 +736,9 @@ PY
         wait "$client" || true
         "$bin" >"$dest/fitted-client.log" 2>&1 &
         client=$!
-        wait_for_width 380
+        wait_for_size 380
         swaymsg -q 'floating disable'
-        wait_for_width 400
+        wait_for_size 400
         sleep 1
         # Click 7 × 3 = using surface coordinates and read the result back.
         for xy in '141 206' '259 206' '220 285' '259 324'; do

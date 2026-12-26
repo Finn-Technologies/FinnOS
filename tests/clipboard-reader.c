@@ -1242,17 +1242,20 @@ static void headless_pointer(struct client *c) {
             continue;
         }
         bool select_text = strcmp(cmd, "select\n") == 0;
-        if (strcmp(cmd, "drag\n") == 0 || select_text) {
+        bool resize = strcmp(cmd, "resize\n") == 0;
+        if (strcmp(cmd, "drag\n") == 0 || select_text || resize) {
             /* A Sway cursor warp can skip motion during an implicit grab. */
+            int dx = select_text ? -137 : (resize ? 28 : 197);
+            int dy = select_text ? 0 : (resize ? 18 : 25);
             wb_init(&wb, pointer, 0); /* motion in 24.8 fixed point */
             wb_u32(&wb, (uint32_t)monotonic_ms());
-            wb_u32(&wb, (uint32_t)((select_text ? -137 : 197) * 256));
-            wb_u32(&wb, select_text ? 0 : 25 * 256);
+            wb_u32(&wb, (uint32_t)(dx * 256));
+            wb_u32(&wb, (uint32_t)(dy * 256));
             wb_send(c, &wb, NULL, 0);
             wb_init(&wb, pointer, 4); /* frame */
             wb_send(c, &wb, NULL, 0);
             wl_roundtrip(c);
-            if (select_text) {
+            if (select_text || resize) {
                 puts("MOVED");
                 fflush(stdout);
             }

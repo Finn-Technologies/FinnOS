@@ -322,6 +322,7 @@ impl<C: Client> App<C> {
         i.fields.cancel();
         i.focus = target;
         i.hover = Action::None;
+        i.resize = None;
         win.set_cursor(CursorIcon::Default);
         self.menu = Some(Menu::new(field, anchor, available, i.can_copy()));
         self.menu_motion.open(Instant::now());
