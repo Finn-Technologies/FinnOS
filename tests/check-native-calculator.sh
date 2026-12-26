@@ -53,13 +53,14 @@ fi
 client=$!
 wait_for_width() {
     for _ in {1..100}; do
-        if swaymsg -rt get_tree | python3 -c '
+        if read -r origin_x origin_y < <(swaymsg -rt get_tree | python3 -c '
 import json,sys
-def matches(n):
+def visit(n):
     if n.get("pid") == int(sys.argv[1]) and n.get("focused") and n["rect"]["width"] == int(sys.argv[2]):
-        return True
-    return any(matches(c) for c in n["nodes"] + n["floating_nodes"])
-sys.exit(not matches(json.load(sys.stdin)))' "$client" "$1"; then return; fi
+        print(n["rect"]["x"], n["rect"]["y"])
+    for child in n["nodes"] + n["floating_nodes"]:
+        visit(child)
+visit(json.load(sys.stdin))' "$client" "$1"); then return; fi
         sleep .1
     done
     echo "Missing focused client of width $1" >&2
@@ -74,6 +75,52 @@ expect_copy() {
     echo "Clipboard did not receive $1" >&2
     exit 1
 }
+capture_calculation() {
+    # A clipboard request can complete while Sway still presents the
+    # previous calculation. Keep the exact frame that passes the check.
+    python3 -B - "$dest" "$1" "$origin_x" "$origin_y" <<'PY'
+import io
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from PIL import Image
+
+
+def presented(frame, state, x, y):
+    # Relative to the reported window position, check the active History
+    # button at 560 px, then the primary readout at 380 px.
+    if frame.size != (1280, 832):
+        raise ValueError(f"Unexpected headless output size {frame.size}")
+    if state == "scientific":
+        box = (x + 150, y + 44, x + 274, y + 68)
+    else:
+        box = (x + 20, y + 105, x + 365, y + 158)
+    region = frame.crop(box).convert("RGB")
+    colors = region.getcolors(region.width * region.height)
+    if state == "scientific":
+        return sum(n for n, (r, g, b) in colors if b > max(r, g) + 50) > 1500
+    if state == "error":
+        return sum(n for n, (r, g, b) in colors if r > max(g, b) + 75) > 80
+    if state == "selection":
+        return sum(n for n, (r, g, b) in colors if b > r + 38 and b > g + 18) > 200
+    raise ValueError(state)
+
+
+folder, label, left, top = sys.argv[1:]
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    png = subprocess.check_output(["grim", "-"], timeout=5)
+    with Image.open(io.BytesIO(png)) as image:
+        if presented(image, label, int(left), int(top)):
+            (Path(folder) / f"{label}.png").write_bytes(png)
+            break
+    time.sleep(.1)
+else:
+    raise SystemExit(f"Calculator did not present {label}")
+PY
+}
 wait_for_width 380
 # Keep a keyboard on the headless seat between input batches.
 wtype -s 180000 &
@@ -86,13 +133,12 @@ wait_for_width 560
 wtype 'pow(3,4)' -k Return
 expect_copy 81
 wtype -M ctrl -k h -m ctrl
-sleep .5
-grim "$dest/scientific.png"
+capture_calculation scientific
 wtype -M ctrl -k s -m ctrl
 wait_for_width 380
 wtype '1/0' -k Return
 expect_copy 'Cannot divide by zero'
-grim "$dest/error.png"
+capture_calculation error
 # Holding Return evaluates once. A separate press still repeats the operation.
 wtype '9-2' -P Return -s 1400 -p Return
 expect_copy 7
@@ -106,7 +152,7 @@ expect_copy 0
 echo 'Verified one activation per held Return and repeated Backspace'
 wtype -k Escape '12345' -k Left -M shift -k Left -k Left -m shift
 expect_copy 34
-grim "$dest/selection.png"
+capture_calculation selection
 wtype '9' -k Return
 expect_copy 1295
 wtype -M ctrl -k a -m ctrl -M ctrl -k x -m ctrl
@@ -116,16 +162,8 @@ echo 'Verified arithmetic, copy, scientific resize, recovery after error and rep
 
 # Compare only the history text. Keep the cursor between the paging
 # buttons so pointer feedback and the blinking caret stay out of the crop.
-read -r x y < <(swaymsg -rt get_tree | python3 -c '
-import json,sys
-def visit(node):
-    if node.get("pid") == int(sys.argv[1]) and node.get("focused"):
-        print(node["rect"]["x"], node["rect"]["y"])
-    for child in node["nodes"] + node["floating_nodes"]:
-        visit(child)
-visit(json.load(sys.stdin))' "$client")
-swaymsg -q seat seat0 cursor set "$((x + 329))" "$((y + 260))"
-region="$((x + 18)),$((y + 212)) 272x96"
+swaymsg -q seat seat0 cursor set "$((origin_x + 329))" "$((origin_y + 260))"
+region="$((origin_x + 18)),$((origin_y + 212)) 272x96"
 wait_region() {
     local capture="$dest/$1.png" baseline="$dest/$2.png" comparison="$3"
     for _ in {1..35}; do
@@ -257,6 +295,22 @@ PY
         # is still on screen. Wait for the field to settle before keeping
         # a frame, including on slower emulated clients.
         region="252,230 226x30"
+        selection_visible() {
+            # The caret can rest on screen for several samples before a
+            # Shift+Left arrives. Look for the translucent selection fill
+            # inside the field, excluding the blue border and icons.
+            python3 -B - "$1" <<'PY'
+from PIL import Image
+import sys
+
+with Image.open(sys.argv[1]) as frame:
+    text = frame.crop((35, 6, 170, 24)).convert("RGB")
+    colors = text.getcolors(text.width * text.height)
+    selected = sum(n for n, (r, g, b) in colors
+                   if r >= 150 and g >= r + 14 and b >= g + 16)
+    sys.exit(selected < 40)
+PY
+        }
         capture_change() {
             local capture="$dest/$1.png" stable=0
             local sample="$runtime/sample.png"
@@ -267,7 +321,10 @@ PY
                 if cmp -s "$capture" "$sample"; then
                     stable=$((stable + 1))
                     if ((stable >= 3)) && ! cmp -s "$capture" "$dest/$2.png"; then
-                        return
+                        if [[ $1 == fitted-switch-off ]] || selection_visible "$capture"; then
+                            return
+                        fi
+                        stable=0
                     fi
                 else
                     stable=0

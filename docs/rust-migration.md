@@ -1139,6 +1139,16 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   independent wl-paste read 14, 81 and the divide-by-zero error from the
   private clipboard. The GTK-free client needs a compositor with Wayland
   data-device support for Copy. No clipboard access is implied by a screenshot.
+- [x] Check the visible state separately from the clipboard using Pillow.
+  The clipboard can be current while Sway still shows the preceding frame.
+  One emulated ARM64 run returned the divide-by-zero error while the
+  captured display still showed 81. The seat test now uses the focused
+  window's position to wait for the active History button, the error
+  text color and the selection highlight. Only a matching frame is kept
+  for each step. The Settings search checks also require the selection
+  highlight. A stationary caret can otherwise match several successive
+  frames before the selection appears. The exact strings still come
+  from `wl-paste`.
 - [x] Vertical wheel steps and accumulated touchpad movement use the
   native clients' existing Page Up and Page Down actions. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption
