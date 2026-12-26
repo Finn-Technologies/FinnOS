@@ -229,6 +229,60 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     print("Verified live Terminal appearance, selection accent and persistent true-color output")
 
     normal = size("normal")
+    if os.environ.get("FINN_TEST_VTE_PROGRESS") == "1":
+        # VTE 0.80 and later expose OSC 9;4 properties. Use the string
+        # terminator (ESC backslash), not BEL. The selection underline,
+        # title and pointer remain fixed in this crop, outside the PTY.
+        from PIL import ImageChops
+
+        def tab_region(data):
+            with Image.open(io.BytesIO(data)) as image:
+                return image.crop((x + 24, y + 66, x + 147, y + 102)).convert("RGB")
+
+        def difference(left, right):
+            diff = ImageChops.difference(left, right)
+            return sum(n * sum(channels) for n, channels in diff.getcolors(5000))
+
+        def accent(view):
+            # Match the custom rose accent from the live theme check above.
+            # Allow slight JPEG variation at the edges of the two-pixel line.
+            return sum(n for n, (r, g, b) in view.getcolors(5000)
+                       if r > 130 and g < 75 and 50 < b < 150)
+
+        idle = tab_region(desktop.screenshot())
+
+        def progress(name, report, ready):
+            marker = "progress-" + name
+            command(r"printf '\033]9;4;" + report + r"\033\134' && touch " + marker)
+            wait_checked(lambda: (root / marker).is_file(), "No progress report from the shell")
+
+            def presented():
+                data = desktop.screenshot()
+                view = tab_region(data)
+                if ready(view):
+                    (output / f"{marker}.jpg").write_bytes(data)
+                    return view
+                return None
+
+            wait_checked(presented, f"Missing Terminal progress frame for {name}")
+            return tab_region((output / f"{marker}.jpg").read_bytes())
+
+        quarter = progress("quarter", "1;25", lambda view: accent(view) > 8)
+        most = progress("most", "1;75", lambda view: 2 * accent(quarter) < accent(view) < 4 * accent(quarter))
+        paused = progress("paused", "4;75", lambda view: difference(view, most) > 1400
+                          and difference(view, idle) > 3000)
+        error = progress("error", "2;75", lambda view: difference(view, paused) > 1400
+                         and difference(view, idle) > 3000)
+        busy = progress("busy", "3;0", lambda view: difference(view, error) > 1400
+                        and 8 < accent(view) < accent(most) * 0.65)
+        pause(0.45)
+        if difference(busy, tab_region(desktop.screenshot())):
+            raise RuntimeError("Indeterminate progress moved with reduced motion enabled")
+        progress("cleared", "0;0", lambda view: difference(view, idle) == 0)
+        if size("progress-size") != normal:
+            raise RuntimeError("A progress report resized the shell")
+        print("Verified two progress levels, pause, error, reduced motion and reset on a live PTY")
+
     large = size("larger", "Ctrl+=", 3)
     small = size("smaller", "Ctrl+-", 6)
     restored = size("restored", "Ctrl+0")

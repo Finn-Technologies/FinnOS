@@ -259,6 +259,25 @@ multi-output moves, touch input and hardware presentation separately.
   also passed a secondary-button press and release through to a program
   that requested SGR mouse reporting. Both architectures produced the
   same event bytes and copied the selected output to `wl-paste`.
+- [x] GTK Terminal displays command progress on individual tab labels.
+  The strip follows the existing Rust Terminal's two-pixel tab track.
+  The GTK preview uses the live FinnUI accent and GTK warning and error
+  colors. With VTE 0.80 or later, commands can send OSC 9;4 with the
+  string terminator (ESC followed by backslash). VTE 0.80.1 ignored
+  the BEL-terminated form on Linux. Missing properties leave the label
+  unchanged. Clearing a report or exiting the shell clears its strip.
+  The label exposes the state as an accessibility description. Check
+  screen-reader announcements separately.
+
+  Set `FINN_TEST_VTE_PROGRESS=1` for the `--terminal-controls` run
+  above. At 800×500, the 25% and 75% examples filled 14 and 41 pixels
+  of a 54-pixel track. Pause, error, indeterminate and clear reports
+  left the 19×95 PTY unchanged. In separate Sway runs on x86_64 and
+  emulated AArch64, two tabs and the split kept independent progress
+  through shell exit and hide/show. At 360×480 a live accent change
+  recolored the strip. Indeterminate progress moved with animation
+  enabled and stayed centered with Reduce Motion on. Test older VTE
+  builds separately.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the

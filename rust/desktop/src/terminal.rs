@@ -154,6 +154,241 @@ impl Colors {
     }
 }
 
+// Optional VTE 0.80 properties for OSC 9;4. VTE owns parsing and resets.
+type QueryProperty = unsafe extern "C" fn(
+    *const c_char,
+    *mut *const c_char,
+    *mut c_int,
+    *mut c_int,
+    *mut c_int,
+) -> glib::ffi::gboolean;
+
+#[derive(Clone, Copy)]
+struct ProgressApi {
+    value_id: c_int,
+    hint_id: c_int,
+    value: unsafe extern "C" fn(Terminal, c_int, *mut u64) -> glib::ffi::gboolean,
+    hint: unsafe extern "C" fn(Terminal, c_int, *mut i64) -> glib::ffi::gboolean,
+}
+
+impl ProgressApi {
+    fn load(lib: &Library) -> Option<Self> {
+        // Query the registry after constructing a terminal. Some GTK 3
+        // runtimes expose termprops but lack the progress properties.
+        unsafe {
+            let query: QueryProperty = *lib.get(b"vte_query_termprop\0").ok()?;
+            let id = |name: &CStr| {
+                let mut id = 0;
+                (query(
+                    name.as_ptr(),
+                    ptr::null_mut(),
+                    &mut id,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                ) != 0)
+                    .then_some(id)
+            };
+            Some(Self {
+                value_id: id(c"vte.progress.value")?,
+                hint_id: id(c"vte.progress.hint")?,
+                value: *lib.get(b"vte_terminal_get_termprop_uint_by_id\0").ok()?,
+                hint: *lib.get(b"vte_terminal_get_termprop_int_by_id\0").ok()?,
+            })
+        }
+    }
+
+    unsafe fn read(self, terminal: Terminal) -> Option<Progress> {
+        let (mut value, mut hint) = (0, 0);
+        if unsafe { (self.value)(terminal, self.value_id, &mut value) } == 0 {
+            return None;
+        }
+        let has_hint = unsafe { (self.hint)(terminal, self.hint_id, &mut hint) } != 0;
+        Progress::reported(value, has_hint.then_some(hint))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Progress {
+    Active(u8),
+    Error,
+    Busy,
+    Paused(u8),
+}
+
+impl Progress {
+    fn reported(value: u64, hint: Option<i64>) -> Option<Self> {
+        if value > 100 {
+            return None;
+        }
+        Some(match hint {
+            None | Some(1) => Self::Active(value as u8),
+            Some(2) => Self::Error,
+            Some(3) => Self::Busy,
+            Some(4) => Self::Paused(value as u8),
+            _ => return None,
+        })
+    }
+
+    fn description(self) -> String {
+        match self {
+            Self::Active(n) => format!("{n}%"),
+            Self::Error => "Error".into(),
+            Self::Busy => "In progress".into(),
+            Self::Paused(n) => format!("Paused at {n}%"),
+        }
+    }
+
+    fn draw(self, label: &Label, cr: &gtk::cairo::Context) {
+        // Match the tab track in the existing Rust Terminal without
+        // requesting more space or resizing a foreground PTY.
+        let w = f64::from(label.allocated_width());
+        let y = f64::from(label.allocated_height() - 4);
+        if w < 8. || y < 1. {
+            return;
+        }
+        let style = label.style_context();
+        let ink = style.color(gtk::StateFlags::NORMAL);
+        let (r, g, b, a) = finn_ui::preferences::accent_rgba();
+        let accent = RGBA::new(r, g, b, a);
+        let (x, length, color) = match self {
+            Self::Active(n) => (0., w * f64::from(n) / 100., accent),
+            Self::Paused(n) => (
+                0.,
+                w * f64::from(n) / 100.,
+                style.lookup_color("warning_color").unwrap_or(ink),
+            ),
+            Self::Error => (0., w, style.lookup_color("error_color").unwrap_or(ink)),
+            Self::Busy => {
+                let phase = if finn_ui::preferences::reduced_motion() {
+                    0.5
+                } else {
+                    (glib::monotonic_time() as f64 * 0.0000006).fract()
+                };
+                (w * 0.7 * phase, w * 0.3, accent)
+            }
+        };
+        let _ = cr.save();
+        cr.set_source_rgba(ink.red(), ink.green(), ink.blue(), 0.22);
+        cr.rectangle(0., y, w, 2.);
+        let _ = cr.fill();
+        if length > 0. {
+            cr.set_source_rgba(color.red(), color.green(), color.blue(), color.alpha());
+            cr.rectangle(x, y, length.max(2.).round(), 2.);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+    }
+}
+
+#[derive(Default)]
+struct TabProgress {
+    state: Cell<Option<Progress>>,
+    queued: Cell<bool>,
+    ticking: Cell<bool>,
+    ended: Cell<bool>,
+}
+
+impl TabProgress {
+    fn sync(self: &Rc<Self>, title: &Label) {
+        if let Some(accessible) = title.accessible() {
+            accessible.set_description(
+                &self
+                    .state
+                    .get()
+                    .map(Progress::description)
+                    .unwrap_or_default(),
+            );
+        }
+        title.queue_draw();
+        if self.animate() && !self.ticking.replace(true) {
+            let track = self.clone();
+            title.add_tick_callback(move |title, _| {
+                if track.animate() {
+                    title.queue_draw();
+                    glib::ControlFlow::Continue
+                } else {
+                    track.ticking.set(false);
+                    glib::ControlFlow::Break
+                }
+            });
+        }
+    }
+
+    fn animate(&self) -> bool {
+        self.state.get() == Some(Progress::Busy) && !finn_ui::preferences::reduced_motion()
+    }
+
+    fn bind(terminal: &Widget, title: &Label, api: ProgressApi) {
+        let track = Rc::new(Self::default());
+        title.connect_draw({
+            let track = track.clone();
+            move |label, cr| {
+                if let Some(progress) = track.state.get() {
+                    progress.draw(label, cr);
+                }
+                glib::Propagation::Proceed
+            }
+        });
+        finn_ui::preferences::subscribe_widget(title, {
+            let track = track.clone();
+            move |title, _| track.sync(title)
+        });
+        for name in [
+            "termprop-changed::vte.progress.value",
+            "termprop-changed::vte.progress.hint",
+        ] {
+            let track = track.clone();
+            let title = title.downgrade();
+            let raw = terminal.as_ptr();
+            terminal.connect_local(name, false, move |_| {
+                if track.ended.get() {
+                    return None;
+                }
+                // The emitter owns this callback. Only the termprop getters
+                // are allowed during emission. Coalesce value/hint changes
+                // and update GTK on the next main loop iteration.
+                let new = unsafe { api.read(raw) };
+                if track.state.replace(new) != new && !track.queued.replace(true) {
+                    let track = track.clone();
+                    let title = title.clone();
+                    glib::idle_add_local_once(move || {
+                        track.queued.set(false);
+                        if let Some(title) = title.upgrade() {
+                            track.sync(&title);
+                        }
+                    });
+                }
+                None
+            });
+        }
+        let title = title.downgrade();
+        terminal.connect_local("child-exited", false, move |_| {
+            track.ended.set(true);
+            track.state.set(None);
+            if let Some(title) = title.upgrade() {
+                track.sync(&title);
+            }
+            None
+        });
+    }
+}
+
+#[test]
+fn progress_uses_only_supported_hints_and_real_percentages() {
+    assert_eq!(Progress::reported(0, None), Some(Progress::Active(0)));
+    assert_eq!(
+        Progress::reported(100, Some(1)),
+        Some(Progress::Active(100))
+    );
+    assert_eq!(Progress::reported(42, Some(2)), Some(Progress::Error));
+    assert_eq!(Progress::reported(0, Some(3)), Some(Progress::Busy));
+    assert_eq!(Progress::reported(17, Some(4)), Some(Progress::Paused(17)));
+    assert_eq!(Progress::reported(101, None), None);
+    assert_eq!(Progress::reported(1, Some(0)), None);
+    assert_eq!(Progress::reported(1, Some(5)), None);
+    assert_eq!(Progress::Paused(17).description(), "Paused at 17%");
+}
+
 struct Api {
     colors: Colors,
     new: unsafe extern "C" fn() -> Terminal,
@@ -166,7 +401,7 @@ struct Api {
     feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
     select_all: unsafe extern "C" fn(Terminal),
     has_selection: unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean,
-    _library: Library,
+    library: Library,
 }
 
 impl Api {
@@ -190,7 +425,7 @@ impl Api {
                 feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
                 has_selection: *lib.get(b"vte_terminal_get_has_selection\0")?,
-                _library: lib,
+                library: lib,
             })
         }
     }
@@ -1036,6 +1271,11 @@ impl Tabs {
         let terminal = match start(&pane, &status, self) {
             Ok(session) => {
                 let terminal = &session.widget;
+                if let Some(Ok(api)) = VTE.get() {
+                    if let Some(progress) = ProgressApi::load(&api.library) {
+                        TabProgress::bind(terminal, &title, progress);
+                    }
+                }
                 if terminal.find_property("window-title").is_some() {
                     terminal.connect_notify_local(Some("window-title"), move |w, _| {
                         let text = w.property::<Option<String>>("window-title");

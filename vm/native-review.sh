@@ -98,6 +98,10 @@ the same shell returns after hiding the split and cancelling window close.
 The menu regression needs VTE 0.76 or newer. It tests Shift+F10 and
 Escape with a raw foreground reader, verifies plain F10, then uses a
 secondary click and keyboard navigation to start another shell.
+The test also checks the active shell directory across tabs, splits
+and a rename. With VTE 0.80 or newer, set `FINN_TEST_VTE_PROGRESS=1`
+for the same command to verify OSC 9;4 tab progress, reduced motion,
+reset and an unchanged PTY grid.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 
 For the separate Qt disconnect regression, supply a locally built Qt
