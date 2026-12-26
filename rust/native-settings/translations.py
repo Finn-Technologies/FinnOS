@@ -129,6 +129,7 @@ Appearance
 Display
 Resolution
 Refresh rate
+Workspace  %1 × %2
 Sound
 Language & Keyboard
 Mouse & Touchpad

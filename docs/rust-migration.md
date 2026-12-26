@@ -771,6 +771,22 @@ Text size, resolution, the system defaults and unrelated settings stay
 intact. A standalone build on the older SDK keeps the display list and
 the full Settings link.
 
+The scale preview follows the FinnOS Qt Settings page. It estimates
+workspace dimensions by dividing the output pixels by the saved scale
+and rounding each dimension. The diagram fits an 800 × 540 sample
+window inside a miniature of that output. Neither the saved resolution
+nor the current buffer density determines the estimate. The diagram
+collapses below 320 units of content width. Without a current output the
+editor shows just the preference. The grid stays in place while the
+editor reads or saves a value. A compositor can apply a different scale.
+
+The private Sway review changed from 1280 × 832 to 920 × 1280 and
+2400 × 800 with a 75% preference. The portrait preview showed
+1227 × 1707 and the wide preview showed 3200 × 1067. Both kept the
+preference file unchanged. All 16 German and Turkish frame pairs
+matched across x86_64 and emulated AArch64, including the 360 × 480
+layout, dark theme and increased contrast.
+
 Run `python3 tests/check-native-wayland.py rust/target/release build/scales --scale-editor`
 with a temporary output directory and Pillow. Repeat with a separate
 directory and `--dark --scale 2`. The virtual output stays at its launch

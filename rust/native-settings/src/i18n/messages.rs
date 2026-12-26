@@ -457,6 +457,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Wine or Proton", "Wine oder Proton", "Wine veya Proton"),
     ("WireGuard", "WireGuard", "WireGuard"),
     ("Wireless charging", "Kabelloses Laden", "Kablosuz şarj"),
+    ("Workspace  %1 × %2", "Arbeitsfläche  %1 × %2", "Çalışma alanı  %1 × %2"),
     ("X11 apps on the current Wayland session", "X11-Apps in dieser Wayland-Sitzung", "Bu Wayland oturumundaki X11 uygulamaları"),
     ("XKB tools unavailable", "XKB nicht verfügbar", "XKB araçları yok"),
     ("Yellow", "Gelb", "Sarı"),

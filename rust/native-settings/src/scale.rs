@@ -4,7 +4,7 @@ use crate::i18n::Language;
 use finn_native::{
     preferences::display::Scale,
     tokens::*,
-    window::{Action, Input, NamedKey},
+    window::{Action, Input, NamedKey, OutputMode},
     Area, Frame,
 };
 use std::{
@@ -16,6 +16,68 @@ pub const OPEN: usize = 170;
 pub const CLOSE: usize = OPEN + 1;
 const REFRESH: usize = CLOSE + 1;
 const FIRST: usize = REFRESH + 1;
+
+const SCREEN_WIDTH: f32 = 112.;
+const SCREEN_HEIGHT: f32 = 76.;
+
+struct Preview {
+    workspace: (u32, u32),
+    screen: (f32, f32),
+    window: (f32, f32),
+}
+
+impl Preview {
+    // Match the desktop and 800 × 540 reference window in SettingsApp.qml.
+    // Use the requested zoom once, independent of the client's buffer scale.
+    fn new(mode: OutputMode, percent: f64) -> Self {
+        let zoom = percent / 100.;
+        let (width, height) = (f64::from(mode.width), f64::from(mode.height));
+        let fit = (f64::from(SCREEN_WIDTH) / width).min(f64::from(SCREEN_HEIGHT) / height);
+        Self {
+            workspace: (
+                (width / zoom).round() as u32,
+                (height / zoom).round() as u32,
+            ),
+            screen: ((width * fit) as f32, (height * fit) as f32),
+            window: (
+                (fit * (width * 0.84).min(800. * zoom)) as f32,
+                (fit * (height * 0.76).min(540. * zoom)) as f32,
+            ),
+        }
+    }
+
+    fn draw(&self, f: &mut Frame, x: f32, y: f32) {
+        let center = x + SCREEN_WIDTH / 2.;
+        let rect = |(w, h)| Area(center - w / 2., y - h / 2., w, h);
+        let accent = f.theme.focus();
+        f.rect(
+            rect(self.screen),
+            R_SM,
+            accent.scale_alpha(0.16),
+            Some(HAIR_SOFT),
+        );
+        f.rect(rect(self.window), R_XS, TILE, Some(accent));
+        let (w, h) = self.window;
+        let size = 20_f32.min(w * 0.5).min(h * 0.6);
+        if size >= 1. {
+            f.label(
+                "Aa",
+                center - f.measure("Aa", size) / 2.,
+                y,
+                size,
+                w,
+                WINDOW_INK,
+            );
+        }
+    }
+
+    fn caption(&self, labels: Language) -> String {
+        labels
+            .text("Workspace  %1 × %2")
+            .replace("%1", &self.workspace.0.to_string())
+            .replace("%2", &self.workspace.1.to_string())
+    }
+}
 
 fn choice(id: usize) -> Option<u16> {
     Scale::PRESETS.get(id.checked_sub(FIRST)?).copied()
@@ -139,27 +201,59 @@ impl Panel {
             w,
             WINDOW_INK,
         );
-        let message = match self.current {
-            Some(_) if self.pending() => labels.text("Saving scale…").to_owned(),
-            Some(s) => labels
-                .text("Scale preference   %1")
-                .replace("%1", &labels.percent(format_args!("{:.0}", s.percent()))),
-            None if self.pending() => labels.text("Reading display settings…").to_owned(),
-            None => labels.text("Scale unavailable").to_owned(),
-        };
-        f.label(&message, x, 106., BODY, w, WINDOW_HINT);
         let inset = SP_3;
         let available = w - 2. * inset;
         let columns = (((available + 6.) / 70.).floor() as usize).clamp(1, 5);
         let cell = (available + 6.) / columns as f32 - 6.;
         let rows = Scale::PRESETS.len().div_ceil(columns);
-        let height = rows as f32 * 40. - 6. + 2. * inset;
-        f.card(Area(x, 130., w, height), false);
+        // Keep the grid stationary during reads, output changes and saves.
+        let card_y = 98.;
+        let grid_y = card_y + inset + SCREEN_HEIGHT + inset;
+        let bottom = grid_y + rows as f32 * 40. - 6. + inset;
+        f.card(Area(x, card_y, w, bottom - card_y), false);
+        let center = card_y + inset + SCREEN_HEIGHT / 2.;
+        let start = x + inset;
+        if let (Some(scale), Some(mode)) = (self.current, i.output_mode()) {
+            let preview = Preview::new(mode, scale.percent());
+            let offset = if available >= 320. {
+                preview.draw(f, start, center);
+                SCREEN_WIDTH + SP_4
+            } else {
+                0.
+            };
+            let text_x = start + offset;
+            let max = available - offset;
+            f.label(
+                &labels.percent(format_args!("{:.0}", scale.percent())),
+                text_x,
+                center - 9.,
+                24.,
+                max,
+                WINDOW_INK,
+            );
+            f.label(
+                &preview.caption(labels),
+                text_x,
+                center + 15.,
+                LABEL,
+                max,
+                WINDOW_HINT,
+            );
+        } else {
+            let message = match self.current {
+                Some(s) => labels
+                    .text("Scale preference   %1")
+                    .replace("%1", &labels.percent(format_args!("{:.0}", s.percent()))),
+                None if self.pending() => labels.text("Reading display settings…").to_owned(),
+                None => labels.text("Scale unavailable").to_owned(),
+            };
+            f.label(&message, start, center, BODY, available, WINDOW_HINT);
+        }
         for (n, p) in Scale::PRESETS.into_iter().enumerate() {
             let checked = self.current.is_some_and(|s| s.selected(p));
             let area = Area(
                 x + inset + (n % columns) as f32 * (cell + 6.),
-                130. + inset + (n / columns) as f32 * 40.,
+                grid_y + (n / columns) as f32 * 40.,
                 cell,
                 34.,
             );
@@ -172,9 +266,11 @@ impl Panel {
                 active && self.current.is_some() && !checked,
             );
         }
-        let top = 150. + height;
+        let top = bottom + SP_5;
         if let Some(error) = &self.error {
             f.label(labels.text(error), x, top, LABEL, w, DANGER);
+        } else if self.pending() && self.current.is_some() {
+            f.label(labels.text("Saving scale…"), x, top, LABEL, w, WINDOW_HINT);
         } else {
             f.label(
                 labels.text("Changes apply immediately on supported desktops."),
@@ -211,6 +307,51 @@ mod tests {
     use finn_native::{Renderer, Theme};
 
     #[test]
+    fn effective_workspace_uses_output_pixels_and_unrounded_preference() {
+        let mode = OutputMode {
+            width: 1280,
+            height: 832,
+            refresh_millihertz: None,
+        };
+        let small = Preview::new(mode, 75.);
+        assert_eq!(small.workspace, (1707, 1109));
+        assert_eq!(
+            small.caption(Language::German),
+            "Arbeitsfläche  1707 × 1109"
+        );
+        assert_eq!(Preview::new(mode, 130.).workspace, (985, 640));
+        assert_eq!(Preview::new(mode, 132.5).workspace, (966, 628));
+        let normal = Preview::new(mode, 100.);
+        assert_eq!(normal.screen, small.screen);
+        assert!(normal.window.0 > small.window.0 && normal.window.1 > small.window.1);
+        assert_eq!(
+            normal.caption(Language::Turkish),
+            "Çalışma alanı  1280 × 832"
+        );
+    }
+
+    #[test]
+    fn portrait_and_wide_previews_fit_even_at_maximum_zoom() {
+        for (width, height) in [(1080, 1920), (3440, 1440), (600, 600), (3840, 2160)] {
+            for zoom in [50., 100., 300., 400.] {
+                let preview = Preview::new(
+                    OutputMode {
+                        width,
+                        height,
+                        refresh_millihertz: Some(60000),
+                    },
+                    zoom,
+                );
+                let (sw, sh) = preview.screen;
+                assert!(sw <= SCREEN_WIDTH && sh <= SCREEN_HEIGHT);
+                assert!((sw / sh - width as f32 / height as f32).abs() < 0.001);
+                assert!(preview.window.0 <= sw * 0.84 + 0.001);
+                assert!(preview.window.1 <= sh * 0.76 + 0.001);
+            }
+        }
+    }
+
+    #[test]
     fn current_disabled_and_out_of_range_presets_do_not_save() {
         let mut panel = Panel {
             visible: true,
@@ -219,7 +360,7 @@ mod tests {
         };
         let mut renderer = Renderer::new().unwrap();
         for (width, left, second, last_x, last_y) in
-            [(360., 0., 140., 140., 239.), (800., 250., 420., 720., 199.)]
+            [(360., 0., 140., 140., 295.), (800., 250., 420., 720., 255.)]
         {
             let mut frame = renderer
                 .frame(width as u32, 480, 1., Theme::default())
@@ -234,7 +375,7 @@ mod tests {
                     busy,
                     Language::German,
                 );
-                assert_eq!(i.hit(second, 159.), Action::None);
+                assert_eq!(i.hit(second, 215.), Action::None);
                 assert_eq!(
                     i.hit(last_x, last_y),
                     if busy {
@@ -268,13 +409,13 @@ mod tests {
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut i = Input::default();
         panel.paint(&mut frame, &mut i, 0., 360., false, Language::English);
-        assert_eq!(i.hit(50., 159.), Action::None);
-        assert_eq!(i.hit(50., 328.), Action::None);
+        assert_eq!(i.hit(50., 215.), Action::None);
+        assert_eq!(i.hit(50., 384.), Action::None);
         drop(tx);
         assert!(panel.poll());
         assert!(panel.error.is_some());
         panel.paint(&mut frame, &mut i, 0., 360., false, Language::Turkish);
-        assert_eq!(i.hit(50., 159.), Action::None);
-        assert_eq!(i.hit(50., 328.), Action::Control(REFRESH));
+        assert_eq!(i.hit(50., 215.), Action::None);
+        assert_eq!(i.hit(50., 384.), Action::Control(REFRESH));
     }
 }

@@ -2196,7 +2196,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
     prefs = root / ".config/finn/settings"
     keep = f"dark={int(dark)}\n# keep\ntext_scale=1.15\nresolution=1280x720\ncustom=retained\n"
     prefs.write_text(keep + "scale=1.00\n")
-    centers = {75 + i * 25: (round(562 + (i % 5) * 101.6), 325 + (i // 5) * 40)
+    centers = {75 + i * 25: (round(562 + (i % 5) * 101.6), 381 + (i // 5) * 40)
                for i in range(10)}
 
     # Require both current output values as well as the editor link.
@@ -2224,23 +2224,23 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
 
     def conflict(data):
         with Image.open(io.BytesIO(data)) as image:
-            region = image.crop((502, 403, 798, 426)).convert("RGB")
+            region = image.crop((502, 459, 798, 482)).convert("RGB")
             return any(r - max(g, b) > 75 for r, g, b in
                        (region.getpixel((x, y)) for y in range(region.height)
                         for x in range(region.width)))
 
     def choose(percent, name):
-        desktop.act(click(*centers[percent]))
+        desktop.form_action(click(*centers[percent]))
         expected = keep + f"scale={percent / 100:.2f}\n"
         wait_until(lambda: prefs.read_text() == expected, f"Incorrect preferences at {percent}%")
-        desktop.capture(name, lambda data: selected(data, percent))
+        desktop.still(name, lambda data: selected(data, percent))
         (desktop.destination / (name + ".txt")).write_text(prefs.read_text())
 
     with process([client, "--page=displays"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         before_mode = output_values(desktop.still("scale-display", overview))
         desktop.act(click(742, 586))
-        desktop.capture("scale-presets", lambda data: selected(data, 100))
+        first = desktop.still("scale-presets", lambda data: selected(data, 100))
         before = prefs.stat()
         desktop.act(click(*centers[100]))
         pause(0.3)
@@ -2248,12 +2248,20 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
             raise RuntimeError("Current preset rewrote the file")
         for percent in (125, 150, 175, 200, 225, 250, 275, 300, 75, 100):
             choose(percent, f"scale-{percent}")
-        # Compare just the start of the localized preference label. A
-        # short translation can put the changing number inside a wider
-        # crop. Use the settled 100% frame after the grid has opened.
+        # A change in the scale preference affects both the miniature
+        # window and the workspace estimate, even on a fixed output.
         initial = (desktop.destination / "scale-100.jpg").read_bytes()
-        loading = changed(initial, (502, 262, 563, 282), 1)
-        value_changed = changed(initial, (563, 262, 730, 282), 1)
+        smaller = (desktop.destination / "scale-75.jpg").read_bytes()
+        miniature = changed(initial, (514, 276, 626, 352), 1)
+        workspace = changed(initial, (641, 319, 856, 340), 1)
+        if miniature(first) or workspace(first) or not miniature(smaller) or not workspace(smaller):
+            raise RuntimeError("The scale preview did not change and return with the preset")
+        # Require a visible caption so a transient reading message
+        # cannot be mistaken for a non-preset value.
+        def custom_preview(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                lo, hi = frame.crop((641, 319, 856, 340)).convert("L").getextrema()
+            return hi - lo > 50 and workspace(data) and miniature(data)
         custom = keep + "scale=1.30\n"
         prefs.write_text(custom)
         desktop.act(click(*centers[200]))
@@ -2265,7 +2273,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         # The pointer was over a disabled preset. Keep its hover fade
         # out of the first frame after F5 makes the presets available.
         desktop.form_action(dict(action="key", chord="F5"))
-        desktop.still("scale-custom", lambda data: not loading(data) and value_changed(data)
+        desktop.still("scale-custom", lambda data: custom_preview(data)
                       and selected(data, None) and not conflict(data))
         choose(125, "scale-retry")
         desktop.act(dict(action="key", chord="Ctrl+["))
