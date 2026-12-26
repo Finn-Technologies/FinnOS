@@ -85,6 +85,9 @@ impl Language {
                 | "Could not change the saved network."
                 | "Could not change the VPN connection."
                 | "Could not change the Wi-Fi connection."
+                | "Browser unavailable"
+                | "Could not open the sign-in page."
+                | "Sign-in status changed. Refresh to check."
                 | "NetworkManager unavailable"
                 | "Invalid connection details"
                 | "Device query timed out"
@@ -317,6 +320,9 @@ mod tests {
             "Could not change the saved network.",
             "Could not change the Wi-Fi connection.",
             "Could not change the VPN connection.",
+            "Browser unavailable",
+            "Could not open the sign-in page.",
+            "Sign-in status changed. Refresh to check.",
             "NetworkManager unavailable",
             "Invalid connection details",
             "Device query timed out",

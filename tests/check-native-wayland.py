@@ -3021,6 +3021,156 @@ esac
     print("Verified separate reset and Trash, cancellation, replacement, denial, readback and recovery metadata")
 
 
+def network_sign_in(broker, client, desktop, env, root, pause):
+    """Record the session's exact browser arguments without opening a URL."""
+    from PIL import Image
+
+    commands = root / "bin"
+    commands.mkdir()
+    ip = commands / "ip"
+    ip.write_text(r"""#!/bin/sh
+set -eu
+test "$*" = '-brief address show'
+echo 'lab0 UP 192.0.2.8/24'
+if test -f "$HOME/many"; then
+    for n in 1 2 3; do echo "lab$n UP 192.0.2.$n/24"; done
+fi
+""")
+    nmcli = commands / "nmcli"
+    nmcli.write_text(r"""#!/bin/sh
+set -eu
+echo "$*" >> "$HOME/queries"
+test "$LC_ALL" = C.UTF-8 && test "$*" = '-t networking connectivity' || exit 2
+case "$(cat "$HOME/mode")" in
+    missing) exit 1 ;;
+    malformed) printf 'portal\nfull\n' ;;
+    removed) : > "$HOME/installed"; echo portal ;;
+    slow) sleep 1; echo portal ;;
+    *) cat "$HOME/mode" ;;
+esac
+""")
+    for tool in (ip, nmcli):
+        tool.chmod(0o700)
+    private = dict(env, PATH=str(commands) + os.pathsep + env["PATH"],
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
+    mode = root / "mode"
+    queries = root / "queries"
+    queries.touch()
+    registry = root / "registry"
+    marker = root / "installed"
+    output = root / "received"
+    output.touch()
+    recorder = root / "record.py"
+    recorder.write_text(
+        "import json, pathlib, sys\n"
+        "with pathlib.Path(__file__).with_name('received').open('a') as log:\n"
+        "    print(json.dumps(sys.argv[1:]), file=log)\n"
+    )
+    registry.write_text(f'elaris|Elaris|elaris.svg|"{sys.executable}" "{recorder}"|Browser\n')
+    mode.write_text("portal\n")
+    prefs = root / ".config/finn/settings"
+    before = prefs.read_bytes()
+    total = 0
+    expected = []
+    button = click(971, 257)
+    park = dict(action="pointer", x=850, y=210)
+
+    def verify():
+        if prefs.read_bytes() != before:
+            raise RuntimeError("Sign-in changed preferences")
+        if queries.read_text().splitlines() != ["-t networking connectivity"] * total:
+            raise RuntimeError("Unexpected connectivity query")
+        if [json.loads(line) for line in output.read_text().splitlines()] != expected:
+            raise RuntimeError("Unexpected browser launch")
+
+    def capture(name, portal, active, reads=1, error=False):
+        nonlocal total
+        total += reads
+        wait_until(lambda: len(queries.read_text().splitlines()) >= total, "Connectivity query missing")
+
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as image:
+                frame = image.convert("RGB")
+
+            def ink(rect):
+                low, high = frame.crop(rect).convert("L").getextrema()
+                return high - low > 85
+
+            colors = frame.crop((502, 640, 1028, 664)).getcolors(20000)
+            warning = sum(n for n, (r, g, b) in colors if r - max(g, b) > 35) > 30
+            # A translated link status can reach into the top edge of
+            # the button's column. Only its centered caption is a target.
+            return (ink((513, 234, 759, 258)) and ink((513, 294, 759, 318)) == portal
+                    and ink((949, 253, 997, 265)) == active and warning == error
+                    and ink((889, 479, 989, 505)))
+
+        desktop.still(name, visible)
+        verify()
+
+    def refresh(name, value, portal=False, active=False):
+        mode.write_text(value + "\n")
+        action = click(942, 495) if name == "restored" else dict(action="key", chord="F5")
+        desktop.act(action, park)
+        capture(name, portal, active)
+
+    with process([broker, "--socket", env["FINN_SESSION_SOCK"], "--registry", registry,
+                  "--installed", marker], env):
+        wait_until(lambda: Path(env["FINN_SESSION_SOCK"]).is_socket(), "No private broker")
+        with process([client, "--page=network"], private) as settings:
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            capture("no-browser", True, False)
+            desktop.act(button, park)
+            pause(.4)
+            verify()
+            marker.write_text("elaris\n")
+            for value in ("unknown", "none", "limited", "full", "missing", "malformed"):
+                refresh(value, value)
+                desktop.act(button, park)
+                pause(.25)
+                verify()
+            # Page away and try the previous target. Neither the browser
+            # nor a second NetworkManager lookup should be reachable.
+            many = root / "many"
+            many.touch()
+            refresh("paged", "portal", True, True)
+            desktop.act(dict(action="key", chord="PageDown"), park)
+            capture("off-page", False, False, reads=0)
+            desktop.act(button, park)
+            pause(.3)
+            verify()
+            many.unlink()
+            refresh("available", "portal", True, True)
+            mode.write_text("full\n")
+            desktop.act(button, park)
+            capture("changed", False, False, reads=2, error=True)
+            refresh("retry", "portal", True, True)
+            marker.write_text("")
+            desktop.act(button, park)
+            capture("uninstalled", True, False, error=True)
+            marker.write_text("elaris\n")
+            refresh("restored", "portal", True, True)
+            # The session may refuse the request even after APP.LIST.
+            mode.write_text("removed\n")
+            desktop.act(button, park)
+            capture("refused", True, False, reads=2, error=True)
+            marker.write_text("elaris\n")
+            refresh("installed", "portal", True, True)
+            mode.write_text("slow\n")
+            desktop.act(button, button, park)
+            wait_until(lambda: output.stat().st_size > 0, "Browser argument missing")
+            expected.append(["http://neverssl.com/"])
+            capture("requested", True, True, reads=2)
+            refresh("online", "full")
+            desktop.act(click(1020, 186))
+            if settings.wait(timeout=30):
+                raise RuntimeError("Settings exited abnormally after a sign-in request")
+            wait_until(lambda: not desktop.windows(), "Network window leaked")
+    verify()
+    (desktop.destination / "queries.txt").write_text(queries.read_text())
+    (desktop.destination / "requests.txt").write_text(output.read_text())
+    print("Verified cached sign-in status and one fixed browser URL through the private broker")
+
+
 def install_interface_fixture(commands, private, root):
     """Private NetworkManager replies. No command contacts a system service."""
     private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/absent"
@@ -3146,6 +3296,7 @@ imported=c33a78f4-c01a-4ef2-9296-501e21912539
 active=yes
 if test -e "$HOME/tunnel-off"; then active=no; fi
 case "$*" in
+    '-t networking connectivity') echo full ;;
     '-t -e no -m multiline -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.DBUS-PATH,GENERAL.NM-MANAGED,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.CON-PATH,GENERAL.HWADDR device show')
         exec "$HOME/network-bin/interface-service" inventory ;;
     '-t -f DEVICE device status')
@@ -5185,7 +5336,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False, interfaces=False):
+           forget=False, interfaces=False, sign_in=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -5232,6 +5383,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                   accents, dark, pause, changed)
         if hostname:
             return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
+        if sign_in:
+            return network_sign_in(sign_in, bin_dir / "finn-settings-native", desktop, env, root, pause)
         if network or addresses or imports or forget or interfaces:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
                                   imports or network, pause, changed, bool(imports), forget, interfaces)
@@ -5455,6 +5608,8 @@ if __name__ == "__main__":
                         help="test explicit Wi-Fi requests against a private command fixture")
     parser.add_argument("--wifi-interfaces", action="store_true",
                         help="review per-interface Wi-Fi management on a private command fixture")
+    parser.add_argument("--network-sign-in", type=Path, metavar="BROKER",
+                        help="verify a cached sign-in prompt with a private finn-session-rs browser recorder")
     parser.add_argument("--forget-profile", action="store_true",
                         help="review Forget for an inactive Wi-Fi profile with a private nmcli fixture")
     parser.add_argument("--wifi-devices", action="store_true",
@@ -5483,7 +5638,7 @@ if __name__ == "__main__":
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
                      args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options,
-                     args.photo_sources, args.forget_profile, args.wifi_interfaces))) > 1:
+                     args.photo_sources, args.forget_profile, args.wifi_interfaces, args.network_sign_in))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -5504,4 +5659,5 @@ if __name__ == "__main__":
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
-                   args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces)
+                   args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
+                   args.network_sign_in.resolve() if args.network_sign_in else None)

@@ -209,6 +209,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
 #[derive(PartialEq)]
 enum Operation {
     OpenSettings,
+    #[cfg(feature = "sdk-preferences")]
+    OpenSignIn,
     SaveAppearance,
     #[cfg(feature = "sdk-preferences")]
     TrashPhoto,
@@ -866,6 +868,8 @@ impl Client for Settings {
                 Operation::ChangeWifi => "Checking Wi-Fi connection…",
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
+                Operation::OpenSignIn => "Opening sign-in page…",
+                #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
             }))
         }) {
@@ -936,6 +940,16 @@ impl Client for Settings {
                     }
                     _ => {}
                 }
+            } else if self.page == NETWORK && id == details::REFRESH {
+                self.error = None;
+            } else if self.page == NETWORK && id == network::SIGN_IN {
+                if !self.menu && self.list().is_some_and(|list| list.editable(id)) {
+                    self.error = None;
+                    self.operation = Operation::OpenSignIn;
+                    self.pending = Some(network::open_sign_in());
+                    i.focus = Action::None;
+                }
+                return;
             } else if (self.page == NETWORK && matches!(id, network::DETAILS | network::VPN))
                 || (self.page == WIFI
                     && id == network::SAVED
@@ -1335,6 +1349,12 @@ impl Client for Settings {
         if self.operation == Operation::OpenAssistant && self.error.is_some() {
             self.assistant.refresh();
         }
+        #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::OpenSignIn {
+            if let Some(list) = &mut self.lists[NETWORK] {
+                list.refresh();
+            }
+        }
         self.pending = None;
         true
     }
@@ -1565,6 +1585,10 @@ impl Client for Settings {
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
                 if !self.menu && self.pending.is_none() =>
             {
+                #[cfg(feature = "sdk-preferences")]
+                if self.page == NETWORK && self.network.is_none() && *k == NamedKey::F5 {
+                    return self.activate(details::REFRESH, i);
+                }
                 if let Some(list) = self.list() {
                     list.key(*k);
                 }

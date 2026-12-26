@@ -153,6 +153,12 @@ also checks the keyboard focus outlines on Save and Cancel. For the
 interactive review, Change opens the wallpaper chooser on Lock Screen.
 The private compositor cannot verify installed session locking or resume.
 
+Run `python3 check-native-wayland.py bin sign-in --network-sign-in /path/to/finn-session-rs`
+to check the Network sign-in row with a private registry and browser
+argument recorder. This test does not visit a website. In interactive
+Settings, Refresh reads cached connectivity. Open asks Elaris to open
+the displayed HTTP address, which a captive portal may redirect.
+
 Run `python3 check-native-wayland.py bin profiles --network-panels /path/to/FinnOS/tools/finn-vpn`
 to check Network Details, VPN and saved Wi-Fi networks. This uses the trusted helper's list
 command with synthetic NetworkManager responses. Check the live and
@@ -238,6 +244,11 @@ Run `python3 check-native-wayland.py bin wifi-devices --wifi-devices`
 as a regular user to exercise saved Wi-Fi connection requests with
 private command fixtures. Interactive Devices buttons use the system
 NetworkManager service. Disconnect interrupts active network access.
+
+Run `python3 check-native-wayland.py bin interfaces --wifi-interfaces`
+for per-adapter management switches on a private command fixture.
+In live Settings turning off management can drop an active connection.
+Enabling management can start scans and connect a saved network.
 
 Run `python3 check-native-wayland.py bin forget --forget-profile` as a
 regular user. This test uses disposable nmcli and busctl fixtures with
@@ -326,7 +337,9 @@ Run `python3 check-native-wayland.py bin trash --photo-trash` with
 library copy to a private Trash under a temporary home. It checks
 the actual file contents and recovery metadata as well as protected
 photos, cancellation, replacements, permission failure and ambiguous
-success. No installed wallpaper changes are required.
+success. Active photos need a separate reset before a move. The test
+checks the reset leaves the photo intact, returns focus and requires
+a new review before the move. No installed wallpaper changes are required.
 Run `python3 check-native-wayland.py bin formats --photo-formats` with
 cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and

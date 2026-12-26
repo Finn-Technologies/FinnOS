@@ -5,10 +5,14 @@ use std::net::IpAddr;
 #[cfg(feature = "sdk-preferences")]
 mod panels;
 #[cfg(feature = "sdk-preferences")]
+mod portal;
+#[cfg(feature = "sdk-preferences")]
 pub use panels::{
     links, saved_link, Binding, Import, Interface, Link, Panel, Profile, Tunnel, ADAPTERS, BACK,
     DETAILS, IMPORT, SAVED, VPN,
 };
+#[cfg(feature = "sdk-preferences")]
+pub use portal::{open_sign_in, SIGN_IN};
 
 // nmcli's terse mode escapes both colon and backslash in profile names.
 pub fn terse<const N: usize>(
@@ -88,11 +92,14 @@ fn parse(text: &str) -> Snapshot {
 }
 
 fn snapshot() -> Snapshot {
-    parse(&crate::probe::run(
+    let rows = parse(&crate::probe::run(
         "ip",
         &["-brief", "address", "show"],
         "Cannot list network interfaces",
-    )?)
+    )?)?;
+    #[cfg(feature = "sdk-preferences")]
+    let rows = portal::prepend(rows);
+    Ok(rows)
 }
 
 #[cfg(test)]

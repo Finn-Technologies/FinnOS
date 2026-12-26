@@ -910,6 +910,42 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+With `sdk-preferences`, **Network** adds a sign-in row above the
+interface list when NetworkManager reports a captive portal. Opening
+the page and using Refresh or F5 reads the cached result of
+`nmcli -t networking connectivity`. No HTTP probe runs in Settings.
+An unavailable, invalid, unknown or limited reading leaves the
+interface list alone. The cached answer can be out of date.
+
+**Open** is available when the user session reports Elaris installed.
+The row shows the fixed HTTP destination from the Qt controller's
+fallback, `http://neverssl.com/`. Only activating Open requests a
+browser. Settings checks installation and the cached status again,
+then sends that single URL through the session broker. It never
+accepts a destination from the network. A network may redirect the
+request or let it reach the public site. Check the browser's actual
+destination before entering information. A launch acknowledgement
+does not establish that a login page loaded or that sign-in succeeded.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/sign-in --network-sign-in /path/to/finn-session-rs`
+as a regular user. It uses command fixtures, a private registry and
+an argument recorder. The test covers missing and malformed status,
+inactive rows, paging, browser removal, a rejected request, a changed
+network, repeated clicks, F5 and Refresh. It opens no site.
+
+The original Qt 6.8.2 Network page ran offscreen at 800×700 on
+x86_64 and emulated AArch64. With a simulated portal reply the sign-in
+card above Status matched exactly. The native review kept this position,
+showed the actual browser argument and used the existing SDK buttons.
+The German 1× light and Turkish 2× dark checks matched across 36 frame
+pairs and four command logs. The x86_64 archive reproduced the German run.
+In a second review, real nmcli 1.52.1 clients read all five connectivity
+states from a simulated NetworkManager on private buses. Neither called
+`CheckConnectivity`. An early compact capture still showed a pending read.
+After waiting for the completed page all eight 360×480 Sway frame pairs
+matched. Each run recorded one broker launch and six cached reads.
+Real browser startup, portal redirection and login need installed testing.
+
 With `sdk-preferences`, **Network → Details** reads the first active
 Ethernet or Wi-Fi profile. The interface overview remains available when
 NetworkManager is missing. Details requests a small set of fields from
@@ -1868,7 +1904,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, cached network sign-in, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
