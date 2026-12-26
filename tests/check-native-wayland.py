@@ -899,6 +899,12 @@ else:
     print("Verified Bluetooth pairing, identity, paging, scan requests, rejection and discovery state")
 
 
+def has_power_badge(image, box):
+    badge = image.crop(box).convert("RGB")
+    colors = badge.getcolors(badge.width * badge.height)
+    return sum(n for n, (r, g, b) in colors if g - max(r, b) > 36) >= 180
+
+
 def settings_routes(broker, client, desktop, env, root, pause, changed):
     """Exercise the real user broker, dispatching only to a private argv recorder."""
     from PIL import Image
@@ -1182,9 +1188,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         # The integrated sidebar has fourteen destinations.
                         # Power fits in either of the bottom two rows, even
                         # after a history visit. The old view selected General.
-                        badge = image.crop((256, 544, 284, 616)).convert("RGB")
-                        colors = badge.getcolors(badge.width * badge.height)
-                        if sum(n for n, (r, g, b) in colors if g - max(r, b) > 36) < 180:
+                        if not has_power_badge(image, (256, 544, 284, 616)):
                             return False
                     frame = image.convert("L")
                 # Require a label and value on each of the two Power cards.
@@ -1663,6 +1667,15 @@ print("Display DOWN")
         desktop.expect(x=240, y=166, width=800, height=500, title="Settings", focused=True)
         pause(1)
         desktop.capture("english-general", presented("en"))
+
+        def first_letter(data):
+            # Appearance, Display and Mouse & Touchpad precede Power.
+            # The first eight destinations alone used to give two results.
+            with Image.open(io.BytesIO(data)) as frame:
+                return has_power_badge(frame, (256, 407, 284, 435))
+
+        desktop.act(key("Ctrl+F"), enter("p"))
+        desktop.capture("english-first-letter", first_letter)
         desktop.act(key("Ctrl+F"), enter("darstel"))
         desktop.capture("english-query", presented("en", searching=True))
         switch("de_DE", "Einstellungen")

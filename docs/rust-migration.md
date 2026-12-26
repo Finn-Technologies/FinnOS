@@ -1587,8 +1587,21 @@ recorded audio commands were identical. Check physical volume changes
 and battery readings separately.
 
 General groups Language & Keyboard, Mouse & Touchpad, Users,
-FinnIntelligence, Power, Compatibility and Software Update. Enter at
-least two characters to include these links in filtered results.
+FinnIntelligence, Power, Compatibility and Software Update. Search
+matches the English or translated name of every sidebar destination
+from the first character. A space-only query restores the groups.
+Searching for `&` or `-` alone matches those characters literally.
+Page keys, related terms and links outside the sidebar still need at
+least two characters after normalization.
+
+In both Qt 6.8.2 Linux references, typing `p` at 800×500 kept Mouse &
+Touchpad and Power in the results. The native build had lost both.
+It now also keeps its Compatibility row. The private Sway checks
+covered English `p`, German `ä`, Turkish `ü`, Home, End, Backspace,
+clearing, literal separators and the 360×480 panel. All 40 frame
+pairs matched on x86_64 and emulated AArch64. The translation fixture
+also checks Power in the first result set before switching languages.
+
 The existing Settings app still handles account changes, software
 updates and other unported controls.
 

@@ -86,7 +86,7 @@ const MOUSE: usize = 9;
 const USERS: usize = 10;
 const INTELLIGENCE: usize = 11;
 const POWER: usize = 12;
-#[cfg(feature = "sdk-preferences")]
+#[cfg(any(feature = "sdk-preferences", test))]
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
 
@@ -366,10 +366,21 @@ impl Settings {
 
     fn matches(&self, id: usize) -> bool {
         PAGES.get(id).is_some_and(|(label, key, ..)| {
-            let q = i18n::normalized(self.search.text());
+            let text = self.search.text().trim();
+            let listed = id <= ABOUT || cfg!(feature = "sdk-preferences") && is_native(id);
+            if text.is_empty() {
+                return listed;
+            }
+            let q = i18n::normalized(text);
             let multi = q.chars().nth(1).is_some();
-            if id > ABOUT && !multi {
-                return cfg!(feature = "sdk-preferences") && self.search.text().is_empty() && is_native(id);
+            // Match sidebar labels from the first character. Keep hidden
+            // routes, aliases and internal page keys behind the longer query.
+            if !multi && !listed {
+                return false;
+            }
+            if q.is_empty() {
+                // Separators in a name such as Wi-Fi usually fold away.
+                return label.contains(text) || self.labels.text(label).contains(text);
             }
             let related = match *key {
                 "wifi" => "wireless wlan saved ssid",
@@ -392,8 +403,7 @@ impl Settings {
                 _ => "",
             };
             i18n::normalized(label).contains(&q)
-                || key.contains(&q)
-                || (multi && related.split_whitespace().any(|s| s.starts_with(&q)))
+                || (multi && (key.contains(&q) || related.split_whitespace().any(|s| s.starts_with(&q))))
                 || self.labels.matches(label, key, &q)
         })
     }
@@ -462,7 +472,7 @@ impl Settings {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
         let rows = (0..PAGES.len()).filter(|&id| self.matches(id)).collect();
-        let grouped = self.search.text().is_empty();
+        let grouped = self.search.text().trim().is_empty();
         // The pinned SDK has only the first eight sidebar rows. General
         // is the parent of the extra destinations in that build.
         let active = if !cfg!(feature = "sdk-preferences") && grouped && self.page > ABOUT {
@@ -2020,6 +2030,43 @@ mod tests {
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
     }
+    #[test]
+    fn single_character_search_includes_visible_labels_and_skips_hidden_routes() {
+        use i18n::Language::{English, German, Turkish};
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        let last = if cfg!(feature = "sdk-preferences") {
+            COMPAT
+        } else {
+            ABOUT
+        };
+        for (labels, query, mut expected) in [
+            (
+                English,
+                " p ",
+                vec![APPEARANCE, DISPLAY, MOUSE, POWER, COMPAT],
+            ),
+            (German, "Ä", vec![COMPAT]),
+            (English, "&", vec![LANGUAGE, MOUSE]),
+            (English, "-", vec![WIFI]),
+            (Turkish, "ü", vec![APPEARANCE, MOUSE, POWER]),
+            (English, " ", (0..=last).collect()),
+        ] {
+            expected.retain(|&page| page <= last);
+            s.labels = labels;
+            s.search.clear();
+            s.key(&Key::Character(query.into()), &mut i);
+            let results: Vec<_> = (0..PAGES.len()).filter(|&id| s.matches(id)).collect();
+            assert_eq!(results, expected, "{query}");
+            s.key(&Key::Named(NamedKey::ArrowUp), &mut i);
+            assert_eq!(
+                i.focus,
+                Action::Control(*expected.last().unwrap_or(&SEARCH))
+            );
+            assert!(s.pending.is_none());
+        }
+    }
+
     #[test]
     fn translated_search_preserves_english_aliases_and_fixed_page_keys() {
         use i18n::Language::{German, Turkish};
