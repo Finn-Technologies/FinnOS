@@ -1,6 +1,8 @@
 //! Network details, saved Wi-Fi options and VPN profiles.
 mod active;
 mod adapters;
+mod forget;
+mod manager;
 mod options;
 mod profile;
 mod saved;
@@ -56,6 +58,7 @@ pub fn links(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Langua
 
 enum Editor {
     Saved(options::Editor),
+    Forget(Box<forget::Review>),
     Active(Box<active::Editor>),
     Address(Box<address::Editor>),
 }
@@ -236,11 +239,23 @@ impl Panel {
         self.editor.is_some()
     }
 
+    pub fn pending(&self) -> bool {
+        self.list.pending()
+            || matches!(&self.editor, Some(Editor::Forget(review)) if review.pending())
+    }
+
+    pub fn poll(&mut self) -> bool {
+        match &mut self.editor {
+            Some(Editor::Forget(review)) => review.poll(),
+            _ => self.list.poll(),
+        }
+    }
+
     pub fn field(&mut self, id: usize) -> Option<&mut crate::search::Search> {
         match self.editor.as_mut()? {
             Editor::Active(editor) => editor.field(id),
             Editor::Address(editor) => editor.field(id),
-            Editor::Saved(_) => None,
+            Editor::Saved(_) | Editor::Forget(_) => None,
         }
     }
 
@@ -254,6 +269,13 @@ impl Panel {
 
     pub fn edit(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
         if let Some(editor) = &mut self.editor {
+            if let Editor::Forget(review) = editor {
+                if options::Editor::cancel(id) {
+                    self.editor = Some(Editor::Saved(options::Editor::new(&review.profile)));
+                    i.focus = Action::Control(forget::OPEN);
+                    return None;
+                }
+            }
             if options::Editor::cancel(id) || id == crate::details::REFRESH {
                 let target = editor.target();
                 self.editor = None;
@@ -265,6 +287,14 @@ impl Panel {
                 return None;
             }
             return match editor {
+                Editor::Saved(saved) if id == forget::OPEN => {
+                    let review = forget::Review::open(saved.removable()?);
+                    self.editor = Some(Editor::Forget(Box::new(review)));
+                    i.focus = Action::Control(options::CANCEL);
+                    None
+                }
+                Editor::Forget(review) if id == forget::CONFIRM => review.confirm(),
+                Editor::Forget(_) => None,
                 Editor::Saved(saved) => saved.activate(id),
                 Editor::Active(active) => active.activate(id, i),
                 Editor::Address(editor) => editor.activate(id, i),
@@ -292,6 +322,19 @@ impl Panel {
             return;
         }
         if let Some(editor) = self.editor.take() {
+            if let Editor::Forget(review) = &editor {
+                // A timeout can follow a completed action. Always return to
+                // a new listing. Never re-enable an old confirmation.
+                if let Some(parent) = self.previous.take() {
+                    *self = *parent;
+                    let id = review.profile.uuid().to_owned();
+                    self.list.refresh_connection(id.clone());
+                    self.refresh_back = Some(id);
+                } else {
+                    self.list.refresh();
+                }
+                return;
+            }
             self.restore_options = Some(editor.target());
             if let (true, Editor::Saved(editor), Some(parent)) =
                 (confirmed, editor, &mut self.previous)
@@ -321,8 +364,15 @@ impl Panel {
         busy: bool,
         labels: Language,
     ) {
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = &mut self.editor {
             match editor {
+                Editor::Forget(review) => review.paint(
+                    f,
+                    i,
+                    Area(left + SP_3, 64., width - SP_6, 372.),
+                    busy,
+                    labels,
+                ),
                 Editor::Saved(saved) => saved.paint(f, i, left, width, busy, labels),
                 Editor::Active(active) => active.paint(f, i, left, width, busy, labels),
                 Editor::Address(editor) => editor.paint(f, i, left, width, busy, labels),

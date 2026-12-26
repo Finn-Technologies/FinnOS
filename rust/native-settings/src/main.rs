@@ -589,7 +589,7 @@ impl Client for Settings {
             || self.modes.pending()
             || self.language.work_pending()
             || self.form.as_ref().is_some_and(|form| form.pending())
-            || self.network.as_ref().is_some_and(|p| p.list.pending())
+            || self.network.as_ref().is_some_and(network::Panel::pending)
             || self.mouse.pending()
             || self
                 .security
@@ -1264,7 +1264,7 @@ impl Client for Settings {
                 device_changed |= editor.poll();
             }
             if let Some(panel) = &mut self.network {
-                device_changed |= panel.list.poll();
+                device_changed |= panel.poll();
             }
             if let Some(editor) = &mut self.schedules {
                 device_changed |= editor.poll();

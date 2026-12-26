@@ -22,6 +22,10 @@ Enter valid DNS servers.
 Enter valid search domains.
 Set DNS to Automatic before disabling IPv4.
 Saved networks
+Forget…
+Forget
+Forget this network
+NetworkManager deletes the saved profile.
 Scan
 Saved network
 No saved networks
@@ -228,6 +232,12 @@ NATIVE = {
     "SSID": ("SSID", "SSID"),
     "Reading saved networks…": ("Gespeicherte Netzwerke werden gelesen…", "Kayıtlı ağlar okunuyor…"),
     "Reading profile…": ("Profil wird gelesen…", "Profil okunuyor…"),
+    "Forgetting network…": ("Netzwerk wird entfernt…", "Ağ unutuluyor…"),
+    "Joining again may require a password.": ("Für eine erneute Verbindung kann ein Passwort nötig sein.", "Tekrar bağlanmak için parola gerekebilir."),
+    "Profile name or SSID too long to review.": ("Profilname oder SSID zu lang für die Prüfung.", "Profil adı veya SSID inceleme için çok uzun."),
+    "Only inactive, writable Wi-Fi profiles can be forgotten.": ("Nur inaktive, änderbare WLAN-Profile lassen sich entfernen.", "Yalnızca etkin olmayan ve yazılabilir Wi-Fi profilleri unutulabilir."),
+    "Could not forget this network.": ("Dieses Netzwerk konnte nicht entfernt werden.", "Bu ağ unutulamadı."),
+    "Removal unconfirmed. Refresh the saved networks.": ("Entfernen unbestätigt. Gespeicherte Netzwerke aktualisieren.", "Silme doğrulanmadı. Kayıtlı ağları yenileyin."),
     "Keep current address": ("Aktuelle Adresse beibehalten", "Geçerli adresi koru"),
     "Key management": ("Schlüsselverwaltung", "Anahtar yönetimi"),
     "No active Ethernet or Wi-Fi connection": ("Keine aktive Ethernet- oder WLAN-Verbindung", "Etkin Ethernet veya Wi-Fi bağlantısı yok"),

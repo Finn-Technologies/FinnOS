@@ -707,12 +707,12 @@ or Enter to select. Cancel, Escape and F5 discard unsaved changes.
 Save re-reads the selected UUID and compares all requested fields with
 the original snapshot. It sends only changed properties through one
 `nmcli connection modify uuid` request under the current user's permissions,
-then checks readback. The editor never requests secrets, scans, activation,
+then checks readback. Save never requests secrets, scans, activation,
 administrator credentials or profile deletion. NetworkManager may act
 on a new automatic connection policy. Another client can still change
 the profile during the request. On a warning, refresh and check the
 actual values before retrying. Use full Settings for administrator-only
-changes and Forget.
+changes.
 
 The `--network-panels` review below checks two networks with the same
 display name, different SSIDs, empty and failed reads, keyboard return,
@@ -732,6 +732,61 @@ rejected updates. Across these cases, all 25 frame pairs matched between
 x86_64 and emulated ARM64. Confirm device-specific policies, name handling
 for non-UTF-8 SSIDs, simultaneous edits and profile access restrictions
 on real hardware.
+
+#### Forget an inactive Wi-Fi profile
+
+In Saved networks, open the profile and choose **Options → Forget…**
+to review a saved infrastructure profile. The action requires a profile without
+a live connection or pending policy edits. Review the complete profile
+name, SSID and UUID. Cancel has initial focus. Escape returns to Options
+and F5 reloads the details. Confirming Forget removes the selected
+profile. Joining again may require entering credentials.
+
+Settings checks the profile, inactive state, writable flag, UUID and
+service object path using `nmcli`. It repeats the checks on confirmation,
+including the unique NetworkManager bus owner. A stale, active, ambiguous
+or read-only selection cannot issue a request. The request uses the
+standard `Settings.Connection.Delete` method on the reviewed object with
+interactive authorization disabled. System policy still applies.
+The client never reads secrets or asks for an administrator password.
+Like other clients using these separate calls, it cannot prevent another
+process from changing the connection between the check and the request.
+
+Settings returns to a fresh list after an attempt. A successful method
+reply must be followed by an inventory without the selected UUID, with
+the other UUIDs retained and the same owner. An error or uncertain
+result is never retried automatically. Refresh and check the list before
+trying again. Use full Settings for profiles the native page cannot
+review, including names with ambiguous direction controls or surrounding
+whitespace.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/forget --forget-profile`
+as a regular user. Repeat in another directory with `--dark --scale 2`.
+The test supplies private commands and a nonexistent system bus. It
+checks same-name profiles, keyboard cancellation, draft protection,
+live changes, a restarted service, duplicate UUIDs, a changed object
+path, permission denial and missing or inconsistent readback.
+All 136 German 1× and Turkish 2× capture pairs matched on x86_64 and
+emulated ARM64, as did the command logs. The extracted x86_64 package
+matched the German run. The 28 device and 124 network panel regression
+frames and both command logs also matched across architectures.
+
+The reference was the existing Qt 6.8.2 Settings client running offscreen
+at 800×820 on Linux x86_64 and emulated ARM64. Pointer input opened
+Saved networks and then an inactive profile. Both displayed the profile,
+connection options and disabled Forget button with a password prompt.
+No administrator request was made. The native client keeps the profile
+and options together and gives confirmation a separate view at 360×480.
+
+On private Sway seats, German light and Turkish dark runs used the
+matching architecture's real `nmcli` and `busctl` clients with a
+simulated NetworkManager. Both processors produced the same 16 compact
+frames and command logs. Enter cancelled the first review. After the
+second review each service recorded one Delete and no remaining profiles.
+Installed policy, multiple users, a live radio and simultaneous edits
+still need separate checks.
+
+#### Radio power
 
 The first row has a power switch when the radio state and adapter are
 known. The pinned standalone SDK uses Turn on and Turn off buttons.
@@ -1675,7 +1730,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

@@ -2858,7 +2858,7 @@ esac
     print("Verified inactive-only Trash, cancellation, replacement, denial, readback and recovery metadata")
 
 
-def network_panels(client, desktop, env, root, helper, pause, changed, imports=False):
+def network_panels(client, desktop, env, root, helper, pause, changed, imports=False, forget=False):
     """Use finn-vpn list and private nmcli fixtures for all reads and writes."""
     from PIL import Image, ImageStat
     if helper is not None and (not helper.is_file() or not os.access(helper, os.X_OK)):
@@ -2953,6 +2953,21 @@ case "$*" in
     '-t -f WIFI-HW,WIFI general')
         echo power >>"$HOME/network-actions"
         echo 'enabled:disabled' ;;
+    '-t -f UUID,TYPE,ACTIVE,READONLY,DBUS-PATH connection show')
+        echo inventory >>"$HOME/network-actions"
+        if test "$mode" = partial && test -e "$HOME/submitted"; then exit 0; fi
+        prefix=/org/freedesktop/NetworkManager/Settings
+        echo "$first:802-11-wireless:no:no:$prefix/1"
+        test ! -e "$HOME/removed" || exit 0
+        active=no; readonly=no; number=2
+        case "$mode" in
+            busy) active=yes ;;
+            locked) readonly=yes ;;
+            recycled) number=3 ;;
+            duplicate) echo "$second:802-11-wireless:no:no:$prefix/3" ;;
+            invalid) echo 'bad'; exit 0 ;;
+        esac
+        echo "$second:802-11-wireless:$active:$readonly:$prefix/$number" ;;
     '-t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show')
         echo saved >>"$HOME/network-actions"
         test "$mode" != empty || exit 0
@@ -2961,8 +2976,9 @@ case "$*" in
             "Üniversite\: Nord\\\\West:$first:802-11-wireless:yes:no" \
             'Settings:9bba7f04-7d82-4c21-b606-45f3483b2680:802-11-wireless:no:no' \
             'İş:9bba7f04-7d82-4c21-b606-45f3483b2682:802-11-wireless:yes:no' \
-            '個人:9bba7f04-7d82-4c21-b606-45f3483b2683:802-11-wireless:no:no' \
-            "Üniversite\: Nord\\\\West:$second:802-11-wireless:no:no" ;;
+            '個人:9bba7f04-7d82-4c21-b606-45f3483b2683:802-11-wireless:no:no'
+        test ! -e "$HOME/removed" || exit 0
+        printf '%s\n' "Üniversite\: Nord\\\\West:$second:802-11-wireless:no:no" ;;
     '-t -e no -m multiline -f connection.id,connection.uuid,connection.type,connection.autoconnect,connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,802-11-wireless-security.key-mgmt,GENERAL.STATE,GENERAL.DEVICES,GENERAL.UUID connection show uuid '*)
         case "$*" in
             *" uuid $first")
@@ -3329,6 +3345,119 @@ esac
         wait_until(lambda: not desktop.windows(), "VPN import still mapped")
         (desktop.destination / "import-commands.txt").write_text(log.read_text())
         print("Verified WireGuard review, cancellation, replacement, denial and UUID readback")
+
+    def forget_profiles():
+        nonlocal previous
+        expected.extend(["adapters", "power"])
+        previous = desktop.still("wifi", presented(rows=2))
+        step("saved", click(757, 584), "saved", pages="n", rows=4)
+        step("same-name", key("PageDown"), pages="p")
+        options, review, confirm = click(956, 539), click(963, 252), click(901, 584)
+
+        def edit(name, action, reads="", state="normal", reviewing=False):
+            nonlocal previous
+            mode.write_text(state)
+            desktop.form_action(action)
+            expected.extend(reads.split())
+            wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                       f"Missing review requests for {name}")
+            pause(.35)
+
+            def ready(data):
+                with Image.open(io.BytesIO(data)) as image:
+                    pixels = image.convert("RGB")
+                    mono = pixels.convert("L")
+                    if reviewing:
+                        # The UUID and review message must both be present.
+                        return all(ImageStat.Stat(mono.crop(box)).stddev[0] > 8
+                                   for box in [(515, 471, 717, 488), (505, 520, 935, 553)])
+                    r, g, b = pixels.getpixel((889, 519))
+                    return b - max(r, g) > 65
+
+            previous = desktop.still(name, ready)
+            if expected != log.read_text().splitlines() or config.read_bytes() != keep:
+                raise RuntimeError("Unexpected action during " + name)
+
+        def select(label):
+            step(label + "-details", click(974, 256), "second", pages="n", rows=4)
+            edit(label + "-options", options)
+
+        inspect = "owner second inventory owner"
+        request = inspect + " forget inventory owner"
+        select("initial")
+        edit("review", review, inspect, reviewing=True)
+        edit("cancel-default", key("Enter"))
+        edit("repeat", key("Enter"), inspect, reviewing=True)
+        edit("cancel-escape", key("Escape"))
+        edit("dirty", click(973, 289))
+        edit("dirty-no-review", review)
+        edit("undo", click(973, 289))
+        for state in ("busy", "locked", "invalid", "duplicate"):
+            edit(state, review, "owner second inventory", state, True)
+            edit(state + "-disabled", confirm, state=state, reviewing=True)
+            edit(state + "-cancel", key("Escape"))
+        edit("before-refresh", review, inspect, reviewing=True)
+        step("refresh", key("F5"), "second", "live", "n", 4)
+        edit("active", options)
+        edit("active-no-review", review)
+        step("reload", key("F5"), "second", pages="n", rows=4)
+        edit("fresh", options)
+
+        for state, reads in [("replaced", "owner second"), ("joining", "owner second"),
+                             ("recycled", inspect), ("restarted", inspect),
+                             ("busy", "owner second inventory"), ("denied", request),
+                             ("unconfirmed", request), ("partial", request), ("remove", request)]:
+            edit(state + "-check", review, inspect, reviewing=True)
+            removed = state == "remove"
+            if removed:
+                edit("keyboard-confirm", key("Tab"), reviewing=True)
+            result = step(state + "-result", key("Enter") if removed else confirm,
+                          reads + " saved", state, "" if removed else "p", 4 if removed else 1)
+            if form_error(result) == removed or (root / "removed").exists() != removed:
+                raise RuntimeError("Incorrect removal result for " + state)
+            if not removed:
+                select(state + "-retry")
+        # A different SSID has the exact same display name and must survive.
+        step("retained", click(974, 256), "first", pages="n", rows=4)
+        step("back", key("Escape"), rows=4)
+        step("wifi-refreshed", key("Escape"), "adapters power", rows=2)
+        if (root / "removed").read_text().strip() != "9bba7f04-7d82-4c21-b606-45f3483b2681":
+            raise RuntimeError("Incorrect UUID removed")
+        (desktop.destination / "actions.txt").write_text(log.read_text())
+        print("Verified Forget, cancellation, identity checks, authority failures and readback")
+
+    if forget:
+        private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/no-system-bus"
+        bus = commands / "busctl"
+        bus.write_text(r"""#!/bin/sh
+set -eu
+test "$DBUS_SYSTEM_BUS_ADDRESS" = "unix:path=$HOME/no-system-bus"
+test "$1 $2 $3 $4" = "--system --no-pager --allow-interactive-authorization=no --timeout=5s"
+shift 4
+mode=$(cat "$HOME/network-mode")
+case "$*" in
+    "call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s org.freedesktop.NetworkManager")
+        test "$#" = 7
+        echo owner >>"$HOME/network-actions"
+        if test "$mode" = restarted; then echo 's ":1.95"'; else echo 's ":1.87"'; fi ;;
+    "call :1.87 /org/freedesktop/NetworkManager/Settings/2 org.freedesktop.NetworkManager.Settings.Connection Delete")
+        test "$#" = 5
+        echo forget >>"$HOME/network-actions"
+        case "$mode" in
+            denied) exit 4 ;;
+            unconfirmed) exit 0 ;;
+            partial) echo ambiguous >"$HOME/submitted" ;;
+            remove) echo 9bba7f04-7d82-4c21-b606-45f3483b2681 >"$HOME/removed" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 1 ;;
+        esac ;;
+    *) echo unexpected >>"$HOME/network-actions"; exit 1 ;;
+esac
+""")
+        bus.chmod(0o700)
+        with process([client, "--page=wifi"], private, cwd=root):
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            pause(.6)
+            return forget_profiles()
 
     if imports:
         private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/no-system-bus"
@@ -4700,7 +4829,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
-           imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False):
+           imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
+           forget=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4747,9 +4877,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                   accents, dark, pause, changed)
         if hostname:
             return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
-        if network or addresses or imports:
+        if network or addresses or imports or forget:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
-                                  imports or network, pause, changed, bool(imports))
+                                  imports or network, pause, changed, bool(imports), forget)
         if proxy:
             return proxy_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                 proxy, pause, changed)
@@ -4968,6 +5098,8 @@ if __name__ == "__main__":
                         help="check keyboard lighting with a private LED inventory")
     parser.add_argument("--wifi-scan", action="store_true",
                         help="test explicit Wi-Fi requests against a private command fixture")
+    parser.add_argument("--forget-profile", action="store_true",
+                        help="review Forget for an inactive Wi-Fi profile with a private nmcli fixture")
     parser.add_argument("--wifi-devices", action="store_true",
                         help="test saved Wi-Fi connections with isolated nmcli and busctl fixtures")
     parser.add_argument("--avatar-fixture", type=Path, metavar="FINNOS",
@@ -4994,7 +5126,7 @@ if __name__ == "__main__":
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
                      args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options,
-                     args.photo_sources))) > 1:
+                     args.photo_sources, args.forget_profile))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -5015,4 +5147,4 @@ if __name__ == "__main__":
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
-                   args.wallpaper_options, args.photo_sources)
+                   args.wallpaper_options, args.photo_sources, args.forget_profile)

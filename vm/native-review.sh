@@ -229,6 +229,13 @@ as a regular user to exercise saved Wi-Fi connection requests with
 private command fixtures. Interactive Devices buttons use the system
 NetworkManager service. Disconnect interrupts active network access.
 
+Run `python3 check-native-wayland.py bin forget --forget-profile` as a
+regular user. This test uses disposable nmcli and busctl fixtures with
+no system bus. It checks cancellation, same-name profiles, stale state,
+a service restart and unconfirmed changes. In a live session, confirming
+Forget removes the saved profile. Rejoining may require credentials.
+Check the full name, SSID and UUID first. Use a disposable test profile.
+
 Run `python3 check-native-wayland.py bin wifi-scan --wifi-scan`
 to check explicit discovery on two simulated adapters. Scan requests
 discovery on the chosen interface only. Refresh and F5 read cached

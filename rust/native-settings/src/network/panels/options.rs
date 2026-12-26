@@ -17,7 +17,7 @@ use std::{
 };
 
 pub const OPEN: usize = 310;
-const CANCEL: usize = OPEN + 1;
+pub(super) const CANCEL: usize = OPEN + 1;
 pub(super) const SAVE: usize = OPEN + 2;
 pub(super) const AUTO: usize = OPEN + 3;
 pub(super) const MAC_ROW: usize = FIRST + 6;
@@ -185,6 +185,22 @@ impl Editor {
         self.draft.automatic
     }
 
+    pub(super) fn removable(&self) -> Option<&Profile> {
+        let visible = |value: &str| {
+            value.len() <= 256
+                && value.trim() == value
+                && !value.chars().any(|ch| {
+                    ch.is_control()
+                        || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+        };
+        (self.profile.live().is_none()
+            && self.draft == self.profile.choices()
+            && visible(self.profile.name())
+            && visible(self.profile.ssid()))
+        .then_some(&self.profile)
+    }
+
     pub fn cancel(id: usize) -> bool {
         matches!(id, CANCEL | crate::navigation::BACK | super::BACK)
     }
@@ -247,13 +263,26 @@ impl Editor {
         let start = x + SP_3;
         let inner = w - SP_6;
         f.card(Area(x, 64., w, 82.), false);
-        f.label(self.profile.name(), start, 78., BODY, inner, WINDOW_INK);
+        let available = if self.removable().is_some() {
+            i.button_enabled(
+                f,
+                Area(x + w - 116., 71., 104., 30.),
+                super::forget::OPEN,
+                labels.text("Forget…"),
+                false,
+                !busy,
+            );
+            inner - 112.
+        } else {
+            inner
+        };
+        f.label(self.profile.name(), start, 78., BODY, available, WINDOW_INK);
         f.label(
             &self.profile.0["802-11-wireless.ssid"],
             start,
             95.,
             LABEL,
-            inner,
+            available,
             WINDOW_CAPTION,
         );
         i.switch(
@@ -431,6 +460,26 @@ mod tests {
             let mut partial = fields();
             partial.remove(key);
             assert!(Profile::parse(&partial).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn only_unchanged_inactive_options_offer_review() {
+        let build = |values| Editor::new(&Profile::parse(&values).unwrap());
+        let mut editor = build(fields());
+        assert!(editor.removable().is_some());
+        editor.activate(AUTO);
+        assert!(editor.removable().is_none());
+        for (key, value) in [
+            ("GENERAL.STATE", "activating"),
+            ("GENERAL.DEVICES", "wlan0"),
+            ("GENERAL.UUID", fields()["connection.uuid"]),
+            ("connection.id", "Same\u{202e}name"),
+            ("802-11-wireless.ssid", " Leading space"),
+        ] {
+            let mut map = fields();
+            map.insert(key, value);
+            assert!(build(map).removable().is_none());
         }
     }
 
