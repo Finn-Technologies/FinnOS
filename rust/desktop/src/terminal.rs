@@ -8,6 +8,11 @@ use libloading::Library;
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, c_int, c_void, CStr, CString},
+    fs::{self, File},
+    os::{
+        fd::AsRawFd,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     ptr,
     rc::Rc,
     sync::OnceLock,
@@ -217,35 +222,130 @@ impl Api {
 // GObject keeps class callbacks registered even after the last terminal closes.
 static VTE: OnceLock<Result<Api, libloading::Error>> = OnceLock::new();
 
+struct Session {
+    widget: Widget,
+    child: Rc<Child>,
+}
+
+#[derive(Default)]
+struct Child {
+    exited: Cell<bool>,
+    process: RefCell<Option<File>>,
+}
+
+impl Child {
+    fn started(&self, pid: c_int) {
+        // Retain a handle to this VTE child only. Looking up its numeric
+        // PID again later could resolve to an unrelated process after exit.
+        if pid > 0 && !self.exited.get() {
+            self.process
+                .replace(File::open(format!("/proc/{pid}")).ok());
+        }
+    }
+
+    fn ended(&self) {
+        self.exited.set(true);
+        self.process.take();
+    }
+
+    fn directory(&self) -> Option<CString> {
+        // Use the live local shell, never a directory advertised in
+        // terminal output. An SSH session may report a remote pathname.
+        let process = self.process.borrow();
+        let cwd = format!("/proc/self/fd/{}/cwd", process.as_ref()?.as_raw_fd());
+        let path = fs::read_link(&cwd).ok()?;
+        if !path.is_absolute() {
+            return None;
+        }
+        // A deleted directory can appear with " (deleted)" appended, and
+        // that name might actually exist. Check identity before using it.
+        let live = fs::metadata(&cwd).ok()?;
+        let named = fs::metadata(&path).ok()?;
+        if !named.is_dir() || (live.dev(), live.ino()) != (named.dev(), named.ino()) {
+            return None;
+        }
+        CString::new(path.as_os_str().as_bytes()).ok()
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_shell_directory_follows_renames_and_rejects_stale_names() {
+    use std::{
+        ffi::OsStr,
+        os::unix::fs::DirBuilderExt,
+        process::{Command, Stdio},
+    };
+
+    let root = std::env::temp_dir().join(format!("finn-vte-cwd-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let project = root.join(OsStr::from_bytes(b"project with spaces \xff"));
+    fs::create_dir(&project).unwrap();
+    // Retain a real child without relying on a timer or a graphical seat.
+    let mut process = Command::new("cat")
+        .current_dir(&project)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let child = Child::default();
+    assert!(child.directory().is_none());
+    child.started(process.id() as c_int);
+    assert_eq!(
+        child.directory().unwrap().as_bytes(),
+        project.as_os_str().as_bytes()
+    );
+    let moved = root.join("moved");
+    fs::rename(&project, &moved).unwrap();
+    assert_eq!(
+        child.directory().unwrap().as_bytes(),
+        moved.as_os_str().as_bytes()
+    );
+
+    fs::remove_dir(&moved).unwrap();
+    let collision = root.join("moved (deleted)");
+    fs::create_dir(&collision).unwrap();
+    assert!(child.directory().is_none());
+    assert!(process.wait().unwrap().success());
+    assert!(child.directory().is_none());
+    child.ended();
+    child.started(std::process::id() as c_int);
+    assert!(child.process.borrow().is_none());
+    fs::remove_dir(&collision).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 struct Launch {
     status: Label,
     paste: Button,
-    exited: Rc<Cell<bool>>,
+    child: Rc<Child>,
+    directory: Option<CString>,
     shell: CString,
     argv: [*mut c_char; 2],
 }
 
 unsafe extern "C" fn completed(
     terminal: Terminal,
-    _pid: c_int,
+    pid: c_int,
     error: *mut glib::ffi::GError,
     data: *mut c_void,
 ) {
     // VTE calls the completion exactly once, with a null widget if it was destroyed.
     let launch = unsafe { Box::from_raw(data.cast::<Launch>()) };
-    if terminal.is_null() || launch.exited.get() {
+    if terminal.is_null() || launch.child.exited.get() {
         return;
     }
     if !error.is_null() {
         let text = unsafe { CStr::from_ptr((*error).message) }.to_string_lossy();
         launch.status.set_text(&text);
     } else {
+        launch.child.started(pid);
         launch.paste.set_sensitive(true);
         launch.status.set_text(&launch.shell.to_string_lossy());
     }
 }
 
-fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Widget, String> {
+fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, String> {
     let api = VTE
         .get_or_init(Api::load)
         .as_ref()
@@ -336,14 +436,14 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Widget, Strin
             glib::Propagation::Stop
         }
     });
-    let exited = Rc::new(Cell::new(false));
+    let child = Rc::new(Child::default());
     terminal.connect_local("child-exited", false, {
         let label = status.clone();
         let paste = paste.clone();
-        let exited = exited.clone();
+        let child = child.clone();
         move |args| {
             use std::os::unix::process::ExitStatusExt;
-            exited.set(true);
+            child.ended();
             paste.set_sensitive(false);
             let text = match args.get(1).and_then(|v| v.get::<i32>().ok()) {
                 Some(raw) => format!("Shell ended ({})", std::process::ExitStatus::from_raw(raw)),
@@ -361,18 +461,22 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Widget, Strin
     let launch = Box::new(Launch {
         status: status.clone(),
         paste,
-        exited,
+        child: child.clone(),
+        directory: tabs.active_directory(),
         argv: [shell.as_ptr().cast_mut(), ptr::null_mut()],
         shell,
     });
     let data = Box::into_raw(launch);
-    // Keep argv and its storage alive through completion. VTE inherits the current
-    // environment and creates the PTY without a child setup hook.
+    // Keep argv and the directory alive through completion. A null path
+    // retains the original launch behavior if the shell is unavailable.
     unsafe {
         (api.spawn)(
             terminal.as_ptr(),
             0,
-            ptr::null(),
+            (*data)
+                .directory
+                .as_ref()
+                .map_or(ptr::null(), |d| d.as_ptr()),
             (*data).argv.as_mut_ptr(),
             ptr::null_mut(),
             0,
@@ -385,7 +489,10 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Widget, Strin
             data.cast(),
         );
     }
-    Ok(terminal)
+    Ok(Session {
+        widget: terminal,
+        child,
+    })
 }
 
 // TerminalApp.qml starts at 13 and caps zoom at 24. The Qt view clamps
@@ -795,7 +902,7 @@ fn context_actions(
 }
 
 struct Tab {
-    terminal: Option<Widget>,
+    terminal: Option<Session>,
     close: Button,
 }
 
@@ -804,7 +911,7 @@ struct Tabs {
     tabs: RefCell<Vec<Tab>>,
     pair: gtk::Paned,
     side: gtk::Notebook,
-    side_terminal: RefCell<Option<Widget>>,
+    side_terminal: RefCell<Option<Session>>,
     side_active: Cell<bool>,
     side_ended: Cell<bool>,
     split: Button,
@@ -876,7 +983,21 @@ impl Tabs {
         }
     }
 
-    fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Widget>) {
+    fn active_directory(&self) -> Option<CString> {
+        if self.side.is_visible() && self.side_active.get() {
+            return self.side_terminal.borrow().as_ref()?.child.directory();
+        }
+        let index = self.book.current_page()? as usize;
+        self.tabs
+            .borrow()
+            .get(index)?
+            .terminal
+            .as_ref()?
+            .child
+            .directory()
+    }
+
+    fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Session>) {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let pane = Panel::new(Orientation::Vertical, 6);
@@ -913,7 +1034,8 @@ impl Tabs {
             row.add_widget(&add);
         }
         let terminal = match start(&pane, &status, self) {
-            Ok(terminal) => {
+            Ok(session) => {
+                let terminal = &session.widget;
                 if terminal.find_property("window-title").is_some() {
                     terminal.connect_notify_local(Some("window-title"), move |w, _| {
                         let text = w.property::<Option<String>>("window-title");
@@ -929,7 +1051,7 @@ impl Tabs {
                     }
                     glib::Propagation::Proceed
                 });
-                Some(terminal)
+                Some(session)
             }
             Err(message) => {
                 status.set_text("Unavailable");
@@ -991,7 +1113,7 @@ impl Tabs {
                 });
                 if let Some(term) = terminal.as_ref() {
                     let owner = Rc::downgrade(self);
-                    term.connect_local("child-exited", false, move |_| {
+                    term.widget.connect_local("child-exited", false, move |_| {
                         if let Some(tabs) = owner.upgrade() {
                             tabs.side_ended.set(true);
                             tabs.hide.set_label("Close Split");
@@ -1070,9 +1192,9 @@ impl Tabs {
     }
 
     fn focus_side(&self) {
-        if let Some(widget) = self.side_terminal.borrow().as_ref() {
-            if widget.is_mapped() {
-                widget.grab_focus();
+        if let Some(session) = self.side_terminal.borrow().as_ref() {
+            if session.widget.is_mapped() {
+                session.widget.grab_focus();
             }
         } else {
             self.hide.grab_focus();
@@ -1107,7 +1229,7 @@ impl Tabs {
                 .tabs
                 .borrow()
                 .get(index as usize)
-                .and_then(|tab| tab.terminal.clone());
+                .and_then(|tab| tab.terminal.as_ref().map(|s| s.widget.clone()));
             if let Some(term) = widget.filter(WidgetExt::is_mapped) {
                 term.grab_focus();
             }

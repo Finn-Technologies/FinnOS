@@ -201,6 +201,21 @@ multi-output moves, touch input and hardware presentation separately.
   Of 28 paired captures, 22 matched exactly and six differed at the
   blinking cursor. These checks use temporary shell homes and a host
   shell. They do not test an installed user profile or session restore.
+- [x] A new GTK Terminal tab or split starts in the active local shell's
+  directory. The preview retains a handle to that VTE child in Linux
+  procfs, follows renames and passes the path directly to VTE. It checks
+  the device and inode before launch. Terminal output and OSC 7 hints
+  cannot choose a directory. The first shell, an exited shell, a removed
+  directory or an unavailable procfs uses the original launch directory.
+  Hiding and showing a split leaves its working directory untouched.
+
+  `--terminal-controls` compares physical directories in real shells
+  with a private home. It checks a name containing spaces, independent
+  changes in the two panes, a tab opened from the focused split and
+  a context-menu tab after a rename with a conflicting OSC 7 hint.
+  A Linux test also checks a non-UTF-8 name, shell exit and an unrelated
+  directory named after the kernel's deleted-directory suffix. Verify
+  any installed login scripts that change directory separately.
 - [x] Split or Ctrl+Shift+D starts a second shell on demand in the GTK
   preview. It persists across tab changes. Hide Split and the shortcut
   preserve a running shell. Ctrl+Shift+W in the split hides that pane

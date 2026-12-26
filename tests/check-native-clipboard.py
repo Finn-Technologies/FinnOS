@@ -275,8 +275,25 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
         pause(0.5)
         capture(name)
 
+    def directory(name, expected, before=""):
+        # Test the physical directory of the live shell, not OSC output or
+        # a tab label. HOME is the private fixture, independent of the cwd.
+        path = root / name
+        command(before + f'pwd -P > "$HOME"/{name}')
+        wait_checked(lambda: path.exists() and path.read_text().endswith("\n"),
+                     f"Missing working directory at {name}")
+        actual = Path(path.read_text().rstrip("\n"))
+        if not actual.samefile(root / expected):
+            raise RuntimeError(f"{name}: expected {expected}, observed {actual.name}")
+        (output / f"{name}.txt").write_text(f"{expected}\n")
+
+    (root / "tab project").mkdir()
+    (root / "split project").mkdir()
     original = shell("first-tab")
+    directory("first-dir", "tab project", "cd 'tab project' && ")
     shortcut("Ctrl+Shift+T")
+    directory("tab-inherits", "tab project")
+    directory("tab-home", ".", "cd && ")
     second = shell("second-tab")
     if original == second:
         raise RuntimeError("New tab did not start its own shell")
@@ -285,6 +302,8 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
         raise RuntimeError("The second tab did not respond to zoom")
     capture("two-tabs")
     shortcut("Ctrl+PageUp")
+    directory("original-still-here", "tab project")
+    directory("original-home", ".", "cd && ")
     if shell("previous-tab") != original or size("tab-shared") != large:
         raise RuntimeError("The first tab lost its shell or shared text size")
     shortcut("Ctrl+PageDown")
@@ -302,13 +321,25 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     wait_checked(lambda: not Path(f"/proc/{second}").exists(), "Closed tab shell still running")
     print("Verified independent tabs, shared zoom, input focus, close cancellation and shell exit")
 
+    directory("split-source", "split project", "cd 'split project' && ")
     shortcut("Ctrl+Shift+D")
+    directory("split-inherits", "split project")
+    directory("active-side", "tab project", "cd '../tab project' && ")
+    shortcut("Ctrl+Shift+T")
+    directory("tab-from-split", "tab project")
+    shortcut("Ctrl+Shift+W")
+    desktop.act(click(x + window["width"] - 120, y + 180))
+    directory("side-still-here", "tab project")
+    directory("side-home", ".", "cd && ")
     side = shell("split-shell")
     if side == original:
         raise RuntimeError("Split did not start an independent shell")
     side_grid = size("split-side")
     capture("split")
     desktop.act(click(x + 120, y + 180))
+    directory("left-still-here", "split project")
+    directory("left-home", ".", "cd && ")
+    print("Verified new tab and split directories from the active shell and independent cd")
     if shell("split-first") != original:
         raise RuntimeError("Clicking the first pane did not direct input to it")
     first_grid = size("split-first-size")
@@ -343,6 +374,11 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     wait_checked(lambda: (root / "vte-menu-done").exists(), "Plain F10 did not reach the job")
     if (root / "vte-f10").read_bytes() != b"\033[21~":
         raise RuntimeError("The menu shortcut leaked input to the foreground job")
+    # A renamed directory and an unrelated OSC 7 hint exercise the local
+    # VTE child lookup. There is no command injection into the new shell.
+    directory("menu-source", "tab project", "cd 'tab project' && ")
+    (root / "tab project").rename(root / "renamed project")
+    directory("menu-renamed", "renamed project", r"printf '\033]7;file://localhost/\007' && ")
     # Without a selection the first active row is Paste. Move through
     # Select All to New Tab, skipping the separator.
     desktop.act(dict(action="pointer", x=x + 134, y=y + 234, button="right"))
@@ -351,13 +387,16 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     pause(0.3)
     capture("menu-new-tab")
     shortcut("Enter")
+    directory("menu-inherits", "renamed project")
+    directory("menu-tab-home", ".", "cd && ")
     extra = shell("menu-shell")
     if extra == original:
         raise RuntimeError("The Terminal context menu did not start a new tab")
     shortcut("Ctrl+Shift+W")
+    directory("menu-parent-home", ".", "cd && ")
     if shell("menu-original") != original:
         raise RuntimeError("Closing a menu-created tab did not restore the original shell")
-    print("Verified Terminal context menu, foreground F10 and keyboard activation")
+    print("Verified Terminal context menu, foreground F10, keyboard activation and renamed directory")
 
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
@@ -1012,7 +1051,7 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check Terminal colors, zoom, Clear, tabs, split and menu, saving evidence in a new directory",
+        help="check Terminal colors, zoom, Clear, tab and split directories and menu, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",
