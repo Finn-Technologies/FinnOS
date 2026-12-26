@@ -341,6 +341,59 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
         raise RuntimeError("Search affected PTY input or size")
     print("Verified literal search, wrapped navigation, match copy and foreground Ctrl+F")
 
+    if os.environ.get("FINN_TEST_VTE_PROMPTS") == "1":
+        # Overflow VTE's default 512-line history before three OSC 133
+        # prompts. Similar unmarked output between them is not a stop.
+        (root / "prompt-source").write_text(r"""
+set -e
+seq 1 550
+for color in 1 2 3; do
+    printf '\033]133;A\033\134\033[4%sm%40s\033[0m\033]133;B\033\134 example\n' "$color" prompt
+    printf '\033]133;C\033\134'
+    seq 1 16
+    printf 'unmarked prompt >\n'
+    seq 17 32
+    printf '\033]133;D;0\033\134'
+done
+stty raw -echo
+touch prompts-live
+dd bs=1 count=1 of=prompt-key 2>/dev/null
+stty sane
+touch prompts-done
+""")
+        command("sh ./prompt-source")
+        wait_checked(lambda: (root / "prompts-live").exists(), "Shell marks did not start")
+        pause(0.4)
+
+        def prompt(name, chord, channels):
+            shortcut(chord)
+
+            def at_prompt():
+                data = desktop.screenshot()
+                with Image.open(io.BytesIO(data)) as frame:
+                    top = frame.crop((x + 25, y + 146, x + 250, y + 159)).convert("RGB")
+                colors = top.getcolors(top.width * top.height)
+                matches = sum(n for n, rgb in colors
+                              if all(c > 135 if flag else c < 65 for c, flag in zip(rgb, channels)))
+                if matches < 2000:
+                    return False
+                (output / f"prompt-{name}.jpg").write_bytes(data)
+                return True
+
+            wait_checked(at_prompt, f"Missing prompt at top of screen for {name}")
+
+        prompt("third", "Ctrl+Shift+Left", (1, 1, 0))
+        prompt("second", "Ctrl+Shift+Left", (0, 1, 0))
+        prompt("first", "Ctrl+Shift+Left", (1, 0, 0))
+        prompt("forward", "Ctrl+Shift+Right", (0, 1, 0))
+        prompt("latest", "Ctrl+Shift+Right", (1, 1, 0))
+        shortcut("Ctrl+Shift+Right")
+        shortcut("Ctrl+F")
+        wait_checked(lambda: (root / "prompts-done").exists(), "Could not resume foreground input")
+        if (root / "prompt-key").read_bytes() != b"\x06" or size("after-prompts") != normal:
+            raise RuntimeError("Prompt navigation affected PTY input or size")
+        print("Verified OSC 133 prompt navigation through retained history")
+
     def shell(name):
         path = root / name
         command(f"echo $$ > {name}")

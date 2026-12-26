@@ -299,6 +299,21 @@ multi-output moves, touch input and hardware presentation separately.
   back through the menu. All three Wayland text targets returned
   identical UTF-8 for the selected history entry. In a split with
   different text in each pane, the match came from the focused pane.
+- [x] For shells that emit OSC 133, GTK 3 VTE 0.80 tracks prompt
+  positions in its own scrollback. Use Ctrl+Shift+Left and Right for
+  previous and next prompt. VTE's Ctrl+Shift+Up and Down scroll one
+  line. The separate Rust Terminal uses those vertical arrows for
+  prompt navigation. No key is remapped in the preview.
+
+  Set `FINN_TEST_VTE_PROMPTS=1` with `--terminal-controls`. The test
+  uses `seq` to print 550 lines before marking three prompts, past the
+  512-line default on this build. On x86_64 and emulated AArch64 it
+  checked the top visible row after three backward and two forward
+  jumps. Unmarked prompts between the colored rows were skipped.
+  The 19×95 grid stayed fixed and a raw foreground reader received
+  only the subsequent Ctrl+F. Separate Sway runs used just OSC 133
+  without shell-specific prompt hooks. Test the installed shell
+  integration and older VTE builds separately.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the
