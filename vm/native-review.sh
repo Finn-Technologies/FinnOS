@@ -207,6 +207,13 @@ argument recorder. This test does not visit a website. In interactive
 Settings, Refresh reads cached connectivity. Open asks Elaris to open
 the displayed HTTP address, which a captive portal may redirect.
 
+On a supported Mac with an Apple Wi-Fi notice in Network, open Details.
+Use Copy report and paste into a local scratch field. Check the chip,
+driver and firmware observations against the cards. Refresh with F5,
+then use Tab and Enter to repeat the copy. An unavailable card must
+leave Copy report disabled, with no change to the existing clipboard.
+Do not infer connectivity from installed firmware files.
+
 Run `python3 check-native-wayland.py bin profiles --network-panels /path/to/FinnOS/tools/finn-vpn`
 to check Network Details, VPN and saved Wi-Fi networks. This uses the trusted helper's list
 command with synthetic NetworkManager responses. Check the live and

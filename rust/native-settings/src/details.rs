@@ -150,7 +150,7 @@ pub struct List {
     source: Source,
     data: Option<Snapshot>,
     summary: Option<Summary>,
-    extra: Option<(usize, &'static str)>,
+    extra: Option<(usize, &'static str, bool)>,
     pending: Option<Receiver<ResultSet>>,
     #[cfg(feature = "sdk-preferences")]
     items: Vec<Query>,
@@ -437,7 +437,7 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn set_extra(&mut self, extra: Option<(usize, &'static str)>) {
+    pub fn set_extra(&mut self, extra: Option<(usize, &'static str, bool)>) {
         self.extra = extra;
     }
 
@@ -841,10 +841,10 @@ impl List {
             }
         }
         if !busy {
-            // Keep the scan area separate even when discovery becomes
-            // unavailable. Repeated clicks must never open full Settings.
+            // Reserve the secondary action's area even when disabled.
+            // Repeated clicks must never open full Settings.
             let extra = matches!(self.source.read, Reader::Radio(Kind::Bluetooth))
-                .then_some((BLUETOOTH_SCAN, "Scan"))
+                .then_some((BLUETOOTH_SCAN, "Scan", scan))
                 .or(self.extra);
             let width = if extra.is_some() { w - 144. } else { w };
             let mut more = labels.text(self.source.more);
@@ -852,9 +852,8 @@ impl List {
                 more = labels.text("Open Settings");
             }
             i.button(f, Area(x, actions + 45., width, 36.), MORE, more, false);
-            if let Some((id, label)) = extra {
+            if let Some((id, label, enabled)) = extra {
                 let area = Area(x + width + SP_2, 355., 136., 36.);
-                let enabled = id != BLUETOOTH_SCAN || scan;
                 #[cfg(feature = "sdk-preferences")]
                 i.button_enabled(f, area, id, labels.text(label), false, enabled);
                 #[cfg(not(feature = "sdk-preferences"))]

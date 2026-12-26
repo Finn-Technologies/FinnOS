@@ -13,6 +13,7 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
 Apple Wi-Fi
+Copy report
 Chip
 Wi-Fi driver
 firmware missing
@@ -206,6 +207,10 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Active IPv4 address": ("Aktive IPv4-Adresse", "Etkin IPv4 adresi"),
+    "Active IPv4 addresses": ("Aktive IPv4-Adressen", "Etkin IPv4 adresleri"),
+    "Active interface": ("Aktive Schnittstelle", "Etkin arayüz"),
+    "Active interfaces": ("Aktive Schnittstellen", "Etkin arayüzler"),
     "Cannot read Apple Wi-Fi details": ("Apple-WLAN-Details nicht lesbar", "Apple Wi-Fi ayrıntıları okunamadı"),
     "Expected driver": ("Erwarteter Treiber", "Beklenen sürücü"),
     "Firmware files": ("Firmware-Dateien", "Bellenim dosyaları"),

@@ -1128,6 +1128,30 @@ shows the driver requirement and alternative adapters. Use **Open
 full network settings** for the existing administration workflow.
 Native Settings does not install, remove or license drivers.
 
+**Copy report** offers a plain text snapshot to the seat clipboard.
+It uses the values from the last completed read, even if the adapter
+has changed since then. Refresh before copying to get a new reading.
+The action keeps its place beside the link to full Settings but refuses
+input during refresh, after a failed read, with no card or without a
+clipboard provider. Other network pages cannot offer the report.
+
+Like the Qt Apple Wi-Fi page, the report uses English field names.
+It includes a recognized Mac model identifier and kernel release when
+available, chip, reported and expected drivers, the broadcom-wl
+requirement and any firmware file observation. It omits custom product
+strings, addresses, profile names and connection details. Only the
+full Settings driver workflow checks its helper and installation steps.
+
+The report checks used synthetic hardware roots in separate builds
+and an independent clipboard reader on private Sway seats. On x86_64
+and emulated AArch64, the 40 transfers matched the expected bytes
+and 40 paired captures matched across targets. These covered German
+light and Turkish dark at 360×480 and 800×540, keyboard and pointer
+activation, driver changes, missing and compressed firmware, refresh
+and unplug. After removal, clicking the disabled action created no
+new clipboard offer. The translation generator now retains the four
+active interface and IPv4 labels when refreshing the report caption.
+
 Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-settings-native --features sdk-preferences network::apple`
 for the 16 device IDs, unrelated hardware, driver bridges, missing and
 compressed firmware, changed cards, paging and localized labels.

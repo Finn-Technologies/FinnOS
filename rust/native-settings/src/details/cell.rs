@@ -11,6 +11,11 @@ pub enum Cell {
     Account(crate::users::Identity),
     #[cfg(feature = "sdk-preferences")]
     Button(&'static str, usize, &'static str),
+    #[cfg(feature = "sdk-preferences")]
+    AppleWifi {
+        chip: &'static str,
+        report: String,
+    },
     Format(&'static str, String),
     Percent(u32),
     Measures(&'static str, Vec<f64>),
@@ -67,6 +72,8 @@ impl Cell {
             Self::Account(account) => Cow::Owned(account.summary(lang)),
             #[cfg(feature = "sdk-preferences")]
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),
+            #[cfg(feature = "sdk-preferences")]
+            Self::AppleWifi { chip, .. } => Cow::Borrowed(chip),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
             Self::Percent(level) => Cow::Owned(lang.percent(level)),
             Self::BluetoothDiscovery { active } => Cow::Borrowed(lang.text(if *active {

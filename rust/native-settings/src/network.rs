@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, net::IpAddr};
 #[cfg(feature = "sdk-preferences")]
 mod apple;
 #[cfg(feature = "sdk-preferences")]
-pub use apple::APPLE_WIFI;
+pub use apple::{APPLE_WIFI, COPY_REPORT};
 #[cfg(feature = "sdk-preferences")]
 mod panels;
 #[cfg(feature = "sdk-preferences")]

@@ -817,10 +817,10 @@ impl Client for Settings {
             if page == DISPLAY {
                 if !editing {
                     #[cfg(feature = "sdk-preferences")]
-                    let extra = self
-                        .modes
-                        .available()
-                        .then_some((modes::OPEN, "Display mode"));
+                    let extra =
+                        self.modes
+                            .available()
+                            .then_some((modes::OPEN, "Display mode", true));
                     if let Some(list) = self.list() {
                         #[cfg(feature = "sdk-preferences")]
                         list.set_extra(extra);
@@ -969,6 +969,15 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if id == network::COPY_REPORT {
+            if self.page == NETWORK && !self.menu && self.pending.is_none() && self.form.is_none() {
+                if let Some(report) = self.network.as_ref().and_then(network::Panel::report) {
+                    i.copy(report);
+                }
+            }
+            return;
+        }
         #[cfg(feature = "sdk-preferences")]
         if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.form.is_none() {
             if let Some(panel) = &mut self.network {

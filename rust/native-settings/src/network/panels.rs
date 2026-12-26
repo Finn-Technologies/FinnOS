@@ -256,6 +256,16 @@ impl Panel {
         self.entry == VPN && self.list.loaded() && !rustix::process::geteuid().is_root()
     }
 
+    pub fn report(&self) -> Option<&str> {
+        if self.entry != APPLE_WIFI || self.editor.is_some() || !self.list.loaded() {
+            return None;
+        }
+        match self.list.first_detail()? {
+            Cell::AppleWifi { report, .. } => Some(report),
+            _ => None,
+        }
+    }
+
     pub fn request_connection(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
         if self.pending_connection.is_some() {
             return None;
@@ -459,10 +469,13 @@ impl Panel {
             self.list.first_detail(),
             Some(Cell::Saved(_) | Cell::Link(_))
         );
-        self.list.set_extra(if self.can_import() {
-            Some((IMPORT, "Import…"))
+        self.list.set_extra(if self.entry == APPLE_WIFI {
+            let enabled = i.can_copy() && self.report().is_some();
+            Some((apple::COPY_REPORT, "Copy report", enabled))
+        } else if self.can_import() {
+            Some((IMPORT, "Import…", true))
         } else {
-            editable.then_some((options::OPEN, "Options"))
+            editable.then_some((options::OPEN, "Options", true))
         });
         if self.entry == VPN && self.list.pending() {
             // The user may close the form while the post-import read
@@ -545,6 +558,71 @@ mod tests {
                 assert_eq!(input.hit(x, 418.), Action::Control(id));
                 assert_eq!(input.hit(x, 396.), Action::None);
             }
+        }
+    }
+
+    #[test]
+    fn report_only_uses_the_loaded_card_and_keeps_the_disabled_button_area() {
+        use crate::details::{Row, MORE};
+        use finn_native::{Renderer, Theme};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let present = Arc::new(AtomicBool::new(true));
+        let read = present.clone();
+        let mut panel = Panel {
+            entry: APPLE_WIFI,
+            title: "Apple Wi-Fi",
+            list: List::new(Source {
+                read: Reader::Item(Arc::new(move || {
+                    if !read.load(Ordering::Relaxed) {
+                        return Ok(vec![]);
+                    }
+                    Ok(vec![Row {
+                        title: "Chip".into(),
+                        detail: Cell::AppleWifi {
+                            chip: "BCM4360",
+                            report: "snapshot".into(),
+                        },
+                        state: "".into(),
+                    }])
+                })),
+                loading: "Reading Wi-Fi status…",
+                empty: "No Apple Broadcom Wi-Fi card was found.",
+                more: super::super::SOURCE.more,
+            }),
+            previous: None,
+            editor: None,
+            restore_options: None,
+            pending_connection: None,
+            refresh_back: None,
+        };
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut disabled = |panel: &mut Panel| {
+            // The default input has no clipboard provider.
+            let mut i = Input::default();
+            panel.paint(&mut frame, &mut i, 0., 360., false, Language::German);
+            assert_eq!(i.hit(100., 375.), Action::Control(MORE));
+            assert_eq!(i.hit(288., 375.), Action::None);
+        };
+        for expected in [Some("snapshot"), None] {
+            panel.list.refresh();
+            assert_eq!(panel.report(), None);
+            disabled(&mut panel);
+            let start = std::time::Instant::now();
+            while !panel.poll() {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+            present.store(false, Ordering::Relaxed);
+            assert_eq!(panel.report(), expected);
+            disabled(&mut panel);
+            panel.entry = DETAILS;
+            assert_eq!(panel.report(), None);
+            panel.entry = APPLE_WIFI;
         }
     }
 

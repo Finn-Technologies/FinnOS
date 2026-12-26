@@ -6,7 +6,7 @@ publish = false
 
 [features]
 # The pinned standalone SDK predates the typed device preferences API.
-sdk-preferences = []
+sdk-preferences = ["rustix/system"]
 
 [dependencies]
 finn-native = { path = "../native" }

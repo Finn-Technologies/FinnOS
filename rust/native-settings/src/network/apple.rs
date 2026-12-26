@@ -4,6 +4,7 @@ use crate::details::{Cell, Row, Snapshot};
 use std::{fs, io, path::Path};
 
 pub const APPLE_WIFI: usize = 267;
+pub const COPY_REPORT: usize = 268;
 const UNAVAILABLE: &str = "Cannot read Apple Wi-Fi details";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +138,7 @@ fn firmware(root: &Path, driver: Driver) -> io::Result<bool> {
 }
 
 struct Card {
+    model: String,
     chip: &'static str,
     expected: Driver,
     bound: io::Result<Option<Driver>>,
@@ -180,6 +182,42 @@ impl Card {
         })
     }
 
+    // Use the same reading as the visible chip. Clipboard requests
+    // must never probe a replacement device or include interface rows.
+    fn report(&self, kernel: Option<&str>) -> String {
+        let mut lines = vec!["FinnOS Apple Wi-Fi report".to_owned()];
+        // Only copy a conventional Mac model identifier. Some firmware
+        // supplies an arbitrary product name instead.
+        let model = self.model.trim();
+        let number = |s: &str| (1..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+        if let Some((product, revision)) = model.split_once(',') {
+            let generation = product.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+            if apple("", product) && number(generation) && number(revision) {
+                lines.push(format!("model: {model}"));
+            }
+        }
+        lines.push(format!("chip: {}", self.chip));
+        lines.push(format!("driver: {}", self.driver()));
+        lines.push(format!("expected driver: {}", self.expected.name()));
+        lines.push(format!(
+            "broadcom-wl needed: {}",
+            if self.expected == Driver::Wl {
+                "yes"
+            } else {
+                "no"
+            }
+        ));
+        if let Some(kernel) = kernel
+            .filter(|s| !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic()))
+        {
+            lines.push(format!("kernel: {kernel}"));
+        }
+        if let Some(files) = self.file_status() {
+            lines.push(format!("firmware files: {files}"));
+        }
+        lines.join("\n")
+    }
+
     fn rows(&self) -> Vec<Row> {
         let field = |title: &'static str, value: &'static str| Row {
             title: title.into(),
@@ -187,7 +225,14 @@ impl Card {
             detail: value.into(),
         };
         let mut rows = vec![
-            field("Chip", self.chip),
+            Row {
+                title: "Chip".into(),
+                state: "".into(),
+                detail: Cell::AppleWifi {
+                    chip: self.chip,
+                    report: self.report(rustix::system::uname().release().to_str().ok()),
+                },
+            },
             field("Wi-Fi driver", self.driver()),
         ];
         if !matches!(self.bound, Ok(Some(_))) {
@@ -239,6 +284,7 @@ fn read_from(product: &Path, pci: &Path, files: &Path) -> io::Result<Option<Card
         let files =
             matches!(driver, Driver::B43 | Driver::Brcmsmac).then(|| firmware(files, driver));
         return Ok(Some(Card {
+            model: model.unwrap_or_default(),
             chip,
             expected,
             bound,
@@ -287,6 +333,50 @@ mod tests {
     use crate::i18n::Language;
     use finn_native::{tokens::*, Renderer, Theme};
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn report_copies_only_the_recognized_product_and_observed_fields() {
+        let mut card = Card {
+            model: "iMac9,1\n".into(),
+            chip: "BCM4311/BCM4312",
+            expected: Driver::B43,
+            bound: Ok(Some(Driver::B43)),
+            files: Some(Ok(false)),
+        };
+        assert_eq!(
+            card.report(Some("6.12.7-1")),
+            "FinnOS Apple Wi-Fi report\nmodel: iMac9,1\nchip: BCM4311/BCM4312\ndriver: b43\n\
+             expected driver: b43\nbroadcom-wl needed: no\nkernel: 6.12.7-1\nfirmware files: firmware missing"
+        );
+        let rows = card.rows();
+        card.files = Some(Ok(true));
+        let Cell::AppleWifi { chip, report } = &rows[0].detail else {
+            panic!("missing snapshot");
+        };
+        assert_eq!(*chip, card.chip);
+        assert!(report.ends_with("firmware missing"));
+        assert!(card.report(None).ends_with("firmware present"));
+        for name in [
+            "",
+            "other",
+            "Mac1extra,1",
+            "iMac9,1\nsecond",
+            "Mac1,123456789",
+        ] {
+            card.model = name.into();
+            let report = card.report(Some("two\nlines"));
+            assert!(!report.contains("model:"));
+            assert!(!report.contains("kernel:"));
+        }
+        card.model = "MacBookPro11,3".into();
+        card.expected = Driver::Wl;
+        card.chip = "BCM4360";
+        card.bound = Err(io::ErrorKind::Unsupported.into());
+        card.files = None;
+        let report = card.report(None);
+        assert!(report.contains("model: MacBookPro11,3\nchip: BCM4360\ndriver: Unknown"));
+        assert!(report.ends_with("expected driver: wl\nbroadcom-wl needed: yes"));
+    }
 
     #[test]
     fn apple_hardware_and_supported_broadcom_devices_only() {
@@ -403,6 +493,7 @@ mod tests {
                     with_card(
                         rows,
                         Some(Card {
+                            model: String::new(),
                             chip: "BCM4360",
                             expected: Driver::Wl,
                             bound: Ok(None),
@@ -442,10 +533,12 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         for lang in [Language::English, Language::German, Language::Turkish] {
+            assert!(frame.measure(lang.text("Copy report"), BODY) <= 128.);
             for id in ["0x4311", "0x4357", "0x43a0", "0x43ba"] {
                 let (chip, expected) = chip(id).unwrap();
                 for present in [true, false] {
                     let card = Card {
+                        model: String::new(),
                         chip,
                         expected,
                         bound: Ok(None),
