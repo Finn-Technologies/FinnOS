@@ -19,9 +19,23 @@ pub struct TextLine {
     stops: Vec<(usize, f32)>,
     len: usize,
     rtl: bool,
+    viewport: Option<Viewport>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Viewport {
+    left: f32,
+    end: f32,
+    offset: f32,
 }
 
 impl TextLine {
+    /// Determine editing direction from the entire paragraph, ignoring
+    /// nested isolates and text outside the paragraph.
+    pub fn right_to_left(text: &str) -> bool {
+        crate::bidi::layout(text).is_some_and(|layout| layout.rtl)
+    }
+
     /// Positions follow shaped glyphs, including kerning. Adjacent glyphs
     /// in one grapheme share an advance. Split a ligature into equal stops
     /// for its graphemes, never inside a mark or joined sequence.
@@ -85,7 +99,107 @@ impl TextLine {
             stops,
             len: text.len(),
             rtl,
+            viewport: None,
         }
+    }
+
+    /// Scroll a complete shaped line. Re-shaping the visible substring can
+    /// change the paragraph direction, joining or neutral punctuation.
+    pub fn follow(&mut self, at: usize, width: f32, previous: f32) -> f32 {
+        self.viewport = None;
+        let left = self.stops[0].1;
+        let right = self.stops.last().unwrap().1;
+        let end = left + width.max(0.);
+        if right <= end {
+            if self.rtl {
+                // Short right-to-left fields align their leading edge
+                // with the right of the text area, just before Clear.
+                self.viewport = Some(Viewport {
+                    left,
+                    end,
+                    offset: right - end,
+                });
+            }
+            return 0.;
+        }
+        let caret = self.edge(at).clamp(left, right);
+        // At Home and End reveal the corresponding paragraph edge
+        // as well as the caret. The last number in an RTL line can
+        // otherwise disappear when moving back from Home.
+        let preferred = if at == 0 || at == self.len {
+            if (at == 0) == self.rtl {
+                right - end
+            } else {
+                0.
+            }
+        } else {
+            previous
+        };
+        let offset = preferred
+            .max(0.)
+            .min(right - end)
+            .clamp(caret - end, caret - left);
+        self.viewport = Some(Viewport { left, end, offset });
+        offset
+    }
+
+    fn project(&self, pos: f32) -> f32 {
+        self.viewport
+            .map_or(pos, |v| (pos - v.offset).clamp(v.left, v.end))
+    }
+
+    /// Keep an overflowing line inside its text area, including partial
+    /// glyphs, fallback runs and colour emoji at either edge.
+    pub fn paint(
+        &self,
+        frame: &mut Frame,
+        text: &str,
+        center: f32,
+        size: f32,
+        color: crate::tokens::Pair,
+    ) {
+        let x = self.stops[0].1;
+        let Some(v) = self.viewport else {
+            frame.label(text, x, center, size, f32::INFINITY, color);
+            return;
+        };
+        if self.stops.last().unwrap().1 <= v.end {
+            frame.label(text, x - v.offset, center, size, f32::INFINITY, color);
+            return;
+        }
+        let scale = frame.scale;
+        let x0 = (v.left * scale).ceil().max(0.);
+        let x1 = (v.end * scale).floor().min(frame.pixels.width() as f32);
+        let y0 = ((center - size) * scale).floor().max(0.);
+        let y1 = ((center + size) * scale)
+            .ceil()
+            .min(frame.pixels.height() as f32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let Some(mut layer) =
+            frame
+                .renderer
+                .frame((x1 - x0) as u32, (y1 - y0) as u32, scale, frame.theme)
+        else {
+            return;
+        };
+        layer.label(
+            text,
+            x - v.offset - x0 / scale,
+            center - y0 / scale,
+            size,
+            f32::INFINITY,
+            color,
+        );
+        frame.pixels.draw_pixmap(
+            x0 as i32,
+            y0 as i32,
+            layer.pixels.as_ref(),
+            &Default::default(),
+            Default::default(),
+            None,
+        );
     }
 
     /// At a direction boundary there can be two carets for one byte.
@@ -96,17 +210,17 @@ impl TextLine {
             let [(a, left), (b, right)] = [pair[0], pair[1]];
             if left < right && (a > b) == self.rtl {
                 if at == a {
-                    return left;
+                    return self.project(left);
                 }
                 if at == b {
-                    return right;
+                    return self.project(right);
                 }
             }
             if b.abs_diff(at) < nearest.0.abs_diff(at) {
                 nearest = pair[1];
             }
         }
-        nearest.1
+        self.project(nearest.1)
     }
 
     /// The logical selection can cross several separated visual regions.
@@ -115,6 +229,7 @@ impl TextLine {
         let mut result: Vec<Range<f32>> = Vec::new();
         for pair in self.stops.windows(2) {
             let [(a, left), (b, right)] = [pair[0], pair[1]];
+            let (left, right) = (self.project(left), self.project(right));
             if right <= left || a == b || !range.contains(&a.min(b)) {
                 continue;
             }
@@ -150,6 +265,9 @@ impl TextLine {
     }
 
     fn hit(&self, x: f32, word: bool) -> usize {
+        let x = self
+            .viewport
+            .map_or(x, |v| x.clamp(v.left, v.end) + v.offset);
         for pair in self.stops.windows(2) {
             let [(a, left), (b, right)] = [pair[0], pair[1]];
             if word && x < right {
@@ -322,6 +440,80 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_preserves_number_runs_and_tracks_the_same_logical_hit() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let frame = renderer.frame(540, 120, scale, Theme::default()).unwrap();
+            let text = "אבג 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20";
+            let mut line = TextLine::new(&frame, 20., LABEL, text, 0..text.len());
+            let end = text.len();
+            let first = line.follow(end, 96., 0.);
+            assert_eq!(first, 0.);
+            let number = line.edge(end - 1);
+            assert!(number > 20. && number < line.edge(end));
+            assert_eq!(line.hit(number, false), end - 1);
+            assert_eq!(line.hit(number + 1., true), end - 1);
+            let shift = line.follow(0, 96., first);
+            assert!(shift > 0.);
+            assert!((line.edge(0) - 116.).abs() < 0.001);
+            assert_eq!(line.hit(116., false), 0);
+            assert_eq!(line.follow(end, 96., shift), first);
+            assert_eq!(line.edge(end - 1), number);
+            let mut scroll = 0.;
+            for caret in crate::grapheme::boundaries(text) {
+                scroll = line.follow(caret, 96., scroll);
+                assert!((20.0..=116.0).contains(&line.edge(caret)));
+                assert!(line
+                    .highlights(0..end)
+                    .iter()
+                    .all(|r| r.start >= 20. && r.end <= 116.));
+                assert_eq!(line.follow(caret, 96., scroll), scroll);
+            }
+            let short = "שלום";
+            let mut line = TextLine::new(&frame, 20., LABEL, short, 0..short.len());
+            assert_eq!(line.follow(0, 96., scroll), 0.);
+            assert!((line.edge(0) - 116.).abs() < 0.001);
+            assert_eq!(line.hit(116., false), 0);
+            assert_eq!(line.hit(20., false), short.len());
+        }
+    }
+
+    #[test]
+    fn viewport_limits_glyphs_and_selection_at_every_scale() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let mut frame = renderer.frame(360, 90, scale, Theme::default()).unwrap();
+            for text in [
+                "AB 👩🏽‍💻 e\u{301}CDEF 1234567890",
+                "אבג 01 02 03 04 05 06",
+                "12 قهوة في محطة الرياض",
+            ] {
+                let mut line = TextLine::new(&frame, 18.25, LABEL, text, 0..text.len());
+                for width in [0., 1., 53.5] {
+                    frame.pixels.data_mut().fill(0);
+                    line.follow(text.len(), width, 0.);
+                    line.paint(&mut frame, text, 20., LABEL, crate::tokens::WINDOW_INK);
+                    let mut visible = false;
+                    for (n, pixel) in frame.pixels.pixels().iter().enumerate() {
+                        if pixel.alpha() != 0 {
+                            visible = true;
+                            let px = (n % 360) as f32;
+                            assert!(
+                                px >= (18.25 * scale).ceil()
+                                    && px < ((18.25 + width) * scale).floor()
+                            );
+                        }
+                    }
+                    assert!(width < 50. || visible);
+                    if width == 0. {
+                        assert!(line.highlights(0..text.len()).is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rtl_paragraph_drag_and_number_order_are_independent() {
         let mut renderer = Renderer::new().unwrap();
         let frame = renderer.frame(480, 240, 1., Theme::default()).unwrap();
@@ -403,6 +595,7 @@ mod tests {
                     stops: vec![(0, 10.), (2, 22.)],
                     len: 2,
                     rtl: false,
+                    viewport: None,
                 },
             );
         }

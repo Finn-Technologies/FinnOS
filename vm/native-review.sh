@@ -82,7 +82,8 @@ activation should occur once while deletion repeats.
 With Noto Sans CJK, Arabic and Hebrew installed, prefix the command below with
 `FINN_TEST_NOTO=1` for pointer selection and caret checks in both scripts.
 The combined test checks two separate selection regions in mixed Hebrew
-and Latin text and reads the logical selection from another client.
+and Latin text, verifies arrow direction, scrolls a long number sequence
+and reads the logical selection from another client.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It reads back a selected accent, flag and joined emoji after editing.

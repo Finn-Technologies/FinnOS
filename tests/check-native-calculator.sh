@@ -457,7 +457,7 @@ PY
             wtype -M ctrl -k a -m ctrl -s 200 'مرحبا بالعالم' -s 900
             grim -g '252,230 226x30' "$dest/arabic.png"
             # The right edge of an RTL line maps to logical Home.
-            swaymsg -q seat seat0 cursor set 431 245
+            swaymsg -q seat seat0 cursor set 447 245
             click_text
             wtype -M shift -k End -m shift
             expect_copy 'مرحبا بالعالم'
@@ -472,7 +472,7 @@ from PIL import Image
 import sys
 
 with Image.open(sys.argv[1]) as frame:
-    row = frame.convert("RGB").crop((35, 8, 158, 9))
+    row = frame.convert("RGB").crop((35, 8, 194, 9))
     colors = (row.getpixel((x, 0)) for x in range(row.width))
     selected = (g >= r + 14 and b >= g + 16 for r, g, b in colors)
     pieces = [(on, len(list(group))) for on, group in groupby(selected)]
@@ -500,11 +500,15 @@ PY
             swaymsg -q seat seat0 cursor set 321 245
             click_text
             click_text
+            # Verify the new word highlight is on screen before sending
+            # the copy shortcut from a separate virtual input device.
+            swaymsg -q seat seat0 cursor set 1 1
+            capture_change mixed-word mixed-selection
             expect_copy 'אבג'
             wtype -M ctrl -k a -m ctrl -s 250 'אבג ABC 12' -s 1200
             grim -g '252,230 226x30' "$dest/mixed-rtl.png"
-            # The Latin word remains left-to-right inside the RTL paragraph.
-            swaymsg -q seat seat0 cursor set 295 245
+            # The Latin word remains left-to-right inside the right-aligned paragraph.
+            swaymsg -q seat seat0 cursor set 393 245
             click_text
             wtype -M shift -k Home -m shift
             expect_copy 'אבג A'
@@ -512,6 +516,26 @@ PY
             capture_change mixed-rtl-selection mixed-rtl
             split_highlight "$dest/mixed-rtl-selection.png"
             echo 'Verified mixed-direction selection, word boundaries and logical clipboard order'
+
+            # A hidden leading Hebrew word still determines the direction.
+            # Home and End should restore the same full numeric run without a jump.
+            wtype -M ctrl -k a -m ctrl -s 250 'שלום' -s 650 -k Home -k Left -M shift -k End -m shift
+            expect_copy 'לום'
+            wtype -M ctrl -k a -m ctrl -s 200 -k Right -M shift -k End -m shift
+            expect_copy 'שלום'
+            wtype -M ctrl -k a -m ctrl -s 250 'אבג 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20' -s 1200
+            grim -g "$region" "$dest/rtl-end.png"
+            wtype -k Home
+            wait_region rtl-home rtl-end different
+            wtype -k End
+            wait_region rtl-restored rtl-end same
+            swaymsg -q seat seat0 cursor set 294 245
+            click_text
+            wtype -M shift -k End -m shift
+            expect_copy '0'
+            swaymsg -q seat seat0 cursor set 1 1
+            capture_change rtl-final-digit rtl-restored
+            echo 'Verified RTL arrows, scroll restoration and final number selection'
         fi
 
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then

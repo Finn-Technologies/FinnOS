@@ -540,9 +540,35 @@ multi-output moves, touch input and hardware presentation separately.
   mixed Latin, Arabic and Hebrew. The updated selection agreed with the
   reference at both interior Hebrew boundaries. The two Qt font fallback
   configurations varied slightly in width. No macOS session was available.
+- [x] In integrated Settings fields, Left and Right follow the paragraph
+  direction, even inside an embedded number. Shift extends the selection.
+  Home, End, Backspace and Delete retain their logical meaning. A short
+  right-to-left entry aligns against the right side of the available
+  space, leaving the Clear control accessible. Long fields scroll the
+  complete shaped line. Clipping a suffix before resolving direction
+  previously reversed groups of digits once the preceding Hebrew text
+  disappeared. Home and End reveal the corresponding edge as well as
+  the caret, so the last digits stay visible after a round trip.
+  The SDK clips glyphs, selection and preedit to the field. A pointer
+  inside it uses the same scroll offset. A drag beyond the field can
+  still reach the original logical endpoints.
+  Linux offscreen checks on both architectures used the current Qt 6.8.2
+  `SettingsTextField` and `FinnSearchField` components. The former yielded
+  728 plain and Shift key positions across seven strings. The latter
+  yielded 1,280 across nine strings. Left, Right, Home and End used the
+  same logical rule on both targets. The integrated tests cover those
+  examples and additional combining marks, isolates and emoji. They keep
+  the existing word boundary rules. Run the Sway font check above to test
+  the arrows, scroll restoration and an independent copy of the last digit.
+  All 61 German frames matched between x86_64 and emulated AArch64 with
+  the output, font and input method checks enabled. One earlier emulated
+  run missed Copy after a double click. The test now waits for the word
+  highlight first. In a separate Turkish dark window, eight frames and
+  the copied last digit matched. Fixed delays captured two stale frames
+  under emulation. Check for the new selection or scroll position before
+  comparing captures.
 - [ ] Check font coverage and regional forms in the installed images.
-  Visual arrow navigation and clipping long bidirectional fields need
-  separate checks. Installed input methods and other colour font formats
+  Installed input methods and other colour font formats
   remain open. Standalone clients still use their previous SDK revision.
 
 ### Settings routing

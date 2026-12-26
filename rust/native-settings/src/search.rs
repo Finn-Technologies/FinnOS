@@ -47,6 +47,8 @@ pub struct Search {
     text: String,
     anchor: usize,
     caret: usize,
+    #[cfg(feature = "sdk-preferences")]
+    scroll: std::cell::Cell<f32>,
 }
 
 impl Search {
@@ -68,6 +70,7 @@ impl Search {
             Self {
                 caret: at_or_after(&text, start + caret),
                 anchor: at_or_after(&text, start + anchor),
+                scroll: self.scroll.clone(),
                 text,
             },
             start..start + end,
@@ -174,6 +177,15 @@ impl Search {
         }
     }
 
+    // Match FinnSearchField and SettingsTextField. The paragraph sets
+    // the meaning of Left and Right even inside an embedded number.
+    fn previous_arrow(&self, key: &NamedKey) -> bool {
+        let left = *key == NamedKey::ArrowLeft;
+        #[cfg(feature = "sdk-preferences")]
+        let left = left != TextLine::right_to_left(&self.text);
+        left
+    }
+
     pub fn edit(&mut self, key: &Key, input: &mut Input) {
         if input.shortcut {
             if let Key::Named(
@@ -183,7 +195,11 @@ impl Search {
                 | NamedKey::Delete),
             ) = key
             {
-                let edge = self.word_edge(matches!(k, NamedKey::ArrowLeft | NamedKey::Backspace));
+                let edge = self.word_edge(match k {
+                    NamedKey::Backspace => true,
+                    NamedKey::Delete => false,
+                    _ => self.previous_arrow(k),
+                });
                 if matches!(k, NamedKey::Backspace | NamedKey::Delete) {
                     if self.range().is_empty() {
                         self.anchor = edge;
@@ -224,22 +240,16 @@ impl Search {
         match key {
             Key::Named(NamedKey::Home) => self.move_to(0, input.shift),
             Key::Named(NamedKey::End) => self.move_to(self.text.len(), input.shift),
-            Key::Named(NamedKey::ArrowLeft) => self.move_to(
-                if !input.shift && !range.is_empty() {
-                    range.start
-                } else {
-                    previous
-                },
-                input.shift,
-            ),
-            Key::Named(NamedKey::ArrowRight) => self.move_to(
-                if !input.shift && !range.is_empty() {
-                    range.end
-                } else {
-                    next
-                },
-                input.shift,
-            ),
+            Key::Named(k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) => {
+                let collapse = !input.shift && !range.is_empty();
+                let at = match (self.previous_arrow(k), collapse) {
+                    (true, true) => range.start,
+                    (false, true) => range.end,
+                    (true, false) => previous,
+                    (false, false) => next,
+                };
+                self.move_to(at, input.shift);
+            }
             Key::Named(k @ (NamedKey::Backspace | NamedKey::Delete)) => {
                 if range.is_empty() {
                     self.anchor = if *k == NamedKey::Backspace {
@@ -256,7 +266,8 @@ impl Search {
         }
     }
 
-    // Keep the insertion point visible instead of ellipsizing the edited end.
+    // Older standalone SDKs can show only a substring of the edited field.
+    #[cfg(any(test, not(feature = "sdk-preferences")))]
     fn visible(&self, f: &Frame, width: f32) -> Range<usize> {
         let fits = |text: &str| f.measure(text, LABEL) <= width;
         if fits(&self.text) {
@@ -318,6 +329,7 @@ impl Search {
         if display.text.is_empty() {
             #[cfg(feature = "sdk-preferences")]
             {
+                display.scroll.set(0.);
                 i.register_text(field, id, TextLine::new(f, x, LABEL, "", 0..0));
                 i.text_cursor(id, Area(x - 2., center - 9., 1., 18.));
             }
@@ -325,10 +337,14 @@ impl Search {
         } else {
             let clear = Area(field.0 + width - 28., center - 12., 24., 24.);
             let available = (clear.0 - x - SP_1).max(0.);
+            #[cfg(not(feature = "sdk-preferences"))]
             let visible = display.visible(f, available);
             #[cfg(feature = "sdk-preferences")]
-            let (caret, selection, show_caret) = {
-                let mut line = TextLine::new(f, x, LABEL, &display.text, visible.clone());
+            let (line, caret, selection, show_caret) = {
+                let mut line = TextLine::new(f, x, LABEL, &display.text, 0..display.text.len());
+                display
+                    .scroll
+                    .set(line.follow(display.caret, available, display.scroll.get()));
                 let caret = line.edge(display.caret);
                 let selection = line.highlights(display.range());
                 i.text_cursor(id, Area(caret, center - 9., 1., 18.));
@@ -345,20 +361,8 @@ impl Search {
                     line.map_preedit(self.range(), marked.len());
                     show = *visible_cursor;
                 }
-                i.register_text(field, id, line);
-                (caret, selection, show)
+                (line, caret, selection, show)
             };
-            if !self.text.is_empty() {
-                let action = Action::Control(clear_id);
-                i.register(clear, action);
-                f.rect(
-                    clear,
-                    R_PILL,
-                    i.highlight(action).unwrap_or(WINDOW_SELECTION),
-                    (i.focus == action).then_some(f.theme.focus()),
-                );
-                f.icon("X", clear.0 + 2., clear.1 + 2.);
-            }
             #[cfg(not(feature = "sdk-preferences"))]
             let edge = |pos: usize| {
                 x + f.measure(
@@ -385,6 +389,12 @@ impl Search {
                     );
                 }
             }
+            #[cfg(feature = "sdk-preferences")]
+            {
+                line.paint(f, &display.text, center, LABEL, WINDOW_INK);
+                i.register_text(field, id, line);
+            }
+            #[cfg(not(feature = "sdk-preferences"))]
             f.label(
                 &display.text[visible],
                 x,
@@ -393,6 +403,17 @@ impl Search {
                 available,
                 WINDOW_INK,
             );
+            if !self.text.is_empty() {
+                let action = Action::Control(clear_id);
+                i.register(clear, action);
+                f.rect(
+                    clear,
+                    R_PILL,
+                    i.highlight(action).unwrap_or(WINDOW_SELECTION),
+                    (i.focus == action).then_some(f.theme.focus()),
+                );
+                f.icon("X", clear.0 + 2., clear.1 + 2.);
+            }
             if focused && show_caret && display.range().is_empty() {
                 f.rect(Area(caret, center - 9., 1., 18.), 0., f.theme.focus(), None);
             }
@@ -444,6 +465,7 @@ mod tests {
             text: "a漢字e".to_string(),
             caret: 1,
             anchor: 7,
+            ..Search::default()
         };
         let mut input = Preedit {
             text: "Türkçe".to_string(),
@@ -606,6 +628,81 @@ mod tests {
                 assert!(f.measure(&field.text[visible], LABEL) <= width);
             }
         }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn paragraph_arrows_follow_qt_fields_without_reversing_storage() {
+        let mut input = Input::default();
+        for (text, rtl) in [
+            ("ABC אבג XYZ", false),
+            ("אבג ABC 12", true),
+            ("Aאב12B", false),
+            ("شبكة Wi-Fi 5", true),
+            ("אב (X)", true),
+            ("شبكة 123", true),
+            ("ABC אבג XYZ 1234567890 קלדה ABC", false),
+            ("שלום", true),
+            (
+                "אבג 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20",
+                true,
+            ),
+            ("\u{2067}abc\u{2069} אבּג", true),
+            ("2 ثَ 👨🏾‍💻", true),
+        ] {
+            let mut field = Search::default();
+            field.replace(text);
+            assert_eq!(field.text(), text);
+            let stops: Vec<_> = boundaries(text).collect();
+            for (i, &start) in stops.iter().enumerate() {
+                for shift in [false, true] {
+                    input.shift = shift;
+                    let prior = stops[i.saturating_sub(1)];
+                    let next = stops[(i + 1).min(stops.len() - 1)];
+                    for (key, expected) in [
+                        (NamedKey::ArrowLeft, if rtl { next } else { prior }),
+                        (NamedKey::ArrowRight, if rtl { prior } else { next }),
+                        (NamedKey::Home, 0),
+                        (NamedKey::End, text.len()),
+                    ] {
+                        field.move_to(start, false);
+                        field.edit(&Key::Named(key), &mut input);
+                        assert_eq!(field.caret, expected, "{text:?} {start} {key:?}");
+                        assert_eq!(field.anchor, if shift { start } else { expected });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn rtl_selection_collapse_and_word_deletion_use_distinct_directions() {
+        let mut field = Search::default();
+        let mut input = Input::default();
+        field.replace("שלום בית");
+        field.select_all();
+        field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        assert_eq!(field.caret, field.text.len());
+        field.select_all();
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        assert_eq!(field.caret, 0);
+        input.shortcut = true;
+        input.shift = true;
+        field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        assert_eq!(&field.text[field.range()], "שלום");
+        input.shortcut = false;
+        input.shift = false;
+        field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        field.edit(&Key::Named(NamedKey::Delete), &mut input);
+        assert_eq!(field.text(), "שלוםבית");
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "שלובית");
+        input.shortcut = true;
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "בית");
+        field.edit(&Key::Named(NamedKey::Delete), &mut input);
+        assert_eq!(field.text(), "");
     }
 
     #[test]
