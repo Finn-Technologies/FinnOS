@@ -50,6 +50,17 @@ pub fn fields<'a>(
     name: &str,
     kind: &str,
 ) -> Result<BTreeMap<&'a str, &'a str>, &'static str> {
+    let fields = parse(text)?;
+    if fields.get("connection.id") != Some(&name)
+        || fields.get("connection.type") != Some(&kind)
+        || fields.get("connection.uuid") != Some(&id)
+    {
+        return Err(CHANGED);
+    }
+    Ok(fields)
+}
+
+pub fn parse(text: &str) -> Result<BTreeMap<&str, &str>, &'static str> {
     // Multiline mode with escaping disabled preserves colons inside
     // names and IPv6 addresses. Indexed IP fields can occur repeatedly.
     let mut fields = BTreeMap::new();
@@ -63,11 +74,17 @@ pub fn fields<'a>(
             return Err(INVALID);
         }
     }
-    if fields.get("connection.id") != Some(&name)
-        || fields.get("connection.type") != Some(&kind)
-        || fields.get("connection.uuid") != Some(&id)
-    {
-        return Err(CHANGED);
-    }
     Ok(fields)
+}
+
+pub fn mac_policy(value: &str) -> crate::details::Cell {
+    match value {
+        "" => "Default".into(),
+        "random" => "Random".into(),
+        "stable" => "Stable".into(),
+        "stable-ssid" => "Stable per SSID".into(),
+        "permanent" => "Hardware".into(),
+        "preserve" => "Keep current address".into(),
+        value => value.to_owned().into(),
+    }
 }

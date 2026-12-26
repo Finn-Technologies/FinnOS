@@ -1924,7 +1924,21 @@ END
         test "$mode" != empty || exit 0
         test "$mode" != missing || exit 1
         printf '%s:%s\n' 'Geschäft\: Nord\\West:review0:802-3-ethernet' "$id" ;;
-    "-t -e no -m multiline -f connection.id,connection.type,connection.uuid,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,ipv6.method,802-3-ethernet.mtu,802-11-wireless.mtu,GENERAL.DEVICES,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP4.DOMAIN,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS connection show uuid $id")
+    '-t -e no -m multiline -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.CONNECTION,GENERAL.CON-UUID,GENERAL.HWADDR,GENERAL.DRIVER,GENERAL.MTU,CAPABILITIES.SPEED device show review0')
+        echo hardware >>"$HOME/network-actions"
+        test "$mode" != olddevice || exit 1
+        if test "$mode" = hotplug; then id=$first; fi
+        printf '%s\n' "GENERAL.CON-UUID:$id" 'GENERAL.CONNECTION:Geschäft: Nord\West'
+        cat <<'END'
+GENERAL.DEVICE:review0
+GENERAL.TYPE:ethernet
+GENERAL.DRIVER:Display
+GENERAL.HWADDR:02:00:00:00:00:03
+GENERAL.MTU:1500
+CAPABILITIES.SPEED:2500 Mb/s
+END
+        ;;
+    "-t -e no -m multiline -f connection.id,connection.type,connection.uuid,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,ipv6.method,802-3-ethernet.mtu,802-11-wireless.mtu,802-3-ethernet.cloned-mac-address,802-11-wireless.cloned-mac-address,GENERAL.DEVICES,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP4.DOMAIN,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS connection show uuid $id")
         echo details >>"$HOME/network-actions"
         device=review0
         if test "$mode" = changed; then device=other0; fi
@@ -1940,6 +1954,7 @@ ipv4.dns-search:dept.test,docs.test
 ipv4.ignore-auto-dns:yes
 ipv6.method:auto
 802-3-ethernet.mtu:1432
+802-3-ethernet.cloned-mac-address:random
 END
         if test "$mode" = normal; then
             cat <<'END'
@@ -2006,15 +2021,21 @@ esac
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(.6)
         previous = desktop.still("network", presented())
-        first = step("details", click(577, 584), "active details", pages="n", rows=4)
+        reads = "active details hardware"
+        first = step("details", click(577, 584), reads, pages="n", rows=4)
         step("details-dns", key("PageDown"), pages="pn", rows=4)
-        step("details-mtu", click(762, 493), pages="p", rows=2)
+        step("details-mtu", click(762, 493), pages="pn", rows=4)
+        step("details-link", key("PageDown"), pages="p", rows=3)
         step("details-previous", key("PageUp"), pages="pn", rows=4)
-        step("details-configured", key("F5"), "active details", "configured", "n", 4)
+        step("details-configured", key("F5"), reads, "configured", "n", 4)
+        step("details-hotplug", key("F5"), reads, "hotplug")
+        step("details-fallback", key("F5"), reads, "olddevice", "n", 4)
+        step("details-fallback-middle", key("PageDown"), pages="pn", rows=4)
+        step("details-fallback-end", key("PageDown"), pages="p", rows=3)
         step("details-changed", click(943, 493), "active details", "changed")
         step("details-empty", key("F5"), "active", "empty")
         step("details-missing", key("F5"), "active", "missing")
-        restored = step("details-restored", key("F5"), "active details", pages="n", rows=4)
+        restored = step("details-restored", key("F5"), reads, pages="n", rows=4)
         if changed(first, (505, 235, 1027, 468), .1)(restored):
             raise RuntimeError("Connection details did not recover")
         step("details-back", key("Escape"))

@@ -130,8 +130,10 @@ The private compositor cannot verify installed session locking or resume.
 Run `python3 check-native-wayland.py bin profiles --network-panels /path/to/FinnOS/tools/finn-vpn`
 to check Network Details, VPN and saved Wi-Fi networks. This uses the trusted helper's list
 command with synthetic NetworkManager responses. Check the live and
-configured addresses, paging, refresh after replacement and empty or
-unavailable profiles. Check that the two saved networks with the same
+configured addresses and MTU, driver, MAC address and speed, paging,
+refresh after replacement and empty or unavailable profiles. A changed
+device UUID must discard the snapshot. An unsupported device query
+keeps the profile. Check that the two saved networks with the same
 name show different SSIDs. The review edits the second profile by UUID,
 checks cancellation and verifies rejection of stale changes. It needs
 no network connection or administrator access. VPN requests in the

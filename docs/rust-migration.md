@@ -700,7 +700,15 @@ NetworkManager is missing. Details requests a small set of fields from
 displaying them. Refresh after switching connections. Live IPv4 addresses,
 gateway, DNS and search domains take precedence. A value from the saved
 profile is labelled as configured. The page also lists reported IPv6
-addresses, gateway and DNS, autoconnect and the profile MTU setting.
+addresses, gateway and DNS, autoconnect, configured MTU and the saved
+MAC address policy.
+
+The last cards show the driver, current MAC address, link speed and
+current MTU. A second query checks the device name, type, connection
+name and UUID again. If the connection has changed, refresh to see
+the new values. Older tools may return just the profile. Missing
+readings and zero speed or MTU show as **Not reported**. Link speed
+uses the rate from NetworkManager. It does not measure throughput.
 
 **Network → VPN** uses `finn-vpn list` to show VPN and WireGuard
 profiles. The integrated client checks NetworkManager's UUID, type,
@@ -727,6 +735,9 @@ Run `python3 tests/check-native-wayland.py BIN_DIR build/profiles --network-pane
 The review uses the real list helper with a private `nmcli` fixture and
 checks its arguments, output, empty states, missing tools, a changed
 device, keyboard and pointer paging, recovery and return navigation.
+Check the configured and live MTU separately, including the last
+page on a wireless link, a device with a new active profile and an
+older tool that lacks the requested device columns.
 VPN cases include transitional states, a replaced UUID, a conflicting
 Ethernet profile, a denied command, unchanged state and keyboard reversal
 on the second page. The test simulates both directions without a tunnel.
@@ -753,6 +764,17 @@ the inactive profile and a warning, then recovered on F5. All twelve
 German and Turkish frame pairs matched. The positive activation test
 uses a command fixture. Confirm real activation, policy prompts,
 reconnection and route changes in an installed test session.
+
+After adding device readings, a compact Ethernet test used a saved
+MTU of 1432 and a link MTU of 1500. The German view showed both
+values and a link speed of 2,5 Gbit/s. The Turkish Wi-Fi view showed
+5 Mb/sn and a missing MTU. These readings came from a simulated
+service through the real command line tools. The 14 compact frame
+pairs matched across architectures. The full profile review produced
+182 matching German 1× and Turkish 2× frame pairs on x86_64 and
+emulated ARM64. All four runs and the extracted x86_64 release bundle
+recorded the same 117 commands. Verify negotiated rates, address changes
+and adapter removal on real devices.
 
 **Network → Proxy** is available with `sdk-preferences`. Use Off or
 Manual, then Apply. The editor uses the existing `finn-proxy` helper
@@ -1317,7 +1339,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details and current link readings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

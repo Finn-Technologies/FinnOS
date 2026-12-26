@@ -121,15 +121,7 @@ fn details(text: &str, id: &str, name: &str) -> Snapshot {
         "owe" => "OWE".to_owned().into(),
         value => literal(value),
     };
-    let mac = match get("802-11-wireless.cloned-mac-address") {
-        "" => "Default".into(),
-        "random" => "Random".into(),
-        "stable" => "Stable".into(),
-        "stable-ssid" => "Stable per SSID".into(),
-        "permanent" => "Hardware".into(),
-        "preserve" => "Keep current address".into(),
-        value => literal(value),
-    };
+    let mac = profile::mac_policy(get("802-11-wireless.cloned-mac-address"));
     let row = |title: &'static str, detail: Cell| Row {
         title: title.into(),
         state: "".into(),

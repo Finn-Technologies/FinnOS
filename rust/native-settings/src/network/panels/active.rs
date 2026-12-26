@@ -1,5 +1,6 @@
 //! Inspect the first active wired or wireless profile, matching Settings.
 //! Request only the display fields, never secrets or unrelated sections.
+mod hardware;
 use super::profile::{self, uuid, CHANGED, INVALID, UNAVAILABLE};
 use crate::{
     details::{Cell, Row, Snapshot},
@@ -9,7 +10,8 @@ use crate::{
 const FIELDS: &str = concat!(
     "connection.id,connection.type,connection.uuid,connection.autoconnect,",
     "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,",
-    "ipv6.method,802-3-ethernet.mtu,802-11-wireless.mtu,GENERAL.DEVICES,",
+    "ipv6.method,802-3-ethernet.mtu,802-11-wireless.mtu,",
+    "802-3-ethernet.cloned-mac-address,802-11-wireless.cloned-mac-address,GENERAL.DEVICES,",
     "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP4.DOMAIN,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS"
 );
 
@@ -26,7 +28,7 @@ fn selected(text: &str) -> Result<Option<Profile>, &'static str> {
         if !matches!(kind.as_str(), "802-3-ethernet" | "802-11-wireless") {
             continue;
         }
-        if !uuid(&id) || name.is_empty() || device.is_empty() || device == "--" {
+        if !uuid(&id) || name.is_empty() || !hardware::interface(&device) {
             return Err(INVALID);
         }
         return Ok(Some(Profile {
@@ -58,7 +60,9 @@ pub(super) fn snapshot() -> Snapshot {
         return Ok(Vec::new());
     };
     let data = profile::query(&profile.uuid, FIELDS, UNAVAILABLE)?;
-    profile.rows(&data)
+    let mut rows = profile.rows(&data)?;
+    rows.extend(hardware::read(&profile)?);
+    Ok(rows)
 }
 
 fn method(name: &str) -> Cell {
@@ -72,7 +76,7 @@ fn method(name: &str) -> Cell {
 }
 
 impl Profile {
-    fn rows(self, text: &str) -> Snapshot {
+    fn rows(&self, text: &str) -> Snapshot {
         let fields = profile::fields(text, &self.uuid, &self.name, &self.kind)?;
         let get = |key: &str| fields.get(key).copied().unwrap_or("");
         if get("GENERAL.DEVICES") != self.device {
@@ -90,9 +94,9 @@ impl Profile {
         };
         let wired = self.kind == "802-3-ethernet";
         let mut rows = vec![Row {
-            title: self.name.into(),
+            title: self.name.clone().into(),
             state: if wired { "Ethernet" } else { "Wi-Fi" }.into(),
-            detail: self.device.into(),
+            detail: self.device.clone().into(),
         }];
         let mut group = |label: &'static str,
                          key: &str,
@@ -175,9 +179,21 @@ impl Profile {
             detail: match mtu {
                 "" => "Not reported".into(),
                 "0" | "auto" => "Automatic MTU".into(),
-                value => Cell::Format("MTU  %1", value.to_owned()),
+                value => Cell::Format("Configured MTU  %1", value.to_owned()),
             },
         });
+        let policy = if wired {
+            "802-3-ethernet.cloned-mac-address"
+        } else {
+            "802-11-wireless.cloned-mac-address"
+        };
+        if let Some(value) = fields.get(policy) {
+            rows.push(Row {
+                title: "Cloned MAC".into(),
+                state: "".into(),
+                detail: profile::mac_policy(value),
+            });
+        }
         Ok(rows)
     }
 }
@@ -235,7 +251,10 @@ mod tests {
         assert_eq!(rows[3].english().title, "Configured DNS");
         assert_eq!(rows[4].english().detail, "dept.test,docs.test");
         assert_eq!(rows[5].english().detail, "Not reported");
-        assert_eq!(rows[8].visible(Language::Turkish).detail, "MTU  1432");
+        assert_eq!(
+            rows[8].visible(Language::Turkish).detail,
+            "Yapılandırılan MTU  1432"
+        );
         let live = read(&format!(
             "{DATA}IP4.ADDRESS[1]:192.0.2.8/24\nIP4.DNS[10]:192.0.2.55\n\
             IP4.DNS[2]:192.0.2.54\nIP6.ADDRESS[1]:2001:db8::89/64\nIP6.GATEWAY:fe80::1\n"
