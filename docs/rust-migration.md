@@ -602,21 +602,46 @@ even when the radio is off. Open uses the profile UUID, so profiles
 can share a name or have a different SSID. The native page shows the
 saved SSID, mode, hidden flag and configured key management. Page Down
 shows autoconnect, numeric priority, metering and the MAC address
-policy. No secrets are queried and no scan or connection is requested.
-Escape goes back to the same page and Open button. F5 re-reads the
-current view. If the selected profile has changed identity, go back and
-refresh the list before choosing it again.
+policy. Escape goes back to the same page and Open button. F5 re-reads
+the current view. If the selected profile has changed identity, go back
+and refresh the list before choosing it again.
+
+On a fully reported infrastructure profile, choose **Options** to edit
+automatic connection, priority, metering and MAC address policy. Check
+the profile name and SSID at the top. The three priority ranks follow
+the Qt controller's −10, 0 and 10 presets. Other numeric priorities
+survive edits to other options. **Keep current** requests NetworkManager's
+`preserve` policy. Random and Stable request `random` and `stable`.
+An existing custom MAC address or other policy stays unchanged unless
+you select a replacement. Left and Right move within a group. Use Space
+or Enter to select. Cancel, Escape and F5 discard unsaved changes.
+
+Save re-reads the selected UUID and compares all requested fields with
+the original snapshot. It sends only changed properties through one
+`nmcli connection modify uuid` request under the current user's permissions,
+then checks readback. The page never requests secrets, scans, activation,
+administrator credentials or profile deletion. NetworkManager may act
+on a new automatic connection policy. Another client can still change
+the profile during the request. On a warning, refresh and check the
+actual values before retrying. Use full Settings for administrator-only
+changes and Forget.
 
 The `--network-panels` review below checks two networks with the same
 display name, different SSIDs, empty and failed reads, keyboard return,
 profile replacement and recovery. It checks the command list with the
-radio disabled. The German and Turkish reviews produced 70 matching
-frame pairs across Network and Wi-Fi on x86_64 and emulated ARM64.
-Separate compact runs used the real `nmcli` command on a private bus
-with a simulated NetworkManager service. All 18 Wi-Fi frames matched
-between architectures, including the focused row after returning.
-Confirm device-specific policies, name handling for
-non-UTF-8 SSIDs and profile access restrictions on real hardware.
+radio disabled, including stale SSID and priority changes, refusal,
+unconfirmed writes and the updated row on return from the editor.
+German 1× and Turkish 2× runs produced 130 matching frame pairs on
+x86_64 and emulated ARM64. All four runs and the extracted x86_64
+review bundle recorded the same 50 helper actions.
+
+Separate compact runs used the real `nmcli` 1.52.1 command on a private
+bus with a simulated NetworkManager service. The mock received a test
+implementation of `Update2` for the positive case. Its original version
+rejected updates. Across these cases, all 25 frame pairs matched between
+x86_64 and emulated ARM64. Confirm device-specific policies, name handling
+for non-UTF-8 SSIDs, simultaneous edits and profile access restrictions
+on real hardware.
 
 The first row has a power switch when the radio state and adapter are
 known. The pinned standalone SDK uses Turn on and Turn off buttons.
@@ -1259,7 +1284,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

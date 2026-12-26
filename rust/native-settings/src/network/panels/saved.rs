@@ -8,8 +8,8 @@ use crate::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-const WIFI: &str = "802-11-wireless";
-const FIELDS: &str = concat!(
+pub(super) const WIFI: &str = "802-11-wireless";
+pub(super) const FIELDS: &str = concat!(
     "connection.id,connection.uuid,connection.type,connection.autoconnect,",
     "connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,",
     "802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,",
@@ -139,7 +139,8 @@ fn details(text: &str, id: &str, name: &str) -> Snapshot {
         Row {
             title: "Profile".into(),
             state: mode,
-            detail: name.to_owned().into(),
+            detail: super::Profile::parse(&fields)
+                .map_or_else(|| name.to_owned().into(), |p| Cell::Saved(Box::new(p))),
         },
         row("SSID", literal(get("802-11-wireless.ssid"))),
         row("Hidden network", enabled("802-11-wireless.hidden")?.into()),

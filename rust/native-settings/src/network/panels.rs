@@ -1,14 +1,20 @@
-//! Read-only subpages. The installed Settings app still owns changes
-//! to system connections, including VPN activation and import.
+//! Network details, saved Wi-Fi options and VPN status.
 mod active;
+mod options;
 mod profile;
 mod saved;
 use crate::{
-    details::{List, Reader, Row, Snapshot, Source},
+    details::{Cell, List, Reader, Row, Snapshot, Source},
     i18n::Language,
     probe, proxy,
 };
-use finn_native::{tokens::*, window::Input, Area, Frame};
+use finn_native::{
+    tokens::*,
+    window::{Action, Input, NamedKey},
+    Area, Frame,
+};
+pub use options::Profile;
+use std::sync::mpsc::Receiver;
 
 pub const DETAILS: usize = 260;
 pub const VPN: usize = DETAILS + 1;
@@ -46,6 +52,8 @@ pub struct Panel {
     pub title: &'static str,
     pub list: List,
     previous: Option<Box<Panel>>,
+    editor: Option<options::Editor>,
+    restore_options: bool,
 }
 
 impl Panel {
@@ -87,6 +95,8 @@ impl Panel {
             title,
             list,
             previous: None,
+            editor: None,
+            restore_options: false,
         })
     }
 
@@ -108,6 +118,8 @@ impl Panel {
                 title: "Saved network",
                 list,
                 previous: None,
+                editor: None,
+                restore_options: false,
             },
         );
         self.previous = Some(Box::new(old));
@@ -116,6 +128,69 @@ impl Panel {
 
     pub fn back(&mut self) -> Option<Self> {
         self.previous.take().map(|panel| *panel)
+    }
+
+    pub fn handles(&self, id: usize) -> bool {
+        id == options::OPEN || self.editor.is_some()
+    }
+
+    pub fn key(&mut self, key: NamedKey, i: &mut Input) -> Option<usize> {
+        self.editor.as_ref()?;
+        match key {
+            NamedKey::Space => options::Editor::space(i),
+            NamedKey::F5 => Some(crate::details::REFRESH),
+            _ => None,
+        }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    pub fn navigate(&self, key: NamedKey, i: &mut Input) -> bool {
+        self.editing() && options::Editor::key(key, i)
+    }
+
+    pub fn edit(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
+        if let Some(editor) = &mut self.editor {
+            if options::Editor::cancel(id) || id == crate::details::REFRESH {
+                self.editor = None;
+                if id == crate::details::REFRESH {
+                    self.list.refresh();
+                    self.restore_options = true;
+                }
+                i.focus = Action::Control(options::OPEN);
+                return None;
+            }
+            return editor.activate(id);
+        }
+        if id == options::OPEN {
+            if let Some(Cell::Saved(profile)) = self.list.first_detail() {
+                self.editor = Some(options::Editor::new(profile));
+                i.focus = Action::None;
+            }
+        }
+        None
+    }
+
+    pub fn finished(&mut self, confirmed: bool) {
+        if let (Some(editor), Some(parent)) = (self.editor.take(), &mut self.previous) {
+            if confirmed {
+                // The previous page is suspended. Its selected link has
+                // not moved and the service confirmed this exact profile.
+                parent.list.update_item(
+                    self.entry,
+                    if editor.automatic() {
+                        "Connects automatically"
+                    } else {
+                        "Manual"
+                    }
+                    .into(),
+                );
+            }
+            self.list.refresh();
+            self.restore_options = true;
+        }
     }
 
     pub fn paint(
@@ -127,6 +202,21 @@ impl Panel {
         busy: bool,
         labels: Language,
     ) {
+        if let Some(editor) = &self.editor {
+            editor.paint(f, i, left, width, busy, labels);
+            return;
+        }
+        let editable = matches!(self.list.first_detail(), Some(Cell::Saved(_)));
+        self.list
+            .set_extra(editable.then_some((options::OPEN, "Options")));
+        if !self.list.pending()
+            && std::mem::take(&mut self.restore_options)
+            && editable
+            && !busy
+            && i.focus == Action::None
+        {
+            i.focus = Action::Control(options::OPEN);
+        }
         self.list.paint(f, i, left, width, busy, labels);
         if !busy {
             // In German "Previous" and "Back" both read "Zurück".

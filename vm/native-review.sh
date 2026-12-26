@@ -132,8 +132,10 @@ to check Network Details, VPN and saved Wi-Fi networks. This uses the trusted he
 command with synthetic NetworkManager responses. Check the live and
 configured addresses, paging, refresh after replacement and empty or
 unavailable profiles. Check that the two saved networks with the same
-name show different SSIDs. No network connection or administrator
-access is required.
+name show different SSIDs. The review edits the second profile by UUID,
+checks cancellation and verifies rejection of stale changes. It needs
+no network connection or administrator access. In a live session, Save
+in Wi-Fi → Saved networks → Options modifies the stored network policy.
 
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,
@@ -165,11 +167,11 @@ Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
 ```
 
-Exercise Wi-Fi and Bluetooth power with
+Exercise Wi-Fi and Bluetooth power and paired Bluetooth connections with
 `python3 check-native-wayland.py bin radios --radio-fixture`.
-This mode uses disposable command helpers and test adapters. In an
-interactive session the switches operate real radios and may disconnect
-the current network or input device.
+This mode uses disposable command helpers and test adapters. It checks
+which device gets a request when several have the same name. Interactive
+controls operate real radios and may disconnect a network or input device.
 
 Exercise the output picker, mute, volume slider and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.

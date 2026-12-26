@@ -1839,6 +1839,15 @@ id=ce253b94-06d3-48ba-9cac-6714cd596ef4
 first=e1285c26-4f23-4514-8a01-113d374bef77
 second=9bba7f04-7d82-4c21-b606-45f3483b2681
 case "$*" in
+    "--wait 8 connection modify uuid $second connection.autoconnect yes connection.autoconnect-priority 10 connection.metered no 802-11-wireless.cloned-mac-address random")
+        echo update >>"$HOME/network-actions"
+        test "$#" = 14 || exit 2
+        case "$mode" in
+            denied) exit 1 ;;
+            unchanged) exit 0 ;;
+            apply) echo saved >"$HOME/wifi-options" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
+        esac ;;
     '-t -f DEVICE,TYPE,STATE,CONNECTION dev status')
         echo adapters >>"$HOME/network-actions"
         echo 'review0:wifi:disconnected:' ;;
@@ -1867,14 +1876,19 @@ case "$*" in
         esac
         test "$mode" != missing || exit 1
         if test "$mode" = changed; then uuid=$id; fi
+        if test "$mode" = replaced; then ssid="Different SSID"; fi
+        if test "$mode" = reordered; then rank=85; fi
+        cost=yes; mac=stable
+        if test "$uuid" = "$second" && test -e "$HOME/wifi-options"; then
+            auto=yes; rank=10; cost=no; mac=random
+        fi
         printf '%s\n' 'connection.id:Üniversite: Nord\West' "connection.uuid:$uuid" \
             "connection.autoconnect:$auto" "connection.autoconnect-priority:$rank" \
+            "connection.metered:$cost" "802-11-wireless.cloned-mac-address:$mac" \
             "802-11-wireless.ssid:$ssid"
         cat <<'END'
 connection.type:802-11-wireless
-connection.metered:yes
 802-11-wireless.hidden:yes
-802-11-wireless.cloned-mac-address:stable
 802-11-wireless.mode:infrastructure
 802-11-wireless-security.key-mgmt:sae
 END
@@ -2009,13 +2023,71 @@ esac
         step("saved-return", key("Escape"), pages="n", rows=4)
         step("profile-keyboard", key("Enter"), "first", pages="n", rows=4)
         step("saved-keyboard-return", key("Escape"), pages="n", rows=4)
-        step("saved-other", key("PageDown"), pages="p")
+        original_row = step("saved-other", key("PageDown"), pages="p")
         # The second page starts with the same name but a different UUID.
         second = step("profile-other", click(974, 256), "second", pages="n", rows=4)
         if not changed(first, (507, 292, 850, 344), .2)(second):
             raise RuntimeError("Saved profiles with the same name showed the same SSID")
-        step("options-other", key("PageDown"), pages="p", rows=4)
-        step("saved-other-return", click(754, 584), pages="p")
+        before = step("options-other", key("PageDown"), pages="p", rows=4)
+
+        def edit(name, action, dirty=False):
+            nonlocal previous
+            desktop.form_action(action)
+            # No accent on Save for an unchanged profile. Check the
+            # left side of the button away from the caption and ring.
+            def shown(data):
+                with Image.open(io.BytesIO(data)) as frame:
+                    pixels = frame.convert("RGB")
+
+                    def selected(x, y):
+                        r, g, b = pixels.getpixel((x, y))
+                        return b - max(r, g) > 65
+                    return (selected(551 if not dirty else 885, 357)
+                            and selected(818, 573) == dirty)
+            previous = desktop.still("edit-" + name, shown)
+            if expected != log.read_text().splitlines() or keep != config.read_bytes():
+                raise RuntimeError(f"Unexpected write while editing {name}")
+
+        options = click(956, 539)
+        save = click(883, 578)
+        edit("opened", options)
+        edit("disabled", save)
+        # Arrow keys move within one group. Space selects the focused
+        # priority. Escape returns without a call to NetworkManager.
+        desktop.form_action(click(591, 362), key("Left"))
+        edit("keyboard", key("Space"), True)
+        step("options-cancelled", key("Escape"), pages="p", rows=4)
+        edit("return", key("Enter"))
+        step("options-refresh", key("F5"), "second", pages="n", rows=4)
+        for case in ("changed", "replaced", "reordered", "denied", "unchanged", "apply"):
+            edit(case, options)
+            desktop.form_action(click(973, 289), click(932, 365), click(932, 441))
+            edit(case + "-draft", click(761, 518), True)
+            stale = case in ("changed", "replaced", "reordered")
+            reads = "second second" if stale else "second update second second"
+            missing = case == "changed"
+            result = step("options-" + case, save, reads, case,
+                          "" if missing else "n", 1 if missing else 4)
+            if form_error(result) != (case != "apply"):
+                raise RuntimeError(f"Wrong profile result after {case}")
+            if case != "apply":
+                mode.write_text("normal")
+                desktop.form_action(key("F5"))
+                expected.append("second")
+                wait_until(lambda: log.read_text().splitlines() == expected,
+                           "Missing saved profile refresh")
+                previous = desktop.still("retry-" + case, lambda data:
+                                         presented("n", 4)(data) and not form_error(data))
+        updated = step("options-confirmed", key("PageDown"), pages="p", rows=4)
+        for y in (233, 293, 353, 413):
+            if not changed(before, (507, y, 850, y + 45), .15)(updated):
+                raise RuntimeError("Saved option missing from readback")
+        returned = step("saved-other-return", click(754, 584), pages="p")
+        if not changed(original_row, (507, 260, 813, 281), .3)(returned):
+            raise RuntimeError("The saved list retained the old automatic connection policy")
+        if not (root / "wifi-options").exists():
+            raise RuntimeError("Expected one saved Wi-Fi update")
+        print("Verified saved Wi-Fi cancellation, stale profiles, refusals and readback")
         step("saved-empty", key("F5"), "saved", "empty")
         step("saved-missing", key("F5"), "saved", "missing")
         step("saved-restored", key("F5"), "saved", pages="n", rows=4)

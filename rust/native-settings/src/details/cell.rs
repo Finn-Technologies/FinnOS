@@ -12,6 +12,8 @@ pub enum Cell {
     Measures(&'static str, Vec<f64>),
     Joined(&'static str, Vec<Cell>),
     Bluetooth(crate::bluetooth::Device),
+    #[cfg(feature = "sdk-preferences")]
+    Saved(Box<crate::network::Profile>),
 }
 
 impl From<String> for Cell {
@@ -37,6 +39,8 @@ impl Cell {
                 Cow::Owned(format!("{}  ·  {}", lang.text("Paired"), device.address))
             }
             Self::Bluetooth(device) => Cow::Borrowed(&device.address),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Saved(profile) => Cow::Borrowed(profile.name()),
             Self::Measures(key, values) => {
                 let mut result = lang.text(key).to_owned();
                 for (n, value) in values.iter().enumerate() {

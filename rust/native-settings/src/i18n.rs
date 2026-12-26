@@ -80,7 +80,11 @@ impl Language {
             }
         } else if matches!(
             message,
-            "Session request interrupted" | "Schedule read interrupted"
+            "Session request interrupted"
+                | "Schedule read interrupted"
+                | "Could not change the saved network."
+                | "Connection changed. Refresh to check."
+                | "Change unconfirmed. Refresh to check."
         ) {
             return self.text(message).to_owned();
         }
@@ -265,6 +269,16 @@ mod tests {
             "Unknown — Power"
         );
         assert_eq!(Language::German.failure("Power"), "Power");
+        for message in [
+            "Could not change the saved network.",
+            "Connection changed. Refresh to check.",
+            "Change unconfirmed. Refresh to check.",
+        ] {
+            for language in [Language::German, Language::Turkish] {
+                assert_ne!(language.failure(message), message);
+                assert_eq!(language.failure(message), language.text(message));
+            }
+        }
         let conflict = "Cannot save appearance — Wallpaper changed. Refresh and try again.";
         assert_eq!(Language::English.failure(conflict), conflict);
         assert!(Language::German.failure(conflict).contains("Aktualisieren"));

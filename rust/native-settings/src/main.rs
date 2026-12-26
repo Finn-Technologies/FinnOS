@@ -213,6 +213,8 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveProxy,
     #[cfg(feature = "sdk-preferences")]
+    SaveWifi,
+    #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
 }
 
@@ -826,6 +828,8 @@ impl Client for Settings {
                 Operation::SaveMode => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveProxy => return None,
+                #[cfg(feature = "sdk-preferences")]
+                Operation::SaveWifi => return None,
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
@@ -854,6 +858,18 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.proxy.is_none() {
             if let Some(panel) = &mut self.network {
+                if id > MENU && id != search::CLEAR && panel.handles(id) {
+                    self.menu = false;
+                    self.error = None;
+                    if let Some(result) = panel.edit(id, i) {
+                        self.operation = Operation::SaveWifi;
+                        self.pending = Some(result);
+                    }
+                    return;
+                }
+                if id == details::REFRESH {
+                    self.error = None;
+                }
                 match id {
                     network::BACK | navigation::BACK => {
                         self.error = None;
@@ -1203,6 +1219,12 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::SaveWifi {
+            if let Some(panel) = &mut self.network {
+                panel.finished(self.error.is_none());
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::OpenAssistant && self.error.is_some() {
             self.assistant.refresh();
         }
@@ -1232,6 +1254,22 @@ impl Client for Settings {
             && matches!(key, Key::Named(NamedKey::Escape))
         {
             return self.activate(network::BACK, i);
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if !self.menu && self.pending.is_none() && !i.shortcut && i.focus != Action::Control(SEARCH)
+        {
+            if let (Some(panel), Key::Named(k)) = (&mut self.network, key) {
+                if panel.editing() {
+                    if let Some(id) = panel.key(*k, i) {
+                        return self.activate(id, i);
+                    }
+                    if panel.navigate(*k, i) || matches!(k, NamedKey::PageUp | NamedKey::PageDown) {
+                        return;
+                    }
+                } else if *k == NamedKey::F5 {
+                    self.error = None;
+                }
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if let Some(editor) = &mut self.proxy {

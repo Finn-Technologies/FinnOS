@@ -168,6 +168,22 @@ impl List {
         self.items.get(self.offset + n).cloned()
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn first_detail(&self) -> Option<&Cell> {
+        Some(&self.data.as_ref()?.as_ref().ok()?.first()?.detail)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn update_item(&mut self, id: usize, detail: Cell) {
+        if self.item(id).is_some() {
+            if let Some(Ok(rows)) = &mut self.data {
+                if let Some(row) = rows.get_mut(self.offset + (id - FIRST_ITEM)) {
+                    row.detail = detail;
+                }
+            }
+        }
+    }
+
     pub fn new(source: Source) -> Self {
         Self {
             source,
