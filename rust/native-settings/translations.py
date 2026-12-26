@@ -130,6 +130,12 @@ Display
 Resolution
 Refresh rate
 Workspace  %1 × %2
+Display mode
+Native
+No display modes available
+Restart FinnOS to use %1.
+Previous page
+Next page
 Sound
 Language & Keyboard
 Mouse & Touchpad
@@ -319,6 +325,15 @@ NATIVE = {
     "No modes reported": ("Keine Modi gemeldet", "Mod bildirilmedi"),
     "Open full display settings": ("Alle Anzeigeeinstellungen öffnen", "Tüm ekran ayarlarını aç"),
     "Reading displays…": ("Bildschirme werden ausgelesen…", "Ekranlar okunuyor…"),
+    "Open Settings": ("Einstellungen öffnen", "Ayarları aç"),
+    "Invalid display modes": ("Ungültige Anzeigemodi", "Geçersiz ekran modları"),
+    "Requesting display mode…": ("Anzeigemodus wird angefordert…", "Ekran modu isteniyor…"),
+    "Save for the next restart.": ("Für den nächsten Neustart speichern.", "Sonraki başlatma için kaydedin."),
+    "Save sends a request to the virtual display.": ("Beim Sichern wird der Modus für die virtuelle Anzeige angefordert.", "Kaydet, sanal ekrana bir mod isteği gönderir."),
+    "Requested %1. Check the virtual display.": ("%1 angefordert. Virtuelle Anzeige überprüfen.", "%1 istendi. Sanal ekranı kontrol edin."),
+    "Mode request unconfirmed. Refresh to check.": ("Anfrage nicht bestätigt. Zum Prüfen aktualisieren.", "Mod isteği doğrulanmadı. Kontrol etmek için yenileyin."),
+    "Display or preferences changed. Refresh to try again.": ("Anzeige oder Einstellungen geändert. Bitte aktualisieren.", "Ekran veya tercihler değişti. Tekrar denemek için yenileyin."),
+    "Could not request this mode. Refresh to check.": ("Modus konnte nicht angefordert werden. Bitte aktualisieren.", "Bu mod istenemedi. Kontrol etmek için yenileyin."),
     "Cannot list network interfaces": ("Netzwerkschnittstellen nicht verfügbar", "Ağ arayüzleri listelenemiyor"),
     "Cannot read interface details": ("Schnittstellendaten nicht lesbar", "Arayüz bilgileri okunamıyor"),
     "UP": ("Aktiv", "Etkin"),

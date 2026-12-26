@@ -134,6 +134,7 @@ pub struct List {
     source: Source,
     data: Option<Snapshot>,
     summary: Option<Summary>,
+    extra: Option<(usize, &'static str)>,
     pending: Option<Receiver<ResultSet>>,
     #[cfg(feature = "sdk-preferences")]
     items: Vec<Query>,
@@ -168,6 +169,7 @@ impl List {
             source,
             data: None,
             summary: None,
+            extra: None,
             pending: None,
             #[cfg(feature = "sdk-preferences")]
             items: Vec::new(),
@@ -265,6 +267,11 @@ impl List {
         } else {
             PAGE
         }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn set_extra(&mut self, extra: Option<(usize, &'static str)>) {
+        self.extra = extra;
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -471,13 +478,21 @@ impl List {
             }
         }
         if !busy {
-            i.button(
-                f,
-                Area(x, 355., w, 36.),
-                MORE,
-                labels.text(self.source.more),
-                false,
-            );
+            let width = if self.extra.is_some() { w - 144. } else { w };
+            let mut more = labels.text(self.source.more);
+            if self.extra.is_some() && f.measure(more, BODY) > width - SP_6 {
+                more = labels.text("Open Settings");
+            }
+            i.button(f, Area(x, 355., width, 36.), MORE, more, false);
+            if let Some((id, label)) = self.extra {
+                i.button(
+                    f,
+                    Area(x + width + SP_2, 355., 136., 36.),
+                    id,
+                    labels.text(label),
+                    false,
+                );
+            }
         }
     }
 }

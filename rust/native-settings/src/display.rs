@@ -1,4 +1,6 @@
 //! Physical display capabilities are independent of the Wayland window size.
+#[cfg(feature = "sdk-preferences")]
+pub mod modes;
 use crate::details::{Cell, Row, Snapshot, Source};
 use finn_system::{
     display,

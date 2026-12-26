@@ -4,6 +4,25 @@ pub use crate::schedule::Daily;
 use crate::schedule::{local_minute, DARK, EYE};
 use std::{io, path::Path};
 
+/// The signed-in display helper uses XDG_CONFIG_HOME. Refuse a split
+/// configuration where the helper and the desktop see different files.
+pub fn mode_preferences_path() -> io::Result<std::path::PathBuf> {
+    let path = location()?;
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        if path.parent().and_then(Path::parent) != Some(Path::new(&config)) {
+            return Err(io::Error::other("Display settings location differs"));
+        }
+    }
+    // The helper updates an existing user file but does not copy system
+    // defaults on first save. Avoid shadowing those with a mode-only file.
+    if !path.try_exists()? && system().try_exists()? {
+        return Err(io::Error::other(
+            "Display settings still use system defaults",
+        ));
+    }
+    Ok(path)
+}
+
 /// Stored desktop scale. Physical output modes and buffer density are
 /// independent of this preference and are controlled by the compositor.
 #[derive(Clone, Copy, Debug, PartialEq)]

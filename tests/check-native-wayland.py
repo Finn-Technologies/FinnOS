@@ -2286,6 +2286,155 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified ten display presets, concurrent edit protection, refresh and Back")
 
 
+def display_helper(root):
+    """Simulate the signed-in helper inside a dedicated PATH, with no host fallbacks."""
+    directory = root / "display-helper"
+    directory.mkdir()
+    calls = directory / "calls"
+    calls.touch()
+    operation = directory / "operation"
+    operation.write_text("normal")
+    helper = directory / "finn-display"
+    helper.write_text(f"#!{sys.executable}\n" + r"""
+import os, pathlib, sys
+root = pathlib.Path(__file__).parent
+assert root.parent == pathlib.Path(os.environ["HOME"])
+prefs = root.parent / ".config/finn/settings"
+operation = (root / "operation").read_text()
+args = sys.argv[1:]
+with (root / "calls").open("a") as f:
+    print(" ".join(args), file=f)
+connector = "Virtual-1" if operation == "virtual" else "eDP-1"
+if args == ["--list"]:
+    if operation == "removed":
+        print("connector\tnone\ndevice\tnone\nmodes\tno DRM modes reported by the graphics device")
+    elif operation == "malformed":
+        print("connector\teDP-1\ndevice\t/dev/dri/card0\nmode\t1280x720@60 extra\treported")
+    else:
+        print("connector\t" + connector)
+        print("device\t/dev/dri/card" + ("1" if operation == "swapped" else "0"))
+        print("native\t3840x2160@60")
+        for size in ("3840x2160", "2560x1440", "1920x1080", "1600x900", "1366x768", "1280x720"):
+            for hz in ((144, 120, 75, 60, 50) if size == "1920x1080" else (60,)):
+                print(f"mode\t{size}@{hz}\treported")
+        print("mode\t1024x768\tauto")
+    sys.exit(0)
+if args not in (["--set", "1920x1080@120"], ["--set", "1366x768"]):
+    sys.exit(2)
+if operation == "denied":
+    sys.exit(77)
+if operation != "unconfirmed":
+    keys = ("resolution=", "refresh_rate=")
+    data = "".join(line for line in prefs.read_text().splitlines(True) if not line.startswith(keys))
+    size, _, rate = args[1].partition("@")
+    data += f"resolution={size}\n"
+    if rate:
+        data += f"refresh_rate={rate}\n"
+    temp = prefs.with_suffix(".next")
+    temp.write_text(data)
+    temp.replace(prefs)
+if operation == "virtual":
+    print(f"Requested {args[1]} on {connector}.")
+else:
+    print(f"Saved {args[1]} on {connector}. Restart FinnOS to apply it.")
+""")
+    helper.chmod(0o700)
+    return directory, calls, operation
+
+
+def display_modes(client, desktop, env, root, dark, pause, changed):
+    from PIL import Image
+
+    directory, calls, operation = display_helper(root)
+    prefs = root / ".config/finn/settings"
+    keep = f"dark={int(dark)}\nscale=1.25\n# preserve\nother=unchanged\n"
+    expected = keep + "resolution=1280x720\nrefresh_rate=60\n"
+    prefs.write_text(expected)
+    requests = []
+    save = click(756, 586)
+    first = click(760, 310)
+    third = click(760, 394)
+    refresh = dict(action="key", chord="F5")
+    down = dict(action="key", chord="PageDown")
+
+    def verify():
+        lines = calls.read_text().splitlines()
+        if [line for line in lines if line != "--list"] != requests or prefs.read_text() != expected:
+            raise RuntimeError(f"Unexpected display operation or lost settings: {lines}")
+
+    def ink(data, box):
+        with Image.open(io.BytesIO(data)) as frame:
+            lo, hi = frame.crop(box).convert("L").getextrema()
+            return hi - lo > 65
+
+    def result(data, failed):
+        with Image.open(io.BytesIO(data)) as frame:
+            area = frame.crop((512, 283, 1016, 340)).convert("RGB")
+            warning = any(r - max(g, b) > 60 for r, g, b in area.getdata())
+        return warning == failed and ink(data, (512, 283, 1016, 340)) and ink(data, (565, 571, 704, 600))
+
+    def step(name, action, reads=0, ready=None):
+        nonlocal last
+        previous = calls.read_text().count("--list")
+        desktop.form_action(action)
+        if reads:
+            wait_until(lambda: calls.read_text().count("--list") >= previous + reads,
+                       f"Missing display queries during {name}")
+        if ready is None:
+            ready = changed(last, (502, 233, 1028, 608), 0.5)
+        last = desktop.still("modes-" + name, ready)
+        verify()
+
+    def pick(name, start=refresh, automatic=False):
+        step(name + "-sizes", start, 1, lambda data: ink(data, (660, 383, 880, 405)))
+        if automatic:
+            step(name + "-page", down)
+            step(name + "-rates", first)
+        else:
+            step(name + "-rates", third)
+            step(name + "-page", down)
+        step(name + "-selected", first)
+
+    with process([client, "--page=displays"], dict(env, PATH=str(directory))) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        wait_until(lambda: "--list" in calls.read_text(), "Private display helper unavailable")
+        last = desktop.still("modes-overview", lambda data: ink(data, (895, 526, 1024, 553)))
+        link = click(960, 539)
+        pick("cancel", link)
+        step("back", dict(action="key", chord="Ctrl+["))
+        step("closed", dict(action="key", chord="Escape"), 1,
+             lambda data: ink(data, (895, 526, 1024, 553)))
+        pick("physical", link)
+        requests.append("--set 1920x1080@120")
+        expected = keep + "resolution=1920x1080\nrefresh_rate=120\n"
+        step("saved", save, 2, lambda data: result(data, False))
+        for case in ("swapped", "removed", "concurrent", "denied", "unconfirmed"):
+            operation.write_text("normal")
+            pick(case, automatic=True)
+            if case == "concurrent":
+                expected += "custom=retained\n"
+                prefs.write_text(expected)
+            operation.write_text(case)
+            if case in ("denied", "unconfirmed"):
+                requests.append("--set 1366x768")
+            step(case, save, 2 if case == "unconfirmed" else 1, lambda data: result(data, True))
+        operation.write_text("malformed")
+        step("invalid", refresh, 1, lambda data: result(data, True))
+        operation.write_text("virtual")
+        pick("virtual", automatic=True)
+        requests.append("--set 1366x768")
+        expected = keep + "custom=retained\nresolution=1366x768\n"
+        step("requested", save, 2, lambda data: result(data, False))
+        step("return", click(908, 586), 1, lambda data: ink(data, (895, 526, 1024, 553)))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after display requests")
+        verify()
+        (desktop.destination / "modes-commands.txt").write_text(calls.read_text())
+        (desktop.destination / "modes-settings.txt").write_text(prefs.read_text())
+    print("Verified private display requests, paging, cancellation, removal, stale data and readback")
+
+
 def brightness_fixture(client, desktop, env, root, pause):
     """Exercise a multi-panel inventory with a private helper and no host devices."""
     from PIL import Image
@@ -2568,7 +2717,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False, bitmaps=False, proxy=None, network=None, accents=None):
+           security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -2620,6 +2769,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return security_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause)
         if translations:
             return translation_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, changed)
+        if modes:
+            return display_modes(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
         if brightness:
             return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if radios:
@@ -2771,6 +2922,8 @@ if __name__ == "__main__":
                         help="exercise power controls with simulated Wi-Fi and Bluetooth adapters")
     parser.add_argument("--brightness-fixture", action="store_true",
                         help="exercise brightness controls with simulated backlights")
+    parser.add_argument("--display-modes", action="store_true",
+                        help="exercise resolution and rate requests using only a private display helper")
     parser.add_argument("--schedule-fixture", action="store_true",
                         help="check a live local midnight transition in both clients")
     parser.add_argument("--schedule-editor", action="store_true",
@@ -2816,7 +2969,7 @@ if __name__ == "__main__":
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
-                     args.accent_fixture))) > 1:
+                     args.accent_fixture, args.display_modes))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2834,4 +2987,4 @@ if __name__ == "__main__":
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
-                   args.network_panels, args.accent_fixture)
+                   args.network_panels, args.accent_fixture, args.display_modes)

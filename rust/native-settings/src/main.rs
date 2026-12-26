@@ -10,6 +10,8 @@ mod brightness;
 mod compatibility;
 mod details;
 mod display;
+#[cfg(feature = "sdk-preferences")]
+use display::modes;
 mod facts;
 mod general;
 mod i18n;
@@ -207,6 +209,8 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveSecurity,
     #[cfg(feature = "sdk-preferences")]
+    SaveMode,
+    #[cfg(feature = "sdk-preferences")]
     SaveProxy,
     #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
@@ -230,6 +234,8 @@ struct Settings {
     scale: scale::Panel,
     #[cfg(feature = "sdk-preferences")]
     brightness: brightness::Panel,
+    #[cfg(feature = "sdk-preferences")]
+    modes: modes::Panel,
     #[cfg(feature = "sdk-preferences")]
     schedules: Option<schedules::Editor>,
     #[cfg(feature = "sdk-preferences")]
@@ -270,6 +276,8 @@ impl Settings {
             scale: scale::Panel::default(),
             #[cfg(feature = "sdk-preferences")]
             brightness: brightness::Panel::default(),
+            #[cfg(feature = "sdk-preferences")]
+            modes: modes::Panel::default(),
             #[cfg(feature = "sdk-preferences")]
             schedules: None,
             #[cfg(feature = "sdk-preferences")]
@@ -335,7 +343,7 @@ impl Settings {
                 "sound" => "volume audio mute speaker",
                 "network" => "ethernet ipaddress proxy http https socks5 vpn wireguard dns ipv4 ipv6",
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
-                "displays" => "screen resolution brightness scale zoom sizeoftextandapps",
+                "displays" => "screen resolution brightness scale zoom sizeoftextandapps refresh rate mode",
                 "about" => "storage memory ram cpu gpu system",
                 #[cfg(feature = "sdk-preferences")]
                 "general" => "hostname device security autolock lockscreen inactivity",
@@ -373,6 +381,7 @@ impl Settings {
             self.network = None;
             self.scale.visible = false;
             self.brightness.visible = false;
+            self.modes.visible = false;
             self.language.leave();
         }
         self.page = page;
@@ -383,7 +392,10 @@ impl Settings {
         }
         match page {
             #[cfg(feature = "sdk-preferences")]
-            DISPLAY => self.brightness.refresh(),
+            DISPLAY => {
+                self.brightness.refresh();
+                self.modes.refresh();
+            }
             #[cfg(feature = "sdk-preferences")]
             LANGUAGE => self.language.refresh(),
             #[cfg(feature = "sdk-preferences")]
@@ -562,6 +574,7 @@ impl Client for Settings {
         self.pending.is_some()
             || self.scale.pending()
             || self.brightness.pending()
+            || self.modes.pending()
             || self.language.pending()
             || self.proxy.as_ref().is_some_and(proxy::Editor::pending)
             || self.network.as_ref().is_some_and(|p| p.list.pending())
@@ -692,6 +705,7 @@ impl Client for Settings {
                 || self.security.is_some()
                 || self.wallpaper.is_some()
                 || self.scale.visible
+                || self.modes.visible
                 || self.brightness.visible;
             #[cfg(not(feature = "sdk-preferences"))]
             let editing = false;
@@ -702,7 +716,14 @@ impl Client for Settings {
             let labels = self.labels;
             if page == DISPLAY {
                 if !editing {
+                    #[cfg(feature = "sdk-preferences")]
+                    let extra = self
+                        .modes
+                        .available()
+                        .then_some((modes::OPEN, "Display mode"));
                     if let Some(list) = self.list() {
+                        #[cfg(feature = "sdk-preferences")]
+                        list.set_extra(extra);
                         #[cfg(feature = "sdk-preferences")]
                         list.set_summary(
                             i.output_mode().map(|mode| display::summary(mode, labels)),
@@ -713,7 +734,9 @@ impl Client for Settings {
                 #[cfg(feature = "sdk-preferences")]
                 {
                     let width = w - sidebar;
-                    if !self.brightness.visible {
+                    if self.modes.visible {
+                        self.modes.paint(f, i, sidebar, width, busy, labels);
+                    } else if !self.brightness.visible {
                         let other = if !self.scale.visible && self.brightness.available() {
                             129.
                         } else {
@@ -722,7 +745,7 @@ impl Client for Settings {
                         self.scale
                             .paint(f, i, sidebar, width - other, busy, self.labels);
                     }
-                    if !self.scale.visible {
+                    if !self.scale.visible && !self.modes.visible {
                         self.brightness
                             .paint(f, i, sidebar, width, busy, self.labels);
                     }
@@ -799,6 +822,8 @@ impl Client for Settings {
                 Operation::SaveAppearance => "Saving appearance…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveSecurity => return None, // shown in the editor
+                #[cfg(feature = "sdk-preferences")]
+                Operation::SaveMode => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveProxy => return None,
                 Operation::OpenSettings => "Opening Settings…",
@@ -923,6 +948,15 @@ impl Client for Settings {
             && id > MENU
             && id != search::CLEAR
         {
+            if self.modes.visible || (!self.brightness.visible && id == modes::OPEN) {
+                self.menu = false;
+                self.error = None;
+                if let Some(result) = self.modes.activate(id, i) {
+                    self.operation = Operation::SaveMode;
+                    self.pending = Some(result);
+                }
+                return;
+            }
             if self.brightness.visible || id == brightness::OPEN {
                 self.menu = false;
                 self.error = None;
@@ -943,6 +977,7 @@ impl Client for Settings {
             }
             if id == details::REFRESH {
                 self.brightness.refresh();
+                self.modes.refresh();
             }
         }
         #[cfg(feature = "sdk-preferences")]
@@ -1113,6 +1148,7 @@ impl Client for Settings {
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |= self.brightness.poll() && self.page == DISPLAY;
+            device_changed |= self.modes.poll() && self.page == DISPLAY;
             device_changed |= self.language.poll() && self.page == LANGUAGE;
             if let Some(editor) = &mut self.proxy {
                 device_changed |= editor.poll();
@@ -1155,6 +1191,10 @@ impl Client for Settings {
             } else {
                 self.security = None;
             }
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::SaveMode {
+            self.modes.finished(self.error.take());
         }
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::SaveProxy {
@@ -1300,6 +1340,11 @@ impl Client for Settings {
             && i.focus != Action::Control(SEARCH)
         {
             if let Key::Named(k) = key {
+                if self.modes.visible {
+                    if let Some(id) = self.modes.key(*k, i) {
+                        return self.activate(id, i);
+                    }
+                }
                 if self.scale.key(*k, i) {
                     return;
                 }
@@ -1313,6 +1358,7 @@ impl Client for Settings {
                 }
                 if *k == NamedKey::F5 {
                     self.brightness.refresh();
+                    self.modes.refresh();
                 }
             }
         }

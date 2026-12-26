@@ -636,8 +636,8 @@ output bound. The client drains output while the helper runs.
 Display (`--page=displays`) lists reported backlight settings, connected
 DRM connectors and available resolutions. Refresh rates appear only with
 timing data. The order of available modes cannot establish the active
-resolution or scale. The native page never applies a mode. Use the full
-Settings button for mode changes. Network and Display share
+resolution or scale. The integrated build can request a reported mode
+when the signed-in helper is available. Network and Display share
 paginated cards, Page Up, Page Down and F5 for a fresh snapshot. A
 language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
@@ -728,6 +728,47 @@ moved the window to 1600 × 900 at 75 Hz, changed the first output to
 Qt 6.8.2 offscreen Display page also showed the current size and rate
 with no selectable hardware modes. Physical outputs, variable refresh
 and installed sessions still need review.
+
+**Display mode** opens a separate chooser for the connector named by
+`finn-display --list`. Its target can differ from the output showing the
+window. The helper currently selects one connector. Settings keeps the
+reported resolution order, groups refresh rates and uses the native
+aspect ratio with the same 0.5% tolerance as the Qt page. If no native
+timing is reported, all modes must agree on aspect. Missing hardware,
+invalid replies and incompatible helpers leave the full Settings link.
+
+Select a resolution, then a rate or **Automatic**. Page Up and Page Down
+page through long lists. Save is available only for a selection on the
+visible page. Back returns to the sizes. Cancel and F5 discard a draft.
+Save sends a single canonical size and optional integer rate through
+the signed-in `finn-display --set` interface. There is no custom timing
+or restart action. The existing helper verifies the active session and
+supported modes. Physical changes require a restart. A virtual request
+still needs confirmation on that display.
+
+Before saving, Settings rechecks the whole report and the user file.
+It declines divergent config locations, links, ambiguous keys and an
+initial file that would hide existing system defaults. Afterward it
+checks the exact acknowledgement, the report and the replaced user
+file, including unrelated bytes. The checks cannot prevent another
+writer or hotplug event during the helper call. A failure can occur
+after a system request succeeds. Check the display and refresh before
+retrying. Only the live cards report the active output.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/display-modes --display-modes`.
+Repeat with `--dark --scale 2` in a fresh directory. The test restricts
+the client to a private helper and temporary home. It checks explicit
+and automatic rates, cancellation, paging, device replacement, removal,
+stale settings, denial, malformed output and unconfirmed saves.
+On x86_64 and emulated AArch64 the real Qt helper reported no DRM
+device. Both clients omitted the chooser on launch and refresh. The
+existing C++ display tests passed on both targets. The simulated
+connector review checked 1920 × 1080 at 120 Hz and 1366 × 768 with
+automatic timing. Its 15 German compact and wide capture pairs matched.
+The extracted x86_64 review bundle passed both the mode and scale
+checks. No test changed a system display configuration. The privileged
+helper path, persistent configuration, guest resize and restart still
+need a disposable installed system.
 
 **Brightness** appears beside the scale button in the integrated build
 when `brightnessctl` reports adjustable backlights. The helper runs as
@@ -1193,7 +1234,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, saved Wi-Fi profiles, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, display mode changes and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, saved Wi-Fi profiles, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
