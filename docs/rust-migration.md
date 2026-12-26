@@ -472,6 +472,48 @@ multi-output moves, touch input and hardware presentation separately.
   technology and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
+### Window controls
+
+Double-click the free title area in Settings or Calculator to maximize.
+Double-click there again to restore the window. The button uses the
+original FinnOS `collapse` glyph while the compositor reports maximized.
+An SDK export without this asset keeps the expand glyph. The local
+reference was the Qt 6.8.2 Settings window on Linux. A Qt Test double
+click on either side of its sidebar divider maximized the offscreen
+window and a second one restored its original 800×500 size.
+
+Title and text clicks share a 400 ms interval and four logical units
+of movement tolerance. A title drag asks the window system to move
+only after crossing that threshold. An immediate move request on press
+could hand the pointer to Sway before it delivered the second click.
+The buttons, gaps in the controls and client actions take precedence.
+
+Winit can deliver several clicks together after a slow frame. On a
+single Wayland seat the SDK reads primary press times for this window
+from the same seat used for paste. It keeps at most 32 timestamps in
+memory, handles the protocol counter wrapping and consumes a time even
+when another control takes the press. If either timestamp arrives late,
+the pair uses local delivery times. The SDK discards late timestamps to
+keep the remaining presses in order. With multiple seats or after a seat
+change it falls back to local timing. Repeat slow-input checks in those
+configurations on an installed desktop.
+
+The default `check-native-wayland.py` review briefly pauses each test
+client, queues two clicks 640 ms apart and checks that the normal size
+survives. It also tests clicks too far apart spatially, a close pair
+and the reverse gesture. It checks the restored sidebar, calculator
+result, control buttons, focus and committed window bounds. A change
+in maximized state invalidates the old surface coordinates. Reusing
+them on restore used to highlight Minimize with the pointer outside
+Calculator. Run the checks at both scales.
+
+These checks use complementary Linux compositors. The private Rust
+compositor applies maximize and restore. Under headless Sway the same
+clients sent the maximize request but remained floating. Sway accepted
+the interactive move and the test window moved 137 logical units to
+the left. In both environments the test input is virtual. Repeat on
+installed desktops with a real pointer, multiple seats and outputs.
+
 ### Text rendering
 
 - [x] The integrated native SDK keeps Fixel Display for existing text glyphs.

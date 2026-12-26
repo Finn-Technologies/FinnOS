@@ -1,4 +1,4 @@
-//! Optional hardware status artwork. Keep parsing off the startup path
+//! Optional shell artwork. Keep parsing off the startup path
 //! for applications that never show these symbols.
 use crate::{tokens::Pair, Frame};
 use resvg::usvg;

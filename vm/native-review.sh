@@ -66,7 +66,14 @@ python3 bench-native-windows.py bin --cycles 30
 
 Append `--scale 2` to both Wayland commands for a 2560×1664 virtual display.
 On slow emulated CPUs add `--settle 6` to allow for software rendering.
-Both modes normalize the JPEGs to 1280×832. The optional clipboard test
+Both modes normalize the JPEGs to 1280×832. The default check double-clicks
+the title bar in Settings and Calculator and verifies maximized and restored
+bounds, keyboard focus, the Settings sidebar and the Calculator result.
+The controls must return to their idle appearance on restore when the
+pointer is outside the window.
+It briefly stops and resumes each private client to deliver two slow clicks
+together. These must leave the window at its original size.
+The optional clipboard test
 uses Pillow, a C11 compiler, Sway with its virtual pointer protocol,
 wtype, grim and wl-paste in a new headless session. It checks Calculator
 frames for History, error and selection feedback separately from the

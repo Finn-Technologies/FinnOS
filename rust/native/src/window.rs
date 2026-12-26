@@ -1,5 +1,6 @@
 //! Event-driven redraws with smooth hover/press transitions and idle suppression.
 mod edit;
+mod gesture;
 mod ime;
 pub use edit::EditLabels;
 mod text;
@@ -236,6 +237,7 @@ pub struct Input {
     pub focus: Action,
     pub shortcut: bool,
     pub shift: bool,
+    maximized: bool,
     output_mode: Option<OutputMode>,
     clipboard_available: bool,
     pending_copy: Option<String>,
@@ -677,7 +679,10 @@ impl Input {
         self.fields.clear();
         self.register(Area(0., 0., width, 54.), Action::Drag);
         let x = width - 94.;
-        f.card(Area(x, 6., 88., 28.), false);
+        let pill = Area(x, 6., 88., 28.);
+        // The two narrow gaps between the buttons are not title targets.
+        self.register(pill, Action::None);
+        f.card(pill, false);
         for (i, (action, icon)) in [
             (Action::Maximize, "Expand"),
             (Action::Minimize, "Minimise"),
@@ -691,6 +696,12 @@ impl Input {
             self.register(area, *action);
             if let Some(fill) = self.highlight(*action) {
                 f.rect(area, R_SM, fill, None)
+            }
+            if *action == Action::Maximize
+                && self.maximized
+                && f.status_icon("collapse", left + 4., 10., 20., WINDOW_INK)
+            {
+                continue;
             }
             f.icon(icon, left + 4., 10.);
         }
@@ -857,6 +868,7 @@ struct App<C> {
     pixels: Option<Pixmap>,
     fit: f32,
     cursor: (f32, f32),
+    title_gesture: gesture::Title,
     scroll: PageScroll,
     modified: bool,
     theme: Theme,
@@ -883,6 +895,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         pixels: None,
         fit: 1.,
         cursor: (-1., -1.),
+        title_gesture: gesture::Title::default(),
         scroll: PageScroll::default(),
         modified: false,
         theme,
@@ -985,6 +998,7 @@ impl<C: Client> App<C> {
         #[cfg(not(target_os = "linux"))]
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
         self.input.ime.requested = None;
+        self.input.maximized = win.is_maximized();
         self.input.output_mode = if self.client.wants_output_mode() {
             OutputMode::read(win)
         } else {
@@ -1168,6 +1182,24 @@ impl<C: Client> ApplicationHandler for App<C> {
         let now = Instant::now();
         let theme = self.theme;
         let cursor = content_point(self.cursor, self.fit);
+        // Consume every primary press, even if a menu or resize handle
+        // takes the event before a title or text field can see it.
+        #[cfg(not(target_os = "linux"))]
+        let press_time = None;
+        #[cfg(target_os = "linux")]
+        let press_time = if matches!(
+            event,
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state: ElementState::Pressed,
+                ..
+            }
+        ) {
+            self.surface.as_mut().and_then(|s| s.press_time())
+        } else {
+            None
+        };
+        let stamp = gesture::Stamp(now, press_time);
         #[cfg(target_os = "linux")]
         if matches!(
             event,
@@ -1182,6 +1214,21 @@ impl<C: Client> ApplicationHandler for App<C> {
             if let Some(surface) = self.surface.as_mut() {
                 surface.cancel_paste();
             }
+        }
+        // Invalidate the sequence before the edit menu can consume an
+        // intervening press. Title clicks must belong to the same surface.
+        if matches!(
+            event,
+            WindowEvent::Focused(false)
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Resized(_)
+        ) || matches!(event, WindowEvent::MouseInput { button, .. }
+            if button != MouseButton::Left || self.input.hover != Action::Drag || self.modified)
+        {
+            self.title_gesture = gesture::Title::Idle;
         }
         let menu_redraw = match self.edit_event(&event, &win) {
             edit::Route::Consumed => return,
@@ -1217,6 +1264,12 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 i.ime.cancel_draft(&win);
                 self.scroll = PageScroll::default();
+                // Maximize and restore also move the surface origin. The
+                // previous local coordinates can now point at a different
+                // button even when the pointer is outside the window.
+                if i.maximized != win.is_maximized() {
+                    self.cursor = (-1., -1.);
+                }
                 // Ignore pointer presses between configure and repaint. The
                 // old hit targets may now be under entirely different controls.
                 i.targets.clear();
@@ -1234,6 +1287,9 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
                 self.cursor = (p.x, p.y);
+                if self.title_gesture.start_move(self.cursor) {
+                    let _ = win.drag_window();
+                }
                 let (x, y) = content_point(self.cursor, self.fit);
                 let mut dragging = i.slide(x);
                 if let Some((id, selection)) = i.fields.drag(x) {
@@ -1308,7 +1364,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 i.pressed = i.hover;
-                if let Some((id, selection)) = i.fields.press(i.pressed, cursor, i.shift, now) {
+                if let Some((id, selection)) = i.fields.press(i.pressed, cursor, i.shift, stamp) {
                     i.ime.cancel_draft(&win);
                     i.focus = i.pressed;
                     self.client.select_text(id, selection);
@@ -1317,7 +1373,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
                 let sliding = i.slide(cursor.0);
                 if i.pressed == Action::Drag {
-                    let _ = win.drag_window();
+                    if self.modified {
+                        let _ = win.drag_window();
+                    } else if self.title_gesture.press(gesture::Click(self.cursor, stamp)) {
+                        win.set_maximized(!win.is_maximized());
+                    }
                     return;
                 }
                 i.sync_transitions(now, theme) || sliding
@@ -1328,6 +1388,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 ..
             } => {
                 let pressed = std::mem::take(&mut i.pressed);
+                if pressed == Action::Drag {
+                    self.title_gesture.release();
+                }
                 let mut changed = i.sync_transitions(now, theme);
                 if i.fields.dragging.take().is_some() {
                     changed = true;
@@ -1521,6 +1584,58 @@ mod tests {
         let (x, y) = content_point((364., 268.), fit);
         assert_eq!(input.hit(x, y), Action::Control(1));
         assert!(content_point((-1., -1.), fit).0 < 0.);
+    }
+
+    #[test]
+    fn title_gestures_skip_the_entire_controls_pill_and_client_actions() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        for width in [360., 800., 1280.] {
+            let mut frame = renderer
+                .frame(width as u32, 80, 1., Theme::default())
+                .unwrap();
+            input.chrome(&mut frame, width);
+            input.register(Area(150., 6., 32., 28.), Action::Control(17));
+            assert_eq!(input.hit(110., 17.), Action::Drag);
+            assert_eq!(input.hit(167., 17.), Action::Control(17));
+            assert_eq!(input.hit(width - 80., 17.), Action::Maximize);
+            assert_eq!(input.hit(width - 65., 17.), Action::None);
+            assert_eq!(input.hit(width - 50., 17.), Action::Minimize);
+            assert_eq!(input.hit(width - 35., 17.), Action::None);
+            assert_eq!(input.hit(width - 20., 17.), Action::Close);
+        }
+    }
+
+    #[test]
+    fn maximize_artwork_tracks_the_configured_state_when_bundled() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 2.] {
+            for dark in [false, true] {
+                let mut draw = |maximized| {
+                    let mut frame = renderer
+                        .frame(
+                            (360. * scale) as u32,
+                            (80. * scale) as u32,
+                            scale,
+                            Theme {
+                                dark,
+                                ..Theme::default()
+                            },
+                        )
+                        .unwrap();
+                    let mut input = Input {
+                        maximized,
+                        ..Input::default()
+                    };
+                    input.chrome(&mut frame, 360.);
+                    frame.pixels.data().to_vec()
+                };
+                let normal = draw(false);
+                let large = draw(true);
+                assert_eq!(draw(false), normal);
+                assert_eq!(large != normal, renderer.icons.contains_key("collapse"));
+            }
+        }
     }
 
     #[test]

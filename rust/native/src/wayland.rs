@@ -1,6 +1,7 @@
 //! Present premultiplied pixels to winit's existing surface. The shared memory
 //! slots become writable again only after the compositor releases them.
 mod paste;
+mod seat;
 use super::tokens::R_LG;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::shm::{
@@ -35,6 +36,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Events {
     blur: bool,
     paste: Option<paste::Receiver>,
+    seat: Option<seat::Seat>,
 }
 delegate_noop!(Events: ignore WlShm);
 delegate_noop!(Events: ignore WlRegion);
@@ -49,16 +51,16 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        match event {
-            wl_registry::Event::GlobalRemove { name }
-                if state.paste.as_ref().is_some_and(|p| p.removed(name)) =>
-            {
-                state.paste = None
+        let changed = match event {
+            wl_registry::Event::GlobalRemove { name } => {
+                state.seat.as_ref().is_some_and(|s| s.name == name)
             }
-            wl_registry::Event::Global { interface, .. } if interface == "wl_seat" => {
-                state.paste = None
-            }
-            _ => {}
+            wl_registry::Event::Global { interface, .. } => interface == "wl_seat",
+            _ => false,
+        };
+        if changed {
+            state.paste = None;
+            state.seat = None;
         }
     }
 }
@@ -138,7 +140,10 @@ impl Presenter {
         let qh = queue.handle();
         let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
         let compositor = globals.bind(&qh, 1..=1, ())?;
-        let mut events = Events::default();
+        let mut events = Events {
+            seat: seat::Seat::bind(&globals, &qh, &surface),
+            ..Events::default()
+        };
         let effect = if let Ok(manager) = globals.bind::<Manager, _, _>(&qh, 1..=1, ()) {
             queue.roundtrip(&mut events)?;
             let effect = manager.get_background_effect(&surface, &qh, ());
@@ -147,7 +152,10 @@ impl Presenter {
             None
         };
         if wants_paste {
-            events.paste = paste::Receiver::bind(&globals, &qh);
+            events.paste = events
+                .seat
+                .as_ref()
+                .and_then(|s| paste::Receiver::bind(&globals, &qh, &s.seat));
         }
         let clipboard = if wants_clipboard
             && globals.contents().with_list(|list| {
@@ -177,6 +185,11 @@ impl Presenter {
 
     pub(super) fn clipboard(&self) -> Option<&smithay_clipboard::Clipboard> {
         self.clipboard.as_ref()
+    }
+
+    pub(super) fn press_time(&mut self) -> Option<u32> {
+        self.queue.dispatch_pending(&mut self.events).ok()?;
+        self.events.seat.as_mut()?.press_time()
     }
 
     /// Inspect only the seat's announced MIME types. The menu must not

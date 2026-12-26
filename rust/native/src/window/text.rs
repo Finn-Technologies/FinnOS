@@ -1,10 +1,10 @@
 //! Map logical pointer coordinates to the UTF-8 positions of a painted line.
 //! Only advances and byte offsets survive the frame.
-use super::{Action, Area, Frame, Input};
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
+use super::{
+    gesture::{Click, Stamp},
+    Action, Area, Frame, Input,
 };
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextSelection {
@@ -306,7 +306,7 @@ impl TextLine {
 #[derive(Debug, Default)]
 pub(super) struct Fields {
     rows: Vec<(usize, Area, TextLine)>,
-    click: Option<(usize, (f32, f32), Instant, u8)>,
+    click: Option<(usize, Click, u8)>,
     pub(super) dragging: Option<(usize, usize)>,
 }
 
@@ -346,7 +346,7 @@ impl Fields {
         action: Action,
         at: (f32, f32),
         shift: bool,
-        now: Instant,
+        now: Stamp,
     ) -> Option<(usize, TextSelection)> {
         let last = self.click.take();
         self.dragging = None;
@@ -354,17 +354,14 @@ impl Fields {
             .rows
             .iter()
             .find(|(id, _, _)| Action::Control(*id) == action)?;
+        let click = Click(at, now);
         let count = last
-            .filter(|&(last_id, prev, time, clicks)| {
-                !shift
-                    && last_id == *id
-                    && clicks < 3
-                    && (at.0 - prev.0).hypot(at.1 - prev.1) <= 4.
-                    && now.saturating_duration_since(time) <= Duration::from_millis(400)
+            .filter(|&(last_id, prev, clicks)| {
+                !shift && last_id == *id && clicks < 3 && click.follows(prev)
             })
-            .map_or(1, |(_, _, _, count)| count + 1);
+            .map_or(1, |(_, _, count)| count + 1);
         if !shift {
-            self.click = Some((*id, at, now, count));
+            self.click = Some((*id, click, count));
         }
         let pos = line.hit(at.0, false);
         self.dragging = Some((*id, pos));
@@ -610,7 +607,7 @@ mod tests {
     fn click_count_is_local_and_drag_expires_when_field_disappears() {
         let mut input = Input::default();
         let area = Area(0., 0., 90., 20.);
-        let now = Instant::now();
+        let now = Stamp(std::time::Instant::now(), None);
         for id in [2, 3] {
             input.register_text(
                 area,

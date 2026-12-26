@@ -17,7 +17,7 @@ use wayland_client::{
         wl_data_offer::{self, WlDataOffer},
         wl_seat::WlSeat,
     },
-    Connection, Dispatch, Proxy, QueueHandle,
+    Connection, Dispatch, QueueHandle,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -123,8 +123,6 @@ impl Drop for Offer {
 }
 
 pub(super) struct Receiver {
-    seat_name: u32,
-    seat: WlSeat,
     device: WlDataDevice,
     announced: Option<Offer>,
     selection: Option<Offer>,
@@ -133,32 +131,22 @@ pub(super) struct Receiver {
 }
 
 impl Receiver {
-    pub(super) fn bind(globals: &GlobalList, qh: &QueueHandle<Events>) -> Option<Self> {
-        // Winit's keyboard events carry no Wayland seat ID. Never guess
-        // between multiple seats or carry an offer across a seat change.
-        let seat_name = globals.contents().with_list(|list| {
-            let mut seats = list.iter().filter(|g| g.interface == "wl_seat");
-            let seat = seats.next()?;
-            seats.next().is_none().then_some(seat.name)
-        })?;
+    pub(super) fn bind(
+        globals: &GlobalList,
+        qh: &QueueHandle<Events>,
+        seat: &WlSeat,
+    ) -> Option<Self> {
         let manager = globals
             .bind::<WlDataDeviceManager, _, _>(qh, 2..=3, ())
             .ok()?;
-        let seat = globals.bind::<WlSeat, _, _>(qh, 1..=5, ()).ok()?;
-        let device = manager.get_data_device(&seat, qh, ());
+        let device = manager.get_data_device(seat, qh, ());
         Some(Self {
-            seat_name,
-            seat,
             device,
             announced: None,
             selection: None,
             drag: None,
             transfer: None,
         })
-    }
-
-    pub(super) fn removed(&self, name: u32) -> bool {
-        name == self.seat_name
     }
 
     pub(super) fn offers_text(&self) -> bool {
@@ -191,14 +179,10 @@ impl Receiver {
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.device.release();
-        if self.seat.version() >= 5 {
-            self.seat.release();
-        }
     }
 }
 
 delegate_noop!(Events: ignore WlDataDeviceManager);
-delegate_noop!(Events: ignore WlSeat);
 
 impl Dispatch<WlDataDevice, ()> for Events {
     event_created_child!(Events, WlDataDevice, [0 => (WlDataOffer, ())]);

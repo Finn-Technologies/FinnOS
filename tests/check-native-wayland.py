@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -5540,6 +5541,42 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if broker:
             return settings_routes(broker, bin_dir / "finn-settings-native", desktop, env,
                                    root, pause, changed)
+
+        def title_round_trip(client, name, normal, before, region):
+            """The same SDK title gesture must work in both native clients."""
+            x, y = normal["x"], normal["y"]
+            # Pause just our child so two isolated presses reach the client
+            # in the same dispatch. The compositor timestamps them separately.
+            client.send_signal(signal.SIGSTOP)
+            try:
+                wait_until(lambda: os.waitpid(client.pid, os.WUNTRACED | os.WNOHANG)[0],
+                           "Native client did not stop")
+                desktop.act(click(x + 120, y + 17))
+                time.sleep(0.64)
+                desktop.act(click(x + 120, y + 17))
+            finally:
+                client.send_signal(signal.SIGCONT)
+            pause(0.8)
+            desktop.expect(**normal, focused=True)
+            desktop.act(click(x + 120, y + 17), click(x + 150, y + 17))
+            pause(0.8)
+            desktop.expect(**normal, focused=True)
+            desktop.act(click(x + 120, y + 17), click(x + 122, y + 18))
+            desktop.expect(x=0, y=0, width=1280, height=832, maximized=True, focused=True)
+            pause(0.8)
+            desktop.capture(name + "-title-maximized")
+            desktop.act(click(315, 18), click(316, 19))
+            desktop.expect(**normal, focused=True)
+            pause(0.8)
+            differs = changed(before, region, 1)
+            # At (316, 19) the pointer is now outside both windows. Reusing
+            # that position as local coordinates lights up Calculator's
+            # Minimize button despite the pointer being above the window.
+            right = x + normal["width"]
+            highlighted = changed(before, (right - 100, y + 4, right - 5, y + 36), 1)
+            desktop.capture(name + "-title-restored",
+                            lambda frame: not differs(frame) and not highlighted(frame))
+
         rest = desktop.capture("wallpaper")
         settings = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
         normal = dict(x=240, y=166, width=800, height=500, maximized=False, minimized=False)
@@ -5576,6 +5613,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop.expect(**normal)
         pause(0.8)
         restored = desktop.capture("restored")
+        # Compare the sidebar and heading, excluding changing free memory.
+        title_round_trip(settings, "settings", normal, restored, (254, 226, 486, 642))
         desktop.act(click(320, 380))
         pause(1.5)
         desktop.capture("network", changed(restored, detail, 2))
@@ -5616,11 +5655,13 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             raise RuntimeError("Settings exited abnormally")
         wait_until(lambda: not desktop.windows(), "Settings surface leaked")
         calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], env))
-        desktop.expect(x=450, y=146, width=380, height=540, focused=True)
+        keypad = dict(x=450, y=146, width=380, height=540, maximized=False, minimized=False)
+        desktop.expect(**keypad, focused=True)
         pause(0.8)
         desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
         pause(0.8)
-        desktop.capture("calculator")
+        result = desktop.capture("calculator")
+        title_round_trip(calc, "calculator", keypad, result, (462, 224, 818, 308))
         calc_id = desktop.windows()[0]["id"]
         other = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
 

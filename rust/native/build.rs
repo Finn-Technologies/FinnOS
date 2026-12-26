@@ -8,6 +8,7 @@ fn status_icons() {
     let shell = "../../assets/icons/shell";
     let mut missing = false;
     for name in [
+        "collapse",
         "volume-mute",
         "volume-min",
         "volume-02",
