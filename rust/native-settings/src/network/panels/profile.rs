@@ -88,3 +88,25 @@ pub fn mac_policy(value: &str) -> crate::details::Cell {
         value => value.to_owned().into(),
     }
 }
+
+pub(super) const FAILED: &str = "Could not change the saved network.";
+
+// Preflight and readback are separate service calls. Never retry
+// automatically when a timeout might have followed a successful save.
+pub(super) fn confirm<T: Eq>(
+    original: &T,
+    next: &T,
+    args: Vec<&str>,
+    reread: impl Fn() -> Option<T>,
+) -> Result<(), &'static str> {
+    use std::{process::Command, time::Duration};
+    if next == original || reread().as_ref() != Some(original) {
+        return Err(CHANGED);
+    }
+    let write = crate::probe::bytes(Command::new("nmcli").args(args), Duration::from_secs(12));
+    match (write, reread().as_ref()) {
+        (Ok(_), Some(actual)) if actual == next => Ok(()),
+        (Err(_), Some(actual)) if actual == original => Err(FAILED),
+        _ => Err("Change unconfirmed. Refresh to check."),
+    }
+}

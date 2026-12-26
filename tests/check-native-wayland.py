@@ -1808,7 +1808,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
 
 
 def network_panels(client, desktop, env, root, helper, pause, changed):
-    """Run only finn-vpn list and modeled, read-only nmcli queries."""
+    """Use finn-vpn list and private nmcli fixtures for all reads and writes."""
     from PIL import Image, ImageStat
     if not helper.is_file() or not os.access(helper, os.X_OK):
         raise RuntimeError("Pass the executable FinnOS tools/finn-vpn")
@@ -1919,6 +1919,15 @@ connection.type:802-11-wireless
 802-11-wireless-security.key-mgmt:sae
 END
         ;;
+    "--wait 8 connection modify uuid $id connection.autoconnect yes 802-3-ethernet.mtu 1489 802-3-ethernet.cloned-mac-address stable")
+        echo link-update >>"$HOME/network-actions"
+        test "$#" = 12 || exit 2
+        case "$mode" in
+            denied) exit 1 ;;
+            unchanged) exit 0 ;;
+            link-apply) touch "$HOME/link-saved" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
+        esac ;;
     '-t -e yes -f NAME,DEVICE,TYPE,UUID connection show --active')
         echo active >>"$HOME/network-actions"
         test "$mode" != empty || exit 0
@@ -1942,10 +1951,14 @@ END
         echo details >>"$HOME/network-actions"
         device=review0
         if test "$mode" = changed; then device=other0; fi
+        auto=no size=1432 policy=random
+        if test "$mode" = link-edited; then size=1510; fi
+        if test -f "$HOME/link-saved"; then auto=yes size=1489 policy=stable; fi
+        printf '%s\n' "connection.autoconnect:$auto" "802-3-ethernet.mtu:$size" \
+            "802-3-ethernet.cloned-mac-address:$policy"
         printf '%s\n' 'connection.id:Geschäft: Nord\West' "connection.uuid:$id" "GENERAL.DEVICES:$device"
         cat <<'END'
 connection.type:802-3-ethernet
-connection.autoconnect:no
 ipv4.method:manual
 ipv4.addresses:192.0.2.89/24
 ipv4.gateway:192.0.2.1
@@ -1953,8 +1966,6 @@ ipv4.dns:192.0.2.53
 ipv4.dns-search:dept.test,docs.test
 ipv4.ignore-auto-dns:yes
 ipv6.method:auto
-802-3-ethernet.mtu:1432
-802-3-ethernet.cloned-mac-address:random
 END
         if test "$mode" = normal; then
             cat <<'END'
@@ -1997,7 +2008,14 @@ esac
 
                 visible = (text((522, 478, 662, 507)), text((702, 478, 842, 507)),
                            text((875, 478, 1015, 507)))
+                # form_action parks the pointer in the header. A slow
+                # repaint can still leave one paging button highlighted
+                # across several identical captures. Compare their fills
+                # inside the focus rings, away from localized captions.
+                fills = [mono.getpixel((x, 490)) for x, shown in
+                         zip((524, 712, 882), visible) if shown]
                 return (visible == ("p" in pages, "n" in pages, True)
+                        and max(fills) - min(fills) <= 4
                         and all(text((505, y, 1027, y + 45)) == (n < rows)
                                 for n, y in enumerate((233, 293, 353, 413))))
         return ready
@@ -2038,6 +2056,51 @@ esac
         restored = step("details-restored", key("F5"), reads, pages="n", rows=4)
         if changed(first, (505, 235, 1027, 468), .1)(restored):
             raise RuntimeError("Connection details did not recover")
+
+        def link(name, *actions, stable=False, dirty=False):
+            nonlocal previous
+            desktop.form_action(*actions)
+
+            def visible(data):
+                with Image.open(io.BytesIO(data)) as frame:
+                    pixels = frame.convert("RGB")
+
+                    def selected(x, y):
+                        r, g, b = pixels.getpixel((x, y))
+                        return b - max(r, g) > 65
+                    return (selected(875 if stable else 704, 473)
+                            and selected(818, 573) == dirty)
+            previous = desktop.still("link-" + name, visible)
+            if expected != log.read_text().splitlines() or keep != config.read_bytes():
+                raise RuntimeError(f"Unexpected write while editing {name}")
+
+        options = click(956, 539)
+        save = click(883, 578)
+        size = click(616, 360)
+        link("open", options)
+        link("invalid", size, key("Ctrl+A"), dict(action="type", text="9001"))
+        link("invalid-save", save)
+        link("clear", click(995, 360), dirty=True)
+        step("link-cancel", key("Escape"), pages="n", rows=4)
+        link("return", key("Enter"))
+        step("link-discard", key("F5"), reads, pages="n", rows=4)
+        for case in ("hotplug", "link-edited", "denied", "unchanged", "link-apply"):
+            link(case, options)
+            link(case + "-draft", click(973, 289), size, key("Ctrl+A"),
+                 dict(action="type", text="1489"), click(738, 473),
+                 key("Right"), key("Space"), stable=True, dirty=True)
+            sent = case not in ("hotplug", "link-edited")
+            actions = f"{reads} link-update {reads} {reads}" if sent else f"{reads} {reads}"
+            missing = case == "hotplug"
+            result = step("link-result-" + case, save, actions, case,
+                          "" if missing else "n", 1 if missing else 4)
+            if form_error(result) != (case != "link-apply"):
+                raise RuntimeError(f"Wrong link save result for {case}")
+            step("link-refresh-" + case, key("F5"), reads, pages="n", rows=4)
+        link("saved", options, stable=True)
+        if not (root / "link-saved").exists():
+            raise RuntimeError("Link update did not reach the selected UUID")
+        step("link-exit", key("Escape"), pages="n", rows=4)
         step("details-back", key("Escape"))
         first = step("vpn", click(946, 584), "profiles ids", pages="n", rows=4)
         desktop.form_action(click(969, 437))

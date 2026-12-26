@@ -15,6 +15,8 @@ pub enum Cell {
     #[cfg(feature = "sdk-preferences")]
     Saved(Box<crate::network::Profile>),
     #[cfg(feature = "sdk-preferences")]
+    Link(Box<crate::network::Link>),
+    #[cfg(feature = "sdk-preferences")]
     Tunnel(Box<crate::network::Tunnel>),
 }
 
@@ -54,6 +56,8 @@ impl Cell {
             Self::Bluetooth(device) => Cow::Borrowed(&device.address),
             #[cfg(feature = "sdk-preferences")]
             Self::Saved(profile) => Cow::Borrowed(profile.name()),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Link(link) => Cow::Borrowed(link.device()),
             #[cfg(feature = "sdk-preferences")]
             Self::Tunnel(tunnel) => Cow::Borrowed(lang.text(tunnel.label)),
             Self::Measures(key, values) => {

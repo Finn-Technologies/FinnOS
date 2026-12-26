@@ -9,6 +9,7 @@ use crate::{
     i18n::Language,
     proxy,
 };
+pub use active::Link;
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
@@ -49,12 +50,17 @@ pub fn links(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Langua
     }
 }
 
+enum Editor {
+    Saved(options::Editor),
+    Active(Box<active::Editor>),
+}
+
 pub struct Panel {
     pub entry: usize,
     pub title: &'static str,
     pub list: List,
     previous: Option<Box<Panel>>,
-    editor: Option<options::Editor>,
+    editor: Option<Editor>,
     restore_options: bool,
     pending_tunnel: Option<String>,
 }
@@ -161,6 +167,13 @@ impl Panel {
         self.editor.is_some()
     }
 
+    pub fn field(&mut self, id: usize) -> Option<&mut crate::search::Search> {
+        match self.editor.as_mut()? {
+            Editor::Active(editor) => editor.field(id),
+            Editor::Saved(_) => None,
+        }
+    }
+
     pub fn navigate(&self, key: NamedKey, i: &mut Input) -> bool {
         self.editing() && options::Editor::key(key, i)
     }
@@ -176,13 +189,18 @@ impl Panel {
                 i.focus = Action::Control(options::OPEN);
                 return None;
             }
-            return editor.activate(id);
+            return match editor {
+                Editor::Saved(saved) => saved.activate(id),
+                Editor::Active(active) => active.activate(id, i),
+            };
         }
         if id == options::OPEN {
-            if let Some(Cell::Saved(profile)) = self.list.first_detail() {
-                self.editor = Some(options::Editor::new(profile));
-                i.focus = Action::None;
-            }
+            self.editor = Some(match self.list.first_detail()? {
+                Cell::Saved(profile) => Editor::Saved(options::Editor::new(profile)),
+                Cell::Link(link) => Editor::Active(Box::new(active::Editor::new(link))),
+                _ => return None,
+            });
+            i.focus = Action::None;
         }
         None
     }
@@ -192,8 +210,10 @@ impl Panel {
             self.list.refresh_tunnel(uuid);
             return;
         }
-        if let (Some(editor), Some(parent)) = (self.editor.take(), &mut self.previous) {
-            if confirmed {
+        if let Some(editor) = self.editor.take() {
+            if let (true, Editor::Saved(editor), Some(parent)) =
+                (confirmed, editor, &mut self.previous)
+            {
                 // The previous page is suspended. Its selected link has
                 // not moved and the service confirmed this exact profile.
                 parent.list.update_item(
@@ -221,10 +241,16 @@ impl Panel {
         labels: Language,
     ) {
         if let Some(editor) = &self.editor {
-            editor.paint(f, i, left, width, busy, labels);
+            match editor {
+                Editor::Saved(saved) => saved.paint(f, i, left, width, busy, labels),
+                Editor::Active(active) => active.paint(f, i, left, width, busy, labels),
+            }
             return;
         }
-        let editable = matches!(self.list.first_detail(), Some(Cell::Saved(_)));
+        let editable = matches!(
+            self.list.first_detail(),
+            Some(Cell::Saved(_) | Cell::Link(_))
+        );
         self.list
             .set_extra(editable.then_some((options::OPEN, "Options")));
         if !self.list.pending()

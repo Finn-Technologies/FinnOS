@@ -11,7 +11,7 @@ const FIELDS: &str = concat!(
     "GENERAL.HWADDR,GENERAL.DRIVER,GENERAL.MTU,CAPABILITIES.SPEED"
 );
 
-pub(super) fn read(connection: &Profile) -> Snapshot {
+pub(super) fn read(connection: &Profile) -> Result<Option<Vec<Row>>, &'static str> {
     if !interface(&connection.device) {
         return Err(INVALID);
     }
@@ -32,9 +32,9 @@ pub(super) fn read(connection: &Profile) -> Snapshot {
         profile::UNAVAILABLE,
     );
     match data {
-        Ok(text) if !text.is_empty() => rows(connection, &text),
+        Ok(text) if !text.is_empty() => rows(connection, &text).map(Some),
         // Keep the profile information visible on older nmcli versions.
-        _ => Ok(vec![row("Hardware", "Not reported".into())]),
+        _ => Ok(None),
     }
 }
 

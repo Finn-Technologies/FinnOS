@@ -213,7 +213,7 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveProxy,
     #[cfg(feature = "sdk-preferences")]
-    SaveWifi,
+    SaveProfile,
     #[cfg(feature = "sdk-preferences")]
     ChangeVpn,
     #[cfg(feature = "sdk-preferences")]
@@ -613,6 +613,14 @@ impl Client for Settings {
         } else if let Some(editor) = &mut self.proxy {
             self.menu = false;
             editor.select_text(control, selection);
+        } else if let Some(field) = self
+            .network
+            .as_mut()
+            .filter(|_| self.pending.is_none())
+            .and_then(|panel| panel.field(control))
+        {
+            self.menu = false;
+            field.select(selection);
         } else if self.page == LANGUAGE && self.pending.is_none() {
             self.menu = false;
             self.language.select_text(control, selection);
@@ -632,6 +640,13 @@ impl Client for Settings {
             .filter(|_| !self.menu && self.pending.is_none())
         {
             editor.paste(control, text);
+        } else if let Some(field) = self
+            .network
+            .as_mut()
+            .filter(|_| !self.menu && self.pending.is_none())
+            .and_then(|panel| panel.field(control))
+        {
+            field.paste(text);
         } else if self.page == LANGUAGE && !self.menu && self.pending.is_none() {
             self.language.paste(control, text);
         }
@@ -831,7 +846,7 @@ impl Client for Settings {
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveProxy => return None,
                 #[cfg(feature = "sdk-preferences")]
-                Operation::SaveWifi => return None,
+                Operation::SaveProfile => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::ChangeVpn => "Checking VPN connection…",
                 Operation::OpenSettings => "Opening Settings…",
@@ -874,7 +889,7 @@ impl Client for Settings {
                     self.menu = false;
                     self.error = None;
                     if let Some(result) = panel.edit(id, i) {
-                        self.operation = Operation::SaveWifi;
+                        self.operation = Operation::SaveProfile;
                         self.pending = Some(result);
                     }
                     return;
@@ -1231,7 +1246,10 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if matches!(self.operation, Operation::SaveWifi | Operation::ChangeVpn) {
+        if matches!(
+            self.operation,
+            Operation::SaveProfile | Operation::ChangeVpn
+        ) {
             if let Some(panel) = &mut self.network {
                 panel.finished(self.error.is_none());
             }
@@ -1266,6 +1284,19 @@ impl Client for Settings {
             && matches!(key, Key::Named(NamedKey::Escape))
         {
             return self.activate(network::BACK, i);
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if !self.menu
+            && self.pending.is_none()
+            && search::edits_text(key)
+            && !(i.shortcut && matches!(key,Key::Character(s) if s.eq_ignore_ascii_case("f")))
+        {
+            if let Action::Control(id) = i.focus {
+                if let Some(field) = self.network.as_mut().and_then(|panel| panel.field(id)) {
+                    field.edit(key, i);
+                    return;
+                }
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if !self.menu && self.pending.is_none() && !i.shortcut && i.focus != Action::Control(SEARCH)

@@ -1,12 +1,15 @@
 //! Inspect the first active wired or wireless profile, matching Settings.
 //! Request only the display fields, never secrets or unrelated sections.
 mod hardware;
+mod link;
 use super::profile::{self, uuid, CHANGED, INVALID, UNAVAILABLE};
 use crate::{
     details::{Cell, Row, Snapshot},
     network::terse,
     probe,
 };
+pub(super) use link::Editor;
+pub use link::Link;
 const FIELDS: &str = concat!(
     "connection.id,connection.type,connection.uuid,connection.autoconnect,",
     "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,",
@@ -15,6 +18,7 @@ const FIELDS: &str = concat!(
     "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP4.DOMAIN,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS"
 );
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Profile {
     name: String,
     device: String,
@@ -61,7 +65,18 @@ pub(super) fn snapshot() -> Snapshot {
     };
     let data = profile::query(&profile.uuid, FIELDS, UNAVAILABLE)?;
     let mut rows = profile.rows(&data)?;
-    rows.extend(hardware::read(&profile)?);
+    if let Some(device) = hardware::read(&profile)? {
+        rows.extend(device);
+    } else {
+        // Keep the profile visible, but don't edit it without a
+        // second identity check against the actual device.
+        rows[0].detail = profile.device.into();
+        rows.push(Row {
+            title: "Hardware".into(),
+            state: "".into(),
+            detail: "Not reported".into(),
+        });
+    }
     Ok(rows)
 }
 
@@ -96,7 +111,9 @@ impl Profile {
         let mut rows = vec![Row {
             title: self.name.clone().into(),
             state: if wired { "Ethernet" } else { "Wi-Fi" }.into(),
-            detail: self.device.clone().into(),
+            detail: Link::parse(self, &fields)
+                .map(|link| Cell::Link(Box::new(link)))
+                .unwrap_or_else(|| self.device.clone().into()),
         }];
         let mut group = |label: &'static str,
                          key: &str,

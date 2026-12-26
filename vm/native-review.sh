@@ -139,8 +139,11 @@ checks cancellation and verifies rejection of stale changes. It needs
 no network connection or administrator access. VPN requests in the
 review use a private command fixture. It checks both directions and
 handles ambiguous profiles, missing fields and unconfirmed changes.
-In a live session, Save in Wi-Fi → Saved networks → Options modifies
-the stored network policy. Network → VPN can change actual routing.
+Details → Options checks MTU validation, MAC presets, cancel, a changed
+connection and readback. In a live session, Save in those options or
+Wi-Fi → Saved networks → Options modifies the stored network policy.
+Reconnect to use changed link settings. Network → VPN can change
+actual routing.
 
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,

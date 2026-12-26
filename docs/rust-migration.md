@@ -710,6 +710,25 @@ the new values. Older tools may return just the profile. Missing
 readings and zero speed or MTU show as **Not reported**. Link speed
 uses the rate from NetworkManager. It does not measure throughput.
 
+**Network → Details → Options** edits the saved Ethernet or Wi-Fi
+profile. Change automatic connection, enter an MTU from 576 to 9000
+or clear it for automatic sizing. Choose Keep current, Random or Stable
+for the cloned address, enter a unicast MAC address, or clear the field
+for the profile default. Existing permanent and per-SSID policies are
+preserved. Tab moves between controls. Left and Right move between
+presets and Space selects one. Escape cancels and F5 discards the draft
+and refreshes the profile.
+
+Options requires a second device identity check and supported profile
+values. Save rereads the selected connection, compares saved fields
+and addresses only the changed settings in one `nmcli connection modify`
+request by UUID. The command runs as the signed-in user. Settings
+checks the profile and device again before reporting success. A radio
+change or concurrent profile edit can still race the service call.
+Check any warning before retrying. The running interface stays up.
+Reconnect to use the new link parameters. Use full Settings if an
+administrator prompt or immediate reactivation is required.
+
 **Network → VPN** uses `finn-vpn list` to show VPN and WireGuard
 profiles. The integrated client checks NetworkManager's UUID, type,
 name, activity and connection state. A stable, unique match offers
@@ -738,6 +757,10 @@ device, keyboard and pointer paging, recovery and return navigation.
 Check the configured and live MTU separately, including the last
 page on a wireless link, a device with a new active profile and an
 older tool that lacks the requested device columns.
+Exercise invalid MTU input, clearing, cancel, keyboard selection, a
+replaced device, a concurrent edit, access refusal and a successful
+command that leaves the profile unchanged. The fixture rejects extra
+properties and the wrong UUID, even for profiles with the same name.
 VPN cases include transitional states, a replaced UUID, a conflicting
 Ethernet profile, a denied command, unchanged state and keyboard reversal
 on the second page. The test simulates both directions without a tunnel.
@@ -775,6 +798,24 @@ pairs matched across architectures. The full profile review produced
 emulated ARM64. All four runs and the extracted x86_64 release bundle
 recorded the same 117 commands. Verify negotiated rates, address changes
 and adapter removal on real devices.
+
+In separate compact runs with `nmcli` 1.52.1, the private service
+checked the connection UUID, stored the requested settings through
+`Update2` and signalled the change. Both Ethernet and Wi-Fi went
+through a preset, a custom address and a reset to defaults. Each
+architecture recorded the same 36 requests per profile. Without
+`Update2` the clients showed a failure, kept the old values and
+recovered after refresh. All 43 frame pairs matched across x86_64
+and emulated ARM64. Installed authorization, competing edits and the
+next connection still need testing.
+
+One Turkish 2× frame in the first full review still showed Next
+highlighted after the pointer had left. The difference was confined
+to the button. The review now compares the interior of visible paging
+buttons, away from text and focus rings, before accepting a frame.
+The previous highlight fails this check. After the change, all 240
+German 1× and Turkish 2× frame pairs matched. Both architectures
+and the extracted x86_64 review bundle issued the same 177 commands.
 
 **Network → Proxy** is available with `sdk-preferences`. Use Off or
 Manual, then Apply. The editor uses the existing `finn-proxy` helper
@@ -1339,7 +1380,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details and current link readings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU and MAC settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

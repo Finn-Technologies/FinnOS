@@ -5,10 +5,7 @@ use super::{
     profile,
     saved::{FIELDS, WIFI},
 };
-use crate::{
-    i18n::{self, Language},
-    probe,
-};
+use crate::i18n::{self, Language};
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
@@ -16,15 +13,14 @@ use finn_native::{
 };
 use std::{
     collections::BTreeMap,
-    process::Command,
     sync::mpsc::{self, Receiver},
-    time::Duration,
 };
 
 pub const OPEN: usize = 310;
 const CANCEL: usize = OPEN + 1;
-const SAVE: usize = OPEN + 2;
-const AUTO: usize = OPEN + 3;
+pub(super) const SAVE: usize = OPEN + 2;
+pub(super) const AUTO: usize = OPEN + 3;
+pub(super) const MAC_ROW: usize = FIRST + 6;
 const FIRST: usize = AUTO + 1;
 const SETTINGS: [&str; 4] = [
     "connection.autoconnect",
@@ -42,8 +38,6 @@ const LABELS: [[&str; 3]; 3] = [
     ["Automatic", "Metered", "Not metered"],
     ["Keep current", "Random", "Stable"],
 ];
-const FAILED: &str = "Could not change the saved network.";
-const UNCONFIRMED: &str = "Change unconfirmed. Refresh to check.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile(BTreeMap<String, String>);
@@ -103,7 +97,7 @@ impl Profile {
 
     fn reread(&self) -> Option<Self> {
         let id = &self.0["connection.uuid"];
-        let text = profile::query(id, FIELDS, FAILED).ok()?;
+        let text = profile::query(id, FIELDS, profile::FAILED).ok()?;
         Self::parse(&profile::fields(&text, id, self.name(), WIFI).ok()?)
     }
 
@@ -137,16 +131,7 @@ impl Profile {
 
     fn save(&self, draft: Draft) -> Result<(), &'static str> {
         let (args, next) = self.changes(draft);
-        if next == *self || self.reread().as_ref() != Some(self) {
-            return Err(profile::CHANGED);
-        }
-        let write = probe::bytes(Command::new("nmcli").args(args), Duration::from_secs(12));
-        let current = self.reread();
-        match (write, current) {
-            (Ok(_), Some(actual)) if actual == next => Ok(()),
-            (Err(_), Some(actual)) if actual == *self => Err(FAILED),
-            _ => Err(UNCONFIRMED),
-        }
+        profile::confirm(self, &next, args, || self.reread())
     }
 }
 
@@ -283,35 +268,53 @@ impl Editor {
                 );
             }
         }
-        let cell = (w - SP_2) / 2.;
-        i.button_enabled(
+        footer(
             f,
-            Area(x, 395., cell, 36.),
-            CANCEL,
-            labels.text("Cancel"),
-            false,
-            !busy,
+            i,
+            Area(x, 395., w, 36.),
+            busy,
+            self.draft != self.profile.choices(),
+            labels,
         );
-        let save = !busy && self.draft != self.profile.choices();
-        i.button_enabled(
+    }
+}
+
+pub(super) fn footer(
+    f: &mut Frame,
+    i: &mut Input,
+    Area(x, y, w, h): Area,
+    busy: bool,
+    changed: bool,
+    labels: Language,
+) {
+    let cell = (w - SP_2) / 2.;
+    i.button_enabled(
+        f,
+        Area(x, y, cell, h),
+        CANCEL,
+        labels.text("Cancel"),
+        false,
+        !busy,
+    );
+    let save = !busy && changed;
+    i.button_enabled(
+        f,
+        Area(x + cell + SP_2, y, cell, h),
+        SAVE,
+        labels.text("Save"),
+        save,
+        save,
+    );
+    if busy {
+        i18n::wrapped(
             f,
-            Area(x + cell + SP_2, 395., cell, 36.),
-            SAVE,
-            labels.text("Save"),
-            save,
-            save,
+            labels.text("Saving…"),
+            x + SP_3,
+            y + h + 20.,
+            LABEL,
+            w - SP_6,
+            WINDOW_HINT,
         );
-        if busy {
-            i18n::wrapped(
-                f,
-                labels.text("Saving…"),
-                start,
-                451.,
-                LABEL,
-                inner,
-                WINDOW_HINT,
-            );
-        }
     }
 }
 
