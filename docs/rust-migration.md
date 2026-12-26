@@ -1945,6 +1945,18 @@ devices with the installed compositor.
   capture pairs matched. Emulation skipped intermediate frames and a
   loaded ARM64 run took over a second to settle. Check presentation
   timing, real input methods and assistive technology on installed seats.
+
+  An expanding row could leave Select All highlighted after it moved away
+  from a stationary pointer. The menu now checks the current scaled bounds
+  and samples motion after the client paint. Moving within the same row
+  updates the pointer without repainting unchanged content. On each
+  architecture 12 moves within each of Cut, Copy and disabled Paste went
+  from 36 surface commits to zero. Each highlight change still produced
+  one commit. All 17 settled captures matched the previous build per
+  target. On the same private 800×500 Sway setup the median time from
+  requesting a transition to observing the final frame across four opens
+  and four closes went from 145 to 129 ms on x86_64 and 338 to 183 ms on
+  emulated ARM64. These small samples include input and capture overhead.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests bytes only on the shortcut or menu action, on a

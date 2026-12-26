@@ -1004,13 +1004,18 @@ impl<C: Client> App<C> {
         if self.menu.is_some() {
             self.input.ime.requested = None;
         }
+        let menu_cursor = self.menu.as_ref().map(edit::Menu::cursor);
         self.menu_motion.paint(
             self.menu.as_mut(),
             &mut f,
             w.get() as f32 / scale,
             h.get() as f32 / scale,
-            now,
         );
+        if let Some(menu) = &self.menu {
+            if menu_cursor != Some(menu.cursor()) {
+                win.set_cursor(menu.cursor());
+            }
+        }
         let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
         let (x, y) = content_point(self.cursor, self.fit);
@@ -1174,10 +1179,14 @@ impl<C: Client> ApplicationHandler for App<C> {
                 surface.cancel_paste();
             }
         }
-        let menu_handled = self.edit_event(&event, &win);
+        let menu_redraw = match self.edit_event(&event, &win) {
+            edit::Route::Consumed => return,
+            edit::Route::Redraw => true,
+            edit::Route::Forward => false,
+        };
         let i = &mut self.input;
         let redraw = match event {
-            _ if menu_handled => true,
+            _ if menu_redraw => true,
             WindowEvent::Ime(event) => {
                 let change = i.ime.event(i.visible_focus(), event);
                 match change {

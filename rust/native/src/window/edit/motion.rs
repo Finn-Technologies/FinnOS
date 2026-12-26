@@ -161,18 +161,13 @@ impl Motion {
         value
     }
 
-    pub fn paint(
-        &mut self,
-        menu: Option<&mut Menu>,
-        f: &mut Frame,
-        width: f32,
-        height: f32,
-        now: Instant,
-    ) {
+    pub fn paint(&mut self, menu: Option<&mut Menu>, f: &mut Frame, width: f32, height: f32) {
         if menu.is_none() && self.departing.is_none() {
             return;
         }
-        let visual = self.sample(now, f.theme.reduced);
+        // Sample after painting the client. On slower surfaces the
+        // transition may have ended while the background was rendering.
+        let visual = self.sample(Instant::now(), f.theme.reduced);
         if let Some(menu) = menu.or(self.departing.as_mut()) {
             menu.paint(f, width, height, visual);
         }
@@ -181,7 +176,7 @@ impl Motion {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::menu;
+    use super::super::{tests::menu, ElementState, MouseButton};
     use super::*;
 
     #[test]
@@ -255,6 +250,31 @@ mod tests {
         motion.open(start);
         motion.close(menu(false, true), start);
         assert!(!motion.active() && motion.departing.is_none());
+    }
+
+    #[test]
+    fn a_stationary_pointer_tracks_the_row_while_the_card_expands() {
+        let mut renderer = crate::Renderer::new().unwrap();
+        let mut frame = renderer
+            .frame(360, 480, 1., crate::Theme::default())
+            .unwrap();
+        let mut m = menu(true, true);
+        m.paint(
+            &mut frame,
+            360.,
+            480.,
+            Visual {
+                opacity: 0.5,
+                zoom: 0.96,
+            },
+        );
+        let a = m.bounds.unwrap();
+        let position = (a.0 + 20., a.1 + 110.);
+        m.mouse(position, MouseButton::Left, ElementState::Pressed);
+        assert_eq!(m.activate(), Some(3));
+        m.paint(&mut frame, 360., 480., Visual::SHOWN);
+        assert_eq!(m.at(position), None);
+        assert_eq!(m.activate(), None);
     }
 
     #[test]

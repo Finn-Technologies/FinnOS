@@ -45,7 +45,7 @@ pub(super) struct Menu {
     bounds: Option<Area>,
     zoom: f32,
     enabled: [bool; 4],
-    hover: Option<usize>,
+    pointer: Option<(f32, f32)>,
     pressed: Option<usize>,
     keyboard: Option<usize>,
 }
@@ -59,7 +59,7 @@ impl Menu {
             bounds: None,
             zoom: 1.,
             enabled: [selection, selection, offer, field.filled],
-            hover: None,
+            pointer: None,
             pressed: None,
             keyboard: None,
         }
@@ -69,9 +69,13 @@ impl Menu {
         if self.enabled[2] == available {
             return false;
         }
+        // An owner change must not arm Paste under a stationary pointer.
+        if self.pointer.and_then(|p| self.row_at(p)) == Some(2) {
+            self.pointer = None;
+        }
         self.enabled[2] = available;
         if !available {
-            for current in [&mut self.hover, &mut self.pressed, &mut self.keyboard] {
+            for current in [&mut self.pressed, &mut self.keyboard] {
                 if *current == Some(2) {
                     *current = None;
                 }
@@ -89,10 +93,19 @@ impl Menu {
         )
     }
 
-    fn at(&self, (x, y): (f32, f32)) -> Option<usize> {
+    fn row_at(&self, (x, y): (f32, f32)) -> Option<usize> {
         let bounds = self.bounds?;
         let (x, y) = self.unscaled(bounds, (x, y));
-        (0..4).find(|&idx| self.enabled[idx] && Self::row(bounds, idx).contains(x, y))
+        (0..4).find(|&idx| Self::row(bounds, idx).contains(x, y))
+    }
+
+    fn at(&self, pos: (f32, f32)) -> Option<usize> {
+        self.row_at(pos).filter(|&idx| self.enabled[idx])
+    }
+
+    fn hover(&self) -> Option<usize> {
+        // A reveal can move a row across the pointer without a motion event.
+        self.pointer.and_then(|p| self.at(p))
     }
 
     fn unscaled(&self, bounds: Area, (x, y): (f32, f32)) -> (f32, f32) {
@@ -103,7 +116,7 @@ impl Menu {
     }
 
     fn step(&mut self, forward: bool) {
-        self.hover = None;
+        self.pointer = None;
         self.pressed = None;
         let mut index = self.keyboard.unwrap_or(if forward { 3 } else { 0 });
         for _ in 0..4 {
@@ -119,12 +132,16 @@ impl Menu {
         // Never turn Return into an implicit Cut if the selection offer
         // disappears while Paste is highlighted.
         self.keyboard
-            .or(self.hover)
+            .or_else(|| self.hover())
             .filter(|&index| self.enabled[index])
     }
 
+    fn highlight(&self) -> Option<(usize, bool)> {
+        self.activate().map(|row| (row, self.pressed == Some(row)))
+    }
+
     pub(super) fn cursor(&self) -> CursorIcon {
-        if self.hover.is_some() {
+        if self.hover().is_some() {
             CursorIcon::Pointer
         } else {
             CursorIcon::Default
@@ -175,12 +192,12 @@ impl Menu {
             HAIR_SOFT,
             None,
         );
+        let highlight = self.highlight();
         for (idx, label) in names.iter().enumerate() {
             let row = Self::row(area, idx);
-            let hot = self.hover == Some(idx) || self.keyboard == Some(idx);
             let enabled = self.enabled[idx];
-            if enabled && hot {
-                let color = if self.pressed == Some(idx) {
+            if let Some((_, pressed)) = highlight.filter(|(n, _)| *n == idx) {
+                let color = if pressed {
                     f.theme.focus().scale_alpha(0.16)
                 } else {
                     INK.scale_alpha(if f.theme.dark { 0.08 } else { 0.06 })
@@ -222,7 +239,8 @@ impl Menu {
             return Response::Stay;
         };
         self.keyboard = None;
-        self.hover = self.at(at);
+        self.pointer = Some(at);
+        let hover = self.hover();
         let (x, y) = self.unscaled(bounds, at);
         if state == ElementState::Pressed && !bounds.contains(x, y) {
             return Response::Close;
@@ -232,9 +250,9 @@ impl Menu {
             return Response::Stay;
         }
         match state {
-            ElementState::Pressed => self.pressed = self.hover,
+            ElementState::Pressed => self.pressed = hover,
             ElementState::Released => {
-                if let Some(index) = self.pressed.take().filter(|&n| Some(n) == self.hover) {
+                if let Some(index) = self.pressed.take().filter(|&n| Some(n) == hover) {
                     return Response::Invoke(index);
                 }
             }
@@ -282,18 +300,18 @@ impl<C: Client> App<C> {
         self.menu.as_mut().is_some_and(|m| m.offer(can_paste))
     }
 
-    fn open_menu(&mut self, win: &Window, cursor: Option<(f32, f32)>) -> bool {
+    fn open_menu(&mut self, win: &Window, cursor: Option<(f32, f32)>) -> Route {
         let i = &self.input;
         if i.inactive
             || i.pressed != Action::None
             || i.sliding.is_some()
             || i.fields.dragging.is_some()
         {
-            return false;
+            return Route::Forward;
         }
         let target = cursor.map_or(i.focus, |(x, y)| i.hit(x, y));
         let Some(field) = i.fields.editor(target) else {
-            return false;
+            return Route::Forward;
         };
         let area = field.area;
         let anchor = cursor.unwrap_or((area.0 + SP_3, area.1 + area.3));
@@ -307,12 +325,12 @@ impl<C: Client> App<C> {
         win.set_cursor(CursorIcon::Default);
         self.menu = Some(Menu::new(field, anchor, available, i.can_copy()));
         self.menu_motion.open(Instant::now());
-        true
+        Route::Redraw
     }
 
     /// Route only input events through the open menu. Lifecycle events
     /// still reach the normal resize, focus, redraw and close handlers.
-    pub(super) fn edit_event(&mut self, event: &WindowEvent, win: &Window) -> bool {
+    pub(super) fn edit_event(&mut self, event: &WindowEvent, win: &Window) -> Route {
         let cursor = content_point(self.cursor, self.fit);
         if matches!(
             event,
@@ -325,7 +343,7 @@ impl<C: Client> App<C> {
             if self.menu.take().is_some() {
                 win.set_cursor(CursorIcon::Default);
             }
-            return false;
+            return Route::Forward;
         }
         if self.menu.is_none() {
             return match event {
@@ -343,24 +361,25 @@ impl<C: Client> App<C> {
                 {
                     self.open_menu(win, None)
                 }
-                _ => false,
+                _ => Route::Forward,
             };
         }
         let Some(menu) = self.menu.as_mut() else {
-            return false;
+            return Route::Forward;
         };
         let previous_cursor = menu.cursor();
+        let previous_highlight = menu.highlight();
         let response = match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
                 self.cursor = (p.x, p.y);
-                menu.hover = menu.at(content_point(self.cursor, self.fit));
+                menu.pointer = Some(content_point(self.cursor, self.fit));
                 menu.keyboard = None;
                 Response::Stay
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = (-1., -1.);
-                menu.hover = None;
+                menu.pointer = None;
                 menu.pressed = None;
                 Response::Stay
             }
@@ -371,7 +390,7 @@ impl<C: Client> App<C> {
             WindowEvent::MouseWheel { .. } => Response::Close,
             // The IME is disconnected for the duration of the menu.
             WindowEvent::Ime(_) => Response::Stay,
-            _ => return false,
+            _ => return Route::Forward,
         };
         let next_cursor = if response == Response::Stay {
             menu.cursor()
@@ -382,10 +401,14 @@ impl<C: Client> App<C> {
             win.set_cursor(next_cursor);
         }
         if response == Response::Stay {
-            return true;
+            return if previous_highlight == menu.highlight() {
+                Route::Consumed
+            } else {
+                Route::Redraw
+            };
         }
         let Some(menu) = self.menu.take() else {
-            return true;
+            return Route::Consumed;
         };
         let field = menu.field;
         self.menu_motion.close(menu, Instant::now());
@@ -393,7 +416,7 @@ impl<C: Client> App<C> {
             if self.input.fields.editor(self.input.visible_focus()) != Some(field)
                 || (index == 2 && !self.text_offered())
             {
-                return true;
+                return Route::Redraw;
             }
             // Use the client's existing command path, including form
             // validation, selection ownership and paste limits. Restore
@@ -405,8 +428,14 @@ impl<C: Client> App<C> {
             self.client.key(&Key::Character(SHORTCUTS[index].into()), i);
             (i.shortcut, i.shift) = modifiers;
         }
-        true
+        Route::Redraw
     }
+}
+
+pub(super) enum Route {
+    Forward,
+    Consumed,
+    Redraw,
 }
 
 impl Menu {
@@ -500,6 +529,30 @@ mod tests {
         assert!(m.offer(false));
         assert!(m.offer(true));
         assert_eq!(m.mouse((20., 80.), Left, Released), Stay);
+    }
+
+    #[test]
+    fn highlights_only_change_for_visible_state_and_never_rearm_paste() {
+        let mut m = menu(false, true);
+        for x in [20., 34., 100.] {
+            m.pointer = Some((x, 20.));
+            assert_eq!(m.highlight(), Some((0, false)));
+        }
+        m.mouse((100., 20.), Left, Pressed);
+        assert_eq!(m.highlight(), Some((0, true)));
+        m.pointer = Some((100., 50.));
+        assert_eq!(m.highlight(), Some((1, false)));
+        assert_eq!(m.mouse((100., 50.), Left, Released), Stay);
+        assert_eq!(m.highlight(), Some((1, false)));
+        m.pointer = Some((100., 80.));
+        assert_eq!(m.highlight(), None);
+        m.offer(true);
+        assert_eq!(m.highlight(), None);
+        m.pointer = Some((101., 80.));
+        assert_eq!(m.highlight(), Some((2, false)));
+        m.offer(false);
+        m.offer(true);
+        assert_eq!(m.activate(), None);
     }
 
     #[test]
