@@ -57,7 +57,7 @@ impl Frame<'_> {
         // original hit box. Separate a primary fill from a matching ring
         // with the same contrasting ink as its label.
         let Area(x, y, w, h) = area;
-        let ring = super::contrast::ring(self.theme.focus(), self.theme.dark);
+        let ring = self.theme.focus_ring();
         let mut stroke = |outset: f32, width: f32, color: Pair| {
             let outline = Area(x - outset, y - outset, w + 2. * outset, h + 2. * outset);
             let mut paint = Paint::default();
@@ -860,9 +860,12 @@ struct App<C> {
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub fn run(title: &'static str, client: impl Client) -> Result<()> {
     let now = Instant::now();
+    let (theme, avatar) = Theme::sample();
+    let mut renderer = Renderer::new()?;
+    renderer.set_avatar(avatar);
     let mut app = App {
         client,
-        renderer: Renderer::new()?,
+        renderer,
         input: Input::default(),
         title,
         window: None,
@@ -874,7 +877,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         cursor: (-1., -1.),
         scroll: PageScroll::default(),
         modified: false,
-        theme: Theme::load(),
+        theme,
         scheduler: FrameScheduler::new(now),
         error: None,
     };
@@ -1062,7 +1065,8 @@ impl<C: Client> ApplicationHandler for App<C> {
         let polled = (due || self.client.work_pending()) && self.client.poll();
         if due || polled {
             self.scheduler.next_check = now + POLL_INTERVAL;
-            let theme = Theme::load();
+            let (theme, avatar) = Theme::sample();
+            let avatar_changed = self.renderer.set_avatar(avatar);
             let theme_changed = theme != self.theme;
             if theme_changed {
                 self.theme = theme;
@@ -1079,7 +1083,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                     .window
                     .as_ref()
                     .is_some_and(|win| OutputMode::read(win) != self.input.output_mode);
-            if polled || theme_changed || output_changed {
+            if polled || theme_changed || avatar_changed || output_changed {
                 if let Some(w) = self.window.clone() {
                     if let Some(title) = self.client.window_title().filter(|&s| s != self.title) {
                         self.title = title;

@@ -1373,11 +1373,37 @@ installed system.
 
 General → Users (`--page=users`) lists local and managed accounts. The
 list uses the system account parser, applies stricter host UID limits and
-omits service accounts and the unused bootstrap account. It shows initials
-from the displayed name and marks a unique match for the effective UID.
+omits service accounts and the unused bootstrap account. It marks a
+unique match for the effective UID and derives other users' initials
+from their displayed names.
 “Admin group” means primary or supplementary group membership only.
-The review client reads neither password state nor private home directories.
-Editing, password changes and effective permissions stay in full Settings.
+The review client never reads password state or other users' home
+directories. Account changes and effective permissions stay in full Settings.
+
+With the integrated SDK the signed-in account shows **Avatar color**.
+Click a swatch to save immediately. Left, Right, Home and End preview
+the name without saving. Space or Enter applies the focused choice.
+The outer focus ring and the saved selection are separate. An ambiguous
+or missing account has no palette. The pinned SDK keeps the initials.
+Settings only updates `avatar_color` in the user's settings file. The
+card and Users sidebar badge share the SDK's profile artwork and follow
+live changes. Unknown IDs fall back to blue.
+
+Run `python3 rust/native/avatar_presets.py --check` to compare the
+exportable palette with `FinnThemeManager::avatarPresets`. The visual
+reference was the existing Qt Users page with Indigo selected, rendered
+offscreen on Linux at 800×500 on x86_64 and emulated ARM64.
+On both targets the light 40×40 Indigo portrait under headless Sway
+differed from that reference by less than two intensity levels on
+average per RGB channel. The center pixels of the eight 18-pixel
+swatches differed by at most three levels per channel. This comparison
+covers those regions only.
+Use a visible unprivileged login and run
+`python3 tests/check-native-wayland.py BIN_DIR build/avatars --avatar-fixture .`.
+Repeat with a fresh directory and `--dark --scale 2`. This test uses a
+temporary home, samples the avatar and swatches in memory and stores
+only color samples. It also checks keyboard focus, external changes,
+private file mode and a refused save through a symbolic link.
 
 F5 rereads the list. The broker check verifies Refresh and the full
 Settings handoff without keeping screenshots of the account list.

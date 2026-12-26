@@ -346,9 +346,21 @@ impl List {
         true
     }
 
+    fn account_palette(&self) -> bool {
+        cfg!(feature = "sdk-preferences")
+            && matches!(&self.data, Some(Ok(rows)) if rows.first().is_some_and(|row| row.state == Cell::CurrentUser))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn avatar_visible(&self) -> bool {
+        self.offset == 0 && !self.pending() && self.account_palette()
+    }
+
     fn page_size(&self) -> usize {
         if self.summary.is_some() {
             2
+        } else if self.account_palette() {
+            PAGE - 1
         } else {
             PAGE
         }
@@ -499,7 +511,15 @@ impl List {
                     .take(self.page_size())
                     .enumerate()
                 {
-                    let y = top + 60. * n as f32;
+                    #[cfg(feature = "sdk-preferences")]
+                    if self.avatar_visible() && n == 0 {
+                        f.card(Area(x, top, w, 114.), false);
+                        draw(f, &row.visible(labels), Area(x, top, w, 54.));
+                        crate::users::avatar::paint(f, i, Area(x, top + 54., w, 60.), busy, labels);
+                        continue;
+                    }
+                    let slot = n + usize::from(self.offset == 0 && self.account_palette());
+                    let y = top + 60. * slot as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
                     if matches!(self.source.read, Reader::Radio(Kind::Wifi))
@@ -694,6 +714,77 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn only_the_signed_in_row_gets_avatar_controls() {
+        use crate::users;
+        let mut list = List::new(users::SOURCE);
+        let mut renderer = Renderer::new().unwrap();
+        let mut rows = (0..7)
+            .map(|n| Row {
+                title: format!("Review User {n}").into(),
+                state: "".into(),
+                detail: format!("user{n}").into(),
+            })
+            .collect::<Vec<_>>();
+        // Even a row displaying the identical label is not a current UID.
+        rows[0].state = "You".into();
+        list.data = Some(Ok(rows));
+        assert!(!list.avatar_visible());
+        assert_eq!(list.page_size(), 4);
+        list.data.as_mut().unwrap().as_mut().unwrap()[0].state = Cell::CurrentUser;
+        assert!(list.avatar_visible());
+        assert_eq!(list.page_size(), 3);
+        for (width, first, step, center) in [(360., 43.5, 39., 158.), (550., 286., 32., 148.)] {
+            for (scale, dark, language) in [
+                (1., false, Language::English),
+                (1.5, true, Language::German),
+                (2., false, Language::Turkish),
+            ] {
+                let mut paint = |list: &mut List, busy| {
+                    let mut f = renderer
+                        .frame(
+                            (width * scale) as u32,
+                            (480. * scale) as u32,
+                            scale,
+                            Theme {
+                                dark,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    let mut i = Input::default();
+                    list.paint_with(&mut f, &mut i, (0., width), busy, language, users::paint);
+                    i
+                };
+                let active = paint(&mut list, false);
+                let pending = paint(&mut list, true);
+                list.key(NamedKey::PageDown);
+                assert!(!list.avatar_visible());
+                assert_eq!(list.offset, 3);
+                let next = paint(&mut list, false);
+                for (n, expected) in finn_native::Avatar::CHOICES.iter().enumerate() {
+                    let x = first + step * n as f32;
+                    let Action::Control(id) = active.hit(x, center) else {
+                        panic!("Missing avatar {n}")
+                    };
+                    assert_eq!(users::avatar::choice(id), Some(*expected));
+                    assert_eq!(next.hit(x, center), Action::None);
+                    assert_eq!(pending.hit(x, center), Action::None);
+                }
+                assert_eq!(active.hit(width - 50., 326.), Action::Control(REFRESH));
+                list.activate(NEXT);
+                assert_eq!(list.offset, 6);
+                list.key(NamedKey::PageUp);
+                list.key(NamedKey::PageUp);
+                assert!(list.avatar_visible());
+            }
+        }
+        let (_tx, rx) = mpsc::channel();
+        list.pending = Some(rx);
+        assert!(!list.avatar_visible());
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

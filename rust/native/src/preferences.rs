@@ -62,6 +62,12 @@ fn settings() -> io::Result<String> {
     effective(read(&location()?)?, Some(system()))
 }
 
+pub(super) fn save_avatar(id: &'static str) -> io::Result<()> {
+    update(&location()?, Some(system()), |_| {
+        Ok(vec![("avatar_color", id.to_owned())])
+    })
+}
+
 impl Preference {
     pub fn save(self) -> io::Result<()> {
         self.write_to(&location()?)

@@ -233,6 +233,12 @@ motion, the saved values, live repaint and keyboard traversal. On a
 narrow screen check both rows of swatches, the dot on the saved color
 and the focus ring on the current choice. Use Left and Right followed
 by Space to change the scheme and motion.
+With a unique visible login account, run
+`python3 check-native-wayland.py bin avatars --avatar-fixture /path/to/FinnOS`.
+It exercises the eight Users colors, keyboard navigation, live changes
+and a refused save in a temporary home. Only color samples are saved.
+On a tall window check that the Users badge and account picture update
+together. Repeat in a fresh directory with `--dark --scale 2`.
 Use `python3 check-native-wayland.py bin schedules --schedule-editor`
 to check entry, validation, saving and stale changes in a temporary home.
 Checking the Eye Care tint requires an installed compositor and display.

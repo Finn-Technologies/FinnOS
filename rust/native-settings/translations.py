@@ -184,6 +184,13 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Avatar color": ("Avatarfarbe", "Avatar rengi"),
+    "Indigo": ("Indigo", "Çivit mavisi"),
+    "Mint": ("Mintgrün", "Nane yeşili"),
+    "Amber": ("Bernstein", "Kehribar"),
+    "Coral": ("Koralle", "Mercan"),
+    "Teal": ("Petrol", "Deniz yeşili"),
+    "Slate": ("Schiefergrau", "Arduvaz"),
     "Wi-Fi devices": ("WLAN-Geräte", "Wi-Fi aygıtları"),
     "Back to saved network": ("Zurück zum gespeicherten Netzwerk", "Kayıtlı ağa dön"),
     "Another connection is active": ("Andere Verbindung aktiv", "Başka bir bağlantı etkin"),

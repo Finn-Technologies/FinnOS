@@ -3495,6 +3495,105 @@ else:
     print("Verified backlight selection, steps, paging, hotplug, stale state, refusal and readback")
 
 
+def avatar_fixture(client, desktop, env, root, source, dark, pause, changed):
+    """Only sample the avatar and palette. Never retain an account list."""
+    from PIL import Image
+
+    theme = (source / "src/ui/finn/theme.cpp").read_text(encoding="utf-8")
+    body = theme.split("static const QVector<AvatarPreset> kPresets = {", 1)[1].split("};", 1)[0]
+    colors = []
+    for line in body.strip().splitlines():
+        name = re.search(r'QStringLiteral\("([a-z]+)"\)', line)[1]
+        rgb = [int(c, 16) for c in re.findall(r"0x([A-Fa-f0-9]{2})", line)]
+        if len(rgb) != 6:
+            raise RuntimeError("Review the avatar gradient format")
+        colors.append((name, rgb[:3], rgb[3:]))
+    if len(colors) != 8 or len({c[0] for c in colors}) != 8:
+        raise RuntimeError("Review changed avatar choices")
+    centers = [776 + 32 * n for n in range(8)]
+    prefs = root / ".config/finn/settings"
+    keep = (f"dark={int(dark)}\nreduced_motion=1\ndark_schedule=0\n"
+            "accent=#314159\n# keep\nunrelated=retained\n")
+    prefs.write_text("avatar_color=pink\n" + keep + "avatar_color=indigo\n")
+    results = []
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def observe(n, label, extra=None):
+        name, top, bottom = colors[n]
+        # Check exposed gradient above the silhouette. Average over adjacent
+        # pixels to tolerate the compositor's JPEG and 2x downsampling.
+        expected = [round(a * .9 + b * .1) for a, b in zip(top, bottom)]
+        data = None
+
+        def presented():
+            nonlocal data
+            data = desktop.screenshot()
+            if extra and not extra(data):
+                return False
+            with Image.open(io.BytesIO(data)) as image:
+                rgb = image.convert("RGB")
+                sample = rgb.crop((527, 240, 533, 243)).resize((1, 1)).getpixel((0, 0))
+                if max(abs(a-b) for a, b in zip(expected, sample)) > 14:
+                    return False
+                for x, (_, hi, lo) in zip(centers, colors):
+                    actual = rgb.getpixel((x, 314))
+                    if max(abs((a+b)/2 - c) for a, b, c in zip(hi, lo, actual)) > 19:
+                        return False
+                results.append([label, name, list(sample)])
+                return True
+
+        wait_until(presented, f"Missing {name} avatar at {label}. Use a unique visible login account.")
+        return data
+
+    def save(n, action, label):
+        desktop.form_action(action)
+        expected = keep + f"avatar_color={colors[n][0]}\n"
+        wait_until(lambda: prefs.read_text() == expected, f"Incorrect avatar save at {label}")
+        if prefs.stat().st_mode & 0o777 != 0o600:
+            raise RuntimeError("Saved avatar preferences are not private")
+        pause(.25)
+        return observe(n, label)
+
+    with process([client, "--page=users"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(.6)
+        observe(1, "existing")
+        for n, x in enumerate(centers):
+            previous = save(n, click(x, 314), f"click-{n}")
+        active = len(centers) - 1
+        for move, n, confirm in [("Home", 0, "Space"), ("End", 7, "Enter"),
+                                 ("Left", 6, "Space"), ("Right", 7, "Enter")]:
+            before = prefs.read_bytes()
+            desktop.form_action(key(move))
+            pause(.25)
+            x = centers[n]
+            observe(active, f"focus-{move}", changed(previous, (x-15, 299, x+15, 329), 2))
+            if prefs.read_bytes() != before:
+                raise RuntimeError("Moving avatar focus changed a preference")
+            previous = save(n, key(confirm), f"key-{move}")
+            active = n
+        prefs.write_text(keep + "avatar_color=mint\n")
+        observe(2, "external")
+        desktop.form_action(key("F5"))
+        pause(.5)
+        observe(2, "refresh")
+
+        # An existing symlink must fail without touching the target.
+        target = root / "original-settings"
+        prefs.rename(target)
+        prefs.symlink_to(target)
+        desktop.form_action(click(centers[4], 314))
+        observe(2, "refusal", form_error)
+        if not prefs.is_symlink() or target.read_text() != keep + "avatar_color=mint\n":
+            raise RuntimeError("Avatar save followed or overwrote a link")
+        if settings.poll() is not None:
+            raise RuntimeError("Settings closed during the avatar review")
+    (desktop.destination / "avatar-samples.json").write_text(json.dumps(results, indent=2))
+    print("Verified eight avatars, focus, live changes, private file mode and refusal")
+
+
 def accent_fixture(client, desktop, env, root, source, dark, pause, changed):
     """Check the installed model and FinnUI colors against actual preference saves."""
     from PIL import Image
@@ -3668,7 +3767,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False, hostname=False, keyboard=False, scan=False, devices=False):
+           addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3707,6 +3806,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if avatars:
+            return avatar_fixture(bin_dir / "finn-settings-native", desktop, env, root,
+                                  avatars, dark, pause, changed)
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
@@ -3917,6 +4019,8 @@ if __name__ == "__main__":
                         help="test explicit Wi-Fi requests against a private command fixture")
     parser.add_argument("--wifi-devices", action="store_true",
                         help="test saved Wi-Fi connections with isolated nmcli and busctl fixtures")
+    parser.add_argument("--avatar-fixture", type=Path, metavar="FINNOS",
+                        help="check Users colors against a FinnOS checkout without saving account images")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3937,7 +4041,7 @@ if __name__ == "__main__":
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
-                     args.keyboard_brightness, args.wifi_scan, args.wifi_devices))) > 1:
+                     args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3956,4 +4060,5 @@ if __name__ == "__main__":
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
-                   args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices)
+                   args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
+                   args.avatar_fixture)

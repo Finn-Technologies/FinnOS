@@ -663,7 +663,8 @@ impl Client for Settings {
         // Restore the control on completion unless focus has moved away.
         if self.pending.is_none() {
             if let Some(id) = self.appearance_focus.take() {
-                if self.page == APPEARANCE && !self.menu && i.focus == Action::None {
+                if matches!(self.page, APPEARANCE | USERS) && !self.menu && i.focus == Action::None
+                {
                     i.focus = Action::Control(id);
                 }
             }
@@ -1141,6 +1142,16 @@ impl Client for Settings {
             i.focus = Action::Control(SEARCH);
             return;
         }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == USERS && self.pending.is_none() && !self.menu {
+            if let Some(avatar) = users::avatar::choice(id) {
+                if self.list().is_some_and(|list| list.avatar_visible()) {
+                    self.appearance_focus = (i.focus == Action::Control(id)).then_some(id);
+                    self.save_appearance(move || avatar.save());
+                }
+                return;
+            }
+        }
         if id > MENU && id != details::MORE && self.pending.is_none() {
             if let Some(list) = self.list() {
                 list.activate(id);
@@ -1428,6 +1439,17 @@ impl Client for Settings {
                     }
                     _ if editor.key(key, i) => return,
                     _ => {}
+                }
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == USERS && !self.menu && self.pending.is_none() && !i.shortcut {
+            if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+                if users::avatar::navigate(*k, i) {
+                    return;
+                }
+                if *k == NamedKey::Space && users::avatar::choice(id).is_some() {
+                    return self.activate(id, i);
                 }
             }
         }

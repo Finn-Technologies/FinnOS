@@ -1,4 +1,6 @@
 //! Public account information only. Management stays in the installed app.
+#[cfg(feature = "sdk-preferences")]
+pub mod avatar;
 use crate::details::{Cell, Row, Source, Visible};
 use finn_native::{tokens::*, Area, Frame};
 use finn_system::accounts::{
@@ -107,13 +109,17 @@ fn rows(
             if a.is_primary {
                 parts.push("Primary");
             }
-            let state = if current { "You" } else { "" };
+            let state = if current {
+                Cell::CurrentUser
+            } else {
+                Cell::Label("")
+            };
             let detail = std::iter::once(Cell::Literal(a.username))
                 .chain(parts.into_iter().map(Cell::Label))
                 .collect();
             Some(Row {
                 title: title.into(),
-                state: state.into(),
+                state,
                 detail: Cell::Joined(" · ", detail),
             })
         })
@@ -129,7 +135,7 @@ fn monogram(name: &str) -> String {
         .collect()
 }
 
-pub fn paint(f: &mut Frame, row: &Visible, Area(x, y, w, _): Area) {
+fn initials(f: &mut Frame, row: &Visible, x: f32, y: f32) {
     // Keep other users' profile directories private. The monogram is
     // derived from the displayed name, independent of any avatar file.
     let text = monogram(&row.title);
@@ -141,6 +147,17 @@ pub fn paint(f: &mut Frame, row: &Visible, Area(x, y, w, _): Area) {
         None,
     );
     f.label(&text, x + 28. - mw * 0.5, y + 27., BODY, 36., WINDOW_INK);
+}
+
+pub fn paint(f: &mut Frame, row: &Visible, Area(x, y, w, _): Area) {
+    #[cfg(feature = "sdk-preferences")]
+    if !row.state.is_empty() {
+        f.profile(x + 8., y + 7., 40.);
+    } else {
+        initials(f, row, x, y);
+    }
+    #[cfg(not(feature = "sdk-preferences"))]
+    initials(f, row, x, y);
     let mut width = w - 68.;
     if !row.state.is_empty() {
         let sw = f.measure(&row.state, LABEL).ceil();

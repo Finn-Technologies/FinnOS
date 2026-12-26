@@ -1,5 +1,7 @@
 //! Logical-pixel controls for CPU-rendered FinnOS clients.
 #![deny(unsafe_code)]
+mod avatar;
+pub use avatar::Avatar;
 pub mod compatibility;
 mod contrast;
 mod emoji;
@@ -80,11 +82,16 @@ pub struct Theme {
 }
 impl Theme {
     pub fn load() -> Self {
+        Self::sample().0
+    }
+    fn sample() -> (Self, Avatar) {
         let user = preferences::user_path();
+        let mut avatar = Avatar::default();
         let sources = [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
             .into_iter()
             .flatten()
-            .filter_map(|p| std::fs::read_to_string(p).ok());
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .inspect(|text| avatar = Avatar::parse(text));
         let mut theme = Self::from_sources(sources, schedule::local_minute);
         if matches!(
             std::env::var("FINN_REDUCED_MOTION").as_deref(),
@@ -95,7 +102,7 @@ impl Theme {
         ) {
             theme.reduced = true;
         }
-        theme
+        (theme, avatar)
     }
     fn from_sources(
         sources: impl IntoIterator<Item = impl AsRef<str>>,
@@ -142,6 +149,10 @@ impl Theme {
         };
         let [a, r, g, b] = p.channel(self.dark).to_be_bytes();
         Color::from_rgba8(r, g, b, a)
+    }
+    /// Use the SDK's contrasting outline for custom controls as well.
+    pub fn focus_ring(self) -> Pair {
+        contrast::ring(self.focus(), self.dark)
     }
     pub fn focus(self) -> Pair {
         let accent = self.accent.map_or(ACCENT, |v| Pair(v, v));
@@ -200,6 +211,7 @@ impl OutlineBuilder for Outline {
 
 pub struct Renderer {
     face: Face<'static>,
+    avatar: Avatar,
     icons: HashMap<&'static str, usvg::Tree>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
     emoji: emoji::Cache,
@@ -242,7 +254,7 @@ impl Renderer {
                 "Language",
                 include_bytes!("../../ui/icons/language-skill.svg"),
             ),
-            ("Profile", include_bytes!("../../ui/icons/pfp.svg")),
+            ("Profile", avatar::PROFILE.as_bytes()),
             ("Power", include_bytes!("../../ui/icons/power.svg")),
             (
                 "Intelligence",
@@ -256,6 +268,7 @@ impl Renderer {
         }
         Ok(Self {
             face,
+            avatar: Avatar::default(),
             icons,
             glyphs: HashMap::new(),
             emoji: emoji::Cache::default(),
