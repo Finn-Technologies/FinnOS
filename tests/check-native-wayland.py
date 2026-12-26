@@ -3013,7 +3013,7 @@ def display_modes(client, desktop, env, root, dark, pause, changed):
     print("Verified private display requests, paging, cancellation, removal, stale data and readback")
 
 
-def brightness_fixture(client, desktop, env, root, pause):
+def brightness_fixture(client, desktop, env, root, pause, keyboard=False):
     """Exercise a multi-panel inventory with a private helper and no host devices."""
     from PIL import Image
 
@@ -3023,6 +3023,12 @@ def brightness_fixture(client, desktop, env, root, pause):
     mode = directory / "mode"
     log = directory / "calls"
     expected = {f"panel-{n}": [n * 120, 1200] for n in range(1, 6)}
+    group = "leds" if keyboard else "backlight"
+    (directory / "class").write_text(group)
+    if keyboard:
+        expected = {"apple::kbd_backlight": [1, 1], "kbd_backlight": [1, 3],
+                    "usb::kbd_backlight": [10, 100], "input4::capslock": [1, 1],
+                    "input4::numlock": [0, 1], "wlan0": [2, 255], "notkbd_backlight": [0, 1]}
     state.write_text(json.dumps(expected))
     mode.write_text("normal")
     log.touch()
@@ -3036,12 +3042,15 @@ mode = (root / "mode").read_text()
 args = sys.argv[1:]
 with (root / "calls").open("a") as f:
     print(" ".join(args), file=f)
-if args == ["--class=backlight", "--machine-readable", "--list"]:
+group = (root / "class").read_text()
+selector = "--class=" + group
+if args == [selector, "--machine-readable", "--list"]:
     for name, (value, limit) in reversed(list(levels.items())):
-        print(f"{name},backlight,{value},{round(value * 100 / limit)}%,{limit}")
-elif len(args) == 5 and args[0] == "--class=backlight" and args[2:4] == ["--quiet", "set"]:
+        print(f"{name},{group},{value},{round(value * 100 / limit)}%,{limit}")
+elif len(args) == 5 and args[0] == selector and args[2:4] == ["--quiet", "set"]:
     name = args[1].removeprefix("--device=")
-    if mode == "denied" or name not in levels or not 1 <= int(args[4]) <= levels[name][1]:
+    minimum = 0 if group == "leds" else 1
+    if mode == "denied" or name not in levels or not minimum <= int(args[4]) <= levels[name][1]:
         sys.exit(1)
     if mode != "ignored":
         levels[name][0] = int(args[4])
@@ -3062,6 +3071,8 @@ else:
             low, high = frame.crop((x, y, x + 92, y + 22)).getextrema()
             return high - low > 80
 
+        if keyboard and count < 0:
+            return ink(899, 482) and ink(623, 482) == (count == -1)
         if count == -1:
             return ink(922, 575)
         rows = [ink(512, 293 + n * 65) for n in range(4)]
@@ -3079,17 +3090,52 @@ else:
         desktop.act(action, away)
         if target:
             device, raw = target
-            commands.append(f"--class=backlight --device={device} --quiet set {raw}")
+            commands.append(f"--class={group} --device={device} --quiet set {raw}")
             if operation == "normal":
                 expected[device][0] = raw
                 reads = 2
         wait_until(lambda: log.read_text().count("--list") >= previous + reads,
                    f"Missing backlight query during {name}")
         pause(0.5)
-        desktop.capture("brightness-" + name, lambda data: visible(data, count))
+        desktop.still("brightness-" + name, lambda data: visible(data, count))
         actual = [line for line in log.read_text().splitlines() if not line.endswith("--list")]
         if actual != commands or json.loads(state.read_text()) != expected:
             raise RuntimeError(f"Unexpected brightness command or state after {name}: {actual}")
+
+    if keyboard:
+        prefs = root / ".config/finn/settings"
+        original = prefs.read_bytes()
+        with process([client, "--page=language"], dict(env, PATH=str(directory))) as settings:
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            desktop.still("language", lambda data: visible(data, -1))
+            step("keys", click(630, 493), 3)
+            step("half", click(765, 330), 3, ("kbd_backlight", 2))
+            step("off", key("Home"), 3, ("kbd_backlight", 0))
+            step("low", key("Right"), 3, ("kbd_backlight", 1))
+            step("full", key("End"), 3, ("kbd_backlight", 3))
+            step("binary", click(516, 395), 3, ("apple::kbd_backlight", 0))
+            step("external", click(765, 460), 3, ("usb::kbd_backlight", 50))
+            expected["usb::kbd_backlight"][0] = 42
+            state.write_text(json.dumps(expected))
+            step("stale", key("End"), 0)
+            step("reload", key("F5"), 3)
+            step("denied", click(765, 330), 0, ("kbd_backlight", 2), "denied")
+            step("retry", click(961, 580), 3)
+            step("ignored", click(765, 460), 0, ("usb::kbd_backlight", 50), "ignored", 2)
+            step("recovery", key("F5"), 3)
+            del expected["usb::kbd_backlight"]
+            state.write_text(json.dumps(expected))
+            step("unplugged", click(765, 460), 0)
+            step("remaining", key("F5"), 2)
+            step("back", key("Ctrl+["), -1, reads=0)
+            del expected["kbd_backlight"], expected["apple::kbd_backlight"]
+            state.write_text(json.dumps(expected))
+            step("indicators", key("F5"), -2)
+            step("unavailable", click(630, 493), -2, reads=0)
+            if prefs.read_bytes() != original or settings.poll() is not None:
+                raise RuntimeError("Keyboard light review changed preferences or closed Settings")
+            (desktop.destination / "keyboard-commands.txt").write_bytes(log.read_bytes())
+        return
 
     with process([client, "--page=displays"], dict(env, PATH=str(directory))) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -3296,7 +3342,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False, hostname=False):
+           addresses=False, hostname=False, keyboard=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3352,8 +3398,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return translation_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, changed)
         if modes:
             return display_modes(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
-        if brightness:
-            return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
+        if brightness or keyboard:
+            return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, keyboard)
         if radios:
             return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
@@ -3535,6 +3581,8 @@ if __name__ == "__main__":
                         help="check IPv4 and DNS profile editing on synthetic connections")
     parser.add_argument("--hostname-editor", action="store_true",
                         help="check static hostname requests using a private busctl fixture")
+    parser.add_argument("--keyboard-brightness", action="store_true",
+                        help="check keyboard lighting with a private LED inventory")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3554,7 +3602,8 @@ if __name__ == "__main__":
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
-                     args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor))) > 1:
+                     args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
+                     args.keyboard_brightness))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3573,4 +3622,4 @@ if __name__ == "__main__":
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
-                   args.hostname_editor)
+                   args.hostname_editor, args.keyboard_brightness)

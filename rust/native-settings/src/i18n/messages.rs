@@ -249,6 +249,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Keep current", "Beibehalten", "Mevcut"),
     ("Keep current address", "Aktuelle Adresse beibehalten", "Geçerli adresi koru"),
     ("Key management", "Schlüsselverwaltung", "Anahtar yönetimi"),
+    ("Keyboard brightness", "Tastaturhelligkeit", "Klavye parlaklığı"),
     ("Keyboard layout", "Tastaturlayout", "Klavye düzeni"),
     ("Korean", "Koreanisch", "Korece"),
     ("Language & Keyboard", "Sprache & Tastatur", "Dil ve Klavye"),

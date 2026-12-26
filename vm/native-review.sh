@@ -171,6 +171,12 @@ to review five simulated backlights. This test supplies a private
 brightnessctl helper. In an interactive session the Display page offers
 Brightness only for reported devices and can change real panel levels.
 
+Run `python3 check-native-wayland.py bin keys --keyboard-brightness`
+for a private keyboard lighting fixture. The keyboard control in
+Language & Keyboard can switch a named light off. Caps Lock, Num Lock
+and Wi-Fi indicators stay outside the list. Check physical keyboard
+brightness, permissions and hotplug separately.
+
 To check page routing, supply a matching build of the Rust session broker.
 This mode uses a temporary registry and records launch arguments without
 opening installed apps. Wi-Fi and Bluetooth use sample data from temporary

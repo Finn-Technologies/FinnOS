@@ -583,7 +583,7 @@ impl Client for Settings {
             || self.scale.pending()
             || self.brightness.pending()
             || self.modes.pending()
-            || self.language.pending()
+            || self.language.work_pending()
             || self.form.as_ref().is_some_and(|form| form.pending())
             || self.network.as_ref().is_some_and(|p| p.list.pending())
             || self.mouse.pending()

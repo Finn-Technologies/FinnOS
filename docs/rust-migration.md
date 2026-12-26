@@ -1149,9 +1149,39 @@ Saving updates the user's LANG and LC_ALL together and keeps unrelated
 entries. A new keyboard layout starts with its standard variant. Settings
 offers variants compiled for that layout by `xkbcli` and checks the pair
 again before saving. It refuses a stale edit if either member changed.
-Missing helpers disable the corresponding controls. The keyboard alias
-still opens full Settings for the remaining controls, including brightness.
-These changes are per user. They never call system-wide setters.
+Missing helpers disable the corresponding controls. Language and layout
+preferences are per user. The `keyboard` alias still opens full Settings.
+
+**Keyboard brightness** appears next to Refresh when `brightnessctl`
+reports a keyboard light. This page uses the same slider and keyboard
+controls as Display → Brightness. Choose a named device to adjust it
+as the signed-in user. Home turns its lighting off. End selects its
+highest setting. A keyboard with only one lit level supports both
+positions. The display minimum is unchanged.
+
+The helper reads the `leds` class. Only `kbd_backlight` and literal device
+names ending in `:kbd_backlight` qualify. The onboard names used by
+the system library come first. The list can include external keyboards.
+It omits lock and radio indicators. A change is checked against the
+last name, maximum and value and verified by reading the result. F5
+refreshes after a conflict, removal or denied request. Hotplug between
+the final check and a write can still invalidate a selection.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/keys --keyboard-brightness`
+with a new output directory and repeat at `--scale 2 --dark`. The private
+helper checks three keyboards, unrelated indicators, zero and one-step
+levels, stale data, removal, refusal, unconfirmed writes and the return
+to Language & Keyboard. Repeat `--brightness-fixture` for the separate
+display class. In a live session these controls can change real lights.
+
+The compact Sway checks used x86_64 and emulated AArch64 builds of
+`brightnessctl` 0.5.1 reading a temporary device tree. Twenty German
+and Turkish frames matched, including the 0% and 100% positions.
+Five drag frames matched using the headless virtual pointer. A cursor
+warp alone did not deliver the drag. Escape left the external keyboard
+at 10%. A second drag wrote the previewed 80% once. The display and
+lock indicators kept their original levels. A separate unit test
+checks that a slow lighting query leaves the layout picker usable.
 
 With the German UTF-8 locale and the Turkish F XKB variant available, run
 `python3 tests/check-native-wayland.py rust/target/release build/language --language-editor`.
@@ -1440,7 +1470,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

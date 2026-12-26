@@ -2,6 +2,7 @@
 //! compositor's active keymap, so keep the layout test in this window.
 mod catalog;
 use super::search::{edits_text, Search};
+use crate::brightness;
 use crate::i18n::{normalized, Language};
 use catalog::{Choice, Field, Snapshot};
 use finn_native::{
@@ -77,7 +78,6 @@ impl Picker {
     }
 }
 
-#[derive(Default)]
 pub struct Page {
     labels: Language,
     current: Option<Snapshot>,
@@ -85,6 +85,21 @@ pub struct Page {
     pending: Option<Receiver<Result<Snapshot, String>>>,
     sample: Search,
     error: Option<String>,
+    keyboard: brightness::Panel,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            labels: Language::default(),
+            current: None,
+            picker: None,
+            pending: None,
+            sample: Search::default(),
+            error: None,
+            keyboard: brightness::Panel::keyboard(),
+        }
+    }
 }
 
 impl Page {
@@ -102,23 +117,35 @@ impl Page {
         }
     }
 
+    pub fn work_pending(&self) -> bool {
+        self.pending.is_some() || self.keyboard.pending()
+    }
+
+    // A slow LED query must not disable typing, block a layout change
+    // or display a save message on the preferences page.
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
 
+    fn keyboard_available(&self) -> bool {
+        !self.keyboard.pending() && self.keyboard.available()
+    }
+
     pub fn editing(&self) -> bool {
-        self.picker.is_some()
+        self.picker.is_some() || self.keyboard.visible
     }
 
     pub fn leave(&mut self) {
         self.sample.clear();
         self.picker = None;
+        self.keyboard.visible = false;
     }
 
     pub fn refresh(&mut self) {
         if !self.pending() {
             self.leave();
             self.current = None;
+            self.keyboard.refresh();
             self.start(|| Ok(Snapshot::load()));
         }
     }
@@ -133,11 +160,12 @@ impl Page {
     }
 
     pub fn poll(&mut self) -> bool {
+        let changed = self.keyboard.poll();
         let Some(rx) = self.pending.as_ref() else {
-            return false;
+            return changed;
         };
         match rx.try_recv() {
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return changed,
             Err(_) => self.error = Some("Could not finish reading preferences".into()),
             Ok(Err(e)) => self.error = Some(e),
             Ok(Ok(data)) => {
@@ -150,11 +178,20 @@ impl Page {
     }
 
     pub fn activate(&mut self, id: usize, input: &mut Input) {
+        if self.keyboard.visible {
+            self.keyboard.activate(id, input);
+            return;
+        }
         if self.pending() {
             return;
         }
         if id == REFRESH {
             return self.refresh();
+        }
+        if id == brightness::OPEN && self.picker.is_none() && self.keyboard_available() {
+            self.sample.clear();
+            self.keyboard.activate(id, input);
+            return;
         }
         let Some(data) = self.current.as_ref() else {
             return;
@@ -252,6 +289,9 @@ impl Page {
     }
 
     pub fn key(&mut self, key: &Key, input: &mut Input) -> bool {
+        if self.keyboard.visible {
+            return matches!(key, Key::Named(k) if self.keyboard.key(*k, input));
+        }
         if self.pending() {
             return false;
         }
@@ -278,7 +318,12 @@ impl Page {
         false
     }
 
-    pub fn paint(&self, f: &mut Frame, input: &mut Input, left: f32, width: f32, busy: bool) {
+    pub fn paint(&mut self, f: &mut Frame, input: &mut Input, left: f32, width: f32, busy: bool) {
+        if self.keyboard.visible {
+            self.keyboard
+                .paint(f, input, left, width, busy, self.labels);
+            return;
+        }
         let x = left + SP_3;
         let w = width - SP_6;
         let blocked = busy || self.pending();
@@ -344,6 +389,15 @@ impl Page {
             }
         }
         if !self.editing() && !blocked {
+            if self.keyboard_available() {
+                input.button(
+                    f,
+                    Area(x, 310., w * 2. / 3. - SP_2, 34.),
+                    brightness::OPEN,
+                    self.labels.text("Keyboard brightness"),
+                    false,
+                );
+            }
             input.button(
                 f,
                 Area(x + w * 2. / 3., 310., w / 3., 34.),
@@ -539,7 +593,7 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
-    fn paint(page: &Page, width: u32, busy: bool) -> Input {
+    fn paint(page: &mut Page, width: u32, busy: bool) -> Input {
         let mut renderer = Renderer::new().unwrap();
         let mut f = renderer.frame(width, 480, 1., Theme::default()).unwrap();
         let mut input = Input::default();
@@ -548,12 +602,57 @@ mod tests {
     }
 
     #[test]
+    fn hidden_keyboard_backlight_never_opens_and_the_label_fits_on_compact_screens() {
+        let mut page = Page::default();
+        let mut input = paint(&mut page, 360, false);
+        assert_eq!(input.hit(100., 324.), Action::None);
+        page.activate(brightness::OPEN, &mut input);
+        assert!(!page.editing());
+        let mut renderer = Renderer::new().unwrap();
+        for (language, scale) in [
+            (Language::English, 1.),
+            (Language::German, 1.25),
+            (Language::Turkish, 2.),
+        ] {
+            let f = renderer
+                .frame(
+                    (360. * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let button_width = (360. - SP_6) * 2. / 3. - SP_2;
+            assert!(f.measure(language.text("Keyboard brightness"), BODY) < button_width - 24.);
+        }
+    }
+
+    #[test]
+    fn a_slow_light_probe_does_not_block_keyboard_preferences() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            keyboard: brightness::Panel::waiting_keyboard(),
+            ..Page::default()
+        };
+        assert!(page.work_pending() && !page.pending());
+        let mut input = paint(&mut page, 360, false);
+        assert_eq!(input.hit(100., 324.), Action::None);
+        assert_eq!(input.hit(150., 270.), Action::Control(TEST));
+        assert_eq!(input.hit(116., 150.), Action::Control(OPEN + 1));
+        page.activate(OPEN + 1, &mut input);
+        assert!(page.editing());
+        assert!(page.poll());
+        assert!(!page.work_pending());
+        assert!(page.editing());
+    }
+
+    #[test]
     fn unavailable_options_and_pending_selections_have_no_targets() {
         let mut page = Page {
             current: Some(catalog::fixture(false)),
             ..Page::default()
         };
-        let mut i = paint(&page, 360, false);
+        let mut i = paint(&mut page, 360, false);
         for id in 0..3 {
             assert_eq!(i.hit(120., 92. + 60. * id as f32), Action::None);
             page.activate(OPEN + id, &mut i);
@@ -561,7 +660,7 @@ mod tests {
         }
         assert_eq!(i.hit(150., 270.), Action::Control(TEST));
         page.current = Some(catalog::fixture(true));
-        let i = paint(&page, 550, true);
+        let i = paint(&mut page, 550, true);
         for y in [92., 152., 212., 270., 327., 370.] {
             assert_eq!(i.hit(490., y), Action::None);
         }
@@ -573,14 +672,14 @@ mod tests {
             current: Some(catalog::fixture(true)),
             ..Page::default()
         };
-        let mut i = paint(&page, 360, false);
+        let mut i = paint(&mut page, 360, false);
         assert_eq!(i.hit(80., 150.), Action::Control(OPEN + 1));
         page.activate(OPEN + 1, &mut i);
         assert!(page.key(&Key::Named(NamedKey::PageDown), &mut i));
         assert_eq!(page.picker.as_ref().unwrap().offset, COUNT);
         assert!(page.key(&Key::Character("turk".into()), &mut i));
         assert_eq!(page.picker.as_ref().unwrap().offset, 0);
-        assert_eq!(paint(&page, 360, false).hit(289., 372.), Action::None);
+        assert_eq!(paint(&mut page, 360, false).hit(289., 372.), Action::None);
         page.activate(FILTER, &mut i);
         assert_eq!(i.focus, Action::Control(SAVE));
         assert_eq!(
@@ -588,7 +687,7 @@ mod tests {
             Some(("tr", "Turkish"))
         );
         assert_eq!(
-            paint(&page, 360, false).hit(289., 372.),
+            paint(&mut page, 360, false).hit(289., 372.),
             Action::Control(SAVE)
         );
         page.activate(CLEAR_FILTER, &mut i);
@@ -610,7 +709,7 @@ mod tests {
         page.paste(FILTER, "TÜRKISCH");
         page.activate(FILTER, &mut input);
         assert_eq!(
-            paint(&page, 360, false).hit(289., 372.),
+            paint(&mut page, 360, false).hit(289., 372.),
             Action::Control(SAVE)
         );
         page.set_language(Language::Turkish);
@@ -618,7 +717,7 @@ mod tests {
         assert_eq!(picker.query.text(), "TÜRKISCH");
         assert_eq!(picker.selected, None);
         assert!(picker.options(page.current.as_ref().unwrap()).is_empty());
-        assert_eq!(paint(&page, 360, false).hit(289., 372.), Action::None);
+        assert_eq!(paint(&mut page, 360, false).hit(289., 372.), Action::None);
         page.activate(SAVE, &mut input);
         assert!(!page.pending());
 
@@ -637,7 +736,7 @@ mod tests {
         page.activate(FILTER, &mut input);
         page.set_language(Language::German);
         assert_eq!(
-            paint(&page, 360, false).hit(289., 372.),
+            paint(&mut page, 360, false).hit(289., 372.),
             Action::Control(SAVE)
         );
         assert_eq!(

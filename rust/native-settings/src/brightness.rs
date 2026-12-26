@@ -19,22 +19,51 @@ const LIMIT: usize = 32;
 const BAD: &str = "Invalid backlight response";
 const ABSENT: &str = "Brightness unavailable";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Display,
+    Keyboard,
+}
+
+impl Kind {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Display => "backlight",
+            Self::Keyboard => "leds",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Light {
+    kind: Kind,
     name: String,
     value: u32,
     max: u32,
 }
 
 impl Light {
+    fn adjustable(&self) -> bool {
+        self.kind == Kind::Keyboard || self.max > 1
+    }
+
+    fn onboard(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "kbd_backlight" | "apple::kbd_backlight" | "white:kbd_backlight"
+        )
+    }
+
     fn percent(&self, level: u32) -> u32 {
         ((u64::from(level) * 100 + u64::from(self.max) / 2) / u64::from(self.max)) as u32
     }
 
     fn level(&self, pos: f32) -> u32 {
-        // Never turn the backlight off. Quantize to actual hardware steps.
-        let percent = (pos * 100.).round().clamp(1., 100.) as u64;
-        (((percent * u64::from(self.max) + 50) / 100) as u32).max(1)
+        // A keyboard can turn off. Always keep a display visible.
+        let floor = u32::from(self.kind == Kind::Display);
+        let percent = (pos * 100.).round().clamp(floor as f32, 100.) as u64;
+        (((percent * u64::from(self.max) + 50) / 100) as u32).max(floor)
     }
 
     fn adjust(&self, key: NamedKey) -> Option<u32> {
@@ -58,11 +87,16 @@ impl Light {
 
 type Lights = Result<Vec<Light>, &'static str>;
 
-fn parse(text: &str) -> Lights {
+fn parse(kind: Kind, text: &str) -> Lights {
     let mut lights = Vec::new();
     for line in text.lines().filter(|line| !line.is_empty()) {
         let mut columns = line.split(',');
         let name = columns.next().ok_or(BAD)?;
+        // Match the system library's keyboard LEDs only. Caps Lock,
+        // radio indicators and other lights must never become targets.
+        if kind == Kind::Keyboard && name != "kbd_backlight" && !name.ends_with(":kbd_backlight") {
+            continue;
+        }
         // The helper interprets its device argument as a glob. Accept only
         // literal identifiers, even when the output came from a local tool.
         if name.is_empty()
@@ -71,7 +105,7 @@ fn parse(text: &str) -> Lights {
             || !name
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"-._:".contains(&c))
-            || columns.next() != Some("backlight")
+            || columns.next() != Some(kind.class())
             || lights.len() == LIMIT
         {
             return Err(BAD);
@@ -81,6 +115,7 @@ fn parse(text: &str) -> Lights {
         let percent = number(columns.next().and_then(|s| s.strip_suffix('%')))?;
         let max = number(columns.next())?;
         let light = Light {
+            kind,
             name: name.to_owned(),
             value,
             max,
@@ -103,25 +138,40 @@ fn parse(text: &str) -> Lights {
     if lights.is_empty() {
         return Err(ABSENT);
     }
+    if kind == Kind::Keyboard {
+        // As in read_keyboard_light, show the onboard device before
+        // higher-resolution USB keyboards. Keep the name tie-break.
+        lights.sort_by_key(|l| std::cmp::Reverse((l.onboard(), l.max)));
+    }
     Ok(lights)
 }
 
-fn read() -> Lights {
-    parse(&probe::run(
-        "brightnessctl",
-        &["--class=backlight", "--machine-readable", "--list"],
-        ABSENT,
-    )?)
+fn read(kind: Kind) -> Lights {
+    parse(
+        kind,
+        &probe::run(
+            "brightnessctl",
+            &[
+                &format!("--class={}", kind.class()),
+                "--machine-readable",
+                "--list",
+            ],
+            ABSENT,
+        )?,
+    )
 }
 
 fn save(light: Light, level: u32) -> Lights {
-    if !(light.level(0.)..=light.max).contains(&level) || !read()?.contains(&light) {
+    if !light.adjustable()
+        || !(light.level(0.)..=light.max).contains(&level)
+        || !read(light.kind)?.contains(&light)
+    {
         return Err("Backlight changed. Refresh and try again.");
     }
     probe::run(
         "brightnessctl",
         &[
-            "--class=backlight",
+            &format!("--class={}", light.kind.class()),
             &format!("--device={}", light.name),
             "--quiet",
             "set",
@@ -129,7 +179,7 @@ fn save(light: Light, level: u32) -> Lights {
         ],
         "Cannot change brightness. Refresh to retry.",
     )?;
-    let after = read()?;
+    let after = read(light.kind)?;
     if !after.contains(&Light {
         value: level,
         ..light
@@ -142,6 +192,7 @@ fn save(light: Light, level: u32) -> Lights {
 #[derive(Default)]
 pub struct Panel {
     pub visible: bool,
+    kind: Kind,
     lights: Vec<Light>,
     pending: Option<Receiver<Lights>>,
     error: Option<&'static str>,
@@ -150,12 +201,27 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn keyboard() -> Self {
+        Self {
+            kind: Kind::Keyboard,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn waiting_keyboard() -> Self {
+        Self {
+            pending: Some(mpsc::channel().1),
+            ..Self::keyboard()
+        }
+    }
+
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
 
     pub fn available(&self) -> bool {
-        self.lights.iter().any(|l| l.max > 1)
+        self.lights.iter().any(Light::adjustable)
     }
 
     pub fn refresh(&mut self) {
@@ -163,7 +229,8 @@ impl Panel {
             self.lights.clear();
             self.restore = None;
             self.offset = 0;
-            self.start(read);
+            let kind = self.kind;
+            self.start(move || read(kind));
         }
     }
 
@@ -212,7 +279,7 @@ impl Panel {
         if !self.visible || self.pending() || !(self.offset..self.offset + PAGE).contains(&n) {
             return None;
         }
-        self.lights.get(n).filter(|light| light.max > 1)
+        self.lights.get(n).filter(|light| light.adjustable())
     }
 
     fn set(&mut self, id: usize, level: u32) {
@@ -289,7 +356,7 @@ impl Panel {
         let w = width - SP_6;
         let active = !busy && !self.pending();
         if !self.visible {
-            if self.available() {
+            if self.available() && self.kind == Kind::Display {
                 i.button_enabled(
                     f,
                     Area(x + w - 121., 402., 121., 36.),
@@ -301,7 +368,11 @@ impl Panel {
             }
             return;
         }
-        f.label(labels.text("Brightness"), x, 78., SECTION, w, WINDOW_INK);
+        let heading = match self.kind {
+            Kind::Display => "Brightness",
+            Kind::Keyboard => "Keyboard brightness",
+        };
+        f.label(labels.text(heading), x, 78., SECTION, w, WINDOW_INK);
         let status = if self.pending() {
             if self.restore.is_some() {
                 "Setting brightness…"
@@ -327,7 +398,7 @@ impl Panel {
         for (n, light) in self.lights.iter().enumerate().skip(self.offset).take(PAGE) {
             let y = 122. + (n - self.offset) as f32 * 65.;
             let id = FIRST + n;
-            let enabled = active && light.max > 1;
+            let enabled = active && light.adjustable();
             if enabled && self.restore.as_ref() == Some(&light.name) && i.focus == Action::None {
                 i.focus = Action::Control(id);
             }
@@ -398,6 +469,7 @@ mod tests {
 
     #[test]
     fn only_literal_unique_backlight_names_and_consistent_levels_are_accepted() {
+        let parse = |text: &str| super::parse(Kind::Display, text);
         let sample = "amdgpu_bl1,backlight,630,52%,1200\nacpi_video0,backlight,1,50%,2\n";
         let lights = parse(sample).unwrap();
         assert_eq!(lights[0].name, "acpi_video0");
@@ -428,9 +500,56 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_inventory_excludes_indicators_and_orders_onboard_lights_first() {
+        let leds = |text: &str| parse(Kind::Keyboard, text);
+        let indicators =
+            "input1::capslock,leds,1,100%,1\nwlan0,leds,1,100%,1\nnotkbd_backlight,leds,2,50%,4\n";
+        assert_eq!(leds(indicators), Err(ABSENT));
+        let rows = "usb::kbd_backlight,leds,10,10%,100\napple::kbd_backlight,leds,0,0%,1\nkbd_backlight,leds,1,33%,3\n";
+        let devices = leds(&format!("{indicators}{rows}")).unwrap();
+        assert_eq!(devices.len(), 3);
+        assert_eq!(devices[0].name, "kbd_backlight");
+        assert_eq!(devices[1].name, "apple::kbd_backlight");
+        assert_eq!(devices[2].name, "usb::kbd_backlight");
+        assert_eq!(leds(&rows.repeat(2)), Err(BAD));
+        assert_eq!(leds("kbd_backlight,backlight,0,0%,1"), Err(BAD));
+        for name in [
+            "../x:kbd_backlight",
+            "*:kbd_backlight",
+            "?:kbd_backlight",
+            "[0]:kbd_backlight",
+        ] {
+            assert_eq!(leds(&format!("{name},leds,1,100%,1")), Err(BAD));
+        }
+        assert!(leds("white:kbd_backlight,leds,0,0%,10").unwrap()[0].onboard());
+    }
+
+    #[test]
+    fn only_keyboards_allow_zero_and_a_single_on_step() {
+        let mut light = parse(Kind::Keyboard, "kbd_backlight,leds,1,100%,1")
+            .unwrap()
+            .remove(0);
+        assert!(light.adjustable());
+        assert_eq!(light.adjust(NamedKey::ArrowLeft), Some(0));
+        assert_eq!(light.adjust(NamedKey::Home), Some(0));
+        assert_eq!(light.level(0.49), 0);
+        assert_eq!(light.level(0.5), 1);
+        light.value = 0;
+        assert_eq!(light.adjust(NamedKey::ArrowRight), Some(1));
+        light.max = 3;
+        assert_eq!(light.level(0.5), 2);
+        assert_eq!(light.adjust(NamedKey::End), Some(3));
+        light.kind = Kind::Display;
+        light.max = 1;
+        assert!(!light.adjustable());
+        assert_eq!(light.level(0.), 1);
+    }
+
+    #[test]
     fn keyboard_and_pointer_round_to_hardware_steps_and_preserve_a_nonzero_floor() {
         for max in [2, 3, 98, 100, 1200, 65535, i32::MAX as u32] {
             let mut light = Light {
+                kind: Kind::Display,
                 name: "Panel".into(),
                 value: 0,
                 max,
@@ -460,6 +579,7 @@ mod tests {
         assert_eq!(input.hit(290., 420.), Action::None);
         panel.lights = (0..6)
             .map(|n| Light {
+                kind: Kind::Display,
                 name: format!("Device {n}"),
                 value: 1,
                 max: if n == 1 { 1 } else { 2 },

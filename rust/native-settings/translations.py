@@ -118,6 +118,7 @@ Paired
 Brightness unavailable
 Done
 Back
+Keyboard brightness
 Keyboard layout
 Variant
 Refresh
