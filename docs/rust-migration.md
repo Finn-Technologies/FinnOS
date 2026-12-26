@@ -278,6 +278,27 @@ multi-output moves, touch input and hardware presentation separately.
   recolored the strip. Indeterminate progress moved with animation
   enabled and stayed centered with Reduce Motion on. Test older VTE
   builds separately.
+- [x] In the GTK preview, use Ctrl+Shift+F or Search in the pane's
+  action menu. Type part of a line to select a literal match in that
+  pane's VTE scrollback. Aa toggles case sensitivity. Enter and
+  Shift+Enter move between matching lines, wrapping even with one
+  result. VTE 0.80 selects the first occurrence on a line. Repeated
+  occurrences on that same line are not separate navigation stops.
+  Escape clears the field and returns focus to the terminal. The
+  selection remains available to Ctrl+Shift+C. The field accepts up
+  to 512 characters. VTE provides no match count. Runtimes missing
+  the search API keep their original keys and menu.
+
+  With `--terminal-controls`, the independent reader checks both cases
+  of a string containing `.[7]`, a single match and plain Ctrl+F delivered
+  to a foreground job. The test also compares UTF-8 and plain text from
+  the exited shell. GTK's text conversion previously changed é to a
+  literal `\u00e9` for plain text readers. On VTE 0.80 at 800×500 light
+  and 360×480 dark, the two Sway runs on x86_64 and emulated AArch64
+  matched in 30 frame pairs, including a miss and searching 75 lines
+  back through the menu. All three Wayland text targets returned
+  identical UTF-8 for the selected history entry. In a split with
+  different text in each pane, the match came from the focused pane.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the

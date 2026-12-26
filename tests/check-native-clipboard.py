@@ -146,7 +146,7 @@ class ClipboardReader:
             raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
 
 
-def verify_terminal_controls(desktop, window, root, output, wait_checked, pause):
+def verify_terminal_controls(desktop, window, root, output, wait_checked, pause, check_copy):
     """Verify actual PTY sizes and the visible grid, independently of the UI labels."""
     import io
     from PIL import Image
@@ -313,6 +313,33 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause)
     def shortcut(chord):
         desktop.act(dict(action="key", chord=chord))
         pause(0.5)
+
+    # Neither complete match appears in the echoed command. The raw reader
+    # detects any shortcut, query or navigation leaking to the foreground.
+    (root / "find-source").write_text(
+        r"printf 'one %s.[7] first\nsecond %s.[7] last\n' FinnOS finnos && "
+        "stty raw -echo && touch find-live && dd bs=1 count=1 of=find-key 2>/dev/null "
+        "&& stty sane && touch find-done\n")
+    command("sh ./find-source")
+    wait_checked(lambda: (root / "find-live").exists(), "Search key reader did not start")
+    for name, query, keys, expected in [
+        ("next", "finnos.[7]", ("Enter",), b"FinnOS.[7]"),
+        ("previous", "finnos.[7]", ("Enter", "Shift+Enter"), b"finnos.[7]"),
+        ("single", "finnos.[7] last", ("Enter",), b"finnos.[7] last"),
+    ]:
+        shortcut("Ctrl+Shift+F")
+        desktop.act(dict(action="type", text=query))
+        pause(0.45)
+        for key in keys:
+            shortcut(key)
+        capture("find-" + name)
+        shortcut("Escape")
+        check_copy(expected)
+    shortcut("Ctrl+F")
+    wait_checked(lambda: (root / "find-done").exists(), "Ctrl+F did not reach the foreground")
+    if (root / "find-key").read_bytes() != b"\x06" or size("after-search") != normal:
+        raise RuntimeError("Search affected PTY input or size")
+    print("Verified literal search, wrapped navigation, match copy and foreground Ctrl+F")
 
     def shell(name):
         path = root / name
@@ -812,7 +839,22 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             )
 
             if terminal_controls:
-                verify_terminal_controls(desktop, term_win, root, terminal_controls, wait_checked, pause)
+                def check_copy(expected):
+                    prior = count_in(term_err, ".set_selection(")
+                    desktop.act(dict(action="key", chord="Ctrl+Shift+C"))
+                    wait_checked(lambda: count_in(term_err, ".set_selection(") > prior,
+                                 "Terminal did not publish the selected search match")
+                    focus_window(reader_id, READER_TITLE)
+                    wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
+                                 "Reader did not receive the search match offer")
+                    actual = reader.read(UTF8_MIME)
+                    if actual != expected:
+                        raise RuntimeError(f"Expected search match {expected!r}, got {actual!r}")
+                    focus_window(term_win["id"], "Terminal")
+
+                verify_terminal_controls(desktop, term_win, root, terminal_controls,
+                                         wait_checked, pause, check_copy)
+                offers = count_in(term_err, ".set_selection(")
 
             # Keep Ctrl+C available to the shell. Print a value that does
             # not occur literally in the input, so echo alone cannot pass.
@@ -824,7 +866,7 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             desktop.act(
                 dict(action="key", chord="Ctrl+C"),
                 dict(action="wait", ms=200),
-                dict(action="type", text="printf 'vte-%s-ok\\n' selected && touch vte-output"),
+                dict(action="type", text=r"printf 'vte-%s-ok Caf\303\251\n' selected && touch vte-output"),
                 dict(action="key", chord="Enter"),
             )
             wait_checked(lambda: (root / "vte-output").is_file(), "Ctrl+C did not interrupt cat")
@@ -850,8 +892,11 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                          "Reader did not receive the terminal offer")
-            if b"vte-selected-ok" not in reader.read():
+            selected = reader.read()
+            if "vte-selected-ok Café".encode() not in selected:
                 raise RuntimeError("Reader could not find the printed output in VTE's selection")
+            if "text/plain" in reader.status()["mimes"] and reader.read("text/plain") != selected:
+                raise RuntimeError("Terminal changed UTF-8 output for a plain text reader")
             print("Verified foreground interrupt, disabled Paste after exit and VTE Copy to reader")
 
             term.terminate()

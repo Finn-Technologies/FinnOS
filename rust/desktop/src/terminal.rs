@@ -389,7 +389,266 @@ fn progress_uses_only_supported_hints_and_real_percentages() {
     assert_eq!(Progress::Paused(17).description(), "Paused at 17%");
 }
 
+// GTK 3 VTE searches the real scrollback and maintains selection and
+// scroll position. Never send the query or search keystrokes to the PTY.
+type VteRegex = *mut c_void;
+type FindStep = unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean;
+
+#[derive(Clone, Copy)]
+struct FindApi {
+    compile:
+        unsafe extern "C" fn(*const c_char, isize, u32, *mut *mut glib::ffi::GError) -> VteRegex,
+    release: unsafe extern "C" fn(VteRegex) -> VteRegex,
+    set: unsafe extern "C" fn(Terminal, VteRegex, u32),
+    wrap: unsafe extern "C" fn(Terminal, glib::ffi::gboolean),
+    clear: unsafe extern "C" fn(Terminal),
+    selected: FindStep,
+    next: FindStep,
+    previous: FindStep,
+}
+
+impl FindApi {
+    fn load(lib: &Library, selected: FindStep) -> Option<Self> {
+        unsafe {
+            Some(Self {
+                compile: *lib.get(b"vte_regex_new_for_search\0").ok()?,
+                release: *lib.get(b"vte_regex_unref\0").ok()?,
+                set: *lib.get(b"vte_terminal_search_set_regex\0").ok()?,
+                wrap: *lib.get(b"vte_terminal_search_set_wrap_around\0").ok()?,
+                clear: *lib.get(b"vte_terminal_unselect_all\0").ok()?,
+                selected,
+                next: *lib.get(b"vte_terminal_search_find_next\0").ok()?,
+                previous: *lib.get(b"vte_terminal_search_find_previous\0").ok()?,
+            })
+        }
+    }
+
+    fn pattern(text: &str) -> String {
+        let mut literal = String::with_capacity(text.len());
+        for c in text.chars() {
+            if r"\.^$|?*+()[]{}".contains(c) {
+                literal.push('\\');
+            }
+            literal.push(c);
+        }
+        literal
+    }
+
+    unsafe fn install(self, terminal: Terminal, text: &str, sensitive: bool) -> bool {
+        // VTE_REGEX_FLAGS_DEFAULT from vteregex.h. The pattern is valid
+        // Rust UTF-8 and VTE requires multiline mode for row boundaries.
+        const DEFAULT: u32 = 0x0008_0000 | 0x4000_0000 | 0x0010_0000;
+        const MULTILINE: u32 = 0x400;
+        const CASELESS: u32 = 8;
+        let flags = DEFAULT | MULTILINE | if sensitive { 0 } else { CASELESS };
+        let literal = Self::pattern(text);
+        unsafe {
+            (self.clear)(terminal);
+            let re = if literal.is_empty() {
+                ptr::null_mut()
+            } else {
+                (self.compile)(
+                    literal.as_ptr().cast(),
+                    literal.len() as isize,
+                    flags,
+                    ptr::null_mut(),
+                )
+            };
+            // VTE takes its own reference. Always replace a stale
+            // pattern, including after a failed compilation.
+            (self.set)(terminal, re, 0);
+            if re.is_null() {
+                return false;
+            }
+            (self.release)(re);
+            (self.wrap)(terminal, 1);
+        }
+        true
+    }
+}
+
+#[test]
+fn scrollback_queries_are_literal_utf8() {
+    assert_eq!(FindApi::pattern("Réseau 東京"), "Réseau 東京");
+    assert_eq!(FindApi::pattern(r"[\E].+"), r"\[\\E\]\.\+");
+    assert_eq!(FindApi::pattern("^(x|y)?*${3}"), r"\^\(x\|y\)\?\*\$\{3\}");
+}
+
+struct FindBar {
+    panel: Panel,
+    field: gtk::Entry,
+    case: gtk::ToggleButton,
+    previous: Button,
+    next: Button,
+    hint: Label,
+    target: RefCell<Option<(Widget, FindApi)>>,
+}
+
+impl FindBar {
+    fn new(overlay: &gtk::Overlay) -> Rc<Self> {
+        let panel = Panel::new(Orientation::Vertical, 3);
+        panel.set_halign(gtk::Align::End);
+        panel.set_valign(gtk::Align::Start);
+        finn_ui::style(&panel, "card");
+        let row = Panel::new(Orientation::Horizontal, 3);
+        let field = gtk::Entry::new();
+        field.set_placeholder_text(Some("Search scrollback…"));
+        if let Some(obj) = field.accessible() {
+            obj.set_name("Search scrollback");
+        }
+        field.set_width_chars(12);
+        field.set_max_width_chars(18);
+        field.set_max_length(512);
+        row.pack_start(&field, true, true, 0);
+        let case = gtk::ToggleButton::with_label("Aa");
+        let previous = Button::with_label("↑");
+        let next = Button::with_label("↓");
+        let close = Button::with_label("×");
+        for (button, description) in [
+            (case.upcast_ref::<Button>(), "Match case"),
+            (&previous, "Previous match"),
+            (&next, "Next match"),
+            (&close, "Close search"),
+        ] {
+            if let Some(obj) = button.accessible() {
+                obj.set_name(description);
+            }
+            row.add(button);
+        }
+        panel.add(&row);
+        let hint = Label::new(None);
+        finn_ui::style(&hint, "caption");
+        panel.add(&hint);
+        panel.show_all();
+        panel.set_no_show_all(true);
+        panel.hide();
+        overlay.add_overlay(&panel);
+        let bar = Rc::new(Self {
+            panel,
+            field,
+            case,
+            previous,
+            next,
+            hint,
+            target: RefCell::new(None),
+        });
+        let owner = Rc::downgrade(&bar);
+        bar.field.connect_changed(move |_| {
+            if let Some(bar) = owner.upgrade() {
+                bar.changed();
+            }
+        });
+        let owner = Rc::downgrade(&bar);
+        bar.case.connect_toggled(move |button| {
+            if button.is_active() {
+                finn_ui::style(button, "suggested-action");
+            } else {
+                button.style_context().remove_class("suggested-action");
+            }
+            if let Some(bar) = owner.upgrade() {
+                if !bar.field.text().is_empty() {
+                    bar.changed();
+                }
+                bar.field.grab_focus_without_selecting();
+            }
+        });
+        for (button, backward) in [(&bar.previous, true), (&bar.next, false)] {
+            let owner = Rc::downgrade(&bar);
+            button.connect_clicked(move |_| {
+                if let Some(bar) = owner.upgrade() {
+                    bar.step(backward);
+                    bar.field.grab_focus_without_selecting();
+                }
+            });
+        }
+        let owner = Rc::downgrade(&bar);
+        close.connect_clicked(move |_| {
+            if let Some(bar) = owner.upgrade() {
+                bar.close(true);
+            }
+        });
+        bar
+    }
+
+    fn open(&self, terminal: &Widget, api: FindApi) {
+        self.close(false);
+        self.target.replace(Some((terminal.clone(), api)));
+        // Opening and cancelling an empty field must preserve any
+        // existing selection, including a match from the last search.
+        self.previous.set_sensitive(false);
+        self.next.set_sensitive(false);
+        self.hint.set_text("Search scrollback");
+        self.panel.show();
+        self.field.grab_focus();
+    }
+
+    fn close(&self, focus: bool) {
+        let Some((terminal, api)) = self.target.take() else {
+            return;
+        };
+        self.panel.hide();
+        self.field.set_text("");
+        // Drop the query, retaining a selected match for Copy.
+        unsafe {
+            (api.set)(terminal.as_ptr(), ptr::null_mut(), 0);
+        }
+        if focus && terminal.is_mapped() {
+            terminal.grab_focus();
+        }
+    }
+
+    fn changed(&self) {
+        let Some((terminal, api)) = self.target.borrow().clone() else {
+            return;
+        };
+        let text = self.field.text();
+        let valid = unsafe { api.install(terminal.as_ptr(), &text, self.case.is_active()) };
+        self.previous.set_sensitive(valid);
+        self.next.set_sensitive(valid);
+        if valid {
+            self.step(true);
+        } else {
+            self.hint.set_text(if text.is_empty() {
+                "Search scrollback"
+            } else {
+                "Search unavailable"
+            });
+        }
+    }
+
+    fn step(&self, backward: bool) {
+        if !self.next.is_sensitive() {
+            return;
+        }
+        let Some((terminal, api)) = self.target.borrow().clone() else {
+            return;
+        };
+        let search = if backward { api.previous } else { api.next };
+        let found = unsafe {
+            let ptr = terminal.as_ptr();
+            // VTE 0.80 excludes the selected row on wrap. With a single
+            // match it clears the selection and reports a miss. Restart
+            // only after stepping away from a real selection.
+            let selected = (api.selected)(ptr) != 0;
+            if search(ptr) != 0 {
+                true
+            } else if selected {
+                (api.clear)(ptr);
+                search(ptr) != 0
+            } else {
+                false
+            }
+        };
+        self.hint.set_text(if found {
+            "Enter for next · Shift+Enter for previous"
+        } else {
+            "No matches"
+        });
+    }
+}
+
 struct Api {
+    find: Option<FindApi>,
     colors: Colors,
     new: unsafe extern "C" fn() -> Terminal,
     shell: unsafe extern "C" fn() -> *mut c_char,
@@ -409,7 +668,9 @@ impl Api {
         // VTE 2.91 for GTK 3. The GTK 4 build uses a different SONAME and widget ABI.
         unsafe {
             let lib = Library::new("libvte-2.91.so.0")?;
+            let has_selection = *lib.get(b"vte_terminal_get_has_selection\0")?;
             Ok(Self {
+                find: FindApi::load(&lib, has_selection),
                 colors: Colors::load(&lib)?,
                 new: *lib.get(b"vte_terminal_new\0")?,
                 shell: *lib.get(b"vte_get_user_shell\0")?,
@@ -424,7 +685,7 @@ impl Api {
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
                 feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
-                has_selection: *lib.get(b"vte_terminal_get_has_selection\0")?,
+                has_selection,
                 library: lib,
             })
         }
@@ -448,7 +709,9 @@ impl Api {
         gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_with_data(
             &targets,
             move |_, selection, _| {
-                selection.set_text(&text);
+                // All three advertised targets carry UTF-8. GTK's
+                // set_text escapes non-ASCII in the plain text target.
+                selection.set(&selection.target(), 8, text.as_bytes());
             },
         )
     }
@@ -1077,6 +1340,29 @@ fn context_actions(
     });
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
     action(clear, "Ctrl+Shift+K");
+    if let Some(api) = VTE.get().and_then(|v| v.as_ref().ok()).and_then(|v| v.find) {
+        let (search, _) = item("Search", "Ctrl+Shift+F");
+        let owner = Rc::downgrade(tabs);
+        let target = terminal.downgrade();
+        search.connect_clicked(move |_| {
+            if let (Some(tabs), Some(widget)) = (owner.upgrade(), target.upgrade()) {
+                tabs.find.open(&widget, api);
+            }
+        });
+        let owner = Rc::downgrade(tabs);
+        terminal.connect_key_press_event(move |widget, event| {
+            use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+            let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+            if matches!(event.keyval(), k::F | k::f) && mods == Mod::CONTROL_MASK | Mod::SHIFT_MASK
+            {
+                if let Some(tabs) = owner.upgrade() {
+                    tabs.find.open(widget, api);
+                    return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
     rows.show_all();
 
     let owner = Rc::downgrade(tabs);
@@ -1156,6 +1442,7 @@ struct Tabs {
     menu: gtk::EventBox,
     menu_scroll: gtk::ScrolledWindow,
     menu_view: gtk::Viewport,
+    find: Rc<FindBar>,
     confirm: Panel,
     message: Label,
     cancel: Button,
@@ -1181,6 +1468,7 @@ fn tab_title(title: Option<&str>, number: u64) -> String {
 
 impl Tabs {
     fn show_menu(&self, rows: &Panel, point: Option<(i32, i32)>) {
+        self.find.close(false);
         if self.menu.is_visible() {
             return;
         }
@@ -1288,6 +1576,7 @@ impl Tabs {
                 terminal.connect_focus_in_event(move |_, _| {
                     if let Some(tabs) = owner.upgrade() {
                         tabs.side_active.set(side);
+                        tabs.find.close(false);
                     }
                     glib::Propagation::Proceed
                 });
@@ -1306,6 +1595,7 @@ impl Tabs {
     }
 
     fn add(self: &Rc<Self>) {
+        self.find.close(false);
         let (pane, label, terminal) = self.shell(false);
         let close = Button::with_label("×");
         close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
@@ -1331,6 +1621,7 @@ impl Tabs {
     }
 
     fn toggle_split(self: &Rc<Self>) {
+        self.find.close(false);
         // Like the Qt split, keep one independent shell across tab
         // switches and hide/show. Only start it on explicit request.
         if self.side.is_visible() {
@@ -1449,6 +1740,7 @@ impl Tabs {
     }
 
     fn close_tab(&self, index: u32) {
+        self.find.close(false);
         if self.book.n_pages() == 1 {
             if let Some(window) = self.book.toplevel().and_downcast::<gtk::Window>() {
                 window.close();
@@ -1491,6 +1783,7 @@ impl Tabs {
     }
 
     fn request_close(&self) -> glib::Propagation {
+        self.find.close(false);
         self.dismiss_menu();
         let count = self.book.n_pages() + self.side.n_pages();
         if self.force_close.get() || count <= 1 {
@@ -1528,6 +1821,23 @@ impl Tabs {
             return glib::Propagation::Proceed;
         }
         let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
+        if self.find.panel.is_visible() {
+            match key {
+                k::Escape => self.find.close(true),
+                k::F | k::f if mods == both => {
+                    self.find.field.grab_focus();
+                    self.find.field.select_region(0, -1);
+                }
+                k::Return | k::KP_Enter
+                    if self.find.field.has_focus()
+                        && (mods.is_empty() || mods == Mod::SHIFT_MASK) =>
+                {
+                    self.find.step(mods == Mod::SHIFT_MASK);
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            return glib::Propagation::Stop;
+        }
         // Holding one shortcut must never close a series of shells or
         // launch an unbounded series of new ones.
         if self.held.get() == Some(code) {
@@ -1591,6 +1901,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     pair.pack1(&book, true, false);
     pair.pack2(&side, true, true);
     overlay.add(&pair);
+    let find = FindBar::new(&overlay);
     let menu = gtk::EventBox::new();
     menu.set_visible_window(false);
     let menu_scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
@@ -1635,6 +1946,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         menu: menu.clone(),
         menu_scroll,
         menu_view,
+        find,
         side,
         side_terminal: RefCell::new(None),
         side_active: Cell::new(false),
@@ -1699,6 +2011,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         let owner = owner.clone();
         glib::idle_add_local_once(move || {
             if let Some(tabs) = owner.upgrade() {
+                tabs.find.close(false);
                 tabs.focus();
             }
         });
