@@ -1,17 +1,14 @@
 //! Appearance edits are saved for the signed-in user only.
-use finn_native::{
-    preferences::Preference,
-    tokens::*,
-    window::{Action, Input},
-    Area, Frame,
-};
+pub mod accents;
+mod presets;
+use finn_native::{preferences::Preference, tokens::*, window::Input, Area, Frame};
 
 const LIGHT: usize = 20;
 const DARK: usize = 21;
 const FULL: usize = 22;
 const REDUCED: usize = 23;
-const FIRST_COLOR: usize = 24;
-const COLORS: [Pair; 4] = [ACCENT, SUCCESS, WARNING, DANGER];
+#[cfg(feature = "sdk-preferences")]
+use finn_native::window::Action;
 pub const MORE: usize = 28;
 #[cfg(feature = "sdk-preferences")]
 pub const INCREASE_CONTRAST: usize = 34;
@@ -24,11 +21,7 @@ pub fn preference(id: usize) -> Option<Preference> {
         FULL | REDUCED => Preference::ReducedMotion(id == REDUCED),
         #[cfg(feature = "sdk-preferences")]
         INCREASE_CONTRAST | NORMAL_CONTRAST => Preference::HighContrast(id == INCREASE_CONTRAST),
-        _ => {
-            let color = COLORS.get(id.checked_sub(FIRST_COLOR)?)?;
-            let [_, r, g, b] = color.0.to_be_bytes();
-            Preference::Accent([r, g, b])
-        }
+        _ => Preference::Accent(accents::preference(id)?),
     })
 }
 
@@ -110,43 +103,7 @@ pub fn paint(
             }
         }
     }
-    let accent = f.theme.accent.unwrap_or(ACCENT.0);
-    f.card(Area(x, 264., w, 90.), false);
-    f.label(
-        &format!(
-            "{}   #{:06X}",
-            language.text("Accent color"),
-            accent & 0xffffff
-        ),
-        x + SP_3,
-        284.,
-        LABEL,
-        w - 24.,
-        WINDOW_CAPTION,
-    );
-    for (index, color) in COLORS.iter().enumerate() {
-        let a = Area(x + SP_3 + index as f32 * 46., 303., 38., 38.);
-        let action = Action::Control(FIRST_COLOR + index);
-        if !busy {
-            i.register(a, action);
-        }
-        let edge = (i.focus == action).then_some(WINDOW_INK);
-        let fill = if accent == color.0 {
-            WINDOW_SELECTION
-        } else {
-            i.highlight(action).unwrap_or(TILE)
-        };
-        f.rect(a, R_PILL, fill, edge);
-        f.rect(
-            Area(a.0 + 6., a.1 + 6., 26., 26.),
-            R_PILL,
-            Pair(color.0, color.0),
-            None,
-        );
-        if accent == color.0 {
-            f.rect(Area(a.0 + 15., a.1 + 15., 8., 8.), R_PILL, FILL, None);
-        }
-    }
+    accents::paint(f, i, x, w, busy, language);
     if !busy {
         i.button(
             f,

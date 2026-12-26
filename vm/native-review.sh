@@ -179,6 +179,11 @@ Use `python3 check-native-wayland.py bin contrast --contrast-fixture`
 to toggle High contrast in a private home. Check that both Settings and
 Calculator update and the saved accent survives. Repeat with a fresh
 directory and `--dark --scale 2`.
+With the matching FinnOS source tree, run
+`python3 check-native-wayland.py bin accents --accent-fixture /path/to/FinnOS`.
+It checks all twelve colors in Appearance, the saved values, live
+repaint and keyboard traversal. On a narrow screen check both rows,
+the dot on the saved color and the focus ring on the current choice.
 Use `python3 check-native-wayland.py bin schedules --schedule-editor`
 to check entry, validation, saving and stale changes in a temporary home.
 Checking the Eye Care tint requires an installed compositor and display.

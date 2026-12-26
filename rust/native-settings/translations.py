@@ -154,6 +154,14 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Blue": ("Blau", "Mavi"),
+    "Purple": ("Lila", "Mor"),
+    "Pink": ("Pink", "Pembe"),
+    "Red": ("Rot", "Kırmızı"),
+    "Orange": ("Orange", "Turuncu"),
+    "Yellow": ("Gelb", "Sarı"),
+    "Green": ("Grün", "Yeşil"),
+    "Graphite": ("Graphit", "Grafit"),
     "Back to Wi-Fi": ("Zurück zu WLAN", "Wi-Fi ayarlarına dön"),
     "Back to Network": ("Zurück zu Netzwerk", "Ağ ayarlarına dön"),
     "Back to saved networks": ("Zurück zu gespeicherten Netzwerken", "Kayıtlı ağlara dön"),

@@ -2348,6 +2348,78 @@ else:
     print("Verified backlight selection, steps, paging, hotplug, stale state, refusal and readback")
 
 
+def accent_fixture(client, desktop, env, root, source, dark, pause, changed):
+    """Check the installed model and FinnUI colors against actual preference saves."""
+    from PIL import Image
+
+    ui = (source / "apps/settings/ui/SettingsApp.qml").read_text(encoding="utf-8")
+    tokens = (source / "ui/_tokens.fui").read_text(encoding="utf-8")
+    model = ui.split("readonly property var accentPresets:", 1)[1].split("]", 1)[0]
+    colors = [re.search(rf"color:\s+{key}_light\s+(#[a-fA-F0-9]{{6}})", tokens).group(1)
+              for key in ("accent", "success", "warning", "danger")]
+    colors += re.findall(r'hex:\s*"(#[0-9a-fA-F]{6})"', model)
+    colors = [value.upper() for value in colors]
+    if len(set(colors)) != 12 or len(colors) != 12:
+        raise RuntimeError("Review changed accent options")
+    centers = [533 + 46 * n for n in range(4)] + [776 + 32 * n for n in range(8)]
+    prefs = root / ".config/finn/settings"
+    keep = (f"dark={int(dark)}\nreduced_motion=1\ndark_schedule=0\n"
+            "high_contrast=0\n# keep\nunrelated=retained\n")
+    original = "#314159"
+    prefs.write_text(keep + f"accent={original}\n")
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def ready(value):
+        expected = bytes.fromhex(value[1:])
+
+        def presented(data):
+            with Image.open(io.BytesIO(data)) as image:
+                # The selected Reduced button is outside the color row.
+                # Wait for the theme reload after each preference write.
+                rgb = image.convert("RGB").getpixel((800, 388))
+                return max(abs(a - b) for a, b in zip(rgb, expected)) < 12
+        return presented
+
+    saved = []
+
+    def save(n, action, label):
+        value = colors[n]
+        desktop.form_action(action)
+        wait_until(lambda: prefs.read_text() == keep + f"accent={value}\n",
+                   f"Incorrect accent or unrelated preferences changed at {label}")
+        if prefs.stat().st_mode & 0o777 != 0o600:
+            raise RuntimeError("Saved accent preferences are not private")
+        saved.append(value)
+        pause(.25)
+        return desktop.still(label, ready(value))
+
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(.6)
+        desktop.still("custom", ready(original))
+        for n, x in enumerate(centers):
+            previous = save(n, click(x, 488), f"color-{n:02d}")
+        for label, direction, target, confirm in (
+                ("home", "Home", 0, "Space"), ("end", "End", 11, "Enter"),
+                ("left", "Left", 10, "Space"), ("right", "Right", 11, "Enter")):
+            before = prefs.read_bytes()
+            desktop.form_action(key(direction))
+            pause(.25)
+            x = centers[target]
+            desktop.still(f"focus-{label}", changed(previous, (x - 15, 471, x + 15, 505), 2))
+            if prefs.read_bytes() != before:
+                raise RuntimeError("Navigating a swatch changed the current accent")
+            previous = save(target, key(confirm), f"choose-{label}")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("Appearance did not close normally")
+        wait_until(lambda: not desktop.windows(), "Appearance still mapped")
+    (desktop.destination / "accent-values.txt").write_text("\n".join(saved) + "\n")
+    print("Verified four SDK colors, eight Settings presets, focus traversal and live readback")
+
+
 def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
     """Toggle the shared appearance preference with both native clients running."""
     from PIL import Image
@@ -2411,7 +2483,7 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False, bitmaps=False, proxy=None, network=None):
+           security=False, bitmaps=False, proxy=None, network=None, accents=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -2450,6 +2522,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         mcp = stack.enter_context(process([bin_dir / "finn-mcp"], env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, text=True))
         desktop = Desktop(mcp, destination, scale)
+        if accents:
+            return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
+                                  accents, dark, pause, changed)
         if network:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
                                   network, pause, changed)
@@ -2637,6 +2712,8 @@ if __name__ == "__main__":
                         help="exercise tools/finn-proxy in a temporary home without using a network")
     parser.add_argument("--network-panels", type=Path, metavar="HELPER",
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
+    parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
+                        help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
@@ -2653,7 +2730,8 @@ if __name__ == "__main__":
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
-                     args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels))) > 1:
+                     args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
+                     args.accent_fixture))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -2671,4 +2749,4 @@ if __name__ == "__main__":
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
-                   args.network_panels)
+                   args.network_panels, args.accent_fixture)

@@ -1206,11 +1206,31 @@ presentation latency and sustained frame rate still need measurement.
 ### Appearance and scaling
 
 - [x] Open Appearance in native Settings and persist the scheme, motion
-  preference and accent on a worker thread. The four swatches use shared
-  palette entries. The SDK handles invalid settings files, concurrent
-  updates from cooperating writers and private file permissions. Other
-  clients observe changes on their next theme poll. The full Appearance
+  preference and accent on a worker thread. The SDK handles invalid
+  settings files, concurrent updates from cooperating writers and
+  private file permissions. Other clients observe changes on their
+  next theme poll. The full Appearance
   button opens the installed app for additional controls.
+- [x] Accent color keeps the four SDK swatches and adds the eight
+  preference values offered by the Qt app. The dot marks the active
+  color. A custom hex value stays visible even if no swatch matches.
+  Tab into the group and use Left, Right, Home or End to preview a name
+  and hex value. Click or press Space or Enter to save. At narrow widths
+  the two groups occupy separate rows. The SDK defaults remain unchanged.
+  Check the generated choices against `apps/settings/ui/SettingsApp.qml`
+  with `python3 rust/native-settings/accent_presets.py --check`.
+  Run `python3 tests/check-native-wayland.py BIN OUT --accent-fixture .`
+  from the integrated checkout. The fixture checks all twelve saves,
+  live repaint and navigation without writes in a temporary home.
+  Repeat in a fresh directory with `--dark --scale 2`.
+  On x86_64 and emulated ARM64, 42 desktop and 32 compact capture pairs
+  matched in German and Turkish. Each architecture's twelve files from
+  the 360×480 light run also loaded unchanged in Qt 6.8.2 offscreen at
+  800×500. The selected theme border used each saved RGB value. Qt
+  marked the eight named presets and left the other four unmarked.
+  The color rows matched across targets. Other regions differed and
+  Qt logged missing script support for some fonts. These checks cover
+  software rendering only.
 - [x] With the integrated SDK, toggle High contrast under Color scheme
   with the pointer, Space or Enter. The SDK follows the FinnUI neutral
   colors, makes glass opaque and strengthens borders. A custom accent

@@ -1247,6 +1247,21 @@ impl Client for Settings {
                 return self.activate(id, i);
             }
         }
+        if self.page == APPEARANCE && !self.menu && self.pending.is_none() && !i.shortcut {
+            if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+                if appearance::accents::navigate(*k, i) {
+                    return;
+                }
+                if *k == NamedKey::Space
+                    && matches!(
+                        appearance::preference(id),
+                        Some(finn_native::preferences::Preference::Accent(_))
+                    )
+                {
+                    return self.activate(id, i);
+                }
+            }
+        }
         #[cfg(feature = "sdk-preferences")]
         if self.page == DISPLAY
             && !self.menu
