@@ -9,7 +9,7 @@ use finn_native::tokens::*;
 use rustix::process::geteuid;
 use std::{io, os::unix::fs::MetadataExt, process::Command, time::Duration};
 
-pub(super) const FIRST: usize = super::UP + 1;
+pub(super) const FIRST: usize = super::PHOTOS + 1;
 pub const CONFIRM: usize = FIRST + PAGE;
 const CHANGED: &str = "Photo or settings changed. Cancel and refresh.";
 const FAILED: &str = "Cannot move this photo to Trash.";

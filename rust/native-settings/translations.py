@@ -73,6 +73,7 @@ Saving…
 Add
 Pictures
 Downloads
+Your Photos
 Up
 Import
 Choose Wallpaper Photo
@@ -327,6 +328,7 @@ NATIVE = {
     "Open a folder to find photos.": ("Ordner öffnen, um Fotos zu sehen.", "Fotoğrafları görmek için bir klasör açın."),
     "Apply uses the original without copying it.": ("Das Original wird ohne Kopie verwendet.", "Özgün resim kopyalanmadan kullanılır."),
     "My Wallpapers": ("Eigene Bilder", "Duvar kâğıtlarım"),
+    "Library": ("Mediathek", "Kitaplık"),
     "Move photo to Trash?": ("Foto in den Papierkorb legen?", "Fotoğraf çöpe taşınsın mı?"),
     "Only this file in My Wallpapers will move.": ("Nur diese Datei in „Eigene Bilder“ wird verschoben.", "Yalnızca Duvar kâğıtlarım’daki bu dosya taşınır."),
     "Move to Trash": ("In den Papierkorb", "Çöpe taşı"),

@@ -2237,6 +2237,187 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
+def photo_sources(client, desktop, env, root, dark, pause):
+    """Exercise Apply from the combined gallery, separately from Import."""
+    import shutil
+    from PIL import Image
+    if not shutil.which("dwebp", path=env["PATH"]):
+        raise RuntimeError("Your Photos review needs dwebp")
+    library = root / ".local/share/finn/wallpapers"
+    pictures = root / "Meine Bilder"
+    downloads = root / "İndirilenler"
+    nested = pictures / "Wallpapers"
+    for folder in (library, downloads, nested):
+        folder.mkdir(parents=True)
+    dirs = root / ".config/user-dirs.dirs"
+    config = 'XDG_PICTURES_DIR="$HOME/Meine Bilder"\nXDG_DOWNLOAD_DIR="$HOME/İndirilenler"\n'
+    dirs.write_text(config)
+    ocean, night = library / "Okyanus.webp", downloads / "Night.webp"
+    coast, moon = pictures / "Coast.webp", nested / "Moon.webp"
+    teal, blue, gold, violet = (22, 169, 154), (58, 85, 175), (237, 179, 30), (153, 76, 174)
+    hidden = downloads / ".hidden.webp"
+    for path, color in ((ocean, teal), (night, blue), (coast, gold), (moon, violet),
+                        (hidden, (221, 65, 35))):
+        Image.new("RGB", (223, 128), color).save(path, "WEBP", lossless=True)
+    (downloads / "alias.webp").symlink_to(coast)
+    originals = {p: p.read_bytes() for p in (ocean, night, coast, moon, hidden)}
+    prefs = root / ".config/finn/settings"
+    initial = dict(dark=str(int(dark)), custom="retain", wallpaper=str(ocean),
+                   lock_wallpaper=str(night), dim_wallpaper_in_dark_mode="0")
+
+    def write(fields):
+        prefs.write_text("".join(f"{k}={v}\n" for k, v in fields.items()))
+
+    def read():
+        lines = prefs.read_text().splitlines()
+        data = dict(line.split("=", 1) for line in lines)
+        if len(data) != len(lines):
+            raise RuntimeError("Duplicate preference key")
+        return data
+
+    def unchanged(expected):
+        if read() != expected:
+            raise RuntimeError("Incorrect wallpaper preferences")
+        if set(library.iterdir()) != {ocean} or any(p.read_bytes() != b for p, b in originals.items()):
+            raise RuntimeError("Apply copied or modified a photo")
+
+    def accent(frame, x, y):
+        with Image.open(io.BytesIO(frame)) as image:
+            r, g, b = image.getpixel((x, y))
+            return b - r > 120 and b - g > 65
+
+    def tile(frame, index, color):
+        with Image.open(io.BytesIO(frame)) as image:
+            sample = image.getpixel(((585, 765, 944)[index], 355))
+            return all(abs(a - b) <= 12 for a, b in zip(sample, color))
+
+    def all_photos(frame):
+        return accent(frame, 928, 551) and all(tile(frame, i, color)
+                                               for i, color in enumerate((teal, blue, gold)))
+
+    def gallery(frame):
+        return accent(frame, 508, 286) and accent(frame, 656, 286) and not form_error(frame)
+
+    def enabled(frame):
+        return accent(frame, 977, 596)
+
+    def act(*steps):
+        desktop.form_action(*steps)
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def capture(name, ready):
+        pause(0.15)
+        return desktop.still(name, ready)
+
+    def choose(name, fresh=True):
+        if fresh:
+            act(click(934, 596))
+            capture(name + "-gallery", gallery)
+        act(click(863, 244))
+        capture(name + "-picker", lambda d: tile(d, 1, gold) and not accent(d, 928, 551))
+        act(click(977, 551))
+        capture(name, lambda d: all_photos(d) and not enabled(d))
+
+    def save(name, expected):
+        act(click(915, 596))
+        wait_until(lambda: read() == expected, "Wrong wallpaper after " + name)
+        capture(name + "-applied", lambda d: accent(d, 539, 389) and not gallery(d))
+        unchanged(expected)
+        (desktop.destination / (name + ".txt")).write_text(prefs.read_text().replace(str(root), "HOME"))
+
+    write(initial)
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        capture("appearance", lambda d: accent(d, 539, 389))
+        choose("sources")
+        act(click(585, 355), click(915, 596))
+        capture("current", lambda d: all_photos(d) and not enabled(d))
+        act(key("End"))
+        capture("wallpapers", lambda d: tile(d, 0, violet))
+        act(key("Backspace"), click(944, 309))
+        capture("no-parent", lambda d: tile(d, 0, violet))
+        act(key("Home"))
+        capture("home", all_photos)
+        act(click(944, 457))
+        capture("next", lambda d: tile(d, 0, violet))
+        act(click(585, 355), click(944, 506))
+        capture("both-draft", lambda d: tile(d, 0, violet) and enabled(d))
+        act(click(765, 280))
+        capture("ordinary-import", lambda d: tile(d, 0, blue) and not enabled(d))
+        act(key("Escape"))
+        capture("cancel", gallery)
+        unchanged(initial)
+
+        choose("changed", False)
+        act(click(944, 355))
+        capture("ready", enabled)
+        moved = root / "moved"
+        pictures.rename(moved)
+        pictures.symlink_to(moved)
+        act(click(915, 596))
+        capture("redirected", form_error)
+        pictures.unlink()
+        moved.rename(pictures)
+        unchanged(initial)
+        act(key("F5"))
+        capture("refreshed", gallery)
+        choose("conflict", False)
+        act(click(944, 355))
+        capture("before-conflict", enabled)
+        external = dict(initial, lock_wallpaper=str(moon))
+        write(external)
+        act(click(915, 596))
+        capture("stale", form_error)
+        unchanged(external)
+        write(initial)
+        act(key("F5"))
+        capture("retry", gallery)
+
+        # Follow the same choices as the full Settings reference.
+        choose("desktop", False)
+        act(click(944, 355))
+        capture("coast", enabled)
+        desktop_choice = dict(initial, wallpaper=str(coast))
+        save("pictures", desktop_choice)
+        choose("lock")
+        act(click(765, 506), click(585, 355))
+        capture("library", lambda d: enabled(d) and accent(d, 689, 506))
+        locked = dict(desktop_choice, lock_wallpaper=str(ocean))
+        save("imported", locked)
+        choose("independent")
+        act(click(765, 355))
+        capture("night", enabled)
+        separate = dict(locked, wallpaper=str(night))
+        save("downloads", separate)
+
+        act(click(934, 596))
+        capture("before-dim", gallery)
+        act(click(992, 507))
+        capture("dim", lambda d: gallery(d) and enabled(d))
+        choose("linked", False)
+        act(key("PageDown"))
+        capture("page-down", lambda d: tile(d, 0, violet))
+        act(click(585, 355), click(944, 506))
+        capture("both", lambda d: tile(d, 0, violet) and enabled(d) and accent(d, 879, 506))
+        linked = dict(separate, wallpaper=str(moon), lock_wallpaper="", dim_wallpaper_in_dark_mode="1")
+        save("wallpapers-folder", linked)
+        dirs.write_text('XDG_PICTURES_DIR="$HOME/"\nXDG_DOWNLOAD_DIR="$HOME/missing"\n')
+        act(click(934, 596))
+        capture("limited", gallery)
+        act(click(863, 244))
+        capture("missing", lambda d: accent(d, 510, 280))
+        act(click(977, 551))
+        capture("library-only", lambda d: accent(d, 928, 551) and tile(d, 0, teal)
+                and not tile(d, 1, blue) and not tile(d, 2, gold))
+        act(click(585, 596))
+        capture("back", gallery)
+        unchanged(linked)
+        if settings.poll() is not None:
+            raise RuntimeError("Settings exited during source review")
+
+
 def wallpaper_options(client, desktop, env, root, dark, pause):
     """Check both stored paths, including pinning the same photo independently."""
     import shutil
@@ -4519,7 +4700,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
-           imports=None, folders=False, trash=False, wallpaper_controls=False):
+           imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4590,6 +4771,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
+        if sources:
+            return photo_sources(bin_dir / "finn-settings-native", desktop, env, root, dark, pause)
         if wallpaper_controls:
             return wallpaper_options(bin_dir / "finn-settings-native", desktop, env,
                                      root, dark, pause)
@@ -4759,6 +4942,8 @@ if __name__ == "__main__":
                         help="check private WebP imports from temporary XDG photo folders")
     parser.add_argument("--photo-folders", action="store_true",
                         help="check photo folder navigation, boundaries, import and library reuse")
+    parser.add_argument("--photo-sources", action="store_true",
+                        help="check Your Photos sources and direct application without importing")
     parser.add_argument("--photo-trash", action="store_true",
                         help="check reversible library removal with a real, isolated GIO Trash")
     parser.add_argument("--wallpaper-options", action="store_true",
@@ -4808,7 +4993,8 @@ if __name__ == "__main__":
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
-                     args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options))) > 1:
+                     args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options,
+                     args.photo_sources))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -4829,4 +5015,4 @@ if __name__ == "__main__":
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
-                   args.wallpaper_options)
+                   args.wallpaper_options, args.photo_sources)

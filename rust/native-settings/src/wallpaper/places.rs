@@ -337,12 +337,95 @@ impl Location {
         }
         folders.sort_by(|a, b| a.path.cmp(&b.path));
         folders.truncate(64);
-        #[cfg(target_os = "linux")]
-        let items = Picture::in_open_folder(&file, path)?;
-        #[cfg(not(target_os = "linux"))]
-        let items = Picture::in_folder(path)?;
-        Ok((folders, items))
+        Ok((folders, pictures(&file, path)?))
     }
+}
+
+fn pictures(file: &File, path: &Path) -> io::Result<Vec<Picture>> {
+    #[cfg(target_os = "linux")]
+    return Picture::in_open_folder(file, path);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        Picture::in_folder(path)
+    }
+}
+
+pub(super) enum Picker {
+    Folder(Location),
+    Photos(Vec<Location>),
+}
+
+impl Picker {
+    pub(super) fn folder(&self) -> Option<&Location> {
+        match self {
+            Self::Folder(location) => Some(location),
+            Self::Photos(_) => None,
+        }
+    }
+
+    pub(super) fn list(&mut self) -> io::Result<(Vec<Folder>, Vec<Picture>)> {
+        let sources = match self {
+            Self::Folder(location) => return location.list(),
+            Self::Photos(sources) => sources,
+        };
+        let home = home_dir()?;
+        let downloads = Place::Downloads.resolve(&home).ok();
+        let photos = Place::Pictures.resolve(&home).ok();
+        let wallpapers = photos.as_ref().map(|path| path.join("Wallpapers"));
+        let roots = [
+            (Place::Library, Picture::library_folder()),
+            (Place::Downloads, downloads),
+            (Place::Pictures, photos),
+            (Place::Pictures, wallpapers),
+        ];
+        Ok((Vec::new(), collect(&home, sources, roots)))
+    }
+
+    // Never let a missing association fall back to opening an unchecked path.
+    pub(super) fn source(&self, picture: &Picture) -> Option<&Location> {
+        match self {
+            Self::Folder(location) => Some(location),
+            Self::Photos(sources) => sources.iter().find(|source| {
+                source
+                    .trail
+                    .last()
+                    .is_some_and(|dir| picture.path().parent() == Some(&dir.path))
+            }),
+        }
+    }
+}
+
+// Match Settings' source order, without opening subdirectories of a
+// download or requiring every place to exist. A shared XDG folder
+// belongs to its first source. Keep its verified trail for Apply.
+fn collect(
+    home: &Path,
+    sources: &mut Vec<Location>,
+    roots: impl IntoIterator<Item = (Place, Option<PathBuf>)>,
+) -> Vec<Picture> {
+    sources.clear();
+    let mut photos = Vec::new();
+    for (place, root) in roots {
+        let Some(root) = root else { continue };
+        if sources
+            .iter()
+            .any(|s| s.trail.last().is_some_and(|dir| dir.path == root))
+        {
+            continue;
+        }
+        let mut location = Location::new(place);
+        let Ok(file) = location.start(home, &root) else {
+            continue;
+        };
+        let Ok(batch) = pictures(&file, &root) else {
+            continue;
+        };
+        let limit = if place == Place::Library { 64 } else { 32 };
+        photos.extend(batch.into_iter().take(limit));
+        sources.push(location);
+    }
+    photos
 }
 
 fn home_dir() -> io::Result<PathBuf> {
@@ -356,6 +439,66 @@ fn home_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn photo_sources_are_bounded_nonrecursive_and_keep_the_checked_parent() {
+        let home = std::env::temp_dir().join(format!("native-sources-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let library = home.join(".private");
+        let downloads = home.join("İndirilenler");
+        let pictures = home.join("Bilder");
+        let wallpapers = pictures.join("Wallpapers");
+        fs::create_dir_all(&wallpapers).unwrap();
+        for dir in [&library, &downloads] {
+            fs::create_dir(dir).unwrap();
+            for i in 0..70 {
+                let photo = dir.join(format!("{i:02}.webp"));
+                let file = File::create(photo).unwrap();
+                file.set_len(1).unwrap();
+                file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(i))
+                    .unwrap();
+            }
+        }
+        let lake = wallpapers.join("Göl.jpg");
+        fs::write(&lake, b"photo").unwrap();
+        fs::write(pictures.join(".hidden.png"), b"private").unwrap();
+        fs::write(pictures.join("Sky.webp"), b"sky").unwrap();
+        symlink(&lake, pictures.join("link.jpg")).unwrap();
+        symlink(&pictures, home.join("alias")).unwrap();
+        let mut sources = Vec::new();
+        let items = collect(
+            &home,
+            &mut sources,
+            [
+                (Place::Library, Some(library.clone())),
+                (Place::Downloads, Some(downloads.clone())),
+                (Place::Pictures, Some(downloads.clone())),
+                (Place::Pictures, Some(home.join("missing"))),
+                (Place::Pictures, None),
+                (Place::Pictures, Some(home.join("alias"))),
+                (Place::Pictures, Some(pictures.clone())),
+                (Place::Pictures, Some(wallpapers)),
+            ],
+        );
+        assert_eq!(sources.len(), 4);
+        assert_eq!(items.len(), 64 + 32 + 2);
+        assert_eq!(items[0].path(), library.join("69.webp"));
+        assert_eq!(items[63].path(), library.join("06.webp"));
+        assert_eq!(items[64].path(), downloads.join("69.webp"));
+        assert_eq!(items[95].path(), downloads.join("38.webp"));
+        assert_eq!(items[96].path(), pictures.join("Sky.webp"));
+        let selected = &items[97];
+        assert_eq!(selected.path(), lake);
+        let picker = Picker::Photos(sources);
+        assert!(picker.folder().is_none());
+        assert!(picker.source(&items[64]).unwrap().place == Place::Downloads);
+        let open = || super::super::open_picture(selected, picker.source(selected));
+        assert!(open().is_ok());
+        fs::rename(&pictures, home.join("moved")).unwrap();
+        symlink(home.join("moved"), &pictures).unwrap();
+        assert!(selected.unchanged() && open().is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn folder_visits_keep_the_page_and_check_each_opened_parent() {

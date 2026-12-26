@@ -1675,7 +1675,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -2037,7 +2037,7 @@ presentation latency and sustained frame rate still need measurement.
   or Back returns to the previous gallery draft without copying. F5 or
   Refresh discards both drafts and reloads the library and preferences.
 
-  Only the chosen folder is listed, starting with Pictures on Add.
+  Folder browsing lists one folder at a time, starting with Pictures.
   Pictures, Downloads and Desktop use the literal XDG user directory
   settings under Home, including localized paths. Missing entries use
   the standard folder names.
@@ -2112,6 +2112,45 @@ presentation latency and sustained frame rate still need measurement.
   pairs matched. The existing C++ settings reader and serializer on
   both targets round-tripped all 34 saved preference samples from
   these reviews, including the extracted bundle.
+- [x] To use an original in place, open Appearance → Wallpaper → Add →
+  Your Photos. Pick a preview and choose Desktop, Lock Screen or Both,
+  then Apply. Source badges identify My Wallpapers, Downloads and
+  Pictures. The original needs to stay at the saved path. Use Import
+  in a specific folder to keep a separate copy instead. Up is inactive
+  in the combined view. Select any place to return to folder browsing.
+
+  Opening Your Photos scans up to 64 library photos and 32 photos each
+  in Downloads, Pictures and its Wallpapers subfolder, newest first
+  within each source. It uses the configured Pictures path for the
+  subfolder too, including on localized systems. These four listings
+  are nonrecursive. Shared paths are listed once. Missing, disabled or
+  redirected places are skipped. No directory is created by browsing.
+  The same checked directory trail is used for previews and Apply.
+  After saving, another program could still move or replace an original.
+  The main gallery retains custom active pictures outside these folders.
+  F5 returns to the main gallery. Reopen Your Photos for a fresh listing.
+
+  The Qt 6.8.2 reference ran offscreen at 800×1130 on Linux x86_64 and
+  emulated ARM64. Pointer clicks selected a Pictures photo for Desktop,
+  a library photo for Lock, then a Downloads photo for Desktop. Both
+  runs retained the separate lock choice and left the library unchanged.
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/sources --photo-sources`
+  with dwebp and Pillow WebP support. It checks these choices in localized
+  XDG folders, plus paging, Both, dimming, cancellation, a redirected
+  parent, a concurrent change and unavailable folders.
+
+  All 94 German 1× and Turkish 2× capture pairs and eight preference
+  pairs matched across x86_64 and emulated AArch64. The extracted
+  x86_64 package matched the German run. In a separate 360×480 Sway
+  check, a fixed delay sent End during loading on ARM64. Waiting for
+  the expected tile names before each action produced 14 comparable
+  frames per CPU. Four pairs were identical. Differences in the other
+  ten were confined to thumbnails, by up to two levels per channel.
+  The three Qt choices agreed with all four native runs after mapping
+  the localized folder names. Both C++ readers and serializers accepted
+  46 preference samples including the Qt reference, the package and
+  repeated folder, import and Trash checks.
+
 - [x] To move an inactive library photo to Trash, hover or focus its
   tile in the main gallery and choose ×. Delete on a focused photo
   opens the same review. Check the preview and complete filename.

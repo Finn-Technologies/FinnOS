@@ -300,6 +300,10 @@ Use `python3 check-native-wayland.py bin folders --photo-folders` with
 the same tools for subfolders, Home folder, My Wallpapers, Up, Backspace,
 returning to the same page, rejecting a redirected parent and reusing
 an imported photo without making another copy.
+Run `python3 check-native-wayland.py bin sources --photo-sources` with
+the same tools to apply the original from Your Photos. This checks
+the saved paths for Desktop, Lock Screen and Both, the library contents,
+changed folders, stale settings, cancellation and disabled XDG places.
 Run `python3 check-native-wayland.py bin trash --photo-trash` with
 `gio`, dwebp and Pillow WebP support. The test sends one disposable
 library copy to a private Trash under a temporary home. It checks

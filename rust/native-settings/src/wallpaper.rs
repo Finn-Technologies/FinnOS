@@ -13,7 +13,7 @@ use finn_native::{
     Thumbnail,
 };
 pub use options::OPEN as OPTIONS;
-use places::{Folder, Location, Place, PLACES};
+use places::{Folder, Location, Picker, Place, PLACES};
 use rustix::fs::{open, Mode, OFlags};
 use std::{
     fs::File,
@@ -36,6 +36,7 @@ pub const END: usize = 154;
 pub const ADD: usize = 155;
 const FIRST_PLACE: usize = 410;
 pub const UP: usize = FIRST_PLACE + PLACES.len();
+const PHOTOS: usize = UP + 1;
 const PAGE: usize = 3;
 const TARGETS: [(Target, &str); 3] = [
     (Target::Desktop, "Desktop"),
@@ -88,6 +89,7 @@ enum Choice {
     Reset,
     Library(Option<Picture>),
     Import(Picture, Location),
+    Original(Picture, Location),
 }
 
 impl Change {
@@ -95,6 +97,11 @@ impl Change {
         match self.choice {
             Choice::Reset => self.prefs.reset(self.target),
             Choice::Library(picture) => self.prefs.save(self.target, picture.as_ref(), self.dim),
+            Choice::Original(picture, location) => {
+                let _file = open_picture(&picture, Some(&location))
+                    .map_err(|_| io::Error::other("Picture changed. Refresh and try again."))?;
+                self.prefs.save(self.target, Some(&picture), self.dim)
+            }
             Choice::Import(picture, location) => {
                 let file = open_picture(&picture, Some(&location))
                     .map_err(|_| io::Error::other("Picture changed. Refresh and try again."))?;
@@ -106,7 +113,7 @@ impl Change {
 
 struct Gallery {
     prefs: Wallpaper,
-    place: Option<Location>,
+    place: Option<Picker>,
     folders: Vec<Folder>,
     dim: bool,
     target: Target,
@@ -139,7 +146,7 @@ impl Gallery {
         Ok(gallery)
     }
 
-    fn picker(&self, place: Location, offset: usize) -> Self {
+    fn picker(&self, place: Picker, offset: usize) -> Self {
         Self {
             prefs: self.prefs.clone(),
             dim: self.dim,
@@ -190,7 +197,14 @@ impl Gallery {
                 continue;
             }
             let picture = &self.items[index - self.folders.len()];
-            match preview::decode(picture, self.place.as_ref()) {
+            let source = self
+                .place
+                .as_ref()
+                .map(|place| place.source(picture).ok_or(preview::INVALID));
+            match source
+                .transpose()
+                .and_then(|dir| preview::decode(picture, dir))
+            {
                 Ok(preview) => self.previews.push(Some(preview)),
                 Err(message) => {
                     // Keep showing other formats when one helper is absent.
@@ -205,9 +219,11 @@ impl Gallery {
     }
 
     fn reusing(&self) -> bool {
-        self.place
-            .as_ref()
-            .is_some_and(|place| place.place == Place::Library && place.at_root())
+        match &self.place {
+            Some(Picker::Photos(_)) => true,
+            Some(Picker::Folder(place)) => place.place == Place::Library && place.at_root(),
+            None => false,
+        }
     }
 
     fn current(&self, picture: &Picture) -> bool {
@@ -239,10 +255,17 @@ impl Gallery {
             return None;
         }
         let picture = self.new_picture().cloned();
-        let choice = if let Some(place) = &self.place {
-            Choice::Import(picture?, place.clone())
-        } else {
-            Choice::Library(picture)
+        let choice = match &self.place {
+            Some(place) => {
+                let picture = picture?;
+                let location = place.source(&picture)?.clone();
+                if self.reusing() {
+                    Choice::Original(picture, location)
+                } else {
+                    Choice::Import(picture, location)
+                }
+            }
+            None => Choice::Library(picture),
         };
         Some(Change {
             prefs: self.prefs.clone(),
@@ -447,7 +470,7 @@ impl Editor {
         }
         if id == ADD && self.library.is_none() {
             let gallery = self.gallery.take()?;
-            let picker = gallery.picker(Location::new(Place::Pictures), 0);
+            let picker = gallery.picker(Picker::Folder(Location::new(Place::Pictures)), 0);
             self.library = Some(gallery);
             self.focus_after_load = Some(FIRST_PLACE);
             self.load(Some(picker));
@@ -464,26 +487,33 @@ impl Editor {
             }
             return None;
         }
-        if let Some(current) = &gallery.place {
-            let destination =
-                if let Some(place) = id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i)) {
-                    (current.place != *place || !current.at_root() || gallery.len() == 0)
-                        .then(|| (Location::new(*place), 0))
-                } else if id == UP {
-                    current.up()
-                } else if (FIRST_IMAGE..FIRST_IMAGE + PAGE).contains(&id) {
-                    gallery
-                        .folders
-                        .get(gallery.offset + id - FIRST_IMAGE)
-                        .and_then(|folder| current.down(folder, gallery.offset))
-                        .map(|place| (place, 0))
-                } else {
-                    None
-                };
+        if let Some(picker) = &gallery.place {
+            let current = picker.folder();
+            let destination = if let Some(place) =
+                id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i))
+            {
+                (current.is_none_or(|dir| dir.place != *place || !dir.at_root())
+                    || gallery.len() == 0)
+                    .then(|| (Picker::Folder(Location::new(*place)), 0))
+            } else if id == PHOTOS {
+                (current.is_some() || gallery.len() == 0).then(|| (Picker::Photos(Vec::new()), 0))
+            } else if id == UP {
+                current
+                    .and_then(Location::up)
+                    .map(|(dir, offset)| (Picker::Folder(dir), offset))
+            } else if (FIRST_IMAGE..FIRST_IMAGE + PAGE).contains(&id) {
+                gallery
+                    .folders
+                    .get(gallery.offset + id - FIRST_IMAGE)
+                    .and_then(|folder| current?.down(folder, gallery.offset))
+                    .map(|place| (Picker::Folder(place), 0))
+            } else {
+                None
+            };
             if let Some((place, offset)) = destination {
                 let picker = gallery.picker(place, offset);
                 self.gallery = None;
-                self.focus_after_load = Some(if (FIRST_PLACE..UP).contains(&id) {
+                self.focus_after_load = Some(if id == PHOTOS || (FIRST_PLACE..UP).contains(&id) {
                     id
                 } else {
                     FIRST_IMAGE
@@ -622,8 +652,12 @@ impl Editor {
             return;
         };
         let tile = (w - 2. * SP_2) / 3.;
-        if let Some(place) = &g.place {
-            let caption = place.caption(labels.text(place.place.label()), f, available);
+        if let Some(picker) = &g.place {
+            let place = picker.folder();
+            let caption = match place {
+                Some(dir) => dir.caption(labels.text(dir.place.label()), f, available),
+                None => labels.text("Your Photos").to_owned(),
+            };
             f.label(&caption, x, 86., LABEL, available, WINDOW_CAPTION);
             for (n, folder) in PLACES.into_iter().enumerate() {
                 let a = Area(
@@ -638,7 +672,7 @@ impl Editor {
                     a,
                     FIRST_PLACE + n,
                     caption,
-                    folder == place.place && place.at_root(),
+                    place.is_some_and(|dir| folder == dir.place && dir.at_root()),
                     !busy,
                 );
             }
@@ -648,7 +682,7 @@ impl Editor {
                 UP,
                 labels.text("Up"),
                 false,
-                !busy && place.can_go_up(),
+                !busy && place.is_some_and(Location::can_go_up),
             );
         }
         let targets_y = if picking { 330. } else { 105. };
@@ -749,6 +783,11 @@ impl Editor {
             f.rect(a, R_SM, fill, Some(edge));
             if let Some(image) = preview {
                 f.cover(image, Area(a.0 + 4., a.1 + 4., tile - 8., a.3 - 36.), R_SM);
+                if let Some(picker @ Picker::Photos(_)) = &g.place {
+                    if let Some(source) = picker.source(item) {
+                        source_badge(f, labels, a, source.place);
+                    }
+                }
             } else {
                 i18n::wrapped(
                     f,
@@ -833,7 +872,16 @@ impl Editor {
             _ => "The lock screen uses a separate wallpaper.",
         };
         let show_options = !picking && !g.can_save();
-        if show_options {
+        if picking {
+            input.button_enabled(
+                f,
+                Area(x + w - 110., 370., 110., 32.),
+                PHOTOS,
+                labels.text("Your Photos"),
+                matches!(g.place, Some(Picker::Photos(_))),
+                !busy,
+            );
+        } else if show_options {
             input.button_enabled(
                 f,
                 Area(x + w - 98., 370., 98., 32.),
@@ -853,7 +901,13 @@ impl Editor {
             x,
             386.,
             LABEL,
-            if show_options { w - 106. } else { w },
+            if picking {
+                w - 118.
+            } else if show_options {
+                w - 106.
+            } else {
+                w
+            },
             WINDOW_CAPTION,
         );
         let save = Area(x + half + SP_2, 412., half, 36.);
@@ -878,6 +932,24 @@ impl Editor {
             );
         }
     }
+}
+
+fn source_badge(f: &mut Frame, labels: Language, tile: Area, place: Place) {
+    let mut title = labels.text(place.label());
+    let width = tile.2 - 26.;
+    if place == Place::Library && f.measure(title, LABEL) > width {
+        title = labels.text("Library");
+    }
+    let tint = if f.theme.high_contrast {
+        BONE.1
+    } else {
+        LOCK_PILL.1
+    };
+    let x = tile.0 + 8.;
+    let y = tile.1 + tile.3 - 55.;
+    let w = f.measure(title, LABEL).min(width);
+    f.rect(Area(x, y, w + 10., 18.), R_PILL, Pair(tint, tint), None);
+    f.label(title, x + 5., y + 9., LABEL, width, FILL);
 }
 
 #[cfg(test)]
