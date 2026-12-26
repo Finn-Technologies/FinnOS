@@ -18,6 +18,7 @@ pub enum TextSelection {
 pub struct TextLine {
     stops: Vec<(usize, f32)>,
     len: usize,
+    rtl: bool,
 }
 
 impl TextLine {
@@ -27,51 +28,103 @@ impl TextLine {
     pub fn new(frame: &Frame, x: f32, size: f32, text: &str, visible: Range<usize>) -> Self {
         let shown = &text[visible.clone()];
         let line = crate::font::shape(&frame.renderer.face, shown);
-        let rtl = line.rtl;
-        let mut advances = vec![0.; shown.len() + 1];
+        let rtl = line.layout.as_ref().is_some_and(|layout| layout.rtl);
+        let mut advances = vec![None; shown.len()];
         for (at, advance) in line.advances(size) {
-            advances[at] += advance;
+            *advances[at].get_or_insert(0.) += advance;
         }
         let mut stops = Vec::with_capacity(shown.len() + 1);
-        let mut offset = if rtl {
-            x + advances.iter().sum::<f32>()
-        } else {
-            x
-        };
-        let boundaries: Vec<_> = crate::grapheme::boundaries(shown).collect();
-        let mut cells = boundaries
-            .windows(2)
-            .map(|p| (p[0], advances[p[0]..p[1]].iter().sum::<f32>()))
-            .peekable();
-        while let Some((start, width)) = cells.next() {
-            let advance = width * if rtl { -1. } else { 1. };
+        let mut left = x;
+        let mut append = |bytes: Range<usize>, reverse: bool| {
             let first = stops.len();
-            stops.push((visible.start + start, offset));
-            while let Some((at, _)) = cells.next_if(|(_, width)| *width == 0.) {
-                stops.push((visible.start + at, offset));
+            let right = left + advances[bytes.clone()].iter().flatten().sum::<f32>();
+            let mut offset = if reverse { right } else { left };
+            let boundaries: Vec<_> = crate::grapheme::boundaries(&shown[bytes.clone()])
+                .map(|at| bytes.start + at)
+                .collect();
+            let mut cells = boundaries
+                .windows(2)
+                .map(|p| {
+                    let widths = &advances[p[0]..p[1]];
+                    (p[0], widths.iter().flatten().copied().reduce(|a, b| a + b))
+                })
+                .peekable();
+            while let Some((start, width)) = cells.next() {
+                let advance = width.unwrap_or(0.) * if reverse { -1. } else { 1. };
+                let begin = stops.len();
+                stops.push((visible.start + start, offset));
+                // A ligature omits clusters. A formatting control with a
+                // real zero advance must not take space from its neighbour.
+                while let Some((at, _)) = cells.next_if(|(_, width)| width.is_none()) {
+                    stops.push((visible.start + at, offset));
+                }
+                let count = stops.len() - begin;
+                for (n, (_, pos)) in stops[begin..].iter_mut().enumerate() {
+                    *pos += advance * n as f32 / count as f32;
+                }
+                offset += advance;
             }
-            let count = stops.len() - first;
-            for (n, (_, pos)) in stops[first..].iter_mut().enumerate() {
-                *pos += advance * n as f32 / count as f32;
+            stops.push((
+                visible.start + bytes.end,
+                if reverse { left } else { right },
+            ));
+            if reverse {
+                stops[first..].reverse();
             }
-            offset += advance;
-        }
-        stops.push((visible.end, offset));
-        if rtl {
-            stops.reverse();
+            left = right;
+        };
+        if let Some(layout) = line.layout {
+            for span in layout.spans {
+                append(span.bytes, span.level & 1 != 0);
+            }
+            stops.dedup();
+        } else {
+            append(0..shown.len(), false);
         }
         Self {
             stops,
             len: text.len(),
+            rtl,
         }
     }
 
+    /// At a direction boundary there can be two carets for one byte.
+    /// Prefer the side matching the paragraph's writing direction.
     pub fn edge(&self, at: usize) -> f32 {
-        self.stops
-            .iter()
-            .min_by_key(|(byte, _)| byte.abs_diff(at))
-            .unwrap()
-            .1
+        let mut nearest = self.stops[0];
+        for pair in self.stops.windows(2) {
+            let [(a, left), (b, right)] = [pair[0], pair[1]];
+            if left < right && (a > b) == self.rtl {
+                if at == a {
+                    return left;
+                }
+                if at == b {
+                    return right;
+                }
+            }
+            if b.abs_diff(at) < nearest.0.abs_diff(at) {
+                nearest = pair[1];
+            }
+        }
+        nearest.1
+    }
+
+    /// The logical selection can cross several separated visual regions.
+    /// Adjacent cells, including those from different runs, share one fill.
+    pub fn highlights(&self, range: Range<usize>) -> Vec<Range<f32>> {
+        let mut result: Vec<Range<f32>> = Vec::new();
+        for pair in self.stops.windows(2) {
+            let [(a, left), (b, right)] = [pair[0], pair[1]];
+            if right <= left || a == b || !range.contains(&a.min(b)) {
+                continue;
+            }
+            if let Some(last) = result.last_mut().filter(|r| r.end == left) {
+                last.end = right;
+            } else {
+                result.push(left..right);
+            }
+        }
+        result
     }
 
     /// Keep hit tests in the original text while the displayed line has
@@ -111,7 +164,7 @@ impl TextLine {
 
     fn drag(&self, x: f32, area: Area) -> usize {
         // Drag past the field to include text scrolled out of view.
-        let rtl = self.stops[0].0 > self.stops.last().unwrap().0;
+        let rtl = self.rtl;
         if x < area.0 {
             if rtl {
                 self.len
@@ -241,6 +294,47 @@ mod tests {
     }
 
     #[test]
+    fn mixed_selections_follow_glyphs_and_keep_logical_bytes() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let frame = renderer.frame(480, 240, scale, Theme::default()).unwrap();
+            let text = "xAאבגZy";
+            let mut line = TextLine::new(&frame, 15., LABEL, text, 1..9);
+            let left = line.edge(2);
+            let right = line.edge(8);
+            assert!(left > 15. && left < line.edge(6));
+            assert!(line.edge(6) < line.edge(4) && line.edge(4) < right);
+            assert_eq!(line.hit((left + line.edge(6)) * 0.5, true), 6);
+            assert_eq!(line.hit(line.edge(4), false), 4);
+            assert_eq!(line.hit(line.edge(6), false), 6);
+            assert_eq!(line.highlights(0..4), [15.0..left, line.edge(4)..right]);
+            assert_eq!(
+                line.highlights(2..8),
+                std::iter::once(left..right).collect::<Vec<_>>()
+            );
+            assert_eq!(line.highlights(0..text.len()).len(), 1);
+            assert!(line.highlights(0..1).is_empty());
+            assert_eq!(line.drag(0., Area(10., 5., 120., 20.)), 0);
+            line.map_preedit(2..3, 6);
+            assert_eq!(line.hit(line.edge(4), false), 4);
+            assert!(line.stops.iter().all(|(at, _)| *at <= 4));
+        }
+    }
+
+    #[test]
+    fn rtl_paragraph_drag_and_number_order_are_independent() {
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(480, 240, 1., Theme::default()).unwrap();
+        let text = "אב 123";
+        let line = TextLine::new(&frame, 15., LABEL, text, 0..text.len());
+        assert!(line.edge(0) > line.edge(2));
+        assert!(line.edge(6) < line.edge(7));
+        assert_eq!(line.hit(line.edge(7), false), 7);
+        assert_eq!(line.drag(0., Area(10., 5., 120., 20.)), text.len());
+        assert_eq!(line.drag(150., Area(10., 5., 120., 20.)), 0);
+    }
+
+    #[test]
     fn preedit_hits_refer_to_the_original_selection() {
         let mut renderer = Renderer::new().unwrap();
         let frame = renderer.frame(480, 240, 1., Theme::default()).unwrap();
@@ -308,6 +402,7 @@ mod tests {
                 TextLine {
                     stops: vec![(0, 10.), (2, 22.)],
                     len: 2,
+                    rtl: false,
                 },
             );
         }

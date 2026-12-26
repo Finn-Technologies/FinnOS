@@ -499,28 +499,51 @@ multi-output moves, touch input and hardware presentation separately.
   A combining mark, a flag pair or a joined emoji stays with its base.
   This controls editing even when an emoji has no installed glyph.
   The pinned standalone Settings build still uses Unicode scalar offsets.
+- [x] Integrated SDK labels and editable fields resolve single-line
+  bidirectional text using Unicode 15.1 (UAX #9). The renderer shapes whole
+  graphemes in directional runs, including fallback fonts and mirrored
+  brackets. It keeps the underlying UTF-8 order for truncation and copying.
+  Pointer hits follow the displayed glyphs. A logical selection or preedit
+  can produce separate highlighted or underlined regions. At a shared edge,
+  the caret favours the paragraph direction. Ordinary left-to-right labels
+  keep the single-buffer path.
 - Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native -- --include-ignored`
   with Noto Sans, math, symbols, CJK and Noto Color Emoji (Emoji 15.1 or
   newer) present and Unicode 15.1 data at
   `/usr/share/unicode` (or set `FINN_UCD_DIR`). The conformance test checks
-  all 1,187 lines of the official grapheme test cases. Verify the generated
-  ranges with `python3 rust/native/grapheme_tables.py /usr/share/unicode --check`.
+  all 1,187 lines of the official grapheme test cases. The bidirectional
+  checks cover the resolved levels and order of 91,707 character cases
+  and 770,241 class and paragraph direction combinations in
+  `BidiCharacterTest.txt` and `BidiTest.txt`. Verify the generated ranges with
+  `python3 rust/native/grapheme_tables.py /usr/share/unicode --check` and
+  `python3 rust/native/bidi_tables.py /usr/share/unicode --check`.
   The emoji check shapes all 3,773 fully qualified sequences from
   `emoji/emoji-test.txt` as individual glyphs and checks example pixels,
   bounds and advances at 1×, 1.25× and 2×. Use `FINN_TEST_IME=1` on Sway
   to inspect the flag and joined emoji in the actual search field.
   Normal builds use the checked-in ranges and require no external data. Run
   `FINN_TEST_NOTO=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
-  for an independent CJK selection and Arabic caret check on Sway.
-  On Linux with both flags enabled, all 40 German captures matched
-  between x86_64 and emulated AArch64. The extracted x86_64 review
-  archive matched all 40 Turkish captures from the AArch64 build.
-  Clipboard offers can precede presentation. Wait for the selection
-  or switch to settle before comparing those frames.
+  for independent CJK selection, Arabic caret and mixed Hebrew and Latin
+  selection checks on Sway. The latter checks both visual regions of a
+  selection and reads the exact UTF-8 offer in both paragraph directions.
+  In the earlier 40-frame runs, German and Turkish captures matched
+  between x86_64 and emulated AArch64 on Linux. In the expanded German
+  run with both flags and `FINN_TEST_OUTPUT=1`, all 56 frames matched
+  between the extracted x86_64 archive and the emulated AArch64 build.
+  Wait for the focused first row before testing End and Home. A delayed
+  focus ring previously passed as a scroll during emulation. Clipboard
+  offers can also precede presentation. Wait for the selection or switch
+  to settle before comparing those frames.
+  At a Hebrew boundary within a Latin line, the earlier build selected
+  one extra letter. A separate Linux check used Qt 6.8.2 QTextLayout
+  with Fixel Display and six short examples of numbers, brackets and
+  mixed Latin, Arabic and Hebrew. The updated selection agreed with the
+  reference at both interior Hebrew boundaries. The two Qt font fallback
+  configurations varied slightly in width. No macOS session was available.
 - [ ] Check font coverage and regional forms in the installed images.
-  Complete mixed-direction layout and selection, installed
-  input methods and other colour font formats remain open. Standalone clients still use their
-  previous SDK revision.
+  Visual arrow navigation and clipping long bidirectional fields need
+  separate checks. Installed input methods and other colour font formats
+  remain open. Standalone clients still use their previous SDK revision.
 
 ### Settings routing
 
@@ -1861,7 +1884,8 @@ devices with the installed compositor.
   The Sway check uses an independent reader to verify a multibyte word,
   replacement, reverse drag and keyboard editing. The pinned SDK has
   keyboard editing only. Word boundaries use letters, numbers and
-  underscores. Mixed-direction layout and text composition remain open.
+  underscores. The integrated selection and input method checks above
+  use private seats.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK only requests bytes on the shortcut, on a single seat. It waits
@@ -1915,6 +1939,18 @@ No ownership changes were posted.
 | Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
 
 ### Performance
+
+- [x] The mixed-direction SDK change was compared with `e2fd467` on a
+  private Linux software compositor. Each release ran one warm-up and
+  30 Settings window cycles per target. MCP median time to observe a
+  mapped window went from 81.66 to 81.72 ms on x86_64 and 567.10 to
+  569.37 ms on emulated AArch64. The maxima were 84.93 and 88.87 ms
+  on x86_64 and 818.41 and 831.69 ms under emulation. In both runs,
+  the compositor returned to five descriptors and the original pixels
+  at every sampled close. Server RSS changed by 0 KiB and 16 KiB
+  respectively between warm-up and final close. Client RSS was stable
+  over the 20-second idle sample. These timings include MCP observation.
+  They do not establish hardware frame latency.
 
 - [x] On x86_64 Linux, `tests/bench-native-windows.py` with the release
   Display review at `aaa0f5b` completed 30 measured window cycles after

@@ -19,7 +19,7 @@ pub(crate) struct Run<'a> {
 
 pub(crate) struct Line<'a> {
     pub runs: Vec<Run<'a>>,
-    pub rtl: bool,
+    pub layout: Option<crate::bidi::Layout>,
 }
 
 // Arch and Debian put these packages under different directories.
@@ -167,23 +167,55 @@ fn color_emoji(text: &str) -> Option<Font<'static>> {
 }
 
 pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
+    let layout = crate::bidi::layout(text);
+    let mut runs = Vec::with_capacity(layout.as_ref().map_or(1, |l| l.spans.len()));
+    if let Some(layout) = &layout {
+        for span in &layout.spans {
+            shape_span(
+                face,
+                &text[span.bytes.clone()],
+                span.bytes.start,
+                span.level & 1 != 0,
+                &mut runs,
+            );
+        }
+    } else {
+        shape_span(face, text, 0, false, &mut runs);
+    }
+    Line { runs, layout }
+}
+
+fn shape_span<'a>(
+    face: &'a Face<'static>,
+    text: &str,
+    base: usize,
+    rtl: bool,
+    runs: &mut Vec<Run<'a>>,
+) {
     let font = Font {
         name: "Fixel",
         face,
     };
-    let buf = buffer(text);
-    let rtl = buf.direction() == Direction::RightToLeft;
-    let glyphs = rustybuzz::shape(face, &[], buf);
+    // Neutral characters and fallback clusters must use the direction of
+    // the enclosing run, even if the substring contains no strong letters.
+    let directed = |s: &str| {
+        let mut buf = buffer(s);
+        buf.set_direction(if rtl {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        });
+        buf
+    };
+    let glyphs = rustybuzz::shape(face, &[], directed(text));
     let infos = glyphs.glyph_infos();
     if infos.iter().all(|g| g.glyph_id != 0) && !crate::grapheme::may_have_emoji(text) {
-        return Line {
-            runs: vec![Run {
-                font,
-                glyphs,
-                start: 0,
-            }],
-            rtl,
-        };
+        runs.push(Run {
+            font,
+            glyphs,
+            start: base,
+        });
+        return;
     }
 
     // Rustybuzz clusters are monotone in visual order. A letter and its
@@ -229,21 +261,20 @@ pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
         }
     }
     spans.push((text.len(), font));
-    let mut runs = Vec::with_capacity(spans.len() - 1);
+    let offset = runs.len();
     for pair in spans.windows(2) {
         let (start, font) = pair[0];
-        let buf = buffer(&text[start..pair[1].0]);
+        let buf = directed(&text[start..pair[1].0]);
         let glyphs = rustybuzz::shape(font.face, &[], buf);
         runs.push(Run {
             font,
             glyphs,
-            start,
+            start: base + start,
         });
     }
     if rtl {
-        runs.reverse();
+        runs[offset..].reverse();
     }
-    Line { runs, rtl }
 }
 
 impl Line<'_> {
@@ -253,8 +284,11 @@ impl Line<'_> {
             width += advance;
             width > available
         };
-        let end = if self.rtl {
-            self.advances(size).rfind(&mut overflows)
+        let end = if self.layout.is_some() {
+            // Ellipsis removes a logical suffix, even in a mixed line.
+            let mut logical: Vec<_> = self.advances(size).collect();
+            logical.sort_by_key(|&(at, _)| at);
+            logical.into_iter().find(&mut overflows)
         } else {
             self.advances(size).find(&mut overflows)
         };
@@ -321,6 +355,8 @@ mod tests {
             "Ekran",
             "Café 漢字",
             "مرحبا",
+            "abc אבג 123 (test)",
+            "شبكة Wi-Fi 5",
         ] {
             for size in [12., 14., 15.25, 18.] {
                 let width = frame.measure(text, size);
@@ -332,6 +368,31 @@ mod tests {
                 assert!(render(width) == render(290.), "{text} {size}");
             }
         }
+    }
+
+    #[test]
+    fn clusters_keep_logical_byte_indices_and_mirrored_glyphs() {
+        let renderer = Renderer::new().unwrap();
+        let text = "aאב12b";
+        let line = shape(&renderer.face, text);
+        let order: Vec<_> = line.advances(14.).map(|(at, _)| at).collect();
+        assert_eq!(order, [0, 5, 6, 3, 1, 7]);
+        let mut logical: Vec<_> = line.advances(14.).collect();
+        logical.sort_by_key(|p| p.0);
+        let mut width = 0.;
+        for (byte, advance) in logical {
+            assert_eq!(line.prefix(14., width + advance * 0.5), byte);
+            width += advance;
+        }
+
+        let line = shape(&renderer.face, "אב (X)");
+        let left = &line.runs[0];
+        let first = left.glyphs.glyph_infos()[0];
+        assert_eq!(left.start + first.cluster as usize, "אב (X".len());
+        assert_eq!(
+            first.glyph_id,
+            u32::from(renderer.face.glyph_index('(').unwrap().0)
+        );
     }
 
     #[test]
@@ -375,6 +436,8 @@ mod tests {
             "漢語 한글「日本語」",
             "مرحبا بالعالم",
             "שָׁלוֹם",
+            "אב ← Wi-Fi 2.4 GHz",
+            "Finn شبكة (١٢٣) 5G",
             "हिन्दी বাংলা ไทย",
             "ქართული",
             "∫∮⌘ℂℝ",

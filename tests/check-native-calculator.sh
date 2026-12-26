@@ -300,9 +300,11 @@ PY
         # Home and End must expose the corresponding focused row, even
         # though the search field itself keeps its normal editing keys.
         region="252,280 236x360"
-        wtype -M ctrl -k f -m ctrl -k Down -s 750
-        grim -g "$region" "$dest/sidebar-home.png"
-        wtype -k End -s 500
+        # The first focused frame can arrive late on a software seat.
+        # An unfocused baseline would count the focus ring as the End scroll.
+        wtype -M ctrl -k f -m ctrl -k Down
+        wait_region sidebar-home sidebar-first different
+        wtype -k End
         wait_region sidebar-end sidebar-home different
         wtype -k Home
         wait_region sidebar-restore sidebar-home same
@@ -460,6 +462,56 @@ PY
             wtype -M shift -k End -m shift
             expect_copy 'مرحبا بالعالم'
             echo 'Verified CJK glyph advances and Arabic caret direction'
+
+            split_highlight() {
+                # Sample the upper edge of the fill away from glyphs and the border.
+                # Both selected regions must be visible with unselected text in between.
+                python3 -B - "$1" <<'PY'
+from itertools import groupby
+from PIL import Image
+import sys
+
+with Image.open(sys.argv[1]) as frame:
+    row = frame.convert("RGB").crop((35, 8, 158, 9))
+    colors = (row.getpixel((x, 0)) for x in range(row.width))
+    selected = (g >= r + 14 and b >= g + 16 for r, g, b in colors)
+    pieces = [(on, len(list(group))) for on, group in groupby(selected)]
+    widths = [n for on, n in pieces if on and n >= 4]
+    if len(widths) != 2 or not any(not on and n >= 6 for on, n in pieces[1:-1]):
+        raise SystemExit(f"Expected two selection regions, got {pieces}")
+PY
+            }
+            wtype -M ctrl -k a -m ctrl -s 250 'ABC אבג XYZ' -s 1200
+            grim -g '252,230 226x30' "$dest/mixed.png"
+            # Hit the two interior boundaries of the reversed Hebrew run.
+            # The first logical letter is on the right of the other two.
+            swaymsg -q seat seat0 cursor set 325 245
+            click_text
+            wtype -M shift -k Home -m shift
+            expect_copy 'ABC א'
+            swaymsg -q seat seat0 cursor set 1 1
+            capture_change mixed-selection mixed
+            split_highlight "$dest/mixed-selection.png"
+            swaymsg -q seat seat0 cursor set 318 245
+            click_text
+            wtype -M shift -k Home -m shift
+            expect_copy 'ABC אב'
+            sleep .5
+            swaymsg -q seat seat0 cursor set 321 245
+            click_text
+            click_text
+            expect_copy 'אבג'
+            wtype -M ctrl -k a -m ctrl -s 250 'אבג ABC 12' -s 1200
+            grim -g '252,230 226x30' "$dest/mixed-rtl.png"
+            # The Latin word remains left-to-right inside the RTL paragraph.
+            swaymsg -q seat seat0 cursor set 295 245
+            click_text
+            wtype -M shift -k Home -m shift
+            expect_copy 'אבג A'
+            swaymsg -q seat seat0 cursor set 1 1
+            capture_change mixed-rtl-selection mixed-rtl
+            split_highlight "$dest/mixed-rtl-selection.png"
+            echo 'Verified mixed-direction selection, word boundaries and logical clipboard order'
         fi
 
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then

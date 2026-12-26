@@ -2,6 +2,7 @@
 #![deny(unsafe_code)]
 mod avatar;
 pub use avatar::Avatar;
+mod bidi;
 pub mod compatibility;
 mod contrast;
 mod emoji;

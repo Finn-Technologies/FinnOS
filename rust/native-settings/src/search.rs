@@ -327,26 +327,26 @@ impl Search {
             let available = (clear.0 - x - SP_1).max(0.);
             let visible = display.visible(f, available);
             #[cfg(feature = "sdk-preferences")]
-            let (start, end, show_caret) = {
+            let (caret, selection, show_caret) = {
                 let mut line = TextLine::new(f, x, LABEL, &display.text, visible.clone());
                 let caret = line.edge(display.caret);
-                let anchor = line.edge(display.anchor);
+                let selection = line.highlights(display.range());
                 i.text_cursor(id, Area(caret, center - 9., 1., 18.));
                 let mut show = true;
                 if let Some((_, marked, visible_cursor)) = &draft {
-                    let a = line.edge(marked.start);
-                    let b = line.edge(marked.end);
-                    f.rect(
-                        Area(a.min(b), center + 8., (b - a).abs(), 1.),
-                        0.,
-                        f.theme.focus(),
-                        None,
-                    );
+                    for region in line.highlights(marked.clone()) {
+                        f.rect(
+                            Area(region.start, center + 8., region.end - region.start, 1.),
+                            0.,
+                            f.theme.focus(),
+                            None,
+                        );
+                    }
                     line.map_preedit(self.range(), marked.len());
                     show = *visible_cursor;
                 }
                 i.register_text(field, id, line);
-                (caret, anchor, show)
+                (caret, selection, show)
             };
             if !self.text.is_empty() {
                 let action = Action::Control(clear_id);
@@ -367,15 +367,23 @@ impl Search {
                 )
             };
             #[cfg(not(feature = "sdk-preferences"))]
-            let (start, end, show_caret) = (edge(self.range().start), edge(self.range().end), true);
-            let (left, right) = (start.min(end), start.max(end));
-            if focused && right > left {
-                f.rect(
-                    Area(left, center - 9., right - left, 18.),
-                    2.,
-                    f.theme.focus().scale_alpha(0.25),
-                    None,
-                );
+            let (caret, selection, show_caret) = {
+                let (start, end) = (edge(self.range().start), edge(self.range().end));
+                (
+                    edge(self.caret),
+                    (end > start).then_some(start..end).into_iter(),
+                    true,
+                )
+            };
+            if focused {
+                for region in selection {
+                    f.rect(
+                        Area(region.start, center - 9., region.end - region.start, 18.),
+                        2.,
+                        f.theme.focus().scale_alpha(0.25),
+                        None,
+                    );
+                }
             }
             f.label(
                 &display.text[visible],
@@ -386,7 +394,7 @@ impl Search {
                 WINDOW_INK,
             );
             if focused && show_caret && display.range().is_empty() {
-                f.rect(Area(left, center - 9., 1., 18.), 0., f.theme.focus(), None);
+                f.rect(Area(caret, center - 9., 1., 18.), 0., f.theme.focus(), None);
             }
         }
         if focused && display.text.is_empty() {
