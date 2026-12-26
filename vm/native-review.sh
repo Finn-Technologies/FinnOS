@@ -58,9 +58,10 @@ Both modes normalize the JPEGs to 1280×832. The optional clipboard test
 uses Pillow, a C11 compiler, Sway with its virtual pointer protocol,
 wtype, grim and wl-paste in a new headless session. It checks Calculator
 frames for History, error and selection feedback separately from the
-copied values. The optional Settings argument
-also checks wheel navigation with a private Wi-Fi fixture and exercises
-pointer speed preview, cancellation and release under a temporary home.
+copied values. The optional Settings argument checks wheel navigation
+with a private Wi-Fi fixture, keeps the detail page fixed while scrolling
+the sidebar and checks Home and End on a focused row. It exercises pointer
+speed preview, cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing
 in the Settings search field using a separate clipboard reader.
 Leave key repeat enabled on the private seat. The test holds Return and

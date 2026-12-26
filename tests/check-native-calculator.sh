@@ -224,6 +224,32 @@ PY
     # producer's pipe and silently skip this block under pipefail.
     pages=$("$settings" --list-native-pages)
     if grep -qx mouse <<<"$pages"; then
+        # Scroll inside the sidebar margin so hover feedback cannot look
+        # like a new row. A wheel at the top must not turn the Wi-Fi page.
+        swaymsg -q seat seat0 cursor set 484 400
+        sleep .6
+        grim -g "$region" "$dest/sidebar-detail.png"
+        echo up >&"${POINTER[1]}"
+        sleep .65
+        wait_region sidebar-top-detail sidebar-detail same
+        region="252,280 236x360"
+        grim -g "$region" "$dest/sidebar-first.png"
+        echo down >&"${POINTER[1]}"
+        wait_region sidebar-next sidebar-first different
+        echo finger >&"${POINTER[1]}"
+        wait_region sidebar-return sidebar-first same
+        region="502,230 526x236"
+        wait_region sidebar-end-detail sidebar-detail same
+        # Home and End must expose the corresponding focused row, even
+        # though the search field itself keeps its normal editing keys.
+        region="252,280 236x360"
+        wtype -M ctrl -k f -m ctrl -k Down -s 750
+        grim -g "$region" "$dest/sidebar-home.png"
+        wtype -k End -s 500
+        wait_region sidebar-end sidebar-home different
+        wtype -k Home
+        wait_region sidebar-restore sidebar-home same
+        echo 'Verified independent sidebar wheel, touchpad and keyboard navigation'
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"

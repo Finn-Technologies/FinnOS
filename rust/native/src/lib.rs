@@ -232,16 +232,28 @@ impl Renderer {
             "SunDim",
             "Volume3"
         );
-        // This icon is shared with the installed Settings sidebar. The
-        // SDK export already carries the shell asset and its license.
-        icons.insert(
-            "Info",
-            usvg::Tree::from_data(
+        // These are also available in the standalone SDK export.
+        let sidebar: [(&str, &[u8]); 5] = [
+            (
+                "Info",
                 include_bytes!("../../../assets/icons/shell/info.svg"),
-                &usvg::Options::default(),
-            )
-            .map_err(|e| format!("Info: {e}"))?,
-        );
+            ),
+            (
+                "Language",
+                include_bytes!("../../ui/icons/language-skill.svg"),
+            ),
+            ("Profile", include_bytes!("../../ui/icons/pfp.svg")),
+            ("Power", include_bytes!("../../ui/icons/power.svg")),
+            (
+                "Intelligence",
+                include_bytes!("../../../assets/icons/apps/deepsystem.svg"),
+            ),
+        ];
+        for (name, svg) in sidebar {
+            let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
+                .map_err(|e| format!("{name}: {e}"))?;
+            icons.insert(name, tree);
+        }
         Ok(Self {
             face,
             icons,
@@ -395,16 +407,33 @@ impl Frame<'_> {
     }
     pub fn icon(&mut self, name: &str, x: f32, y: f32) {
         let tree = &self.renderer.icons[name];
-        // Dark chrome uses the original SVG alpha as a mask for the theme ink.
-        if self.theme.dark && matches!(name, "Search2" | "Light" | "Expand" | "Minimise" | "X") {
-            let size = tree.size();
+        let size = tree.size();
+        let factor = match name {
+            "Language" | "Power" => 21. / size.width(),
+            "Profile" | "Intelligence" => 26. / size.width(),
+            _ => 1.,
+        };
+        // Use the original SVG alpha as a mask for the selected ink.
+        let mask = match name {
+            "Language" | "Power" => Some(FILL),
+            "Search2" | "Light" | "Expand" | "Minimise" | "X" if self.theme.dark => {
+                Some(WINDOW_INK)
+            }
+            _ => None,
+        };
+        if let Some(token) = mask {
+            let scale = self.scale * factor;
             let mut glyph = Pixmap::new(
-                (size.width() * self.scale).ceil() as u32,
-                (size.height() * self.scale).ceil() as u32,
+                (size.width() * scale).ceil() as u32,
+                (size.height() * scale).ceil() as u32,
             )
             .unwrap();
-            resvg::render(tree, self.transform(), &mut glyph.as_mut());
-            let ink = self.theme.color(WINDOW_INK).to_color_u8();
+            resvg::render(
+                tree,
+                Transform::from_scale(scale, scale),
+                &mut glyph.as_mut(),
+            );
+            let ink = self.theme.color(token).to_color_u8();
             for px in glyph.pixels_mut() {
                 *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), px.alpha())
                     .premultiply();
@@ -420,8 +449,8 @@ impl Frame<'_> {
             return;
         }
         let flip = name == "Volume3";
-        let h = tree.size().height();
-        let t = Transform::from_scale(1., if flip { -1. } else { 1. })
+        let h = size.height() * factor;
+        let t = Transform::from_scale(factor, if flip { -factor } else { factor })
             .post_translate(x, if flip { y + h } else { y })
             .post_scale(self.scale, self.scale);
         resvg::render(tree, t, &mut self.pixels.as_mut());
@@ -579,10 +608,14 @@ mod tests {
     #[test]
     fn figma_assets_and_colors_are_present() {
         let r = Renderer::new().unwrap();
-        assert_eq!(r.icons.len(), 14);
+        assert_eq!(r.icons.len(), 18);
         for (&name, tree) in &r.icons {
             let expected = match name {
                 "Info" => 15.,
+                "Language" => 46.,
+                "Power" => 24.,
+                "Profile" => 60.,
+                "Intelligence" => 72.,
                 "Expand" | "Minimise" | "X" | "Search2" => 20.,
                 "Light" => 22.,
                 _ => 21.,

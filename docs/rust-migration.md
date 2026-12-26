@@ -446,6 +446,9 @@ the missing-app error, keyboard navigation, retry, General links,
 full-settings buttons, two aliases and invalid arguments.
 The test returns from Power to General and forward again by keyboard,
 checking page content and the exact launch list to catch replayed requests.
+In the integrated build it also scrolls to the last sidebar item with End,
+opens Power from the newly visible rows with the pointer and checks that
+the same full-settings argument reaches the recorder.
 The separate About and Sound history check compares the page title and
 left column. Available memory and disk space can change between visits.
 The resulting `launches.json` and screenshots cover dispatch only. They
@@ -673,10 +676,28 @@ physical brightness separately on a device with a display service.
 
 ### General and Power
 
+The integrated Settings sidebar keeps the first eight rows in their
+original positions and reveals six more native destinations as space
+permits. The last row is Compatibility. A thin position indicator
+shows where the visible rows fall in the list. Wheel and touchpad input
+over the sidebar scrolls by a whole row, independently of detail pages.
+From the search field press Down, then use Up, Down, Home or End to
+move focus. Enter opens the focused row. Filtering, clearing and
+resizing recompute which complete rows fit, including in the compact
+navigation view. The pinned SDK lacks separate wheel routing and keeps
+the original eight unfiltered destinations.
+
+Use the seat test with both native clients to check sidebar navigation
+while the Wi-Fi fixture stays on page two. The Linux reference was the
+Qt Settings sidebar at 800×500 and 360×480. The native view preserves
+its existing badges, group spacing and compact back button. Language,
+Users, FinnIntelligence and Power use the artwork already carried by the
+SDK export. The mouse outline follows the shell glyph.
+
 General groups Language & Keyboard, Mouse & Touchpad, Users,
-FinnIntelligence, Power, Compatibility and Software Update. Type at least
-two characters to include these links in search. The original sidebar
-geometry is unchanged. The hostname is read-only. The existing Settings
+FinnIntelligence, Power, Compatibility and Software Update. Enter at
+least two characters to include these links in filtered results.
+The hostname is read-only. The existing Settings
 app still handles account changes, software updates and other
 unported controls.
 

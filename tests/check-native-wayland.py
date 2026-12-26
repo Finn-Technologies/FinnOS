@@ -669,6 +669,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             pause(1.3)
             left_power = changed(power, (502, 230, 1028, 290), 1)
             desktop.capture("route-forward", lambda frame: differs(frame) and not left_power(frame))
+            if "compat" in native:
+                # Go back to General, expose the last sidebar row and
+                # select Power directly. The resulting full-settings call
+                # must carry the same key as the original General link.
+                desktop.form_action(key("Ctrl+["), key("Ctrl+f"), key("Down"), key("End"))
+                moved = changed(general, (254, 283, 292, 630), 8)
+                desktop.still("route-sidebar-end", lambda data: moved(data) and not differs(data))
+                desktop.form_action(click(320, 559))
+                pause(1.3)
+                desktop.still("route-sidebar-power", lambda data: differs(data) and not left_power(data))
             desktop.act(click(720, 539))
             received("power")
             desktop.act(click(1020, 186))

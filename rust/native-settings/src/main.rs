@@ -31,6 +31,7 @@ mod schedules;
 mod search;
 #[cfg(feature = "sdk-preferences")]
 mod security;
+mod sidebar;
 mod sound;
 mod users;
 #[cfg(feature = "sdk-preferences")]
@@ -56,8 +57,7 @@ const PAGES: [(&str, &str, &str, Pair); 15] = [
     ("Display", "displays", "SunDim", NETWORK_BADGE),
     ("Sound", "sound", "Volume3", SOUND_BADGE),
     ("About", "about", "Info", NETWORK_BADGE),
-    // Secondary destinations are grouped in General to keep the initial
-    // sidebar and its hit targets intact at the minimum window size.
+    // Preserve the initial sidebar and keep the General links available.
     ("Language & Keyboard", "language", "Cog", GENERAL_BADGE),
     ("Mouse & Touchpad", "mouse", "Cog", GENERAL_BADGE),
     ("Users", "users", "Cog", GENERAL_BADGE),
@@ -84,9 +84,23 @@ const POWER: usize = 12;
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
 
-fn badge(f: &mut Frame, icon: &str, color: Pair, y: f32) {
+fn badge(f: &mut Frame, id: usize, y: f32) {
+    let (_, _, icon, color) = PAGES[id];
+    #[cfg(feature = "sdk-preferences")]
+    let (icon, color) = match id {
+        LANGUAGE => ("Language", NETWORK_BADGE),
+        POWER => ("Power", SUCCESS),
+        USERS => return f.icon("Profile", 17., y + 5.),
+        INTELLIGENCE => return f.icon("Intelligence", 17., y + 5.),
+        _ => (icon, color),
+    };
     f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
-    if icon == "Info" {
+    if id == MOUSE {
+        // The shell mouse outline uses a 14×20 body and a 1.5px stroke.
+        f.rect(Area(22.25, y + 7.25, 15.5, 21.5), R_PILL, FILL, None);
+        f.rect(Area(23.75, y + 8.75, 12.5, 18.5), R_PILL, color, None);
+        f.rect(Area(29.25, y + 11.25, 1.5, 5.5), R_PILL, FILL, None);
+    } else if icon == "Info" {
         #[cfg(feature = "sdk-preferences")]
         f.icon(icon, 22.5, y + 10.5);
         #[cfg(not(feature = "sdk-preferences"))]
@@ -229,6 +243,7 @@ struct Settings {
     lists: [Option<details::List>; PAGES.len()],
     hostname: Option<String>,
     search: search::Search,
+    sidebar: sidebar::Sidebar,
     appearance_focus: Option<usize>,
     menu: bool,
     operation: Operation,
@@ -268,6 +283,7 @@ impl Settings {
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
             hostname: None,
             search: search::Search::default(),
+            sidebar: sidebar::Sidebar::default(),
             appearance_focus: None,
             menu: false,
             operation: Operation::OpenSettings,
@@ -311,7 +327,7 @@ impl Settings {
             let q = i18n::normalized(self.search.text());
             let multi = q.chars().nth(1).is_some();
             if id > ABOUT && !multi {
-                return false;
+                return cfg!(feature = "sdk-preferences") && self.search.text().is_empty() && is_native(id);
             }
             let related = match *key {
                 "wifi" => "wireless wlan saved ssid",
@@ -389,35 +405,41 @@ impl Settings {
             let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
         });
     }
-    fn sidebar(&self, f: &mut Frame, i: &mut Input, sidebar: f32) {
+    fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32) {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
-        let mut y = 114.;
-        for (id, &(name, _, icon, color)) in PAGES.iter().enumerate() {
-            if !self.matches(id) {
-                continue;
-            }
-            if self.search.text().is_empty() && matches!(id, 3 | ABOUT) {
-                y += 15.;
-            }
-            let area = Area(SP_3, y, width, 36.);
+        let rows = (0..PAGES.len()).filter(|&id| self.matches(id)).collect();
+        self.sidebar.layout(
+            rows,
+            self.search.text().is_empty(),
+            sidebar,
+            height,
+            i.focus,
+        );
+        self.sidebar.indicator(f);
+        let active = if self.page > ABOUT
+            && self.search.text().is_empty()
+            && !self.sidebar.visible(self.page)
+        {
+            GENERAL
+        } else {
+            self.page
+        };
+        for (id, area) in self.sidebar.targets() {
+            let name = PAGES[id].0;
+            let y = area.1;
             let action = Action::Control(id);
             if self.pending.is_none() {
                 i.register(area, action)
             }
-            let fill = i.highlight(action).or_else(|| {
-                let active = if self.page > ABOUT && self.search.text().is_empty() {
-                    GENERAL
-                } else {
-                    self.page
-                };
-                (id == active).then_some(WINDOW_SELECTION)
-            });
+            let fill = i
+                .highlight(action)
+                .or_else(|| (id == active).then_some(WINDOW_SELECTION));
             let focus = (i.focus == action).then(|| f.theme.focus());
             if fill.is_some() || focus.is_some() {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
             }
-            badge(f, icon, color, y);
+            badge(f, id, y);
             f.label(
                 self.labels.text(name),
                 53.,
@@ -426,13 +448,12 @@ impl Settings {
                 width - 50.,
                 WINDOW_INK,
             );
-            y += 41.;
         }
-        if y == 114. {
+        if self.sidebar.targets().next().is_none() {
             f.label(
                 self.labels.text("No results"),
                 SP_3,
-                y + 16.,
+                130.,
                 BODY,
                 width,
                 WINDOW_CAPTION,
@@ -621,7 +642,9 @@ impl Client for Settings {
                 sidebar.max(150.),
                 WINDOW_INK,
             );
-            self.sidebar(f, i, if compact { w } else { sidebar });
+            self.sidebar(f, i, if compact { w } else { sidebar }, h);
+        } else {
+            self.sidebar.hide();
         }
         if compact && !self.menu {
             let title = format!("‹ {}", self.labels.text("Settings"));
@@ -1137,6 +1160,16 @@ impl Client for Settings {
         self.pending = None;
         true
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn scroll_page(&mut self, at: (f32, f32), page: NamedKey, i: &mut Input) {
+        if self.pending.is_none()
+            && !self
+                .sidebar
+                .scroll(at, page == NamedKey::PageDown, &mut i.focus)
+        {
+            self.key(&Key::Named(page), i);
+        }
+    }
     fn key(&mut self, key: &Key, i: &mut Input) {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
@@ -1309,6 +1342,18 @@ impl Client for Settings {
                 self.error = None;
                 i.focus = Action::None;
             }
+            Key::Named(k @ (NamedKey::Home | NamedKey::End))
+                if self.pending.is_none()
+                    && matches!(i.focus, Action::Control(id) if id < SEARCH) =>
+            {
+                let mut matches = (0..PAGES.len()).filter(|&n| self.matches(n));
+                let next = if *k == NamedKey::Home {
+                    matches.next()
+                } else {
+                    matches.next_back()
+                };
+                i.focus = Action::Control(next.unwrap_or(SEARCH));
+            }
             Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
                 let up = *key == Key::Named(NamedKey::ArrowUp);
                 if let Action::Control(id) = i.focus {
@@ -1467,6 +1512,58 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn every_native_destination_has_a_visible_keyboard_and_pointer_target() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        for (width, height, scale) in [(800., 500., 1.), (620., 480., 1.25), (360., 480., 2.)] {
+            let mut f = renderer
+                .frame(
+                    (width * scale) as u32,
+                    (height * scale) as u32,
+                    scale,
+                    Theme {
+                        dark: scale > 1.,
+                        ..Theme::default()
+                    },
+                )
+                .unwrap();
+            s.activate(MENU, &mut i);
+            for id in (0..PAGES.len()).filter(|&id| is_native(id)) {
+                s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+                assert_eq!(i.focus, Action::Control(id));
+                s.paint(&mut f, &mut i, width, height);
+                let (_, area) = s
+                    .sidebar
+                    .targets()
+                    .find(|(n, _)| *n == id)
+                    .expect("focused page offscreen");
+                assert_eq!(i.hit(30., area.1 + 18.), i.focus);
+                assert_eq!(i.hit(area.0 + area.2 - 1., area.1 + 18.), i.focus);
+                assert_eq!(s.page, ABOUT);
+                assert!(s.pending.is_none());
+            }
+            // Only native pages appear outside the existing filtered links.
+            s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+            assert_eq!(i.focus, Action::Control(SEARCH));
+            s.key(&Key::Named(NamedKey::ArrowUp), &mut i);
+            assert_eq!(i.focus, Action::Control(COMPAT));
+            s.key(&Key::Named(NamedKey::Home), &mut i);
+            assert_eq!(i.focus, Action::Control(WIFI));
+            s.key(&Key::Named(NamedKey::End), &mut i);
+            assert_eq!(i.focus, Action::Control(COMPAT));
+            s.key(&Key::Character("vol".into()), &mut i);
+            s.paint(&mut f, &mut i, width, height);
+            assert_eq!(i.hit(30., 132.), Action::Control(SOUND));
+            assert_eq!(i.hit(30., 434.), Action::None);
+            s.key(&Key::Named(NamedKey::Escape), &mut i);
+            s.paint(&mut f, &mut i, width, height);
+            assert_eq!(s.sidebar.visible(WIFI), width >= 620.);
+        }
+    }
+
+    #[test]
     fn about_badge_has_an_information_stem_inside_a_disc() {
         let mut renderer = Renderer::new().unwrap();
         let mut settings = Settings::new();
@@ -1619,7 +1716,8 @@ mod tests {
         assert_eq!(i.focus, Action::Control(SEARCH));
         s.activate(search::CLEAR, &mut i);
         assert!((0..=ABOUT).all(|id| s.matches(id)));
-        assert!((ABOUT + 1..PAGES.len()).all(|id| !s.matches(id)));
+        assert!((ABOUT + 1..PAGES.len())
+            .all(|id| s.matches(id) == (cfg!(feature = "sdk-preferences") && is_native(id))));
         assert!(s.pending.is_none());
     }
     #[test]
