@@ -2,6 +2,7 @@
 //! Pure-Rust JSON-RPC 2.0 stdio MCP server exposing:
 //! - `system_snapshot`
 //! - `desktop_state`
+//! - `desktop_events`
 //! - `screenshot`
 //! - `list_apps`
 //! - `launch_app`
@@ -17,7 +18,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use finn_tools_rs::wayland_desktop::{
     DesktopClient, DEFAULT_WAYLAND_PATH, OP_CAPTURE, OP_CHECK, OP_FOCUS, OP_KEY, OP_POINTER,
-    OP_STATE,
+    OP_STATE, OP_WATCH,
 };
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
@@ -94,6 +95,15 @@ fn tool_catalogue() -> Value {
             "name": "system_snapshot",
             "description": "Text-only workspace, window state, installed applications and available actions.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "desktop_events",
+            "description": "First call returns window state. Pass its cursor as since to wait for compact window and workspace changes on this connection. No pixels.",
+            "inputSchema": { "type": "object", "properties": {
+                "since": {"type":"integer","minimum":1,"maximum":2147483647},
+                "timeoutMs": {"type":"integer","minimum":0,"maximum":5000}
+            }, "additionalProperties": false },
             "annotations": { "readOnlyHint": true }
         },
         {
@@ -677,6 +687,14 @@ fn reject_extra_args(args: &Value, allowed: &[&str]) -> Result<(), String> {
 
 fn validate_tool_call(name: &str, args: &Value) -> Result<(), String> {
     match name {
+        "desktop_events" => {
+            reject_extra_args(args, &["since","timeoutMs"])?;
+            for (key, range) in [("since",1..=2147483647),("timeoutMs",0..=5000)] {
+                if args.get(key).is_some_and(|v| !v.as_i64().is_some_and(|n| range.contains(&n))) {
+                    return Err(format!("Invalid {key}"));
+                }
+            }
+        }
         "system_snapshot" | "desktop_state" | "list_apps" | "terminal_config_read" => {
             reject_extra_args(args, &[])?;
         }
@@ -753,10 +771,31 @@ fn validate_tool_call(name: &str, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn delta(previous: Option<&Value>, next: &Value) -> Vec<Value> {
+    let Some(prev) = previous else { return vec![json!({"kind":"initial","state":next})] };
+    let mut events = Vec::new();
+    let mut old: BTreeMap<_,_> = prev["windows"].as_array().unwrap().iter()
+        .map(|w| (w["id"].as_u64().unwrap(), w)).collect();
+    for window in next["windows"].as_array().unwrap() {
+        let before = old.remove(&window["id"].as_u64().unwrap());
+        if before != Some(window) {
+            let kind = if before.is_none() { "opened" } else { "updated" };
+            events.push(json!({"kind":kind,"window":window}));
+        }
+    }
+    for id in old.keys() { events.push(json!({"kind":"closed","id":id})); }
+    if ["desktop","width","height"].iter().any(|k| prev[k] != next[k]) {
+        events.push(json!({"kind":"workspace","desktop":next["desktop"],"width":next["width"],"height":next["height"]}));
+    }
+    events
+}
+
 struct Server {
     desktop: Option<DesktopClient>,
     initialized: bool,
     catalogue: Value,
+    previous: Option<Value>,
+    cursor: i32,
 }
 
 impl Server {
@@ -765,6 +804,8 @@ impl Server {
             desktop: None,
             initialized: false,
             catalogue: tool_catalogue(),
+            previous: None,
+            cursor: 0,
         }
     }
 
@@ -775,6 +816,36 @@ impl Server {
             self.desktop = Some(DesktopClient::connect(Path::new(&sock))?);
         }
         Ok(self.desktop.as_mut().unwrap())
+    }
+
+    fn state(&mut self, op: u32) -> Result<Value, String> {
+        let r = self.ensure_desktop()?.perform(op, 0, 0, 0, 0)?;
+        let windows: Vec<_> = r.windows.iter().map(|w| json!({
+            "id": w.id, "app": w.app, "title": w.title, "x": w.x, "y": w.y,
+            "width": w.width, "height": w.height, "desktop": w.desktop,
+            "focused": w.focused, "minimized": w.minimized, "maximized": w.maximized
+        })).collect();
+        Ok(json!({"width":r.width,"height":r.height,"desktop":r.desktop,"windows":windows}))
+    }
+
+    fn events(&mut self, args: &Value) -> Result<Value, String> {
+        let since = args["since"].as_i64();
+        if since.is_some_and(|n| self.previous.is_none() || n != i64::from(self.cursor)) {
+            return Err("Invalid cursor. Start without since".into());
+        }
+        let start = std::time::Instant::now();
+        let wait = args["timeoutMs"].as_u64().unwrap_or(1000);
+        loop {
+            let next = self.state(OP_WATCH)?;
+            let changes = delta(self.previous.as_ref().filter(|_| since.is_some()), &next);
+            let left = wait.saturating_sub(start.elapsed().as_millis() as u64);
+            if !changes.is_empty() || left == 0 {
+                if !changes.is_empty() { self.cursor = self.cursor.checked_add(1).unwrap_or(1); }
+                self.previous = Some(next);
+                return Ok(json!({"cursor":self.cursor,"events":changes,"timedOut":changes.is_empty()}));
+            }
+            self.ensure_desktop()?.wait_for_change(left as i32)?;
+        }
     }
 
     fn take_screenshot(&mut self, max_width: u32) -> Result<Value, String> {
@@ -809,30 +880,8 @@ impl Server {
 
         match name {
             "screenshot" => self.take_screenshot(max_width),
-            "desktop_state" => {
-                let r = self.ensure_desktop()?.perform(OP_STATE, 0, 0, 0, 0)?;
-                let wins: Vec<Value> = r
-                    .windows
-                    .iter()
-                    .map(|w| {
-                        json!({
-                            "id": w.id, "app": w.app, "title": w.title,
-                            "x": w.x, "y": w.y, "width": w.width, "height": w.height,
-                            "desktop": w.desktop, "focused": w.focused,
-                            "minimized": w.minimized, "maximized": w.maximized
-                        })
-                    })
-                    .collect();
-                Ok(json!([text_content(
-                    json!({
-                        "width": r.width,
-                        "height": r.height,
-                        "desktop": r.desktop,
-                        "windows": wins
-                    })
-                    .to_string()
-                )]))
-            }
+            "desktop_state" => Ok(json!([text_content(self.state(OP_STATE)?.to_string())])),
+            "desktop_events" => Ok(json!([text_content(self.events(args)?.to_string())])),
             "list_apps" | "system_snapshot" => {
                 let _ = self.ensure_desktop()?.perform(OP_CHECK, 0, 0, 0, 0)?;
                 let apps = finn_session_client::list()
@@ -988,13 +1037,17 @@ impl Server {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 const KNOWN_TOOLS: &[&str] = &[
-                    "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app",
+                    "system_snapshot", "desktop_state", "desktop_events", "screenshot", "list_apps", "launch_app",
                     "desktop_actions", "terminal_config_read", "terminal_config_update",
                 ];
                 if !KNOWN_TOOLS.contains(&name) {
                     return Some(fail(id, -32602, "Unknown tool"));
                 }
                 match self.call_tool(name, &args) {
+                    Ok(content) if name == "desktop_events" => {
+                        let data: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+                        json!({"content":content,"structuredContent":data})
+                    }
                     Ok(content) => json!({ "content": content }),
                     Err(e) => json!({ "isError": true, "content": [text_content(e)] }),
                 }

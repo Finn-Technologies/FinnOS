@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: the dependencies
         run: |
-          pacman -S --noconfirm --needed cmake ninja wlroots0.20 wayland \
+          pacman -S --noconfirm --needed cmake ninja rust wlroots0.20 wayland \
             wayland-protocols libxkbcommon freetype2 fontconfig libdrm \
             libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf \
             qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python
@@ -74,7 +74,7 @@ jobs:
             sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
             pacman-key --init
             pacman-key --populate archlinuxarm
-            pacman -Syu --noconfirm --needed base-devel git cmake ninja pkgconf \
+            pacman -Syu --noconfirm --needed base-devel git cmake ninja rust pkgconf \
               wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm \
               libinput mesa seatd qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf \
               qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python

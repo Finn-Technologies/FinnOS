@@ -16,6 +16,12 @@
 
 namespace finn::comp {
 namespace {
+struct Subscription {
+    CompositorServer* server;
+    QMetaObject::Connection change;
+    ~Subscription() { QObject::disconnect(change); }
+};
+
 bool allowed(wl_client* client, CompositorServer* server) {
     // A Wayland connection can outlive a login. Group membership alone
     // also includes the greeter and inactive users.
@@ -87,7 +93,8 @@ void key(QQuickWindow* output, int code, int mask) {
 void CompositorServer::registerDesktopProtocol() {
     static const struct finn_desktop_v1_interface requests = {
         [](wl_client* client, wl_resource* r, uint32_t op, int x, int y, uint32_t button, int scroll) {
-            auto* server = static_cast<CompositorServer*>(wl_resource_get_user_data(r));
+            auto* subscription = static_cast<Subscription*>(wl_resource_get_user_data(r));
+            auto* server = subscription->server;
             auto* output = server->output_window_.data();
             if (!output || !allowed(client, server))
                 return finn_desktop_v1_send_done(r, "Requires your unlocked FinnOS desktop", 0, 0, -1);
@@ -103,6 +110,17 @@ void CompositorServer::registerDesktopProtocol() {
                                                           km->variant().toUtf8().constData());
                     }
                     return done();
+                case FINN_DESKTOP_V1_OPERATION_WATCH:
+                    if (wl_resource_get_version(r) < 2) return done("Desktop events unavailable");
+                    QObject::disconnect(subscription->change);
+                    subscription->change = QObject::connect(server, &CompositorServer::stateChanged, server,
+                        [r, server, client] {
+                            if (allowed(client, server)) {
+                                finn_desktop_v1_send_changed(r);
+                                wl_client_flush(client);
+                            }
+                        }, Qt::SingleShotConnection);
+                    [[fallthrough]];
                 case FINN_DESKTOP_V1_OPERATION_STATE:
                     for (const auto& w : server->workspace().windows()) {
                         if (!w.mapped || w.fullscreen) continue;
@@ -144,11 +162,14 @@ void CompositorServer::registerDesktopProtocol() {
                     return done("Unknown action");
             }
         }};
-    wl_global_create(wayland_compositor_->display(), &finn_desktop_v1_interface, 1, this,
+    wl_global_create(wayland_compositor_->display(), &finn_desktop_v1_interface, 2, this,
                      [](wl_client* client, void* data, uint32_t version, uint32_t id) {
                          auto* r = wl_resource_create(client, &finn_desktop_v1_interface, version, id);
                          if (!r) return wl_client_post_no_memory(client);
-                         wl_resource_set_implementation(r, &requests, data, nullptr);
+                         auto* subscription = new Subscription{static_cast<CompositorServer*>(data), {}};
+                         wl_resource_set_implementation(r, &requests, subscription, [](wl_resource* resource) {
+                             delete static_cast<Subscription*>(wl_resource_get_user_data(resource));
+                         });
                      });
 }
 }  // namespace finn::comp

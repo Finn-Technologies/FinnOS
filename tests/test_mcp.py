@@ -44,7 +44,7 @@ class DesktopServerTest(unittest.TestCase):
         self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[3]["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, {
-            "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions",
+            "system_snapshot", "desktop_state", "desktop_events", "screenshot", "list_apps", "launch_app", "desktop_actions",
             "terminal_config_read", "terminal_config_update"})
         self.assertEqual(replies[4]["error"]["code"], -32602)
         self.assertEqual(replies[5]["id"], "last")
@@ -58,6 +58,9 @@ class DesktopServerTest(unittest.TestCase):
 
     def test_reject_before_display_access(self):
         cases = [
+            call("desktop_events", since=0),
+            call("desktop_events", timeoutMs=5001),
+            call("desktop_events", timeoutMs=True),
             call("screenshot", maxWidth=12),
             call("launch_app", id="a\nAPP.LIST"),
             call("desktop_actions", steps=[]),

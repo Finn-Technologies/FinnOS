@@ -130,7 +130,7 @@ fi
 #    topped up, and so this can be run again after the list changes.
 pacman -Syu --noconfirm
 # shellcheck disable=SC2046
-pacman -S --needed --noconfirm $(list "$PKGS")
+pacman -S --needed --noconfirm rust $(list "$PKGS")
 
 # 3b. Linux & Windows compatibility layers: initialize Flathub for Flatpak and
 #     install Hangover ARM64 Wine on aarch64 (x86_64 already installs wine from packages.x86_64).
@@ -413,7 +413,8 @@ fi
 # 10. the sources, so the machine can build the compositor and the control
 #     plane. This is the machine with the DRM headers.
 mkdir -p /opt/finnos
-for d in src assets ui apps sdk docs base vm tools repo ota scripts; do
+tar -C "$ROOT" --exclude=target -cf - apps rust | tar -C /opt/finnos -xf -
+for d in src assets ui sdk docs base vm tools repo ota scripts; do
     cp -r "$ROOT/$d" /opt/finnos/ 2>/dev/null || true
 done
 for f in Makefile CMakeLists.txt VERSION README.md NAMING.md; do

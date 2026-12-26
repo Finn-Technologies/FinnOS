@@ -7,7 +7,6 @@
 
 #include <QApplication>
 #include <QGuiApplication>
-#include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QString>
 #include <QUrl>
@@ -40,7 +39,6 @@ signals:
     void quickFailed(int id, const QString& message);
 
 private:
-    QNetworkAccessManager* network_ = nullptr;
     int next_quick_id_ = 0;
 };
 

@@ -6,6 +6,8 @@
 #include "finn-desktop-v1.h"
 
 #include <QBuffer>
+#include <QElapsedTimer>
+#include <poll.h>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -47,10 +49,14 @@ struct Desktop {
     int workspace = -1;
     QImage image;
     bool replied = false;
+    bool changed = false;
+    std::optional<Object> previous;
+    int cursor = 0;
 
     void reset() {
         if (desktop) finn_desktop_v1_destroy(desktop);
         if (display) wl_display_disconnect(display);
+        previous.reset();
         desktop = nullptr;
         display = nullptr;
     }
@@ -63,7 +69,7 @@ struct Desktop {
             [](void* data, wl_registry* reg, uint32_t id, const char* name, uint32_t version) {
                 if (version && !strcmp(name, finn_desktop_v1_interface.name))
                     static_cast<Desktop*>(data)->desktop = static_cast<finn_desktop_v1*>(
-                        wl_registry_bind(reg, id, &finn_desktop_v1_interface, 1));
+                        wl_registry_bind(reg, id, &finn_desktop_v1_interface, std::min(version, 2u)));
             },
             [](void*, wl_registry*, uint32_t) {}};
         auto* registry = wl_display_get_registry(display);
@@ -107,7 +113,8 @@ struct Desktop {
                 self->size = QSize(w, h);
                 self->error = QString::fromUtf8(message);
                 self->replied = true;
-            }};
+            },
+            [](void* data, finn_desktop_v1*) { static_cast<Desktop*>(data)->changed = true; }};
         finn_desktop_v1_add_listener(desktop, &listener, this);
     }
 
@@ -123,6 +130,53 @@ struct Desktop {
             throw Error("Display disconnected. Check state before retrying");
         }
         if (!error.isEmpty()) throw Error(error.toStdString());
+    }
+
+    Object events(int wait, int since) {
+        QElapsedTimer clock;
+        clock.start();
+        if (!desktop) connect();
+        if (finn_desktop_v1_get_version(desktop) < 2)
+            throw Error("Desktop events require compositor protocol v2");
+        if (since != 0 && (!previous || since != cursor)) throw Error("Invalid cursor. Start without since");
+        for (;;) {
+            changed = false;
+            perform(FINN_DESKTOP_V1_OPERATION_WATCH);
+            const Object next{{"width", size.width()}, {"height", size.height()},
+                              {"desktop", workspace}, {"windows", windows}};
+            Array changes;
+            if (since == 0) {
+                changes.append(Object{{"kind", "initial"}, {"state", next}});
+            } else {
+                QMap<int, Object> old;
+                for (auto v : previous->value("windows").toArray())
+                    old.insert(v.toObject()["id"].toInt(), v.toObject());
+                for (auto v : windows) {
+                    const auto window = v.toObject();
+                    const auto before = old.take(window["id"].toInt());
+                    if (window != before)
+                        changes.append(Object{{"kind", before.isEmpty() ? "opened" : "updated"}, {"window", window}});
+                }
+                for (auto id : old.keys()) changes.append(Object{{"kind", "closed"}, {"id", id}});
+                if (previous->value("desktop") != workspace || previous->value("width") != size.width() ||
+                    previous->value("height") != size.height())
+                    changes.append(Object{{"kind", "workspace"}, {"desktop", workspace},
+                                          {"width", size.width()}, {"height", size.height()}});
+            }
+            const auto left = wait - clock.elapsed();
+            if (!changes.isEmpty() || left <= 0) {
+                if (!changes.isEmpty()) cursor = cursor == INT_MAX ? 1 : cursor + 1;
+                previous = next;
+                return {{"cursor", cursor}, {"events", changes}, {"timedOut", changes.isEmpty()}};
+            }
+            // Only a payload-free invalidation crosses the idle connection. Recheck
+            // authorization even after a timeout, before returning any result.
+            pollfd fd{wl_display_get_fd(display), POLLIN, 0};
+            if (!changed && poll(&fd, 1, int(left)) < 0 && errno != EINTR) {
+                reset();
+                throw Error("Event wait failed");
+            }
+        }
     }
 
     Array screenshot(int width) {
@@ -474,6 +528,8 @@ Array tools() {
     }
     Object steps{{"type", "array"}, {"minItems", 1}, {"maxItems", 64}, {"items", Object{{"oneOf", choices}}}};
     return {
+        tool("desktop_events", "First call returns window state. Pass its cursor as since to wait for compact window and workspace changes on this connection. No pixels.",
+             schema({{"since", number(1, INT_MAX)}, {"timeoutMs", number(0, 5000)}})),
         tool("system_snapshot", "Text-only workspace, window state, installed applications and available actions.",
              schema({})),
         tool("desktop_state", "Output dimensions and non-fullscreen windows with focus and bounds.",
@@ -621,6 +677,8 @@ Array call(Desktop& desktop, QString name, Object args) {
         return {text(compact(terminalConfigUpdate(args["changes"].toObject())))};
     int width = args["maxWidth"].toInt(1280);
     if (name == "screenshot") return desktop.screenshot(width);
+    if (name == "desktop_events")
+        return {text(compact(desktop.events(args["timeoutMs"].toInt(1000), args["since"].toInt())))};
     if (name == "desktop_state") {
         desktop.perform(FINN_DESKTOP_V1_OPERATION_STATE);
         return {text(compact(Object{{"width", desktop.size.width()},
@@ -738,7 +796,10 @@ struct Server {
             QJsonValue args = params.contains("arguments") ? params["arguments"] : QJsonValue(Object{});
             try {
                 validate(args, input);
-                result = {{"content", call(desktop, name, args.toObject())}};
+                const auto content = call(desktop, name, args.toObject());
+                result = {{"content", content}};
+                if (name == "desktop_events")
+                    result["structuredContent"] = QJsonDocument::fromJson(content.first().toObject()["text"].toString().toUtf8()).object();
             } catch (const Error& e) {
                 result = {{"isError", true}, {"content", Array{text(QString::fromUtf8(e.what()))}}};
             }

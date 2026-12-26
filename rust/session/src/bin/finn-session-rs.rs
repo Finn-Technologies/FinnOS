@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+#[path = "../shortcuts.rs"]
+mod shortcuts;
 use finn_session_client::broker::{run, BrokerConfig};
 use std::{
     env, io,
@@ -29,5 +32,7 @@ fn main() -> io::Result<()> {
         return Ok(());
     };
     install_signal_handlers()?;
+    #[cfg(target_os = "linux")]
+    shortcuts::start(&config.socket_path)?;
     run(&config, &SHUTDOWN)
 }

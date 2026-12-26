@@ -9,15 +9,10 @@
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QHash>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QProcessEnvironment>
-#include <QSettings>
 #include <QTranslator>
 #include <QFileInfo>
 #include <QFont>
@@ -70,7 +65,7 @@ bool launchDeepSystem(QStringList args, const QString& draft,
 }  // namespace
 
 AssistantBridge::AssistantBridge(QObject* parent)
-    : QObject(parent), network_(new QNetworkAccessManager(this)) {}
+    : QObject(parent) {}
 
 void AssistantBridge::captureBackdrop(QObject* window) {
     auto* win = qobject_cast<QQuickWindow*>(window);
@@ -113,91 +108,31 @@ int AssistantBridge::quickAction(const QString& action, const QString& text,
     const QString key = action.trimmed().toLower();
     const QString body = text.trimmed();
     const QString extra = question.trimmed();
-    // One-shot instructions shared by the bubble (kept in sync with
-    // apps/deepsystem Agent::act and rust/ui/src/intelligence Action).
-    static const QHash<QString, QString> kInstructions{
-        {"proofread", QStringLiteral("Proofread the text the user sends: correct spelling, grammar and punctuation, keep its meaning, language and tone. Reply with only the corrected text.")},
-        {"rewrite", QStringLiteral("Rewrite the text the user sends so it reads clearly and naturally. Keep its meaning, language and tone. Reply with only the rewritten text.")},
-        {"friendly", QStringLiteral("Rewrite the text the user sends in a warm, friendly tone. Keep its language and meaning. Reply with only the rewritten text.")},
-        {"professional", QStringLiteral("Rewrite the text the user sends in a polished, professional tone. Keep its language and meaning. Reply with only the rewritten text.")},
-        {"concise", QStringLiteral("Rewrite the text the user sends to be as concise as possible without losing key points. Keep its language. Reply with only the shortened text.")},
-        {"summary", QStringLiteral("Summarize the text the user sends briefly in its own language. Reply with only the summary.")},
-        {"keypoints", QStringLiteral("Extract the key points of the text the user sends as a short bulleted list, one point per line starting with \"- \". Keep its language. Reply with only the list.")},
-        {"table", QStringLiteral("Convert the text the user sends into a compact Markdown table. Keep its language. Reply with only the Markdown table.")},
-        {"list", QStringLiteral("Convert the text the user sends into a clear list, one item per line starting with \"- \". Keep its language. Reply with only the list.")},
-        {"translate", QStringLiteral("Translate the text the user sends into English. If it is already English, translate it into German. Reply with only the translation.")},
-    };
-    // Aliases keep older callers working.
-    const QString canonical = key == "shorten" ? QStringLiteral("concise")
-        : (key == "summarize" ? QStringLiteral("summary") : key);
-    QString instruction;
-    if (canonical == "ask") {
-        if (extra.isEmpty()) { fail(tr("Ask a question first.")); return id; }
-        instruction = QStringLiteral("Answer the question about the text the user sends. Reply concisely in the language of the question, or of the text when the question is language-neutral.");
-    } else if (canonical == "custom") {
-        if (extra.isEmpty()) { fail(tr("Describe the change first.")); return id; }
-        instruction = QStringLiteral("Apply this change request to the text the user sends: ") + extra +
-                      QStringLiteral(". Keep its language and meaning unless the request asks otherwise. Reply with only the changed text.");
-    } else {
-        instruction = kInstructions.value(canonical);
-        if (instruction.isEmpty()) { fail(tr("Unknown action.")); return id; }
-    }
-    if (body.isEmpty()) { fail(tr("No text selected.")); return id; }
-    QSettings s("FinnOS", "DeepSystem");
-    const QString base = s.value("endpoint").toString().trimmed();
-    const QString model = s.value("model").toString().trimmed();
-    if (base.isEmpty()) {
-        fail(tr("No provider configured. Open FinnIntelligence to choose a model."));
+    if (body.isEmpty() || body.size() > 8000 || ((key == "ask" || key == "custom") && extra.isEmpty())) {
+        fail(tr("Select up to 8,000 characters and enter a request."));
         return id;
     }
-    QUrl url(base, QUrl::StrictMode);
-    const bool local = url.host() == "127.0.0.1" || url.host() == "::1";
-    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
-        url.hasQuery() || url.hasFragment() ||
-        !(url.scheme() == "https" || (local && url.scheme() == "http"))) {
-        fail(tr("Enter an HTTPS API base. HTTP requires a loopback IP."));
-        return id;
-    }
-    url = url.adjusted(QUrl::StripTrailingSlash);
-    url.setPath(url.path() + "/chat/completions");
-    const QString name = s.value("name", "FinnIntelligence").toString();
-    const QString personality = s.value("personality", "Thoughtful, practical and concise.").toString();
-    QJsonArray messages;
-    const QString languageRule = QStringLiteral(
-        "Always write the reply in the language of the text the user sends, even when this instruction is English. "
-        "Only change language when the task is a translation or the user explicitly asks for another language.");
-    messages.append(QJsonObject{{"role", "system"},
-        {"content", "You are " + name + ". " + personality + "\n" + instruction + "\n" + languageRule}});
-    const QString prompt = canonical == "ask"
-        ? QStringLiteral("Question: ") + extra + QStringLiteral("\n\nText:\n") + body
-        : body;
-    messages.append(QJsonObject{{"role", "user"}, {"content", prompt}});
-    const QByteArray payload = QJsonDocument(QJsonObject{{"messages", messages},
-        {"model", model.isEmpty() ? QStringLiteral("local") : model},
-        {"max_tokens", 1024}, {"stream", false}}).toJson(QJsonDocument::Compact);
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setTransferTimeout(90000);
-    QNetworkReply* reply = network_->post(request, payload);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
-        reply->deleteLater();
-        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() || code != 200) {
-            emit quickFailed(id, code ? tr("Request failed (HTTP %1).").arg(code)
-                                      : tr("Could not reach the model."));
-            return;
+    auto* process = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("FINN_DEEPSYSTEM_INSTRUCTION"), extra.left(600));
+    process->setProcessEnvironment(env);
+    connect(process, &QProcess::errorOccurred, this, [this, process, id](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+            emit quickFailed(id, tr("DeepSystem unavailable"));
         }
-        const auto root = QJsonDocument::fromJson(reply->readAll()).object();
-        const auto choices = root["choices"].toArray();
-        const auto message = choices.isEmpty() ? QJsonObject{}
-            : choices.at(0).toObject()["message"].toObject();
-        const QString answer = message["content"].toString().trimmed();
-        if (answer.isEmpty()) {
-            emit quickFailed(id, tr("The model returned no text."));
-            return;
-        }
-        emit quickFinished(id, answer);
     });
+    connect(process, &QProcess::finished, this, [this, process, id](int code, QProcess::ExitStatus status) {
+        const auto answer = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
+        const auto error = QString::fromUtf8(process->readAllStandardError()).trimmed().left(240);
+        process->deleteLater();
+        if (status != QProcess::NormalExit || code || answer.isEmpty())
+            emit quickFailed(id, error.isEmpty() ? tr("Writing request failed.") : error);
+        else emit quickFinished(id, answer);
+    });
+    process->start(QString::fromLatin1(finn::kDeepSystemBinary), {"--quick", "--action", key});
+    process->write(body.toUtf8());
+    process->closeWriteChannel();
     return id;
 }
 
@@ -428,18 +363,16 @@ bool FinnQmlApp::load(const QUrl& qml_url) {
             auto* shortcut = new QShortcut(QKeySequence("Ctrl+Shift+Space"), win);
             QObject::connect(shortcut, &QShortcut::activated, win, [this, win] {
                 const auto hints = QInputMethod::queryFocusObject(Qt::ImHints, {}).toUInt();
-                QString draft = app_.applicationDisplayName();
-                const QString page = win->property("activeNavId").toString();
-                if (app_id_ == "finn-settings" && !page.isEmpty()) draft += " · " + page;
+                QString draft;
                 if ((app_id_ == "finn-notes" || app_id_ == "finn-viewer") &&
                     !(hints & (Qt::ImhHiddenText | Qt::ImhSensitiveData))) {
                     const QString selected = QInputMethod::queryFocusObject(Qt::ImCurrentSelection, {}).toString();
-                    if (!selected.isEmpty()) draft += "\n" + selected.left(7200);
+                    if (!selected.isEmpty()) draft = selected.left(7200) + "\n";
                 }
                 AssistantBridge bridge;
-                if (!bridge.open("chat", draft + "\n"))
+                if (!bridge.open("chat", draft))
                     QMetaObject::invokeMethod(win, "showToast",
-                        Q_ARG(QVariant, QVariant("FinnIntelligence unavailable")), Q_ARG(QVariant, QVariant("error")));
+                        Q_ARG(QVariant, QVariant("DeepSystem unavailable")), Q_ARG(QVariant, QVariant("error")));
             });
         }
         if (options_.width > 0 && options_.height > 0) {

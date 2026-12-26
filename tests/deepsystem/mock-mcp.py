@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Offline JSON-RPC fixture. Reject pixel access or arbitrary input."""
+"""Reject pixel access, changes to stale windows and arbitrary input."""
 import json
 import sys
 
 
 def receive():
-    return json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit(0)
+    return json.loads(line)
 
 
 def reply(msg, result):
@@ -16,16 +19,25 @@ init = receive()
 assert init["method"] == "initialize"
 reply(init, {"protocolVersion": init["params"]["protocolVersion"]})
 assert receive()["method"] == "notifications/initialized"
-call = receive()
-assert call["method"] == "tools/call"
-params = call["params"]
-if params["name"] == "system_snapshot":
-    assert params["arguments"] == {}
-    content = json.dumps(dict(
-        desktop=1, width=1440, height=900,
-        windows=[dict(id=12, title="Weekly plan", app="Notes", focused=True)],
-        apps=[dict(id="notes", name="Notes")]))
-else:
-    assert params == {"name": "desktop_actions", "arguments": {"steps": [{"action": "focus", "id": 12}]}}
-    content = "Actions delivered"
-reply(call, {"content": [{"type": "text", "text": content}]})
+window = dict(id=12, title="Weekly plan", app="Notes", focused=False)
+state = dict(desktop=1, width=1440, height=900, windows=[window])
+while True:
+    call = receive()
+    assert call["method"] == "tools/call"
+    params = call["params"]
+    name, args = params["name"], params["arguments"]
+    if name == "system_snapshot":
+        assert args == {}
+        data = dict(state, apps=[dict(id="notes", name="Notes")])
+    elif name == "desktop_events":
+        if args:
+            assert args == dict(since=1, timeoutMs=1000)
+            assert window["focused"]
+            data = dict(cursor=2, events=[dict(kind="updated", window=window)])
+        else:
+            data = dict(cursor=1, events=[dict(kind="initial", state=state)])
+    else:
+        assert name == "desktop_actions" and args == {"steps": [{"action": "focus", "id": 12}]}
+        window["focused"] = True
+        data = "Actions delivered"
+    reply(call, {"content": [{"type": "text", "text": json.dumps(data)}]})

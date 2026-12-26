@@ -29,7 +29,7 @@ REVIEW = {"Settings": "rust/native-settings", "Calculator": "rust/native-calcula
 
 SOURCES = {
     "FinnOS-SDK": (
-        "rust/ui rust/native rust/printing rust/session rust/system rust/recovery ui/_tokens.fui "
+        "rust/ui rust/native rust/printing rust/session rust/system rust/recovery ui/_tokens.fui src/protocol/finn-shortcuts-v1.xml "
         "assets/fonts/FixelDisplay/FixelDisplay-Regular.otf "
         "src/common/paths.hpp assets/apps.registry assets/icons/apps "
         "assets/icons/shell/info.svg assets/icons/LICENSE-hugeicons.md"
@@ -53,6 +53,18 @@ MEMBERS = {
     "Finn-System-UI": ["rust/shell", "rust/desktop", "rust/settings"],
     **{repo: [f"rust/apps/{app_id}"] for repo, app_id in APPS.items()},
 }
+
+SOURCES["DeepSystem"] = (
+    "src/protocol/finn-shortcuts-v1.xml "
+    "apps/deepsystem assets/icons/apps/deepsystem.svg docs/deepsystem.md docs/desktop-events.md "
+    "tests/deepsystem/mock-mcp.py tests/deepsystem/check_writing.py "
+    "assets/icons/apps/files.svg assets/icons/apps/terminal.svg assets/icons/apps/settings-app.svg "
+    "assets/icons/apps/notes.svg assets/icons/apps/calculator.svg assets/icons/shell/ds-*.svg "
+    "assets/icons/shell/search-01.svg assets/icons/shell/edit-01.svg assets/icons/shell/desktop.svg "
+    "assets/icons/shell/user.svg assets/icons/shell/sliders.svg assets/icons/shell/volume-02.svg "
+    "assets/icons/LICENSE-hugeicons.md assets/icons/LICENSE-lucide.md"
+)
+MEMBERS["DeepSystem"] = ["apps/deepsystem"]
 
 SDK_DEPS_RE = re.compile(
     r"^(finn-native|finn-printing|finn-ui|finn-session-client|finn-system|finn-recovery)\s*=.*$",
@@ -111,6 +123,24 @@ else:
             manifest.write_text(
                 SDK_DEPS_RE.sub(lambda m: f"{m[1]} = {dep}", manifest.read_text())
             )
+    if name == "DeepSystem":
+        # Snapshot the private parser and derive the MCP constant from the
+        # integration tree so the standalone client only needs Rust sources.
+        app = out / "apps/deepsystem"
+        parser_path = "rust/apps/calculator/src/expr.rs"
+        shutil.copy2(parser_path, app / "support/expr.rs")
+        main = app / "src/main.rs"
+        main.write_text(main.read_text().replace("../../../" + parser_path, "../support/expr.rs"))
+        header = Path("src/common/paths.hpp").read_text()
+        mcp = re.search(r' kMcpBinary = "(/[A-Za-z0-9_./-]+)";', header)
+        if not mcp:
+            parser.error("Cannot resolve kMcpBinary from shared paths")
+        (app / "build.rs").write_text(
+            'fn main() {\n    println!("cargo:rustc-env=FINN_MCP=' + mcp[1] + '");\n}\n'
+        )
+        manifest = app / "Cargo.toml"
+        deps = manifest.read_text().replace('workspace = "../../rust"\n', "")
+        manifest.write_text(deps.rstrip() + "\n")
     profile = Path("rust/Cargo.toml").read_text().split("[profile.release]")[1]
     (out / "Cargo.toml").write_text(
         f'[workspace]\nresolver = "2"\nmembers = {json.dumps(members)}\n\n[profile.release]' + profile

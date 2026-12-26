@@ -198,6 +198,34 @@ pub(super) fn sync_focus(clients: &mut [ClientConn], state: &CompositorState) {
     }
 }
 
+// Only exact reserved chords produce desktop events. The receiving session
+// cannot subscribe to arbitrary keystrokes or select other combinations.
+pub(super) fn shortcut(code: u32, mask: u32) -> Option<u16> {
+    match (code, mask) {
+        (57, 3) => Some(0), // Ctrl+Shift+Space
+        (57, 6) => Some(1), // Ctrl+Alt+Space
+        _ => None,
+    }
+}
+
+fn activate_target(clients: &[ClientConn], state: &mut CompositorState) -> bool {
+    // Prefer the most recently focused registered surface. A dead, locked or
+    // unmapped client cannot absorb an intent meant for the session.
+    let active = clients.iter().filter(|c| !c.dead).filter_map(|client| {
+        let target = client.objects.values().find_map(|obj| match obj {
+            ObjKind::ShortcutTarget(id) => Some(*id),
+            _ => None,
+        })?;
+        if !state.desktop_protocol_allowed(client.peer_uid) {
+            return None;
+        }
+        state.windows.iter().rposition(|w| {
+            w.id.get() == target && w.mapped && w.layer == SceneLayer::Toplevels && !w.fullscreen
+        })
+    }).max().map(|pos| state.windows[pos].id.get());
+    active.is_some_and(|id| state.focus_window(id))
+}
+
 pub(super) fn route(
     clients: &mut [ClientConn],
     state: &mut CompositorState,
@@ -236,6 +264,21 @@ pub(super) fn route(
             }
         }
         Action::Key(code, mask) => {
+            if let Some(op) = shortcut(code, mask).filter(|_| !activate_target(clients, state)) {
+                for client in clients.iter_mut() {
+                    if client.dead || !state.desktop_protocol_allowed(client.peer_uid) {
+                        continue;
+                    }
+                    if let Some(id) = client.objects.iter().find_map(|(&id, object)| {
+                        matches!(object, ObjKind::Shortcuts).then_some(id)
+                    }) {
+                        client.send(WireBuf::new(id, op).finish(), &[]);
+                        if !client.dead {
+                            return "";
+                        }
+                    }
+                }
+            }
             let focus = focused(state);
             let mut delivered = false;
             for c in clients {

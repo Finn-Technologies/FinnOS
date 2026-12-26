@@ -47,16 +47,18 @@ const GLOBAL_LAYER_SHELL: u32 = 6;
 const GLOBAL_FINN_DESKTOP: u32 = 7;
 const GLOBAL_EFFECTS: u32 = 8;
 const GLOBAL_DATA: u32 = 9;
+const GLOBAL_SHORTCUTS: u32 = 10;
 
 const GLOBALS: &[(u32, &str, u32)] = &[
     (GLOBAL_COMPOSITOR, "wl_compositor", 5),
     (GLOBAL_SHM, "wl_shm", 1),
+    (GLOBAL_SHORTCUTS, "finn_shortcuts_v1", 1),
     (GLOBAL_DATA, "wl_data_device_manager", 3),
     (GLOBAL_SEAT, "wl_seat", 7),
     (GLOBAL_OUTPUT, "wl_output", 3),
     (GLOBAL_XDG_WM_BASE, "xdg_wm_base", 2),
     (GLOBAL_LAYER_SHELL, "zwlr_layer_shell_v1", 4),
-    (GLOBAL_FINN_DESKTOP, "finn_desktop_v1", 1),
+    (GLOBAL_FINN_DESKTOP, "finn_desktop_v1", 2),
     (GLOBAL_EFFECTS, "ext_background_effect_manager_v1", 1),
 ];
 
@@ -67,6 +69,21 @@ const OP_FOCUS: u32 = 2;
 const OP_POINTER: u32 = 3;
 const OP_KEY: u32 = 4;
 const OP_STATE: u32 = 5;
+const OP_WATCH: u32 = 6;
+
+// Only target geometry matters. Animation frames and unrelated surface commits
+// must not wake a waiting client or cause pixel transfers.
+fn desktop_signature(state: &CompositorState) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut sig = std::collections::hash_map::DefaultHasher::new();
+    (state.current_desktop, state.output_width, state.output_height).hash(&mut sig);
+    for w in state.windows.iter().filter(|w| w.mapped && !w.fullscreen) {
+        let r = w.target_rect;
+        (w.id, &w.app_id, &w.title, w.desktop, w.focused, w.minimized, w.maximized,
+         r.x, r.y, r.width, r.height).hash(&mut sig);
+    }
+    sig.finish()
+}
 
 /// Minimal Wayland wire encoder.
 pub struct WireBuf {
@@ -184,7 +201,9 @@ enum ObjKind {
     XdgToplevel { window_id: u64, xdg: u32, surface: u32 },
     LayerShell,
     LayerSurface { window_id: u64 },
-    FinnDesktop,
+    FinnDesktop(u32),
+    Shortcuts,
+    ShortcutTarget(u64),
 }
 
 #[derive(Default)]
@@ -208,6 +227,7 @@ struct ClientConn {
     selection: selection::Peer,
     peer_uid: u32,
     peer_pid: u32,
+    watch: Option<(u32, u64)>,
     rx_buf: Vec<u8>,
     rx_fds: Vec<OwnedFd>,
     objects: HashMap<u32, ObjKind>,
@@ -227,6 +247,7 @@ impl ClientConn {
             selection: selection::Peer::default(),
             peer_uid,
             peer_pid,
+            watch: None,
             rx_buf: Vec::new(),
             rx_fds: Vec::new(),
             surfaces: HashMap::new(),
@@ -461,6 +482,9 @@ fn dispatch_message(
                 if let Some(reg_id) = r.u32() {
                     conn.objects.insert(reg_id, ObjKind::Registry);
                     for &(name, iface, version) in GLOBALS {
+                        if name == GLOBAL_SHORTCUTS && !state.desktop_protocol_allowed(conn.peer_uid) {
+                            continue;
+                        }
                         let mut wb = WireBuf::new(reg_id, 0);
                         wb.u32(name);
                         wb.string(iface);
@@ -532,7 +556,14 @@ fn dispatch_message(
                 }
                 (GLOBAL_XDG_WM_BASE, "xdg_wm_base") => ObjKind::XdgWmBase,
                 (GLOBAL_LAYER_SHELL, "zwlr_layer_shell_v1") => ObjKind::LayerShell,
-                (GLOBAL_FINN_DESKTOP, "finn_desktop_v1") => ObjKind::FinnDesktop,
+                (GLOBAL_SHORTCUTS, "finn_shortcuts_v1") => {
+                    if !state.desktop_protocol_allowed(conn.peer_uid)
+                        || conn.objects.values().any(|o| matches!(o, ObjKind::Shortcuts | ObjKind::ShortcutTarget(_))) {
+                        return conn.send_error(obj_id, 0, "Shortcut binding unavailable");
+                    }
+                    ObjKind::Shortcuts
+                }
+                (GLOBAL_FINN_DESKTOP, "finn_desktop_v1") => ObjKind::FinnDesktop(_ver),
                 (GLOBAL_EFFECTS, "ext_background_effect_manager_v1") => {
                     let mut capabilities = WireBuf::new(new_id, 0);
                     capabilities.u32(1);
@@ -959,7 +990,16 @@ fn dispatch_message(
             conn.objects.remove(&obj_id);
             conn.send_delete_id(obj_id);
         }
-        ObjKind::FinnDesktop if opcode == 0 => {
+        ObjKind::Shortcuts if opcode == 0 => {
+            // Resolve the object on this connection only. Window IDs do not
+            // get recycled when the client reuses a Wayland object number.
+            let Some(ObjKind::Surface { window_id: Some(wid) }) =
+                r.u32().and_then(|id| conn.objects.get(&id)) else {
+                return conn.send_error(obj_id, 0, "Shortcut target requires an owned toplevel");
+            };
+            conn.objects.insert(obj_id, ObjKind::ShortcutTarget(*wid));
+        }
+        ObjKind::FinnDesktop(_) if opcode == 0 => {
             handle_finn_desktop(conn, obj_id, &mut r, state, blur_cache);
         }
         _ => {}
@@ -1007,7 +1047,14 @@ fn handle_finn_desktop(
             conn.send(kb.finish(), &[]);
             send_done(conn, "", ow, oh, cur_d);
         }
-        OP_STATE => {
+        OP_WATCH | OP_STATE => {
+            if op == OP_WATCH {
+                if !matches!(conn.objects.get(&obj_id), Some(ObjKind::FinnDesktop(2))) {
+                    send_done(conn, "Desktop events unavailable", 0, 0, -1);
+                    return;
+                }
+                conn.watch = Some((obj_id, desktop_signature(state)));
+            }
             for w in &state.windows {
                 if !w.mapped || w.fullscreen {
                     continue;
@@ -1057,7 +1104,7 @@ fn handle_finn_desktop(
             conn.input.push(seat::Request { reply: obj_id, action: seat::Action::Pointer(x, y, button, scroll) });
         }
         OP_KEY => {
-            if !state.windows.iter().any(|w| w.mapped && w.focused) {
+            if seat::shortcut(x as u32, y as u32).is_none() && !state.windows.iter().any(|w| w.mapped && w.focused) {
                 send_done(conn, "No keyboard focus", ow, oh, cur_d);
                 return;
             }
@@ -1257,6 +1304,19 @@ pub fn run_server(
         changed |= state.poll_window_commands();
         seat::sync_focus(&mut clients, state);
         clipboard.sync(&mut clients, state);
+        if rc > 0 || changed {
+            let mut signature = None;
+            for c in &mut clients {
+                if let Some((id, before)) = c.watch {
+                    if before != *signature.get_or_insert_with(|| desktop_signature(state)) {
+                        c.watch = None;
+                        if state.desktop_protocol_allowed(c.peer_uid) {
+                            c.send(WireBuf::new(id, 4).finish(), &[]);
+                        }
+                    }
+                }
+            }
+        }
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f64();
         last_tick = now;

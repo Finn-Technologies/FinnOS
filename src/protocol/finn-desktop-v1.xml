@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="finn_desktop">
-  <interface name="finn_desktop_v1" version="1">
+  <interface name="finn_desktop_v1" version="2">
     <description summary="control the calling user's unlocked desktop">
       Every request produces exactly one done event, preceded by a frame
       for successful captures. Coordinates are output window coordinates.
@@ -12,6 +12,7 @@
       <entry name="pointer" value="3"/>
       <entry name="key" value="4"/>
       <entry name="state" value="5"/>
+      <entry name="watch" value="6" since="2" summary="state plus one change notification"/>
     </enum>
     <request name="perform">
       <arg name="op" type="uint" enum="operation"/>
@@ -47,6 +48,12 @@
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
       <arg name="desktop" type="int"/>
+    </event>
+    <event name="changed" since="2">
+      <description summary="the previous watch may be stale">
+        One wake-up only, with no window data. Call watch again for a freshly
+        authorized state and to rearm. Clients may coalesce multiple changes.
+      </description>
     </event>
   </interface>
 </protocol>

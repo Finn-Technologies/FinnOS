@@ -151,7 +151,10 @@ targets with NetworkManager and leaves the live image and reinstalls alone.
 
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
 when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
-Network and Widgets. Qt Quick Test adds an offscreen transcript check.
+Network and Widgets. This Makefile gate is shared with older build environments.
+DeepSystem itself uses Cargo and the native SDK. Its Rust suite checks the
+transcript offscreen and its Python provider fixture drives the writing CLI.
+The [desktop events test](desktop-events.md) uses an isolated Wayland session.
 Local inference requires an explicit `FINN_TEST_GGUF` path.
 With `build/tools/finn-mcp` present, `make test` also verifies that the
 text-only workspace snapshot rejects a screenshot request.

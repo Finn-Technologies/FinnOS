@@ -74,7 +74,7 @@ source_paths() {
         -o -name '*.dSYM' -o -name '*.iso' -o -name '*.qcow2' \
         -o -name '*.o' -o -name '*.a' -o -name '*.so' -o -name '*.moc' \
         -o -path './src/boot/*.obj' -o -path './src/boot/*.efi' \
-        -o -path './rust/target' -o -path './rust/*/target' \
+        -o -path './apps/deepsystem/target' -o -path './rust/target' -o -path './rust/*/target' \
         -o -path './src/comp/finn-comp' -o -path './src/session/finn-session' \
         -o -path './src/darwin/finn-darwin' -o -path './src/ohos/finn-ohos' \
         -o -path './src/shell/finn-shell' -o -path './apps/recovery-mode/recovery-mode' \
@@ -96,7 +96,7 @@ rsh "$HOST" "
         $SUDO pacman-key --populate
     fi
     $SUDO pacman -S --needed --noconfirm --ignore=systemd --ignore=systemd-libs \
-        base-devel cmake ninja pkgconf wayland wayland-protocols pam pambase sudo \
+        base-devel cmake ninja rust pkgconf wayland wayland-protocols pam pambase sudo \
         libxkbcommon freetype2 fontconfig libwebp libdrm libinput mesa seatd \
         grim qt6-base qt6-wayland qt6-svg qt6-imageformats qt6-tools qt6-declarative qt6-webengine \
         ca-certificates vulkan-icd-loader vulkan-virtio vulkan-swrast libx11 libxcursor libxi libxrandr libxkbcommon-x11 qt6-shadertools layer-shell-qt xorg-xwayland ttf-dejavu \

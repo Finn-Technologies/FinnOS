@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="finn_shortcuts">
+  <interface name="finn_shortcuts_v1" version="1">
+    <description summary="reserved desktop actions for the unlocked session">
+      The session subscribes to two fixed intents only. No raw keys,
+      application identifiers or microphone data cross this interface.
+    </description>
+    <request name="set_target">
+      <description summary="route repeated shortcuts to an existing toplevel">
+        A client can designate one of its own surfaces instead of receiving
+        launch events. When mapped, it receives the reserved chords through
+        the normal keyboard after activation. Destroying the surface leaves
+        the session listener in charge of the next launch.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <event name="search"/>
+    <event name="voice"/>
+  </interface>
+</protocol>

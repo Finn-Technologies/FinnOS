@@ -1,17 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
-project(DeepSystemTests LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS Network Widgets Test OPTIONAL_COMPONENTS QuickTest)
-set(ai ../../apps/deepsystem)
-add_executable(test-agent test.cpp ${ai}/desktop.hpp ${ai}/agent.cpp ${ai}/coreai.cpp ../../src/session/client.cpp
-    ../../src/system/sys_files.cpp)
-target_include_directories(test-agent PRIVATE ${ai} ../../src)
-target_link_libraries(test-agent PRIVATE Qt6::Network Qt6::Widgets Qt6::Test)
+project(DeepSystemTests LANGUAGES NONE)
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_testing()
-add_test(NAME agent COMMAND test-agent)
-if(TARGET Qt6::QuickTest AND TARGET Qt6::qmltestrunner)
-    add_test(NAME transcript COMMAND Qt6::qmltestrunner -platform offscreen
-        -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_transcript.qml")
-    set_tests_properties(transcript PROPERTIES ENVIRONMENT "QT_QUICK_BACKEND=software")
-endif()
+set(app "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/deepsystem")
+set(target "${CMAKE_CURRENT_BINARY_DIR}/cargo")
+add_test(NAME agent COMMAND "${CARGO_EXECUTABLE}" test --locked
+    --manifest-path "${app}/Cargo.toml" --target-dir "${target}")
+add_test(NAME writing COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_writing.py"
+    "${target}/debug/finn-deepsystem")
+add_custom_target(test-client ALL COMMAND "${CARGO_EXECUTABLE}" build --locked
+    --manifest-path "${app}/Cargo.toml" --target-dir "${target}" VERBATIM)

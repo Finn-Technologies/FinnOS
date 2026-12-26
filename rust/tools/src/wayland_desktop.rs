@@ -16,6 +16,7 @@ pub const OP_FOCUS: u32 = 2;
 pub const OP_POINTER: u32 = 3;
 pub const OP_KEY: u32 = 4;
 pub const OP_STATE: u32 = 5;
+pub const OP_WATCH: u32 = 6;
 
 const WL_DISPLAY_ID: u32 = 1;
 const WL_DISPLAY_SYNC: u16 = 0;
@@ -64,6 +65,8 @@ pub struct DesktopClient {
     next_id: u32,
     registry_id: u32,
     desktop_id: Option<u32>,
+    version: u32,
+    changed: bool,
     rx_buf: Vec<u8>,
     rx_fds: VecDeque<OwnedFd>,
     pub layout: String,
@@ -141,6 +144,8 @@ impl DesktopClient {
             next_id: 2,
             registry_id: 2,
             desktop_id: None,
+            version: 0,
+            changed: false,
             rx_buf: Vec::with_capacity(4096),
             rx_fds: VecDeque::new(),
             layout: String::new(),
@@ -261,7 +266,8 @@ impl DesktopClient {
                         let mut bind = Vec::new();
                         bind.extend_from_slice(&name.to_le_bytes());
                         push_wl_string(&mut bind, "finn_desktop_v1");
-                        bind.extend_from_slice(&1u32.to_le_bytes());
+                        self.version = version.min(2);
+                        bind.extend_from_slice(&self.version.to_le_bytes());
                         bind.extend_from_slice(&new_id.to_le_bytes());
                         send_msg(&self.stream, self.registry_id, WL_REGISTRY_BIND, &bind)
                             .map_err(|e| format!("wl_registry.bind failed: {e}"))?;
@@ -269,6 +275,7 @@ impl DesktopClient {
                     }
                 } else if Some(obj) == self.desktop_id {
                     match op {
+                        4 => self.changed = true,
                         FINN_DESKTOP_EVENT_FRAME => {
                             let w = read_i32(&payload, &mut off).unwrap_or(0);
                             let h = read_i32(&payload, &mut off).unwrap_or(0);
@@ -339,6 +346,16 @@ impl DesktopClient {
         Ok(())
     }
 
+    pub fn wait_for_change(&self, ms: i32) -> Result<(), String> {
+        if self.changed || !self.rx_buf.is_empty() { return Ok(()); }
+        let mut fd = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: fd lives for this call and references the borrowed display connection.
+        if unsafe { libc::poll(&mut fd, 1, ms) } < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err("Event wait failed".into());
+        }
+        Ok(())
+    }
+
     pub fn perform(
         &mut self,
         op: u32,
@@ -347,6 +364,10 @@ impl DesktopClient {
         button: u32,
         scroll: i32,
     ) -> Result<PerformReply, String> {
+        if op == OP_WATCH {
+            if self.version < 2 { return Err("Desktop events require compositor protocol v2".into()); }
+            self.changed = false;
+        }
         let id = self.desktop_id.ok_or("finn_desktop_v1 not bound")?;
         let mut payload = Vec::with_capacity(20);
         payload.extend_from_slice(&op.to_le_bytes());

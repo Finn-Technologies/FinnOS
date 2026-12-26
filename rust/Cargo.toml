@@ -20,7 +20,7 @@ members = [
     "apps/archive",
     "apps/calculator",
     "apps/capture",
-    "apps/deepsystem",
+    "../apps/deepsystem",
     "apps/files",
     "apps/monitor",
     "apps/notes",
@@ -29,6 +29,7 @@ members = [
     "apps/terminal",
     "apps/viewer",
 ]
+exclude = ["apps/deepsystem"]
 default-members = ["boot", "comp", "session"]
 
 [profile.release]

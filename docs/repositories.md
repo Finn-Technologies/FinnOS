@@ -41,7 +41,7 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 | [Settings](https://github.com/Finn-Technologies/Settings) | `rust/apps/settings` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
 | [Files](https://github.com/Finn-Technologies/Files) | `rust/apps/files` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Console](https://github.com/Finn-Technologies/Console) | `rust/apps/terminal` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [DeepSystem](https://github.com/Finn-Technologies/DeepSystem) | `rust/apps/deepsystem` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [DeepSystem](https://github.com/Finn-Technologies/DeepSystem) | `apps/deepsystem` | `finn-native`, `finn-session-client` | `cargo test --locked` |
 | [Notes](https://github.com/Finn-Technologies/Notes) | `rust/apps/notes` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Store](https://github.com/Finn-Technologies/Store) | `rust/apps/store` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 | [Viewer](https://github.com/Finn-Technologies/Viewer) | `rust/apps/viewer` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
@@ -60,6 +60,11 @@ Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) who
 - `FinnOS` commits all 14 exact commit hashes in `components.lock`.
 
 ### Independent native clients
+
+The DeepSystem export builds the native client from `apps/deepsystem`. Its
+workspace uses the application lockfile and snapshots the shared paths, Calculator
+expression parser and Wayland presenter used by the integrated client. The
+older GTK preview stays outside that export.
 
 Settings also exports `rust/native-settings` as a separate workspace.
 Calculator exports the `rust/apps/calculator` library and executable with
