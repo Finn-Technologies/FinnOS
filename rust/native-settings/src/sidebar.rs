@@ -13,6 +13,7 @@ pub struct Sidebar {
     first: usize,
     grouped: bool,
     bounds: Option<Area>,
+    selected: Option<usize>,
 }
 
 impl Sidebar {
@@ -42,21 +43,41 @@ impl Sidebar {
             .unwrap_or(0)
     }
 
-    pub fn layout(&mut self, rows: Vec<usize>, grouped: bool, w: f32, h: f32, focus: Action) {
-        if rows != self.rows || self.grouped != grouped {
+    pub fn layout(
+        &mut self,
+        rows: Vec<usize>,
+        grouped: bool,
+        w: f32,
+        h: f32,
+        selected: usize,
+        focus: Action,
+    ) {
+        let changed = rows != self.rows || self.grouped != grouped;
+        if changed {
             self.first = 0;
             self.rows = rows;
             self.grouped = grouped;
         }
+        // Like FinnApplicationWindow, reveal selection when the page or
+        // viewport changes. Doing this on every paint would undo scrolling.
+        let reveal = changed
+            || self.selected != Some(selected)
+            || self.bounds.is_none_or(|area| area.3 != h - 54.);
+        self.selected = Some(selected);
         self.bounds = Some(Area(0., 54., w, h - 54.));
         let limit = self.limit();
         self.first = self.first.min(limit);
-        if let Action::Control(id) = focus {
-            if let Some(index) = self.rows.iter().position(|&n| n == id) {
-                self.first = self.first.min(index);
-                while self.first < index.min(limit) && !self.visible(id) {
-                    self.first += 1;
-                }
+        // Arrow keys can be exploring a different destination. Never
+        // move actual keyboard focus just to show the selected page.
+        let target = match focus {
+            Action::Control(id) if self.rows.contains(&id) => id,
+            _ if reveal && grouped => selected,
+            _ => return,
+        };
+        if let Some(index) = self.rows.iter().position(|&n| n == target) {
+            self.first = self.first.min(index);
+            while self.first < index.min(limit) && !self.visible(target) {
+                self.first += 1;
             }
         }
     }
@@ -116,29 +137,69 @@ mod tests {
         let mut view = Sidebar::default();
         let ids = || (0..14).collect();
         for height in [480., 500.] {
-            view.layout(ids(), true, 250., height, Action::Control(0));
+            view.layout(ids(), true, 250., height, ABOUT, Action::Control(0));
             let tops = view.targets().map(|(_, a)| a.1).collect::<Vec<_>>();
             assert_eq!(tops, [114., 155., 196., 252., 293., 334., 375., 431.]);
             for id in (0..14).chain((0..14).rev()) {
-                view.layout(ids(), true, 250., height, Action::Control(id));
+                view.layout(ids(), true, 250., height, ABOUT, Action::Control(id));
                 assert!(view.visible(id));
                 assert!(view
                     .targets()
                     .all(|(_, a)| a.1 >= TOP && a.1 + a.3 <= height - SP_2));
             }
         }
-        view.layout(ids(), true, 360., 480., Action::Control(13));
+        view.layout(ids(), true, 360., 480., ABOUT, Action::Control(13));
         assert!(!view.visible(0));
-        view.layout(ids(), true, 360., 800., Action::None);
+        view.layout(ids(), true, 360., 800., ABOUT, Action::None);
         assert_eq!(view.targets().count(), 14);
-        view.layout(ids(), true, 360., 480., Action::Control(13));
-        view.layout(vec![GENERAL, ABOUT], false, 360., 480., Action::None);
+        view.layout(ids(), true, 360., 480., ABOUT, Action::Control(13));
+        view.layout(vec![GENERAL, ABOUT], false, 360., 480., ABOUT, Action::None);
         assert_eq!(
             view.targets().map(|(_, a)| a.1).collect::<Vec<_>>(),
             [114., 155.]
         );
-        view.layout(vec![], false, 360., 480., Action::None);
+        view.layout(vec![], false, 360., 480., ABOUT, Action::None);
         assert!(view.targets().next().is_none());
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn selection_tracks_routes_and_reflow_but_does_not_fight_the_wheel_or_keys() {
+        use crate::{COMPAT, POWER, SEARCH, WIFI};
+        let mut view = Sidebar::default();
+        let pages = || (0..=COMPAT).collect();
+        let mut focus = Action::Control(SEARCH);
+        view.layout(pages(), true, 250., 500., POWER, focus);
+        assert!(view.visible(POWER));
+        for _ in 0..10 {
+            view.scroll((130., 220.), false, &mut focus);
+            view.layout(pages(), true, 250., 500., POWER, focus);
+        }
+        assert!(view.visible(WIFI));
+        assert!(!view.visible(POWER));
+        assert_eq!(focus, Action::Control(SEARCH));
+        view.layout(pages(), true, 250., 500., COMPAT, focus);
+        assert!(view.visible(COMPAT));
+        view.layout(pages(), true, 250., 500., POWER, Action::Control(WIFI));
+        assert!(view.visible(WIFI));
+        view.layout(vec![POWER], false, 250., 500., POWER, focus);
+        assert_eq!(view.targets().count(), 1);
+        view.layout(pages(), true, 250., 500., POWER, focus);
+        assert!(view.visible(POWER));
+        view.layout(pages(), true, 250., 760., POWER, focus);
+        assert!(view.visible(WIFI) && view.visible(POWER));
+        view.layout(
+            pages(),
+            true,
+            250.,
+            480.,
+            POWER,
+            Action::Control(crate::details::REFRESH),
+        );
+        assert!(view.visible(POWER));
+        view.hide();
+        view.layout(pages(), true, 360., 480., WIFI, focus);
+        assert!(view.visible(WIFI));
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -146,7 +207,7 @@ mod tests {
     fn wheel_is_local_and_drops_only_focus_that_scrolled_offscreen() {
         let mut view = Sidebar::default();
         let mut focus = Action::Control(1);
-        view.layout((0..14).collect(), true, 250., 480., focus);
+        view.layout((0..14).collect(), true, 250., 480., ABOUT, focus);
         for at in [(-1., 150.), (20., 42.), (250., 140.), (90., 480.)] {
             assert!(!view.scroll(at, true, &mut focus));
             assert!(view.visible(0));

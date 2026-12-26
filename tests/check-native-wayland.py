@@ -1178,6 +1178,14 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 if not (differs(data) and left_general(data)):
                     return False
                 with Image.open(io.BytesIO(data)) as image:
+                    if "compat" in native:
+                        # The integrated sidebar has fourteen destinations.
+                        # Power fits in either of the bottom two rows, even
+                        # after a history visit. The old view selected General.
+                        badge = image.crop((256, 544, 284, 616)).convert("RGB")
+                        colors = badge.getcolors(badge.width * badge.height)
+                        if sum(n for n, (r, g, b) in colors if g - max(r, b) > 36) < 180:
+                            return False
                     frame = image.convert("L")
                 # Require a label and value on each of the two Power cards.
                 for x in (510, 779):

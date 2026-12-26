@@ -1539,6 +1539,22 @@ its existing badges, group spacing and compact back button. Language,
 Users, FinnIntelligence and Power use the artwork already carried by the
 SDK export. The mouse outline follows the shell glyph.
 
+In the integrated build, opening a page, changing the viewport height,
+clearing a filter or reopening navigation brings the current destination
+into view. A focused row takes precedence during keyboard navigation.
+Scrolling the selected row out of view leaves the other rows unselected.
+An ordinary redraw or F5 keeps the scroll position.
+
+At 800×500, opening `--page=power` used to highlight General and leave
+Power below the window. Both Linux Qt 6.8.2 offscreen references showed
+Power selected near the bottom. The native session broker check now
+requires the Power badge after opening it from General, refreshing and
+using Forward. Private Sway runs with sample battery and audio readings
+also covered direct launch, search, Back and Forward, wheel scrolling,
+Home and End, 800×760 and the 360×480 navigation panel. All 32 English
+light and Turkish dark frame pairs matched between x86_64 and emulated
+AArch64. The pinned build still uses General for its child pages.
+
 On the open Sound or Power page, the integrated sidebar uses the
 current reading and FinnOS shell artwork. The sound glyph follows
 mute and rounded volume, with transitions at 1, 34 and 67 percent.

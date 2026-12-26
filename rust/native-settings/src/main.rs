@@ -462,22 +462,17 @@ impl Settings {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
         let rows = (0..PAGES.len()).filter(|&id| self.matches(id)).collect();
-        self.sidebar.layout(
-            rows,
-            self.search.text().is_empty(),
-            sidebar,
-            height,
-            i.focus,
-        );
-        self.sidebar.indicator(f);
-        let active = if self.page > ABOUT
-            && self.search.text().is_empty()
-            && !self.sidebar.visible(self.page)
-        {
+        let grouped = self.search.text().is_empty();
+        // The pinned SDK has only the first eight sidebar rows. General
+        // is the parent of the extra destinations in that build.
+        let active = if !cfg!(feature = "sdk-preferences") && grouped && self.page > ABOUT {
             GENERAL
         } else {
             self.page
         };
+        self.sidebar
+            .layout(rows, grouped, sidebar, height, active, i.focus);
+        self.sidebar.indicator(f);
         for (id, area) in self.sidebar.targets() {
             let name = PAGES[id].0;
             let y = area.1;
@@ -1907,6 +1902,37 @@ mod tests {
             s.key(&Key::Named(NamedKey::Escape), &mut i);
             s.paint(&mut f, &mut i, width, height);
             assert_eq!(s.sidebar.visible(WIFI), width >= 620.);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn sidebar_reveals_a_direct_route_without_highlighting_general() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        s.page = POWER;
+        for height in [500., 760., 480.] {
+            let mut f = renderer
+                .frame(800, height as u32, 1., Theme::default())
+                .unwrap();
+            let mut input = Input::default();
+            s.sidebar(&mut f, &mut input, 250., height);
+            let row = s
+                .sidebar
+                .targets()
+                .find(|(id, _)| *id == POWER)
+                .expect("Power offscreen")
+                .1;
+            assert_eq!(input.hit(40., row.1 + 18.), Action::Control(POWER));
+            assert_eq!(input.focus, Action::None);
+            let selected = f.pixels.pixel(220, row.1 as u32 + 18).unwrap();
+            assert_ne!(selected.alpha(), 0);
+            if let Some((_, general)) = s.sidebar.targets().find(|(id, _)| *id == GENERAL) {
+                assert_eq!(
+                    f.pixels.pixel(220, general.1 as u32 + 18).unwrap().alpha(),
+                    0
+                );
+            }
         }
     }
 
