@@ -1303,29 +1303,70 @@ if mode == "denied" and args[0].startswith("set-"):
     def count():
         return calls.read_text().count("get-volume ")
 
-    def has_ink(data, rect):
-        with Image.open(io.BytesIO(data)) as image:
-            low, high = image.crop(rect).convert("L").getextrema()
-            return high - low > 100
+    def has_ink(image, rect):
+        low, high = image.crop(rect).convert("L").getextrema()
+        return high - low > 100
 
     # With one device the slider spans the row. Inspect the center of
     # the Change caption, between the level label and the slider track.
     change = (942, 425, 1008, 430)
-    message = (504, 570, 850, 596)
     away = dict(action="pointer", x=140, y=120)
+    previous = None
 
-    def ready(name, before, can_change=True, reads=1):
+    def feedback(image):
+        # The J713 advisory can occupy this space, moving the audio
+        # error down one row. Only the error uses the danger color.
+        area = image.crop((504, 570, 850, 620)).convert("RGB")
+        colors = area.getcolors(area.width * area.height)
+        if any(r - max(g, b) > 65 for _, (r, g, b) in colors):
+            return area.tobytes()
+        return None
+
+    def ready(name, before, can_change=True, reads=1, warning=False):
+        nonlocal previous
         wait_until(lambda: count() >= before + reads, f"No fixture readback for {name}")
-        pause(0.7)
-        # The pending frame also has no Change button. Require the
-        # device name row above the track before accepting a refresh.
-        desktop.capture("fixture-" + name, lambda data: has_ink(data, change) == can_change
-                        and has_ink(data, (515, 409, 610, 418)))
+        pause(0.1)
+        target = json.loads(state.read_text())
+        volume = 0 if target["muted"] else target["volume"]
+
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as image:
+                # A completed helper read can precede presentation. Reject
+                # pending output, the previous gain and stale feedback.
+                if (has_ink(image, change) != can_change
+                        or not has_ink(image, (515, 409, 610, 418))):
+                    return False
+                # Adjacent failure cases exercise different messages.
+                status = feedback(image)
+                if (status is not None) != warning or (warning and status == previous):
+                    return False
+                if slider:
+                    # The knob covers the last 9 px of the blue track.
+                    # Allow JPEG bleed, but less than half a 5% step.
+                    width = 392 if can_change else 484
+                    strip = image.crop((523, 439, 523 + width, 440)).convert("RGB")
+                    blue = sum(n for n, (r, _, b) in strip.getcolors(width) if b - r > 50)
+                    if abs(blue - max(0, width * volume / 100 - 9)) > 6:
+                        return False
+                return True
+
+        data = desktop.still("fixture-" + name, visible)
+        if warning:
+            alert = "stale" if name == "stale-output" else name
+            data = desktop.capture("fixture-" + alert + "-warning", visible)
+        with Image.open(io.BytesIO(data)) as image:
+            previous = feedback(image)
 
     def choose(name):
         desktop.act(click(972, 428), away)
-        desktop.capture("fixture-" + name, lambda data: not has_ink(data, change)
-                        and has_ink(data, (505, 260, 1024, 355)))
+        # Only the noncurrent output has a centered button caption.
+        y = 334 if json.loads(state.read_text())["active"] == 11 else 286
+
+        def visible(data):
+            with Image.open(io.BytesIO(data)) as image:
+                return not has_ink(image, change) and has_ink(image, (740, y - 8, 792, y + 8))
+
+        desktop.still("fixture-" + name, visible)
 
     expected = ["set-default 22", "set-volume --limit 1.0 22 5%+",
                 "set-mute 22 1", "set-volume 22 5%-"]
@@ -1336,9 +1377,7 @@ if mode == "denied" and args[0].startswith("set-"):
         state.write_text(json.dumps(original))
         before = count()
         desktop.act(action, away)
-        ready(name, before, reads=1 + len(commands))
-        if warning:
-            desktop.capture("fixture-" + name + "-warning", lambda image: has_ink(image, message))
+        ready(name, before, reads=1 + len(commands), warning=warning)
         data = json.loads(state.read_text())
         expected.extend(commands)
         if (data["volume"], data["muted"]) != (value, muted):
@@ -1382,8 +1421,7 @@ if mode == "denied" and args[0].startswith("set-"):
         state.write_text(json.dumps(data))
         before = count()
         desktop.act(click(725, 286), away)
-        ready("stale-output", before)
-        desktop.capture("fixture-stale-warning", lambda image: has_ink(image, message))
+        ready("stale-output", before, warning=True)
         del data["names"]["11"]
         state.write_text(json.dumps(data))
         before = count()

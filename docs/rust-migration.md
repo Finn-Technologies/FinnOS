@@ -1898,6 +1898,21 @@ devices with the installed compositor.
   x86_64 bundle. Six of the original 26 Turkish frame pairs differed.
   The picker capture on emulated ARM64 could still show a pending output
   query. Command success alone does not verify presentation.
+
+  The audio fixture now waits for a stable frame after readback. It
+  checks the selected gain against the filled track, detects a changed
+  error separately from the speaker advisory and checks the selectable
+  row of the output picker. Replaying the original Turkish captures
+  rejected exactly the six stale images. All 26 states matched in the
+  next dark run. The frozen standalone build also passed the button-only
+  checks, which do not depend on slider geometry.
+
+  The final comparison matched all 130 frame pairs on x86_64 and emulated
+  ARM64. This covered English and German at 1× and Turkish at 2×, plus
+  English and Turkish in the device-tree test copies with an unavailable
+  speaker supervisor. The extracted x86_64 package reproduced the 26
+  Turkish release frames. All five cases and the extracted package
+  retained the original ordered wpctl calls.
 - [x] The integrated build adds the SDK slider for a named default sink
   with a known level. Drag to preview, release to apply once, or press
   Escape to cancel. Left and Right move five points. Home and End set
