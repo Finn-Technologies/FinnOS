@@ -1295,7 +1295,7 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     def chord(value):
                         return dict(action="key", chord=value)
 
-                    def paste(source, expected, select="Ctrl+A", hold=None):
+                    def paste(source, expected, select="Ctrl+A", hold=None, *, menu=False):
                         focus_window(reader_id, READER_TITLE)
                         reader.claim(source)
                         wait_checked(lambda: reader.status()["has_source"],
@@ -1306,10 +1306,18 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                         focus_window(settings_id, "Settings")
                         # Collapse any previous Ctrl+A selection first.
                         desktop.act(chord("End"), chord(select))
+                        if menu:
+                            # Move backwards from Select All to Paste. The
+                            # owner must see no request until activation.
+                            pause(0.4)
+                            desktop.act(chord("Shift+F10"))
+                            pause(0.4)
+                            desktop.act(chord("Up"), chord("Up"))
+                            pause(0.3)
                         if reader.status()["sends"] != sent:
-                            raise RuntimeError("Settings fetched text before Ctrl+V")
+                            raise RuntimeError("Settings fetched text before Paste")
                         requested = time.monotonic()
-                        desktop.act(chord("Ctrl+V"))
+                        desktop.act(chord("Enter" if menu else "Ctrl+V"))
                         wait_checked(lambda: reader.status()["sends"] == sent + 1,
                                      "Settings did not request the selection")
                         if hold:
@@ -1352,7 +1360,9 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     paste("discard", "voluméx", hold="edit")
                     paste("discard", "voluméx", hold="timeout")
                     paste("Türkçe", "Türkçe")
-                    print("Verified Settings paste, cancellation, size limit and timeout")
+                    paste("Café", "Café", menu=True)
+                    paste("discard", "Café", hold="owner", menu=True)
+                    print("Verified Settings paste by shortcut and menu, cancellation, size limit and timeout")
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: reader.status()["offer"] == 0, "Settings clipboard survived exit")
             print("Verified Settings search selection, cut, copy and ownership cleanup")

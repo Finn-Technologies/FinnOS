@@ -681,6 +681,13 @@ impl Client for Settings {
         let show_nav = !compact || self.menu;
         f.window_glass(w, h, (!compact || !self.menu).then_some(sidebar));
         i.chrome(f, w);
+        #[cfg(feature = "sdk-preferences")]
+        i.edit_labels(window::EditLabels {
+            cut: self.labels.text("Cut"),
+            copy: self.labels.text("Copy"),
+            paste: self.labels.text("Paste"),
+            select_all: self.labels.text("Select All"),
+        });
         if show_nav {
             f.label(
                 self.labels.text("Settings"),

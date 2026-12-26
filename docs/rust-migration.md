@@ -1912,16 +1912,41 @@ devices with the installed compositor.
   keyboard editing only. Word boundaries use letters, numbers and
   underscores. The integrated selection and input method checks above
   use private seats.
+- [x] With `sdk-preferences`, right-click an editable field, or focus
+  it and use Shift+F10 or Menu. Cut and Copy require a selection and an
+  available clipboard. Select All requires content. Paste follows the
+  plain text types offered on the seat, even while the menu is open.
+  Up and Down skip disabled rows. Return or Space invokes a highlighted
+  action. A lost offer clears a Paste highlight without choosing Cut.
+  Escape, a click outside or losing focus dismisses the menu. It uses
+  the existing editing commands and cancels any unfinished composition.
+  The pinned SDK lacks this menu.
+
+  Compared the native search field with FinnSearchField and
+  FinnContextMenu from the Qt 6.8.2 Linux offscreen build. Checked empty,
+  selected and filled fields, keyboard highlights and shortcut alignment.
+  The four native labels are localized in German and Turkish, including
+  Paste and Select All where the Qt captures showed English. On private
+  Sway seats on x86_64 and emulated ARM64 the independent reader checked
+  Copy, Select All, Cut and Paste. A non-text offer disabled Paste.
+  A separate owner saw no data request on open and a single request on
+  activation. These checks cover the menu states. Opening and closing
+  motion, installed seats and assistive technology need separate checks.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
-  The SDK only requests bytes on the shortcut, on a single seat. It waits
-  for a complete transfer without blocking the window. Settings leaves
+  The SDK requests bytes only on the shortcut or menu action, on a
+  single seat. It waits for a complete transfer without blocking the
+  window. Settings leaves
   the text and selection intact on empty, malformed, multiline, control
   or oversized input. The two-second timeout, a new selection, further
   editing or loss of focus cancels a pending paste.
   Add `--settings-paste` to the clipboard check to exercise replacement,
-  rejection and cancellation with a slow owner. The pinned standalone SDK
-  lacks the receive API. Its Settings build keeps copy and cut.
+  rejection and cancellation with a slow owner, including the menu.
+  A one-shot owner that clears the seat before delivery can cancel
+  the paste. On Sway, `wl-copy --paste-once` sent its bytes, but the
+  field kept the old selection for both triggers on both architectures.
+  The pinned standalone SDK lacks the receive API. Its Settings build
+  keeps copy and cut.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 

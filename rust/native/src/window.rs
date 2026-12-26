@@ -1,5 +1,7 @@
 //! Event-driven redraws with smooth hover/press transitions and idle suppression.
+mod edit;
 mod ime;
+pub use edit::EditLabels;
 mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
 pub use ime::Preedit;
@@ -244,6 +246,7 @@ pub struct Input {
     buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
+    edit_labels: Option<EditLabels>,
     ime: ime::Composition,
     sliding: Option<(usize, f32)>,
     motions: Vec<(Action, ControlMotion)>,
@@ -667,6 +670,7 @@ impl Input {
         primary_ink.unwrap_or(if enabled { WINDOW_INK } else { WINDOW_CAPTION })
     }
     pub fn chrome(&mut self, f: &mut Frame, width: f32) {
+        self.edit_labels = None;
         self.targets.clear();
         self.buttons.clear();
         self.sliders.clear();
@@ -838,6 +842,7 @@ impl FrameScheduler {
 
 struct App<C> {
     client: C,
+    menu: Option<edit::Menu>,
     renderer: Renderer,
     input: Input,
     title: &'static str,
@@ -865,6 +870,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
     renderer.set_avatar(avatar);
     let mut app = App {
         client,
+        menu: None,
         renderer,
         input: Input::default(),
         title,
@@ -988,10 +994,22 @@ impl<C: Client> App<C> {
             w.get() as f32 / scale,
             h.get() as f32 / scale,
         );
+        if self.menu.as_ref().is_some_and(|m| !m.valid(&self.input)) {
+            self.menu = None;
+            win.set_cursor(CursorIcon::Default);
+        }
+        if let Some(menu) = &mut self.menu {
+            self.input.ime.requested = None;
+            menu.paint(&mut f, w.get() as f32 / scale, h.get() as f32 / scale);
+        }
         let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
         let (x, y) = content_point(self.cursor, self.fit);
-        let hover = self.input.hit(x, y);
+        let hover = if self.menu.is_some() {
+            Action::None
+        } else {
+            self.input.hit(x, y)
+        };
         if self.input.hover != hover {
             win.set_cursor(if self.input.fields.contains(hover) {
                 CursorIcon::Text
@@ -1062,6 +1080,12 @@ impl<C: Client> ApplicationHandler for App<C> {
         };
         #[cfg(not(target_os = "linux"))]
         let paste_pending = false;
+        if self.refresh_menu() {
+            if let (Some(win), Some(menu)) = (self.window.clone(), &self.menu) {
+                win.set_cursor(menu.cursor());
+                self.request_redraw(&win);
+            }
+        }
         let polled = (due || self.client.work_pending()) && self.client.poll();
         if due || polled {
             self.scheduler.next_check = now + POLL_INTERVAL;
@@ -1124,7 +1148,6 @@ impl<C: Client> ApplicationHandler for App<C> {
         let now = Instant::now();
         let theme = self.theme;
         let cursor = content_point(self.cursor, self.fit);
-        let i = &mut self.input;
         #[cfg(target_os = "linux")]
         if matches!(
             event,
@@ -1140,7 +1163,10 @@ impl<C: Client> ApplicationHandler for App<C> {
                 surface.cancel_paste();
             }
         }
+        let menu_handled = self.edit_event(&event, &win);
+        let i = &mut self.input;
         let redraw = match event {
+            _ if menu_handled => true,
             WindowEvent::Ime(event) => {
                 let change = i.ime.event(i.visible_focus(), event);
                 match change {

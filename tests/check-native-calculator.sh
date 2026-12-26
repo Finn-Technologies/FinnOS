@@ -72,6 +72,9 @@ visit(json.load(sys.stdin))' "$client" "$1"); then return; fi
 }
 expect_copy() {
     wtype -M ctrl -k c -m ctrl -s 250
+    expect_offer "$1"
+}
+expect_offer() {
     for _ in {1..30}; do
         if [[ $(timeout 1 wl-paste -n) == "$1" ]]; then return; fi
         sleep .1
@@ -537,6 +540,52 @@ PY
             capture_change rtl-final-digit rtl-restored
             echo 'Verified RTL arrows, scroll restoration and final number selection'
         fi
+
+        # The popup is a layer within the Settings window. Wait for it to
+        # reach the output before clicking. Avoid the blinking field caret.
+        edit_popup() {
+            region='333,321 108x55'
+            grim -g "$region" "$dest/$1-base.png"
+            if [[ $2 == pointer ]]; then
+                swaymsg -q seat seat0 cursor set 310 245
+                swaymsg -q seat seat0 cursor press button3
+                swaymsg -q seat seat0 cursor release button3
+                swaymsg -q seat seat0 cursor set 1 1
+            else
+                wtype -M shift -k F10 -m shift
+            fi
+            wait_region "$1" "$1-base" different
+        }
+        edit_click() {
+            swaymsg -q seat seat0 cursor set "$1" "$2"
+            click_text
+            swaymsg -q seat seat0 cursor set 1 1
+        }
+        wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700 -M ctrl -k a -m ctrl -s 600
+        edit_popup edit-copy keyboard
+        wtype -k Down -k Down -k Return
+        expect_offer 'café 86'
+        wait_region edit-copied edit-copy-base same
+        wtype -k End -s 150 Z -s 650
+        edit_popup edit-select pointer
+        edit_click 360 373
+        wait_region edit-selected edit-select-base same
+        edit_popup edit-cut pointer
+        edit_click 360 266
+        expect_offer 'café 86Z'
+        # Paste into a different value so a missing Cut or a stale offer
+        # cannot satisfy the independent reader's final assertion.
+        wtype -s 350 X -s 650
+        edit_popup edit-paste pointer
+        edit_click 360 330
+        wait_region edit-pasted edit-paste-base same
+        wtype -s 550 -k End -s 150 Q -s 550
+        edit_popup edit-dismiss keyboard
+        edit_click 462 245 # The click over Clear only dismisses the popup.
+        wait_region edit-dismissed edit-dismiss-base same
+        wtype -M ctrl -k a -m ctrl -s 250
+        expect_copy 'Xcafé 86ZQ'
+        echo 'Verified edit menu focus, dismissal, Select All, Cut, Paste and keyboard Copy'
 
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
             region="252,230 226x30"

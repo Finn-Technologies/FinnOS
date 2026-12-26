@@ -330,7 +330,7 @@ impl Search {
             #[cfg(feature = "sdk-preferences")]
             {
                 display.scroll.set(0.);
-                i.register_text(field, id, TextLine::new(f, x, LABEL, "", 0..0));
+                i.register_editor(field, id, TextLine::new(f, x, LABEL, "", 0..0), false);
                 i.text_cursor(id, Area(x - 2., center - 9., 1., 18.));
             }
             f.label(hint, x, center, LABEL, left + width - x - 8., WINDOW_HINT);
@@ -392,7 +392,7 @@ impl Search {
             #[cfg(feature = "sdk-preferences")]
             {
                 line.paint(f, &display.text, center, LABEL, WINDOW_INK);
-                i.register_text(field, id, line);
+                i.register_editor(field, id, line, !self.range().is_empty());
             }
             #[cfg(not(feature = "sdk-preferences"))]
             f.label(

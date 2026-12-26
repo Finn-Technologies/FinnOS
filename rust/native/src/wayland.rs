@@ -179,6 +179,17 @@ impl Presenter {
         self.clipboard.as_ref()
     }
 
+    /// Inspect only the seat's announced MIME types. The menu must not
+    /// start a transfer until the user activates Paste.
+    pub(super) fn offers_text(&mut self) -> bool {
+        self.queue.dispatch_pending(&mut self.events).is_ok()
+            && self
+                .events
+                .paste
+                .as_ref()
+                .is_some_and(paste::Receiver::offers_text)
+    }
+
     pub(super) fn request_paste(&mut self, target: usize, limit: usize) {
         if self.queue.dispatch_pending(&mut self.events).is_err() {
             return;

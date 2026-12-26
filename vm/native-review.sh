@@ -84,6 +84,12 @@ With Noto Sans CJK, Arabic and Hebrew installed, prefix the command below with
 The combined test checks two separate selection regions in mixed Hebrew
 and Latin text, verifies arrow direction, scrolls a long number sequence
 and reads the logical selection from another client.
+In Settings, right-click a selection or press Shift+F10. Verify Cut, Copy,
+Paste and Select All. Switch to another window while the menu is open,
+then return and check the selection. The combined test checks clipboard
+contents after editing and dismisses the popup over the Clear button.
+The private compositor test with `--settings-paste` also verifies that
+opening the menu does not request the clipboard text.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It reads back a selected accent, flag and joined emoji after editing.

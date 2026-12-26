@@ -20,6 +20,7 @@ pub struct TextLine {
     len: usize,
     rtl: bool,
     viewport: Option<Viewport>,
+    editor: Option<(super::EditLabels, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +101,7 @@ impl TextLine {
             len: text.len(),
             rtl,
             viewport: None,
+            editor: None,
         }
     }
 
@@ -309,6 +311,21 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    pub(super) fn editor(&self, action: Action) -> Option<super::edit::Editor> {
+        let (id, area, line) = self
+            .rows
+            .iter()
+            .find(|(id, _, _)| Action::Control(*id) == action)?;
+        let (labels, selection) = line.editor?;
+        Some(super::edit::Editor {
+            id: *id,
+            area: *area,
+            labels,
+            selection,
+            filled: line.len > 0,
+        })
+    }
+
     pub(super) fn clear(&mut self) {
         self.rows.clear();
     }
@@ -381,6 +398,13 @@ impl Input {
     pub fn register_text(&mut self, area: Area, id: usize, line: TextLine) {
         self.register(area, Action::Control(id));
         self.fields.rows.push((id, area, line));
+    }
+
+    /// Opt an editable field into the keyboard and pointer context menu.
+    /// The client handles its actions through the same editing shortcuts.
+    pub fn register_editor(&mut self, area: Area, id: usize, mut line: TextLine, selection: bool) {
+        line.editor = self.edit_labels.map(|labels| (labels, selection));
+        self.register_text(area, id, line);
     }
 }
 
@@ -596,6 +620,7 @@ mod tests {
                     len: 2,
                     rtl: false,
                     viewport: None,
+                    editor: None,
                 },
             );
         }

@@ -12,6 +12,8 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Cut
+Copy
 Edit
 IPv4 address
 Subnet mask
@@ -191,6 +193,8 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Paste": ("Einfügen", "Yapıştır"),
+    "Select All": ("Alles auswählen", "Tümünü Seç"),
     "Avatar color": ("Avatarfarbe", "Avatar rengi"),
     "Indigo": ("Indigo", "Çivit mavisi"),
     "Mint": ("Mintgrün", "Nane yeşili"),

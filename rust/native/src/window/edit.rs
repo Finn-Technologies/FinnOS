@@ -1,0 +1,523 @@
+//! Context actions for editable text fields. This is a modal layer in the
+//! client window. It never takes the seat selection to inspect its contents.
+use super::*;
+
+/// Localized labels for the same four actions as FinnSearchField.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditLabels {
+    pub cut: &'static str,
+    pub copy: &'static str,
+    pub paste: &'static str,
+    pub select_all: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Editor {
+    pub id: usize,
+    pub area: Area,
+    pub labels: EditLabels,
+    pub selection: bool,
+    pub filled: bool,
+}
+
+impl Input {
+    /// Set the labels once after chrome() for this frame's editable fields.
+    pub fn edit_labels(&mut self, labels: EditLabels) {
+        self.edit_labels = Some(labels);
+    }
+}
+
+const SHORTCUTS: [&str; 4] = ["x", "c", "v", "a"];
+const HINTS: [&str; 4] = ["Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"];
+// FinnContextMenu uses four 30px rows, a 9px divider, 2px gaps and
+// 6px insets. Measure the captions before laying out the shortcuts.
+const HEIGHT: f32 = 149.;
+const INSET: f32 = SP_1 + SP_HALF;
+const TEXT: f32 = (BODY + LABEL) * 0.5;
+
+#[derive(Debug)]
+pub(super) struct Menu {
+    field: Editor,
+    anchor: (f32, f32),
+    bounds: Option<Area>,
+    enabled: [bool; 4],
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    keyboard: Option<usize>,
+}
+
+impl Menu {
+    fn new(field: Editor, anchor: (f32, f32), offer: bool, copy: bool) -> Self {
+        let selection = field.selection && copy;
+        Self {
+            field,
+            anchor,
+            bounds: None,
+            enabled: [selection, selection, offer, field.filled],
+            hover: None,
+            pressed: None,
+            keyboard: None,
+        }
+    }
+
+    pub(super) fn offer(&mut self, available: bool) -> bool {
+        if self.enabled[2] == available {
+            return false;
+        }
+        self.enabled[2] = available;
+        if !available {
+            for current in [&mut self.hover, &mut self.pressed, &mut self.keyboard] {
+                if *current == Some(2) {
+                    *current = None;
+                }
+            }
+        }
+        true
+    }
+
+    fn row(area: Area, index: usize) -> Area {
+        Area(
+            area.0 + INSET,
+            area.1 + INSET + [0., 32., 64., 107.][index],
+            area.2 - 2. * INSET,
+            30.,
+        )
+    }
+
+    fn at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let bounds = self.bounds?;
+        (0..4).find(|&idx| self.enabled[idx] && Self::row(bounds, idx).contains(x, y))
+    }
+
+    fn step(&mut self, forward: bool) {
+        self.hover = None;
+        self.pressed = None;
+        let mut index = self.keyboard.unwrap_or(if forward { 3 } else { 0 });
+        for _ in 0..4 {
+            index = (index + if forward { 1 } else { 3 }) % 4;
+            if self.enabled[index] {
+                self.keyboard = Some(index);
+                return;
+            }
+        }
+    }
+
+    fn activate(&self) -> Option<usize> {
+        // Never turn Return into an implicit Cut if the selection offer
+        // disappears while Paste is highlighted.
+        self.keyboard
+            .or(self.hover)
+            .filter(|&index| self.enabled[index])
+    }
+
+    pub(super) fn cursor(&self) -> CursorIcon {
+        if self.hover.is_some() {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        }
+    }
+
+    pub(super) fn paint(&mut self, f: &mut Frame, width: f32, height: f32) {
+        let labels = self.field.labels;
+        let names = [labels.cut, labels.copy, labels.paste, labels.select_all];
+        let hints = HINTS.map(|s| f.measure(s, LABEL_SM));
+        let w = names
+            .iter()
+            .zip(hints)
+            .map(|(s, h)| f.measure(s, TEXT) + h + SP_10 + SP_1)
+            .fold(184., f32::max)
+            .min(260.)
+            .min(width - 2. * SP_2);
+        let x = self.anchor.0.min(width - w - SP_2).max(SP_2);
+        let y = self.anchor.1.min(height - HEIGHT - SP_2).max(SP_2);
+        let area = Area(x, y, w, HEIGHT);
+        self.bounds = Some(area);
+        let card = Area(x + INSET, y + INSET, w - 2. * INSET, HEIGHT - 2. * INSET);
+        if !f.theme.high_contrast {
+            for spread in [3., 2., 1.] {
+                f.rect(
+                    Area(
+                        card.0 - spread,
+                        card.1 - spread + 1.5,
+                        card.2 + spread * 2.,
+                        card.3 + spread * 2.,
+                    ),
+                    R_SM + spread,
+                    Pair(0x07000000, 0x0e000000),
+                    None,
+                );
+            }
+        }
+        f.rect(card, R_SM, TILE, Some(HAIR));
+        f.rect(
+            Area(x + SP_4, y + 106., w - 2. * SP_4, 1.),
+            0.,
+            HAIR_SOFT,
+            None,
+        );
+        for (idx, label) in names.iter().enumerate() {
+            let row = Self::row(area, idx);
+            let hot = self.hover == Some(idx) || self.keyboard == Some(idx);
+            let enabled = self.enabled[idx];
+            if enabled && hot {
+                let color = if self.pressed == Some(idx) {
+                    f.theme.focus().scale_alpha(0.16)
+                } else {
+                    INK.scale_alpha(if f.theme.dark { 0.08 } else { 0.06 })
+                };
+                f.rect(
+                    row,
+                    R_SM,
+                    color,
+                    f.theme.high_contrast.then_some(f.theme.focus_ring()),
+                );
+            }
+            let center = row.1 + row.3 * 0.5;
+            let hint = x + w - SP_4 - hints[idx];
+            f.label(
+                label,
+                x + SP_4,
+                center,
+                TEXT,
+                hint - x - SP_4 - SP_2,
+                if enabled { INK } else { MUTE },
+            );
+            f.label(HINTS[idx], hint, center, LABEL_SM, hints[idx] + 1., MUTE);
+        }
+    }
+}
+
+// A disabled row, a separator and the card insets have no action.
+// Dismissing the menu consumes the event, including over the window chrome.
+#[derive(Debug, PartialEq, Eq)]
+enum Response {
+    Stay,
+    Close,
+    Invoke(usize),
+}
+
+impl Menu {
+    fn mouse(&mut self, at: (f32, f32), button: MouseButton, state: ElementState) -> Response {
+        let Some(bounds) = self.bounds else {
+            return Response::Stay;
+        };
+        self.keyboard = None;
+        self.hover = self.at(at);
+        if state == ElementState::Pressed && !bounds.contains(at.0, at.1) {
+            return Response::Close;
+        }
+        if button != MouseButton::Left {
+            self.pressed = None;
+            return Response::Stay;
+        }
+        match state {
+            ElementState::Pressed => self.pressed = self.hover,
+            ElementState::Released => {
+                if let Some(index) = self.pressed.take().filter(|&n| Some(n) == self.hover) {
+                    return Response::Invoke(index);
+                }
+            }
+        }
+        Response::Stay
+    }
+
+    fn key(&mut self, key: &Key, shortcut: bool, repeat: bool) -> Response {
+        let selected = match key {
+            Key::Named(NamedKey::Escape | NamedKey::Tab | NamedKey::ContextMenu) => {
+                return Response::Close
+            }
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
+                self.step(*key == Key::Named(NamedKey::ArrowDown));
+                None
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) if !repeat => self.activate(),
+            Key::Character(s) if shortcut && !repeat => SHORTCUTS
+                .iter()
+                .position(|ch| s.eq_ignore_ascii_case(ch))
+                .filter(|&n| self.enabled[n]),
+            _ => None,
+        };
+        selected.map_or(Response::Stay, Response::Invoke)
+    }
+}
+
+impl<C: Client> App<C> {
+    #[cfg(target_os = "linux")]
+    fn text_offered(&mut self) -> bool {
+        self.surface
+            .as_mut()
+            .is_some_and(crate::wayland::Presenter::offers_text)
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn text_offered(&mut self) -> bool {
+        false
+    }
+
+    pub(super) fn refresh_menu(&mut self) -> bool {
+        if self.menu.is_none() {
+            return false;
+        }
+        let can_paste = self.text_offered();
+        self.menu.as_mut().is_some_and(|m| m.offer(can_paste))
+    }
+
+    fn open_menu(&mut self, win: &Window, cursor: Option<(f32, f32)>) -> bool {
+        let i = &self.input;
+        if i.inactive
+            || i.pressed != Action::None
+            || i.sliding.is_some()
+            || i.fields.dragging.is_some()
+        {
+            return false;
+        }
+        let target = cursor.map_or(i.focus, |(x, y)| i.hit(x, y));
+        let Some(field) = i.fields.editor(target) else {
+            return false;
+        };
+        let area = field.area;
+        let anchor = cursor.unwrap_or((area.0 + SP_3, area.1 + area.3));
+        let available = self.text_offered();
+        let i = &mut self.input;
+        self.scroll = PageScroll::default();
+        i.ime.disconnect(win);
+        i.fields.cancel();
+        i.focus = target;
+        i.hover = Action::None;
+        win.set_cursor(CursorIcon::Default);
+        self.menu = Some(Menu::new(field, anchor, available, i.can_copy()));
+        true
+    }
+
+    /// Route only input events through the open menu. Lifecycle events
+    /// still reach the normal resize, focus, redraw and close handlers.
+    pub(super) fn edit_event(&mut self, event: &WindowEvent, win: &Window) -> bool {
+        let cursor = content_point(self.cursor, self.fit);
+        if self.menu.is_none() {
+            return match event {
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Right,
+                    ..
+                } => self.open_menu(win, Some(cursor)),
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.state.is_pressed()
+                        && !event.repeat
+                        && (event.logical_key == Key::Named(NamedKey::ContextMenu)
+                            || self.input.shift
+                                && event.logical_key == Key::Named(NamedKey::F10)) =>
+                {
+                    self.open_menu(win, None)
+                }
+                _ => false,
+            };
+        }
+        if matches!(
+            event,
+            WindowEvent::Focused(false)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::CloseRequested
+        ) {
+            self.menu = None;
+            win.set_cursor(CursorIcon::Default);
+            return false;
+        }
+
+        let Some(menu) = self.menu.as_mut() else {
+            return false;
+        };
+        let previous_cursor = menu.cursor();
+        let response = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = position.to_logical::<f32>(win.scale_factor());
+                self.cursor = (p.x, p.y);
+                menu.hover = menu.at(content_point(self.cursor, self.fit));
+                menu.keyboard = None;
+                Response::Stay
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = (-1., -1.);
+                menu.hover = None;
+                menu.pressed = None;
+                Response::Stay
+            }
+            WindowEvent::MouseInput { button, state, .. } => menu.mouse(cursor, *button, *state),
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                menu.key(&event.logical_key, self.input.shortcut, event.repeat)
+            }
+            WindowEvent::MouseWheel { .. } => Response::Close,
+            // The IME is disconnected for the duration of the menu.
+            WindowEvent::Ime(_) => Response::Stay,
+            _ => return false,
+        };
+        let next_cursor = if response == Response::Stay {
+            menu.cursor()
+        } else {
+            CursorIcon::Default
+        };
+        if previous_cursor != next_cursor {
+            win.set_cursor(next_cursor);
+        }
+        match response {
+            Response::Stay => return true,
+            Response::Close => self.menu = None,
+            Response::Invoke(index) => {
+                let field = menu.field;
+                self.menu = None;
+                if self.input.fields.editor(self.input.visible_focus()) != Some(field)
+                    || (index == 2 && !self.text_offered())
+                {
+                    return true;
+                }
+                // Use the client's existing command path, including form
+                // validation, selection ownership and paste limits. Restore
+                // the actual seat modifiers before processing another event.
+                let i = &mut self.input;
+                let modifiers = (i.shortcut, i.shift);
+                i.shortcut = true;
+                i.shift = false;
+                self.client.key(&Key::Character(SHORTCUTS[index].into()), i);
+                (i.shortcut, i.shift) = modifiers;
+            }
+        }
+        true
+    }
+}
+
+impl Menu {
+    pub(super) fn valid(&self, input: &Input) -> bool {
+        input.fields.editor(input.visible_focus()) == Some(self.field)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ElementState::{Pressed, Released};
+    use MouseButton::Left;
+    use Response::{Close, Invoke, Stay};
+
+    fn field(filled: bool, selection: bool) -> Editor {
+        Editor {
+            id: 42,
+            area: Area(10., 10., 180., 30.),
+            labels: EditLabels {
+                cut: "Ausschneiden",
+                copy: "Kopieren",
+                paste: "Einfügen",
+                select_all: "Alles auswählen",
+            },
+            selection,
+            filled,
+        }
+    }
+
+    fn menu(offer: bool, copy: bool) -> Menu {
+        let mut m = Menu::new(field(true, true), (0., 0.), offer, copy);
+        m.bounds = Some(Area(0., 0., 184., HEIGHT));
+        m
+    }
+
+    #[test]
+    fn unavailable_actions_neither_highlight_nor_run_from_shortcuts() {
+        let mut m = Menu::new(field(false, false), (0., 0.), false, true);
+        m.step(true);
+        assert_eq!(m.activate(), None);
+        assert!(m.offer(true));
+        m.step(false);
+        assert_eq!(m.activate(), Some(2));
+        let mut m = menu(false, false);
+        for key in ["x", "C", "v"] {
+            assert_eq!(m.key(&Key::Character(key.into()), true, false), Stay);
+        }
+        assert_eq!(m.key(&Key::Character("a".into()), false, false), Stay);
+        assert_eq!(m.key(&Key::Character("A".into()), true, false), Invoke(3));
+        assert_eq!(m.mouse((24., 18.), Left, Pressed), Stay);
+        assert_eq!(m.cursor(), CursorIcon::Default);
+        assert_eq!(m.mouse((24., 18.), Left, Released), Stay);
+        m.step(true);
+        assert_eq!(m.activate(), Some(3));
+    }
+
+    #[test]
+    fn navigation_wraps_skips_unavailable_rows_and_rejects_repeats() {
+        let mut m = menu(false, true);
+        for (key, row) in [
+            (NamedKey::ArrowUp, 3),
+            (NamedKey::ArrowUp, 1),
+            (NamedKey::ArrowDown, 3),
+            (NamedKey::ArrowDown, 0),
+        ] {
+            assert_eq!(m.key(&Key::Named(key), false, false), Stay);
+            assert_eq!(
+                m.key(&Key::Named(NamedKey::Space), false, false),
+                Invoke(row)
+            );
+            assert_eq!(m.key(&Key::Named(NamedKey::Enter), false, true), Stay);
+        }
+        for key in [NamedKey::Tab, NamedKey::Escape, NamedKey::ContextMenu] {
+            assert_eq!(m.key(&Key::Named(key), false, false), Close);
+        }
+    }
+
+    #[test]
+    fn losing_an_offer_never_redirects_paste_to_cut() {
+        let mut m = menu(true, true);
+        m.step(false);
+        m.step(false);
+        assert_eq!(m.activate(), Some(2));
+        assert!(m.offer(false));
+        assert_eq!(m.key(&Key::Named(NamedKey::Enter), false, false), Stay);
+        assert!(m.offer(true));
+        assert_eq!(m.activate(), None);
+        assert_eq!(m.mouse((20., 80.), Left, Pressed), Stay);
+        assert_eq!(m.activate(), Some(2));
+        assert!(m.offer(false));
+        assert!(m.offer(true));
+        assert_eq!(m.mouse((20., 80.), Left, Released), Stay);
+    }
+
+    #[test]
+    fn matching_press_and_release_required_with_no_click_through() {
+        let mut m = menu(true, true);
+        for point in [(24., 106.), (2., 20.), (60., 144.)] {
+            assert_eq!(m.mouse(point, Left, Pressed), Stay);
+            assert_eq!(m.mouse(point, Left, Released), Stay);
+        }
+        assert_eq!(m.mouse((20., 16.), Left, Pressed), Stay);
+        assert_eq!(m.cursor(), CursorIcon::Pointer);
+        assert_eq!(m.mouse((20., 50.), Left, Released), Stay);
+        assert_eq!(m.mouse((20., 50.), Left, Pressed), Stay);
+        assert_eq!(m.mouse((20., 50.), Left, Released), Invoke(1));
+        assert_eq!(m.mouse((20., 160.), Left, Pressed), Close);
+    }
+
+    #[test]
+    fn editor_must_still_be_visible_focused_and_editable() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let field = field(true, true);
+        let mut m = Menu::new(field, (358., 477.), true, true);
+        let line = || TextLine::new(&f, 30., LABEL, "abc", 0..3);
+        i.edit_labels(field.labels);
+        i.register_editor(field.area, field.id, line(), true);
+        assert!(!m.valid(&i));
+        i.focus = Action::Control(42);
+        assert!(m.valid(&i));
+        i.inactive = true;
+        assert!(!m.valid(&i));
+        i.inactive = false;
+        i.fields.clear();
+        i.register_editor(field.area, field.id, line(), false);
+        assert!(!m.valid(&i));
+        i.fields.clear();
+        i.register_text(field.area, field.id, line());
+        assert!(!m.valid(&i));
+        m.paint(&mut f, 360., 480.);
+        let Area(x, y, w, h) = m.bounds.unwrap();
+        assert!(x >= SP_2 && y >= SP_2 && x + w <= 352. && y + h <= 472.);
+        assert_eq!(m.at((x + 20., y + 128.)), Some(3));
+    }
+}

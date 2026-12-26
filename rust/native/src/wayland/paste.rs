@@ -132,6 +132,12 @@ impl Receiver {
         name == self.seat_name
     }
 
+    pub(super) fn offers_text(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|offer| offer.mime.is_some())
+    }
+
     pub(super) fn request(&mut self, target: usize, limit: usize) -> Option<()> {
         self.transfer = None;
         let offer = self.selection.as_ref()?;
