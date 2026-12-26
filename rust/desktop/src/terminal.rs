@@ -20,6 +20,7 @@ use std::{
 
 type Terminal = *mut gtk::ffi::GtkWidget;
 type SelectedText = unsafe extern "C" fn(Terminal, c_int) -> *mut c_char;
+type PasteText = unsafe extern "C" fn(Terminal, *const c_char);
 const VTE_FORMAT_TEXT: c_int = 1;
 type Completion = unsafe extern "C" fn(Terminal, c_int, *mut glib::ffi::GError, *mut c_void);
 type Spawn = unsafe extern "C" fn(
@@ -656,6 +657,7 @@ struct Api {
     copy: unsafe extern "C" fn(Terminal, c_int),
     selected_text: Option<SelectedText>,
     paste: unsafe extern "C" fn(Terminal),
+    paste_text: Option<PasteText>,
     set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
     feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
     select_all: unsafe extern "C" fn(Terminal),
@@ -682,6 +684,7 @@ impl Api {
                     .ok()
                     .map(|f| *f),
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
+                paste_text: lib.get(b"vte_terminal_paste_text\0").ok().map(|f| *f),
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
                 feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
@@ -898,6 +901,8 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
             let Some(widget) = widget.upgrade().filter(|_| button.is_sensitive()) else {
                 return;
             };
+            // A local clipboard owner can respond synchronously.
+            widget.grab_focus();
             // The signal refers only to the VTE instance returned by api.new.
             unsafe {
                 match action {
@@ -910,7 +915,6 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
                     ClipboardAction::SelectAll => (api.select_all)(widget.as_ptr()),
                 }
             }
-            widget.grab_focus();
         });
     }
     let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size);
@@ -935,6 +939,9 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
         }
     });
     let child = Rc::new(Child::default());
+    if let Some(send) = api.paste_text {
+        Paste::bind(&terminal, tabs, &child, send);
+    }
     terminal.connect_local("child-exited", false, {
         let label = status.clone();
         let paste = paste.clone();
@@ -1427,6 +1434,142 @@ struct Tab {
     close: Button,
 }
 
+enum Confirmation {
+    CloseAll,
+    Paste(Paste),
+}
+
+struct Paste {
+    target: glib::WeakRef<Widget>,
+    child: Rc<Child>,
+    send: PasteText,
+    text: CString,
+}
+
+fn paste_warning(text: &str) -> Option<String> {
+    if !text.contains(['\r', '\n']) {
+        return None;
+    }
+    let lines = text
+        .split(['\r', '\n'])
+        .filter(|s| !s.trim().is_empty())
+        .count();
+    Some(if lines > 1 {
+        format!("Pasting {lines} lines may run commands in this shell.")
+    } else {
+        "This text includes a line break and may run a command.".into()
+    })
+}
+
+#[test]
+fn warn_on_line_breaks_including_a_single_trailing_return() {
+    assert_eq!(paste_warning("plain\ttext 東京"), None);
+    for text in ["line\n", "line\r", "line\r\n", "\n", "\r\r", "a\n \r"] {
+        assert!(paste_warning(text).unwrap().contains("line break"));
+    }
+    for text in ["one\r\ntwo", "one\rtwo", "one\n\n  \ntwo\n"] {
+        assert!(paste_warning(text).unwrap().contains("2 lines"));
+    }
+}
+
+impl Paste {
+    // VTE 0.68+ can paste the exact text that was reviewed, including
+    // its normal bracketed-paste handling. Never read the clipboard again
+    // at confirmation time or move the paste to another tab or split.
+    fn bind(widget: &Widget, tabs: &Rc<Tabs>, child: &Rc<Child>, send: PasteText) {
+        let owner = Rc::downgrade(tabs);
+        let job = child.clone();
+        let request = Rc::new(move |widget: &Widget, source: gtk::gdk::Atom| {
+            let Some(tabs) = owner.upgrade() else { return };
+            if job.exited.get() || !widget.has_focus() || !widget.is_sensitive() {
+                return;
+            }
+            let ticket = tabs.new_paste_ticket();
+            let owner = owner.clone();
+            let target = widget.downgrade();
+            let child = job.clone();
+            gtk::Clipboard::get(&source).request_text(move |_, text| {
+                let Some(text) = text.filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let Some(tabs) = owner.upgrade().filter(|t| t.paste_ticket.get() == ticket) else {
+                    return;
+                };
+                let Ok(bytes) = CString::new(text) else {
+                    return;
+                };
+                let paste = Paste {
+                    target,
+                    child,
+                    send,
+                    text: bytes,
+                };
+                if paste.focused().is_none() {
+                    return;
+                }
+                if let Some(message) = paste_warning(text) {
+                    tabs.ask(Confirmation::Paste(paste), &message);
+                } else {
+                    paste.deliver();
+                }
+            });
+        });
+        let clipboard = request.clone();
+        widget.connect_local("paste-clipboard", false, move |args| {
+            let widget = args[0].get::<Widget>().ok()?;
+            widget.stop_signal_emission_by_name("paste-clipboard");
+            clipboard(&widget, gtk::gdk::SELECTION_CLIPBOARD);
+            None
+        });
+        widget.connect_key_press_event(move |widget, event| {
+            use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+            let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+            // VTE's Shift+Insert requests PRIMARY directly, bypassing
+            // paste-clipboard. Keep that selection distinct from Copy.
+            if event.keyval() == k::Insert && mods == Mod::SHIFT_MASK {
+                request(widget, gtk::gdk::SELECTION_PRIMARY);
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        let owner = Rc::downgrade(tabs);
+        widget.connect_focus_out_event(move |_, _| {
+            if let Some(tabs) = owner.upgrade() {
+                tabs.new_paste_ticket();
+            }
+            glib::Propagation::Proceed
+        });
+        let owner = Rc::downgrade(tabs);
+        let child = child.clone();
+        widget.connect_local("child-exited", false, move |_| {
+            if let Some(tabs) = owner.upgrade() {
+                let pending = matches!(&*tabs.pending.borrow(),
+                    Some(Confirmation::Paste(paste)) if Rc::ptr_eq(&paste.child, &child));
+                if pending {
+                    tabs.dismiss_confirmation();
+                }
+            }
+            None
+        });
+    }
+
+    fn focused(&self) -> Option<Widget> {
+        self.target.upgrade().filter(|widget| {
+            !self.child.exited.get()
+                && widget.is_mapped()
+                && widget.has_focus()
+                && widget.is_sensitive()
+        })
+    }
+
+    fn deliver(self) {
+        if let Some(widget) = self.focused() {
+            unsafe { (self.send)(widget.as_ptr(), self.text.as_ptr()) };
+        }
+    }
+}
+
 struct Tabs {
     book: gtk::Notebook,
     tabs: RefCell<Vec<Tab>>,
@@ -1443,7 +1586,11 @@ struct Tabs {
     menu_scroll: gtk::ScrolledWindow,
     menu_view: gtk::Viewport,
     find: Rc<FindBar>,
+    paste_ticket: Cell<u64>,
+    pending: RefCell<Option<Confirmation>>,
     confirm: Panel,
+    heading: Label,
+    accept: Button,
     message: Label,
     cancel: Button,
     force_close: Cell<bool>,
@@ -1768,10 +1915,53 @@ impl Tabs {
         }
     }
 
-    fn cancel_close(&self) {
+    fn new_paste_ticket(&self) -> u64 {
+        let next = self.paste_ticket.get().wrapping_add(1);
+        self.paste_ticket.set(next);
+        next
+    }
+
+    fn ask(&self, action: Confirmation, message: &str) {
+        self.new_paste_ticket();
+        let (heading, label, style) = match action {
+            Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
+            Confirmation::Paste(_) => ("Paste into Terminal?", "Paste", "suggested-action"),
+        };
+        self.heading.set_text(heading);
+        self.message.set_text(message);
+        self.accept.set_label(label);
+        for class in ["suggested-action", "destructive-action"] {
+            self.accept.style_context().remove_class(class);
+        }
+        finn_ui::style(&self.accept, style);
+        self.pending.replace(Some(action));
+        self.pair.set_sensitive(false);
+        self.confirm.show();
+        self.cancel.grab_focus();
+    }
+
+    fn dismiss_confirmation(&self) {
+        self.pending.take();
         self.confirm.hide();
         self.pair.set_sensitive(true);
         self.restore_focus();
+    }
+
+    fn accept_confirmation(&self) {
+        let action = self.pending.take();
+        match action {
+            Some(Confirmation::Paste(paste)) => {
+                self.dismiss_confirmation();
+                paste.deliver();
+            }
+            Some(Confirmation::CloseAll) => {
+                if let Some(window) = self.book.toplevel().and_downcast::<gtk::Window>() {
+                    self.force_close.set(true);
+                    window.close();
+                }
+            }
+            None => {}
+        }
     }
 
     fn restore_focus(&self) {
@@ -1783,6 +1973,8 @@ impl Tabs {
     }
 
     fn request_close(&self) -> glib::Propagation {
+        self.new_paste_ticket();
+        self.pending.take();
         self.find.close(false);
         self.dismiss_menu();
         let count = self.book.n_pages() + self.side.n_pages();
@@ -1794,12 +1986,10 @@ impl Tabs {
         } else {
             ""
         };
-        self.message.set_text(&format!(
-            "{count} terminal sessions will be closed{suffix}."
-        ));
-        self.pair.set_sensitive(false);
-        self.confirm.show();
-        self.cancel.grab_focus();
+        self.ask(
+            Confirmation::CloseAll,
+            &format!("{count} terminal sessions will be closed{suffix}."),
+        );
         glib::Propagation::Stop
     }
 
@@ -1810,15 +2000,41 @@ impl Tabs {
         code: u16,
     ) -> glib::Propagation {
         use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+        self.new_paste_ticket();
+        // Do not let repeats dismiss multiple sheets, reach the job
+        // after a confirmation, or open or close a series of shells.
+        if self.held.get() == Some(code) {
+            return glib::Propagation::Stop;
+        }
         if let Some(rows) = self.menu_view.child().and_downcast::<Panel>() {
             return navigate_menu(self, &rows, key, mods);
         }
         if self.confirm.is_visible() {
-            if key == k::Escape {
-                self.cancel_close();
-                return glib::Propagation::Stop;
+            // This is an in-window sheet. Keep focus on its two buttons
+            // and require explicit movement away from Cancel to accept.
+            match key {
+                k::Escape => {
+                    self.held.set(Some(code));
+                    self.dismiss_confirmation();
+                }
+                k::Tab | k::ISO_Left_Tab if mods.is_empty() || mods == Mod::SHIFT_MASK => {
+                    if self.cancel.has_focus() {
+                        self.accept.grab_focus();
+                    } else {
+                        self.cancel.grab_focus();
+                    }
+                }
+                k::Return | k::KP_Enter | k::space if mods.is_empty() => {
+                    self.held.set(Some(code));
+                    if self.accept.has_focus() {
+                        self.accept_confirmation();
+                    } else {
+                        self.dismiss_confirmation();
+                    }
+                }
+                _ => {}
             }
-            return glib::Propagation::Proceed;
+            return glib::Propagation::Stop;
         }
         let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
         if self.find.panel.is_visible() {
@@ -1836,11 +2052,6 @@ impl Tabs {
                 }
                 _ => return glib::Propagation::Proceed,
             }
-            return glib::Propagation::Stop;
-        }
-        // Holding one shortcut must never close a series of shells or
-        // launch an unbounded series of new ones.
-        if self.held.get() == Some(code) {
             return glib::Propagation::Stop;
         }
         if matches!(key, k::T | k::t | k::W | k::w | k::D | k::d) && mods == both {
@@ -1920,7 +2131,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_halign(gtk::Align::Center);
     confirm.set_valign(gtk::Align::Center);
     finn_ui::style(&confirm, "card");
-    let heading = Label::new(Some("Close Terminal?"));
+    let heading = Label::new(None);
     finn_ui::style(&heading, "heading");
     confirm.add(&heading);
     let message = Label::new(None);
@@ -1929,10 +2140,9 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.add(&message);
     let actions = Panel::new(Orientation::Horizontal, 8);
     let cancel = Button::with_label("Cancel");
-    let close = Button::with_label("Close All");
-    finn_ui::style(&close, "destructive-action");
+    let accept = Button::new();
     actions.add(&cancel);
-    actions.add(&close);
+    actions.add(&accept);
     actions.set_halign(gtk::Align::End);
     confirm.add(&actions);
     confirm.show_all();
@@ -1955,7 +2165,11 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         hide: hide.clone(),
         next_id: Cell::new(1),
         size: gtk::Adjustment::new(DEFAULT_PX.into(), MIN_PX.into(), MAX_PX.into(), 1., 1., 0.),
+        paste_ticket: Cell::new(0),
+        pending: RefCell::new(None),
         confirm,
+        heading,
+        accept: accept.clone(),
         message,
         cancel: cancel.clone(),
         force_close: Cell::new(false),
@@ -1992,17 +2206,13 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     let owner = Rc::downgrade(&tabs);
     cancel.connect_clicked(move |_| {
         if let Some(tabs) = owner.upgrade() {
-            tabs.cancel_close();
+            tabs.dismiss_confirmation();
         }
     });
     let owner = Rc::downgrade(&tabs);
-    close.connect_clicked(move |button| {
-        if let (Some(tabs), Some(window)) = (
-            owner.upgrade(),
-            button.toplevel().and_downcast::<gtk::Window>(),
-        ) {
-            tabs.force_close.set(true);
-            window.close();
+    accept.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.accept_confirmation();
         }
     });
     let owner = Rc::downgrade(&tabs);
@@ -2052,6 +2262,10 @@ fn sessions() -> (Panel, Rc<Tabs>) {
             if let Some(tabs) = owner.upgrade() {
                 tabs.held.set(None);
                 tabs.dismiss_menu();
+                tabs.new_paste_ticket();
+                if matches!(*tabs.pending.borrow(), Some(Confirmation::Paste(_))) {
+                    tabs.dismiss_confirmation();
+                }
             }
             glib::Propagation::Proceed
         });

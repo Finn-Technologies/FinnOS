@@ -909,6 +909,60 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                                          wait_checked, pause, check_copy)
                 offers = count_in(term_err, ".set_selection(")
 
+                if os.environ.get("FINN_TEST_VTE_GUARD") == "1":
+                    # Test the live PTY in bracketed-paste mode. The raw
+                    # sink never evaluates clipboard text as a command.
+                    received = root / "guard-bytes"
+                    expected = b"\x1b[200~north\rsouth\r\x1b[201~"
+                    (root / "guard-source").write_text(
+                        "set -e\nstty raw -echo\n"
+                        r"printf '\033[?2004h'" + "\ntouch guard-live\n"
+                        f"dd bs=1 count={len(expected)} of=guard-bytes 2>/dev/null\n"
+                        r"printf '\033[?2004l'" + "\nstty sane\ntouch guard-done\n")
+                    desktop.act(dict(action="type", text="sh ./guard-source"),
+                                dict(action="key", chord="Enter"))
+                    wait_checked(lambda: (root / "guard-live").is_file() and received.exists(),
+                                 "No raw PTY reader for paste confirmation")
+
+                    def guard(name, payload, deferred=False):
+                        # GDK can cache an unchanged offer. Give each
+                        # request its own source so sends are observable.
+                        focus_window(reader_id, READER_TITLE)
+                        reader.claim(payload)
+                        wait_checked(lambda: reader.status()["has_source"], "No multiline offer")
+                        focus_window(term_win["id"], "Terminal")
+                        sent = reader.status()["sends"]
+                        if deferred and reader.cmd("HOLD_NEXT") != "HOLDING":
+                            raise RuntimeError("Could not defer VTE clipboard response")
+                        desktop.act(dict(action="key", chord="Ctrl+Shift+V"))
+                        wait_checked(lambda: reader.status()["sends"] == sent + 1,
+                                     "Paste did not retrieve the offered text once")
+                        if deferred:
+                            # The next shortcut invalidates a delayed
+                            # response even while the same pane has focus.
+                            desktop.act(dict(action="key", chord="Ctrl+0"))
+                            pause(0.3)
+                            if reader.cmd("RELEASE") != "RELEASED":
+                                raise RuntimeError("Could not release deferred VTE clipboard")
+                        pause(0.45)
+                        (terminal_controls / f"paste-{name}.jpg").write_bytes(desktop.screenshot())
+                        if received.read_bytes():
+                            raise RuntimeError("Clipboard text reached the PTY without confirmation")
+                        return sent + 1
+
+                    guard("stale", "delayed", deferred=True)
+                    guard("cancel", "cancel\r")
+                    desktop.act(dict(action="key", chord="Escape"))
+                    pause(0.3)
+                    guard("focus", "discard\n")
+                    transfers = guard("accept", "north\nsouth\n")
+                    desktop.act(dict(action="key", chord="Tab"), dict(action="key", chord="Enter"))
+                    wait_checked(lambda: (root / "guard-done").is_file(), "No confirmed paste")
+                    if received.read_bytes() != expected or reader.status()["sends"] != transfers:
+                        raise RuntimeError("Confirmed paste changed bytes or fetched new text")
+                    (terminal_controls / "paste.bin").write_bytes(received.read_bytes())
+                    print("Verified cancelled, abandoned and confirmed bracketed multiline paste")
+
             # Keep Ctrl+C available to the shell. Print a value that does
             # not occur literally in the input, so echo alone cannot pass.
             desktop.act(

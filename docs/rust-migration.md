@@ -147,6 +147,31 @@ multi-output moves, touch input and hardware presentation separately.
   on x86_64 and on AArch64 under QEMU user mode with GTK 3 and VTE 0.80.
   The shell and independent reader ran on the host. This exercises the
   desktop preview only. The separate production Terminal remains in place.
+- [x] The GTK preview now asks before pasting text with a line break,
+  including a trailing return. Ctrl+Shift+V, the toolbar and the menu
+  use the clipboard. Shift+Insert uses the primary selection on seats
+  that support it. On VTE 0.68+ the application requests text once,
+  defaults to Cancel, then passes the approved snapshot back through
+  VTE for normal processing, including bracketed paste. Tab switches
+  between the two buttons. Escape, leaving the window or exiting the
+  shell discards the request. Input during a pending transfer invalidates
+  the response. The sheet shows a warning without displaying the text.
+
+  With `FINN_TEST_VTE_GUARD=1` and `--terminal-controls`, a private
+  Wayland source exercises a delayed response, a trailing return, focus
+  loss and explicit confirmation. A raw foreground reader checks the
+  complete bracketed payload and the source checks transfer counts.
+  On Sway with VTE 0.80, x86_64 and emulated AArch64 both delivered the
+  original two lines after changing the clipboard during confirmation.
+  The active split received only its own confirmed text. Closing the
+  window while confirming a paste instead asked to close both sessions.
+  Cancelling that close restored the previous input target.
+- [ ] Middle-click primary paste still goes through VTE directly. The
+  GTK 3 library does not expose the mouse tracking state through the
+  clipboard signal. In a separate Sway check a program requesting SGR
+  mouse reporting received both middle-button events on each target.
+  Keep those events intact when extending the guard. Older libraries
+  without `vte_terminal_paste_text` retain the original paste behavior.
 - [x] The GTK terminal preview handles Ctrl+=, Ctrl++ and Ctrl+- for
   one-pixel text steps and Ctrl+0 to return to 13 px. The effective
   10–24 px bounds combine the existing Qt view's minimum and the
