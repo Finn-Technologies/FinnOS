@@ -166,12 +166,28 @@ multi-output moves, touch input and hardware presentation separately.
   The active split received only its own confirmed text. Closing the
   window while confirming a paste instead asked to close both sessions.
   Cancelling that close restored the previous input target.
-- [ ] Middle-click primary paste still goes through VTE directly. The
-  GTK 3 library does not expose the mouse tracking state through the
-  clipboard signal. In a separate Sway check a program requesting SGR
-  mouse reporting received both middle-button events on each target.
-  Keep those events intact when extending the guard. Older libraries
-  without `vte_terminal_paste_text` retain the original paste behavior.
+- [x] Middle-click in the GTK preview now uses the same primary selection
+  and line-break confirmation as Shift+Insert on VTE 0.68+. VTE first
+  gets the button press with its automatic primary read suppressed for
+  that signal only. If it sends the click to a mouse-aware program,
+  no paste is requested. When viewing scrollback, use Shift+middle-click
+  to paste explicitly. VTE can ignore clicks on history rows even with
+  mouse reporting enabled. Shift+middle-click also overrides mouse
+  reporting on the live grid. The GTK primary-paste preference still
+  applies to both gestures. Older libraries without
+  `vte_terminal_paste_text` retain the original paste behavior.
+
+  Run `python3 tests/check-native-clipboard.py BIN_DIR --terminal-primary NEW_DIR`
+  with Sway, wtype, grim, wl-clipboard and a C compiler. Pass
+  `--terminal-bin PATH` for a separate desktop build. The test uses
+  a private headless seat and a raw reader. On GTK 3 with VTE 0.80.1,
+  the prior x86_64 and emulated AArch64 builds both delivered two lines
+  before confirmation. Both updated builds cancelled on Enter, preserved
+  the approved selection after replacement, sent exactly one SGR mouse
+  press and release per ordinary click and required Shift on history
+  rows. Separate runs checked a disabled primary-paste preference and
+  a 360 px window. The production Terminal and the review compositor's
+  selection protocols are unchanged.
 - [x] The GTK terminal preview handles Ctrl+=, Ctrl++ and Ctrl+- for
   one-pixel text steps and Ctrl+0 to return to 13 px. The effective
   10–24 px bounds combine the existing Qt view's minimum and the

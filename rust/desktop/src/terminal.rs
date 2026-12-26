@@ -1473,6 +1473,62 @@ fn warn_on_line_breaks_including_a_single_trailing_return() {
 }
 
 impl Paste {
+    fn bind_middle_click(widget: &Widget, paste_primary: impl Fn(&Widget) + 'static) {
+        use gtk::gdk::{EventType, ModifierType};
+
+        // GTK dispatches "event" before the button-specific signal. VTE
+        // normally reads PRIMARY itself, bypassing paste-clipboard. Let it
+        // handle mouse reporting first without also starting that read.
+        let shifted = Cell::new(false);
+        widget.connect_event(move |widget, event| {
+            use glib::Propagation::{Proceed, Stop};
+            if event.button() != Some(2) {
+                return Proceed;
+            }
+            match event.event_type() {
+                EventType::ButtonRelease if shifted.replace(false) => return Stop,
+                EventType::ButtonPress => shifted.set(false),
+                _ => return Proceed,
+            }
+            let Some(settings) = widget.settings() else {
+                return Stop;
+            };
+            if !settings.is_gtk_enable_primary_paste() {
+                return Proceed;
+            }
+            if event
+                .state()
+                .is_some_and(|s| s.contains(ModifierType::SHIFT_MASK))
+            {
+                // Shift explicitly requests paste even in a mouse-aware
+                // application. Don't send it an unmatched release.
+                shifted.set(true);
+                paste_primary(widget);
+                return Stop;
+            }
+            let reported = {
+                // This override is process-local and lasts only for the
+                // synchronous button signal. Restore the desktop setting
+                // before notifying observers or requesting any text.
+                let _freeze = settings.freeze_notify();
+                settings.set_gtk_enable_primary_paste(false);
+                let handled = widget.emit_by_name::<bool>("button-press-event", &[event]);
+                settings.reset_property("gtk-enable-primary-paste");
+                handled
+            };
+            // VTE also declines mouse reports on scrollback rows. Don't
+            // mistake an ignored report there for permission to paste.
+            let at_bottom = widget
+                .dynamic_cast_ref::<gtk::Scrollable>()
+                .and_then(|s| s.vadjustment())
+                .is_some_and(|a| a.value() + a.page_size() >= a.upper());
+            if !reported && at_bottom {
+                paste_primary(widget);
+            }
+            Stop
+        });
+    }
+
     // VTE 0.68+ can paste the exact text that was reviewed, including
     // its normal bracketed-paste handling. Never read the clipboard again
     // at confirmation time or move the paste to another tab or split.
@@ -1514,6 +1570,8 @@ impl Paste {
                 }
             });
         });
+        let middle = request.clone();
+        Self::bind_middle_click(widget, move |w| middle(w, gtk::gdk::SELECTION_PRIMARY));
         let clipboard = request.clone();
         widget.connect_local("paste-clipboard", false, move |args| {
             let widget = args[0].get::<Widget>().ok()?;

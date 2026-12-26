@@ -116,6 +116,16 @@ for the same command to verify OSC 9;4 tab progress, reduced motion,
 reset and an unchanged PTY grid.
 The native compositor has no hardware output, primary selection or drag-and-drop.
 
+Run the middle-click check separately on a private headless Sway seat.
+It needs the GTK preview with VTE 0.68 or later, a C compiler, Sway,
+wtype, wl-clipboard and grim. The raw foreground reader checks default
+cancellation, the approved primary selection, mouse reports, Shift
+override and scrollback. Each run requires a new evidence directory.
+
+```sh
+python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-primary NEW_DIR
+```
+
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,
 forces client repaints, disconnects pairs of clients and checks that a fresh

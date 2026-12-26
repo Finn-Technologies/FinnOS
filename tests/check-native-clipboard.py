@@ -146,6 +146,155 @@ class ClipboardReader:
             raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
 
 
+def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
+    """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
+    import json
+    import re
+
+    output.mkdir(parents=True, exist_ok=False)
+    pointer = build_reader(compiler, root / "seat")
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(root), HOME=str(root),
+               XDG_CONFIG_HOME=str(root / ".config"), XDG_CACHE_HOME=str(root / ".cache"),
+               WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1",
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/absent", NO_AT_BRIDGE="1",
+               GSETTINGS_BACKEND="memory", GDK_BACKEND="wayland", FINN_SESSION_SOCK=str(root / "session"))
+    for key in ("DISPLAY", "SWAYSOCK", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "NOTIFY_SOCKET"):
+        env.pop(key, None)
+    config = root / "sway.conf"
+    config.write_text(
+        'xwayland disable\noutput * resolution 1280x832\ndefault_border none\n'
+        'for_window [title="^Terminal$"] floating enable, resize set 800 500, move position center\n'
+    )
+    # The foreground process never executes a byte of pasted text. Enable
+    # mouse reports only after the ordinary paste tests have finished.
+    (root / "sink.py").write_text(r"""
+import os, select, tty
+from pathlib import Path
+tty.setraw(0)
+os.write(1, b'\x1b[?2004h')
+with open("received", "wb", buffering=0) as out:
+    Path("ready").touch()
+    while True:
+        if Path("track").exists() and not Path("tracking").exists():
+            os.write(1, b'history\r\n' * 100 + b'\x1b[?1000h\x1b[?1006h')
+            Path("tracking").touch()
+        if select.select([0], [], [], .1)[0]:
+            data = os.read(0, 4096)
+            if not data:
+                break
+            out.write(data)
+""")
+
+    with contextlib.ExitStack() as stack:
+        def start(*args, **kwargs):
+            return stack.enter_context(process(args, kwargs.pop("env", env), **kwargs))
+
+        def run(*args):
+            return subprocess.check_output(args, env=env, timeout=8)
+
+        log = stack.enter_context((output / "sway.log").open("wb"))
+        start("sway", "-c", config, stdout=log, stderr=subprocess.STDOUT)
+        for var, pattern in (("WAYLAND_DISPLAY", "wayland-*"), ("SWAYSOCK", "sway-ipc*.sock")):
+            wait_until(lambda: any(p.is_socket() for p in root.glob(pattern)), f"Missing private {var}")
+            env[var] = next(str(p) for p in root.glob(pattern) if p.is_socket())
+        device = start(pointer, "--headless-pointer", stdin=subprocess.PIPE,
+                       stdout=subprocess.PIPE, text=True)
+        ClipboardReader(device, lambda: "Private Sway pointer failed")
+        start("wtype", "-s", "180000")
+        term_env = dict(env, G_DEBUG="fatal-criticals")
+        if vte_lib_dir:
+            prior = term_env.get("LD_LIBRARY_PATH", "")
+            term_env["LD_LIBRARY_PATH"] = f"{vte_lib_dir}:{prior}" if prior else str(vte_lib_dir)
+        log = stack.enter_context((output / "terminal.log").open("wb"))
+        client = start(terminal, "terminal", env=term_env, stdout=log, stderr=subprocess.STDOUT, cwd=root)
+
+        def window():
+            nodes = [json.loads(run("swaymsg", "-rt", "get_tree"))]
+            while nodes:
+                node = nodes.pop()
+                if node.get("focused") and node.get("pid") == client.pid:
+                    return node["rect"]
+                nodes.extend(node["nodes"] + node["floating_nodes"])
+
+        wait_until(window, "Terminal did not receive private focus")
+        rect = window()
+        x, y = rect["x"], rect["y"]
+        time.sleep(max(settle, .8))
+        run("wtype", "cd && exec python3 -B sink.py", "-k", "Return")
+        wait_until((root / "ready").exists, "Raw foreground reader did not start")
+        received = root / "received"
+
+        def offer(data, *flags):
+            source = start("wl-copy", "-f", "-t", UTF8_MIME, *flags, stdin=subprocess.PIPE)
+            source.stdin.write(data)
+            source.stdin.close()
+            time.sleep(.25)
+            wait_until(lambda: run("wl-paste", "-n", *flags) == data, "Missing private selection")
+
+        def middle(shift=False):
+            run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + 120), str(y + 250))
+            if shift:
+                key = start("wtype", "-M", "shift", "-s", "1000", "-m", "shift")
+                time.sleep(.35)
+            for action in ("press", "release"):
+                run("swaymsg", "-q", "seat", "seat0", "cursor", action, "button2")
+            if shift and key.wait(timeout=5):
+                raise RuntimeError("Holding Shift failed")
+            run("swaymsg", "-q", "seat", "seat0", "cursor", "set", "1", "1")
+
+        def check(name, expected):
+            time.sleep(max(settle, .5))
+            data = received.read_bytes()
+            (output / f"{name}.bin").write_bytes(data)
+            run("grim", "-g", f'{x},{y} {rect["width"]}x{rect["height"]}', output / f"{name}.png")
+            if client.poll() is not None or data != expected:
+                raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
+
+        offer(b"ordinary clipboard")
+        offer(b"primary\nsecond\n", "-p")
+        middle()
+        check("pending", b"")
+        run("wtype", "-k", "Return")
+        check("default-cancel", b"")
+        middle()
+        check("confirm", b"")
+        offer(b"changed", "-p")
+        run("wtype", "-k", "Tab", "-k", "Return")
+        approved = b"\x1b[200~primary\rsecond\r\x1b[201~"
+        check("snapshot", approved)
+        middle()
+        approved += b"\x1b[200~changed\x1b[201~"
+        check("single", approved)
+        (root / "track").touch()
+        wait_until((root / "tracking").exists, "Mouse mode did not start")
+        offer(b"trailing\n", "-p")
+        middle()
+        wait_until(lambda: received.read_bytes().endswith(b"m"), "Missing SGR mouse release")
+        reports = received.read_bytes()[len(approved):]
+        if not re.fullmatch(rb"\x1b\[<1;(\d+);(\d+)M\x1b\[<1;\1;\2m", reports):
+            raise RuntimeError(f"Expected one SGR middle press and release, got {reports!r}")
+        approved += reports
+        check("reports", approved)
+        middle(shift=True)
+        check("shift", approved)
+        run("wtype", "-k", "Tab", "-k", "Return")
+        approved += b"\x1b[200~trailing\r\x1b[201~"
+        check("override", approved)
+        middle()
+        approved += reports
+        check("resumed", approved)
+        # VTE may decline a click on a history row even in mouse mode.
+        # A nonempty single-line PRIMARY would reach the raw reader immediately.
+        offer(b"scroll-line", "-p")
+        run("wtype", "-M", "shift", "-k", "Page_Up", "-m", "shift")
+        check("history", approved)
+        middle()
+        check("ignored", approved)
+        middle(shift=True)
+        check("explicit", approved + b"\x1b[200~scroll-line\x1b[201~")
+    print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
+
+
 def verify_terminal_controls(desktop, window, root, output, wait_checked, pause, check_copy):
     """Verify actual PTY sizes and the visible grid, independently of the UI labels."""
     import io
@@ -1254,6 +1403,12 @@ def parse_args(argv=None):
         help="test the integrated Settings paste receiver and cancellation",
     )
     parser.add_argument(
+        "--terminal-primary",
+        type=Path,
+        metavar="DIR",
+        help="run only the private Sway middle-paste and mouse-report checks in a new directory",
+    )
+    parser.add_argument(
         "--terminal-controls",
         type=Path,
         metavar="DIR",
@@ -1286,17 +1441,29 @@ def parse_args(argv=None):
         parser.error("Cannot pass both --no-terminal and --require-terminal")
     if args.terminal_controls and args.no_terminal:
         parser.error("--terminal-controls needs the GTK VTE terminal")
+    if args.terminal_primary and (args.no_terminal or args.terminal_controls or args.settings_paste
+                                  or args.calculator_bin):
+        parser.error("--terminal-primary runs independently of software compositor checks")
     return args
 
 
 def main(argv=None):
     args = parse_args(argv)
     if sys.platform != "linux":
-        raise SystemExit("Run this regression on Linux with finn-comp-rs and xkbcli installed")
+        raise SystemExit("Run these Wayland clipboard regressions on Linux")
     if not os.getuid():
         raise SystemExit("Use an unprivileged Linux review account")
 
     bin_dir = args.bin_dir.resolve()
+    if args.terminal_primary:
+        terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
+        if not terminal.is_file():
+            raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
+        with tempfile.TemporaryDirectory() as runtime:
+            verify_terminal_primary(Path(runtime), args.terminal_primary.resolve(), terminal,
+                                    resolve_compiler(args.cc), args.settle,
+                                    args.vte_lib_dir.resolve() if args.vte_lib_dir else None)
+        return
     calc_bin = (
         args.calculator_bin.resolve()
         if args.calculator_bin is not None
