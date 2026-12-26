@@ -1,12 +1,13 @@
-//! Network details, saved Wi-Fi options and VPN status.
+//! Network details, saved Wi-Fi options and VPN profiles.
 mod active;
 mod options;
 mod profile;
 mod saved;
+mod vpn;
 use crate::{
-    details::{Cell, List, Reader, Row, Snapshot, Source},
+    details::{Cell, List, Reader, Source},
     i18n::Language,
-    probe, proxy,
+    proxy,
 };
 use finn_native::{
     tokens::*,
@@ -15,6 +16,7 @@ use finn_native::{
 };
 pub use options::Profile;
 use std::sync::mpsc::Receiver;
+pub use vpn::Tunnel;
 
 pub const DETAILS: usize = 260;
 pub const VPN: usize = DETAILS + 1;
@@ -54,6 +56,7 @@ pub struct Panel {
     previous: Option<Box<Panel>>,
     editor: Option<options::Editor>,
     restore_options: bool,
+    pending_tunnel: Option<String>,
 }
 
 impl Panel {
@@ -80,7 +83,7 @@ impl Panel {
             VPN => (
                 "VPN",
                 Source {
-                    read: Reader::Rows(profiles),
+                    read: Reader::Rows(vpn::profiles),
                     loading: "Reading VPN profiles…",
                     empty: "No VPN profiles",
                     more: super::SOURCE.more,
@@ -97,6 +100,7 @@ impl Panel {
             previous: None,
             editor: None,
             restore_options: false,
+            pending_tunnel: None,
         })
     }
 
@@ -120,6 +124,7 @@ impl Panel {
                 previous: None,
                 editor: None,
                 restore_options: false,
+                pending_tunnel: None,
             },
         );
         self.previous = Some(Box::new(old));
@@ -132,6 +137,15 @@ impl Panel {
 
     pub fn handles(&self, id: usize) -> bool {
         id == options::OPEN || self.editor.is_some()
+    }
+
+    pub fn request_vpn(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
+        if self.entry != VPN || self.pending_tunnel.is_some() {
+            return None;
+        }
+        let tunnel = self.list.tunnel(id)?;
+        self.pending_tunnel = Some(tunnel.uuid.clone());
+        Some(tunnel.start())
     }
 
     pub fn key(&mut self, key: NamedKey, i: &mut Input) -> Option<usize> {
@@ -174,6 +188,10 @@ impl Panel {
     }
 
     pub fn finished(&mut self, confirmed: bool) {
+        if let Some(uuid) = self.pending_tunnel.take() {
+            self.list.refresh_tunnel(uuid);
+            return;
+        }
         if let (Some(editor), Some(parent)) = (self.editor.take(), &mut self.previous) {
             if confirmed {
                 // The previous page is suspended. Its selected link has
@@ -237,44 +255,6 @@ impl Panel {
     }
 }
 
-fn profiles() -> Snapshot {
-    vpn(&probe::run(
-        "finn-vpn",
-        &["list"],
-        "Cannot read VPN profiles.",
-    )?)
-}
-
-fn vpn(text: &str) -> Snapshot {
-    const BAD: &str = "Invalid VPN response";
-    let mut rows = Vec::new();
-    for line in text.lines().filter(|s| !s.is_empty()) {
-        let mut fields = line.split('\t');
-        let name = fields.next().ok_or(BAD)?;
-        let kind = fields.next().ok_or(BAD)?;
-        let active = fields.next().ok_or(BAD)?;
-        if fields.next().is_some() || name.trim().is_empty() || name.chars().any(char::is_control) {
-            return Err(BAD);
-        }
-        let detail = match kind.split('-').next() {
-            Some("vpn") => "VPN",
-            Some("wireguard") => "WireGuard",
-            _ => return Err(BAD),
-        };
-        let state = match active {
-            "yes" => "Active",
-            "no" => "Inactive",
-            _ => return Err(BAD),
-        };
-        rows.push(Row {
-            title: name.to_owned().into(),
-            state: state.into(),
-            detail: detail.into(),
-        });
-    }
-    Ok(rows)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +281,7 @@ mod tests {
 
     #[test]
     fn preserve_profile_names_and_report_activity_without_inferring_connectivity() {
+        let vpn = |text: &str| vpn::inventory(text, None);
         let rows =
             vpn("Display\tvpn\tyes\n東京: Nord\\R\twireguard\tno\nDisplay\tvpn-sample\tno\n")
                 .unwrap();

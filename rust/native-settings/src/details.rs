@@ -97,8 +97,12 @@ impl Row {
     }
 }
 
+pub fn is_connection_target(id: usize) -> bool {
+    (CONNECT..END_DEVICE).contains(&id)
+}
+
 pub fn is_radio_target(id: usize) -> bool {
-    matches!(id, TURN_ON | TURN_OFF) || (CONNECT..END_DEVICE).contains(&id)
+    matches!(id, TURN_ON | TURN_OFF) || is_connection_target(id)
 }
 
 #[cfg(feature = "sdk-preferences")]
@@ -214,6 +218,25 @@ impl List {
         self.start(None);
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn tunnel(&self, id: usize) -> Option<crate::network::Tunnel> {
+        if !is_connection_target(id) {
+            return None;
+        }
+        let index = self.offset + (id - CONNECT) % PAGE;
+        let row = self.data.as_ref()?.as_ref().ok()?.get(index)?;
+        match &row.detail {
+            Cell::Tunnel(t) if t.active == (id >= DISCONNECT) => Some(t.as_ref().clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn refresh_tunnel(&mut self, uuid: String) {
+        self.refresh();
+        self.restore_device = Some(uuid);
+    }
+
     fn start(&mut self, request: Option<Request>) {
         if self.pending.is_some() {
             return;
@@ -283,11 +306,11 @@ impl List {
             Err(_) => Err("Could not finish reading this list"),
         });
         if let (Some(address), Some(Ok(rows))) = (&self.restore_device, &self.data) {
-            // Connected rows sort first. Keep the same device in view
-            // even if connecting or disconnecting moved it to another page.
+            // A changed connection may move to another page.
             if let Some(index) = rows.iter().position(|row| {
-                matches!(&row.detail,
-                Cell::Bluetooth(peer) if &peer.address == address)
+                row.detail
+                    .connection(self.power.as_ref())
+                    .is_some_and(|(key, _)| key == address)
             }) {
                 self.offset = index / PAGE * PAGE;
             }
@@ -404,7 +427,11 @@ impl List {
             .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
-            None if self.restore_device.is_some() => "Checking Bluetooth connection…",
+            None if self.restore_device.is_some()
+                && matches!(self.source.read, Reader::Radio(_)) =>
+            {
+                "Checking Bluetooth connection…"
+            }
             None => self.source.loading,
             Some(Err(message)) => message,
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
@@ -418,15 +445,15 @@ impl List {
                     let y = top + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
-                    if let Cell::Bluetooth(peer) = &row.detail {
-                        if !busy && peer.paired && self.power.as_ref().is_some_and(|p| p.on) {
-                            let (start, caption) = if peer.connected {
+                    if !busy {
+                        if let Some((key, connected)) = row.detail.connection(self.power.as_ref()) {
+                            let (start, caption) = if connected {
                                 (DISCONNECT, "Disconnect")
                             } else {
                                 (CONNECT, "Connect")
                             };
                             let id = start + n;
-                            if self.restore_device.as_ref() == Some(&peer.address)
+                            if self.restore_device.as_deref() == Some(key)
                                 && i.focus == Action::None
                             {
                                 i.focus = Action::Control(id);

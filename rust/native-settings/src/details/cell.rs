@@ -14,6 +14,8 @@ pub enum Cell {
     Bluetooth(crate::bluetooth::Device),
     #[cfg(feature = "sdk-preferences")]
     Saved(Box<crate::network::Profile>),
+    #[cfg(feature = "sdk-preferences")]
+    Tunnel(Box<crate::network::Tunnel>),
 }
 
 impl From<String> for Cell {
@@ -29,6 +31,17 @@ impl From<&'static str> for Cell {
 }
 
 impl Cell {
+    pub(super) fn connection(&self, power: Option<&crate::radio::Power>) -> Option<(&str, bool)> {
+        match self {
+            Self::Bluetooth(peer) if peer.paired && power.is_some_and(|p| p.on) => {
+                Some((&peer.address, peer.connected))
+            }
+            #[cfg(feature = "sdk-preferences")]
+            Self::Tunnel(tunnel) => Some((&tunnel.uuid, tunnel.active)),
+            _ => None,
+        }
+    }
+
     pub fn render(&self, lang: Language) -> Cow<'_, str> {
         match self {
             Self::Literal(value) => Cow::Borrowed(value),
@@ -41,6 +54,8 @@ impl Cell {
             Self::Bluetooth(device) => Cow::Borrowed(&device.address),
             #[cfg(feature = "sdk-preferences")]
             Self::Saved(profile) => Cow::Borrowed(profile.name()),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Tunnel(tunnel) => Cow::Borrowed(lang.text(tunnel.label)),
             Self::Measures(key, values) => {
                 let mut result = lang.text(key).to_owned();
                 for (n, value) in values.iter().enumerate() {

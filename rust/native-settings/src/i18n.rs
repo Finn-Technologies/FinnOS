@@ -83,6 +83,8 @@ impl Language {
             "Session request interrupted"
                 | "Schedule read interrupted"
                 | "Could not change the saved network."
+                | "Could not change the VPN connection."
+                | "Connection change unconfirmed. Refresh to check."
                 | "Connection changed. Refresh to check."
                 | "Change unconfirmed. Refresh to check."
         ) {

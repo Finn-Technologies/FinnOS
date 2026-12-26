@@ -134,8 +134,11 @@ configured addresses, paging, refresh after replacement and empty or
 unavailable profiles. Check that the two saved networks with the same
 name show different SSIDs. The review edits the second profile by UUID,
 checks cancellation and verifies rejection of stale changes. It needs
-no network connection or administrator access. In a live session, Save
-in Wi-Fi → Saved networks → Options modifies the stored network policy.
+no network connection or administrator access. VPN requests in the
+review use a private command fixture. It checks both directions and
+handles ambiguous profiles, missing fields and unconfirmed changes.
+In a live session, Save in Wi-Fi → Saved networks → Options modifies
+the stored network policy. Network → VPN can change actual routing.
 
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,

@@ -1838,7 +1838,33 @@ mode=$(cat "$HOME/network-mode")
 id=ce253b94-06d3-48ba-9cac-6714cd596ef4
 first=e1285c26-4f23-4514-8a01-113d374bef77
 second=9bba7f04-7d82-4c21-b606-45f3483b2681
+target=b33a78f4-c01a-4ef2-9296-501e21912534
+active=yes
+if test -e "$HOME/tunnel-off"; then active=no; fi
 case "$*" in
+    "--wait 15 connection down uuid $target"|"--wait 15 connection up uuid $target")
+        echo "$4" >>"$HOME/network-actions"
+        test "$#" = 6 || exit 2
+        case "$mode" in
+            denied) exit 1 ;;
+            unchanged) exit 0 ;;
+            apply) test "$4" = down && test "$active" = yes && touch "$HOME/tunnel-off" ;;
+            restore) test "$4" = up && test "$active" = no && rm "$HOME/tunnel-off" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
+        esac ;;
+    '-t -f NAME,UUID,TYPE,ACTIVE,STATE connection show')
+        echo ids >>"$HOME/network-actions"
+        test "$mode" != legacy || exit 1
+        if test "$mode" = swapped; then target=$id; fi
+        state=activated
+        if test "$active" = no; then state=; fi
+        if test "$mode" = moving; then state=deactivating; fi
+        if test "$mode" = duplicate; then echo "個人:$first:ethernet:no:"; fi
+        printf '%s\n' 'Campus\: staff:b33a78f4-c01a-4ef2-9296-501e21912530:vpn:yes:activated' \
+            'Studio\\Review:b33a78f4-c01a-4ef2-9296-501e21912531:wireguard:no:' \
+            'İstanbul:b33a78f4-c01a-4ef2-9296-501e21912532:vpn:yes:activating' \
+            'Büro:b33a78f4-c01a-4ef2-9296-501e21912533:vpn:no:' \
+            "個人:$target:wireguard:$active:$state" ;;
     "--wait 8 connection modify uuid $second connection.autoconnect yes connection.autoconnect-priority 10 connection.metered no 802-11-wireless.cloned-mac-address random")
         echo update >>"$HOME/network-actions"
         test "$#" = 14 || exit 2
@@ -1932,7 +1958,7 @@ END
         test "$mode" != empty || exit 0
         test "$mode" != missing || exit 1
         printf '%s\n' 'Other:802-3-ethernet:yes' 'Campus\: staff:vpn:yes' 'Studio\\Review:vpn:no' \
-            'İstanbul:wireguard:no' 'Büro:vpn:no' '個人:wireguard:yes' ;;
+            'İstanbul:vpn:yes' 'Büro:vpn:no' "個人:wireguard:$active" ;;
     *) echo unexpected >>"$HOME/network-actions"; exit 1 ;;
 esac
 """)
@@ -1992,13 +2018,48 @@ esac
         if changed(first, (505, 235, 1027, 468), .1)(restored):
             raise RuntimeError("Connection details did not recover")
         step("details-back", key("Escape"))
-        first = step("vpn", click(946, 584), "profiles", pages="n", rows=4)
+        first = step("vpn", click(946, 584), "profiles ids", pages="n", rows=4)
+        desktop.form_action(click(969, 437))
+        pause(.3)
+        if log.read_text().splitlines() != expected:
+            raise RuntimeError("An activating VPN exposed an action")
         step("vpn-next", key("PageDown"), pages="p")
         step("vpn-missing", key("F5"), "profiles", "missing")
         step("vpn-empty", key("F5"), "profiles", "empty")
-        restored = step("vpn-restored", key("F5"), "profiles", pages="n", rows=4)
+        restored = step("vpn-restored", key("F5"), "profiles ids", pages="n", rows=4)
         if changed(first, (505, 235, 1027, 468), .1)(restored):
             raise RuntimeError("VPN profiles did not recover")
+
+        def tunnel(name, action, commands, page="p", error=False):
+            nonlocal previous
+            mode.write_text(name)
+            desktop.form_action(action)
+            expected.extend(commands.split())
+            wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                       f"No VPN response for {name}")
+            visible = presented(page, 1 if page == "p" else 4)
+            previous = desktop.still("tunnel-" + name, lambda data:
+                                     visible(data) and form_error(data) == error)
+            if expected != log.read_text().splitlines() or keep != config.read_bytes():
+                raise RuntimeError(f"Unexpected VPN command in {name}")
+
+        # Re-read both helpers before and after a request and repaint
+        # the page with an independent read. No write on a stale target.
+        snapshot = "profiles ids"
+        button = click(968, 258)
+        for case in ("legacy", "moving", "duplicate", "swapped", "denied", "unchanged"):
+            tunnel(case + "-last", key("PageDown"), "")
+            sent = case in ("denied", "unchanged")
+            reads = f"{snapshot} down {snapshot} {snapshot}" if sent else f"{snapshot} {snapshot}"
+            tunnel(case, button, reads, "p" if sent else "n", True)
+            tunnel(case + "-retry", key("F5"), snapshot, "n")
+        tunnel("last", key("PageDown"), "")
+        tunnel("apply", button, f"{snapshot} down {snapshot} {snapshot}")
+        off = previous
+        tunnel("restore", key("Space"), f"{snapshot} up {snapshot} {snapshot}")
+        if not changed(off, (757, 229, 1024, 286), .15)(previous):
+            raise RuntimeError("VPN action did not follow the observed state")
+        print("Verified VPN identity checks, denial, readback and keyboard requests")
         step("vpn-back", click(733, 584))
         desktop.act(click(1020, 186))
         if settings.wait(timeout=10):

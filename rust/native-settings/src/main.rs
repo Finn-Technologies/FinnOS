@@ -215,6 +215,8 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveWifi,
     #[cfg(feature = "sdk-preferences")]
+    ChangeVpn,
+    #[cfg(feature = "sdk-preferences")]
     OpenAssistant,
 }
 
@@ -830,6 +832,8 @@ impl Client for Settings {
                 Operation::SaveProxy => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveWifi => return None,
+                #[cfg(feature = "sdk-preferences")]
+                Operation::ChangeVpn => "Checking VPN connection…",
                 Operation::OpenSettings => "Opening Settings…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::OpenAssistant => "Opening FinnIntelligence…",
@@ -858,6 +862,14 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.proxy.is_none() {
             if let Some(panel) = &mut self.network {
+                if panel.entry == network::VPN && details::is_connection_target(id) {
+                    if let Some(result) = panel.request_vpn(id) {
+                        self.error = None;
+                        self.operation = Operation::ChangeVpn;
+                        self.pending = Some(result);
+                    }
+                    return;
+                }
                 if id > MENU && id != search::CLEAR && panel.handles(id) {
                     self.menu = false;
                     self.error = None;
@@ -1219,7 +1231,7 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if self.operation == Operation::SaveWifi {
+        if matches!(self.operation, Operation::SaveWifi | Operation::ChangeVpn) {
             if let Some(panel) = &mut self.network {
                 panel.finished(self.error.is_none());
             }
@@ -1322,7 +1334,7 @@ impl Client for Settings {
                 return self.activate(action, i);
             }
         }
-        if matches!(self.page, WIFI | BLUETOOTH) && !self.menu && self.pending.is_none() {
+        if matches!(self.page, WIFI | BLUETOOTH | NETWORK) && !self.menu && self.pending.is_none() {
             if let (Key::Named(NamedKey::Space), Action::Control(id)) = (key, i.focus) {
                 if details::is_radio_target(id) {
                     return self.activate(id, i);
