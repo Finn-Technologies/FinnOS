@@ -1810,7 +1810,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
 def network_panels(client, desktop, env, root, helper, pause, changed):
     """Use finn-vpn list and private nmcli fixtures for all reads and writes."""
     from PIL import Image, ImageStat
-    if not helper.is_file() or not os.access(helper, os.X_OK):
+    if helper is not None and (not helper.is_file() or not os.access(helper, os.X_OK)):
         raise RuntimeError("Pass the executable FinnOS tools/finn-vpn")
     commands = root / "network-bin"
     commands.mkdir()
@@ -1928,6 +1928,27 @@ END
             link-apply) touch "$HOME/link-saved" ;;
             *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
         esac ;;
+    "--wait 8 connection modify uuid $id ipv4."*)
+        test "$mode" = save-address || exit 2
+        case "$*" in
+            *" ipv4.addresses 192.0.2.91/24")
+                test "$7" = ipv4.addresses && test "$#" = 8 || exit 2
+                echo manual >"$HOME/ip-mode" ;;
+            *" ipv4.dns 192.0.2.54,192.0.2.55 ipv4.dns-search office.example,lab.example")
+                test "$7" = ipv4.dns && test "$#" = 10 || exit 2
+                echo custom >"$HOME/dns-mode" ;;
+            *" ipv4.dns  ipv4.dns-search  ipv4.ignore-auto-dns no")
+                test "$#" = 12 && test -z "$8${10}" || exit 2
+                echo automatic >"$HOME/dns-mode" ;;
+            *" ipv4.method disabled ipv4.addresses  ipv4.gateway ")
+                test "$#" = 12 && test -z "${10}${12}" || exit 2
+                echo disabled >"$HOME/ip-mode" ;;
+            *" ipv4.method auto")
+                test "$#" = 8 || exit 2
+                echo auto >"$HOME/ip-mode" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
+        esac
+        echo address-update >>"$HOME/network-actions" ;;
     '-t -e yes -f NAME,DEVICE,TYPE,UUID connection show --active')
         echo active >>"$HOME/network-actions"
         test "$mode" != empty || exit 0
@@ -1957,16 +1978,23 @@ END
         printf '%s\n' "connection.autoconnect:$auto" "802-3-ethernet.mtu:$size" \
             "802-3-ethernet.cloned-mac-address:$policy"
         printf '%s\n' 'connection.id:Geschäft: Nord\West' "connection.uuid:$id" "GENERAL.DEVICES:$device"
-        cat <<'END'
-connection.type:802-3-ethernet
-ipv4.method:manual
-ipv4.addresses:192.0.2.89/24
-ipv4.gateway:192.0.2.1
-ipv4.dns:192.0.2.53
-ipv4.dns-search:dept.test,docs.test
-ipv4.ignore-auto-dns:yes
-ipv6.method:auto
-END
+        method=manual address=192.0.2.89/24 gateway=192.0.2.1
+        servers=192.0.2.53 domains=dept.test,docs.test ignore=yes
+        if test -f "$HOME/ip-mode"; then
+            method=$(cat "$HOME/ip-mode")
+            if test "$method" = manual; then address=192.0.2.91/24; else address= gateway=; fi
+        fi
+        if test -f "$HOME/dns-mode"; then
+            if test "$(cat "$HOME/dns-mode")" = custom; then
+                servers=192.0.2.54,192.0.2.55 domains=office.example,lab.example
+            else
+                servers= domains= ignore=no
+            fi
+        fi
+        if test "$mode" = advanced; then address=192.0.2.89/24,192.0.2.90/24 ignore=no; fi
+        printf '%s\n' connection.type:802-3-ethernet "ipv4.method:$method" \
+            "ipv4.addresses:$address" "ipv4.gateway:$gateway" "ipv4.dns:$servers" \
+            "ipv4.dns-search:$domains" "ipv4.ignore-auto-dns:$ignore" ipv6.method:auto
         if test "$mode" = normal; then
             cat <<'END'
 IP4.ADDRESS[1]:192.0.2.8/24
@@ -1990,7 +2018,7 @@ esac
 """)
     fixture.chmod(0o700)
     private = dict(env, PATH=str(commands) + os.pathsep + env["PATH"],
-                   NMCLI=str(fixture), FINN_TEST_VPN=str(helper.resolve()))
+                   NMCLI=str(fixture), FINN_TEST_VPN=str(helper.resolve()) if helper else "")
     expected = []
 
     def key(chord):
@@ -2035,12 +2063,90 @@ esac
             raise RuntimeError(f"Unexpected commands or preference writes on {name}")
         return previous
 
+    def edit_addresses():
+        nonlocal previous
+        ip_button, dns_button = click(975, 317), click(975, 437)
+        save = click(890, 578)
+        left, middle, right = click(585, 308), click(762, 308), click(939, 308)
+
+        def replace(y, text):
+            return click(824, y), key("Ctrl+A"), dict(action="type", text=text)
+
+        def edit(name, mode_x, *actions, enabled=False, warning=False):
+            nonlocal previous
+            desktop.form_action(*actions)
+
+            def visible(data):
+                with Image.open(io.BytesIO(data)) as frame:
+                    rgb = frame.convert("RGB")
+
+                    def selected(x, y):
+                        r, g, b = rgb.getpixel((x, y))
+                        return b - max(r, g) > 65
+                    footer = rgb.crop((505, 505, 1027, 552))
+                    error = any(r - max(g, b) > 65 for _, (r, g, b) in
+                                footer.getcolors(footer.width * footer.height))
+                    return (selected(mode_x, 308) and selected(818, 573) == enabled
+                            and error == warning)
+            previous = desktop.still(name, visible)
+            if expected != log.read_text().splitlines() or keep != config.read_bytes():
+                raise RuntimeError(f"Unexpected profile write on {name}")
+
+        def apply(name):
+            actions = f"{reads} address-update {reads} {reads}"
+            if form_error(step(name, save, actions, "save-address", "n", 4)):
+                raise RuntimeError(f"Could not confirm {name}")
+
+        edit("ipv4", 702, ip_button)
+        edit("ipv4-dns-conflict", 878, right, warning=True)
+        edit("ipv4-manual", 702, middle)
+        edit("ipv4-mask", 702, *replace(418, "255.0.255.0"), warning=True)
+        edit("ipv4-invalid-save", 702, save, warning=True)
+        edit("ipv4-new", 702, *replace(418, "255.255.255.0"),
+             *replace(367, "192.0.2.91"), enabled=True)
+        step("ipv4-cancel", key("Escape"), pages="n", rows=4)
+        edit("ipv4-return", 702, key("Enter"))
+        edit("ipv4-ready", 702, *replace(367, "192.0.2.91"), enabled=True)
+        if not form_error(step("advanced", save, f"{reads} {reads}", "advanced", "n", 4)):
+            raise RuntimeError("Concurrent address changes must prevent saving")
+        desktop.form_action(ip_button, dns_button)
+        previous = desktop.still("read-only", presented("n", 4))
+        step("ipv4-refresh", key("F5"), reads, pages="n", rows=4)
+        edit("ipv4-edit", 702, ip_button)
+        edit("ipv4-draft", 702, *replace(367, "192.0.2.91"), enabled=True)
+        apply("ipv4-saved")
+        edit("dns", 790, dns_button)
+        edit("dns-invalid", 790, *replace(383, "192.0.2.257"), warning=True)
+        edit("domains-invalid", 790, *replace(383, "192.0.2.54, 192.0.2.55"),
+             *replace(460, "lab..example"), warning=True)
+        edit("dns-draft", 790, *replace(460, "office.example, lab.example"), enabled=True)
+        apply("dns-saved")
+        edit("dns-custom", 790, dns_button)
+        edit("dns-clearing", 525, left, enabled=True)
+        apply("dns-auto")
+        edit("ipv4-static", 702, ip_button)
+        edit("ipv4-disabling", 878, middle, key("Right"), key("Space"), enabled=True)
+        apply("ipv4-off")
+        desktop.form_action(dns_button)
+        previous = desktop.still("dns-disabled", presented("n", 4))
+        edit("ipv4-disabled", 878, ip_button)
+        edit("ipv4-automatic", 525, left, enabled=True)
+        apply("ipv4-dhcp")
+        step("ipv4-back", key("Escape"))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("Network Details did not close normally")
+        wait_until(lambda: not desktop.windows(), "Network Details still mapped")
+        (desktop.destination / "network-commands.txt").write_text(log.read_text())
+
     with process([client, "--page=network"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(.6)
         previous = desktop.still("network", presented())
         reads = "active details hardware"
         first = step("details", click(577, 584), reads, pages="n", rows=4)
+        if helper is None:
+            return edit_addresses()
         step("details-dns", key("PageDown"), pages="pn", rows=4)
         step("details-mtu", click(762, 493), pages="pn", rows=4)
         step("details-link", key("PageDown"), pages="p", rows=3)
@@ -3054,7 +3160,8 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
 def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=False,
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
-           security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False):
+           security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
+           addresses=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3096,7 +3203,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
-        if network:
+        if network or addresses:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
                                   network, pause, changed)
         if proxy:
@@ -3287,6 +3394,8 @@ if __name__ == "__main__":
                         help="exercise tools/finn-proxy in a temporary home without using a network")
     parser.add_argument("--network-panels", type=Path, metavar="HELPER",
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
+    parser.add_argument("--address-editor", action="store_true",
+                        help="check IPv4 and DNS profile editing on synthetic connections")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3306,7 +3415,7 @@ if __name__ == "__main__":
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
-                     args.accent_fixture, args.display_modes))) > 1:
+                     args.accent_fixture, args.display_modes, args.address_editor))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3324,4 +3433,4 @@ if __name__ == "__main__":
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
-                   args.network_panels, args.accent_fixture, args.display_modes)
+                   args.network_panels, args.accent_fixture, args.display_modes, args.address_editor)

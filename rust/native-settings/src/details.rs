@@ -178,6 +178,29 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    fn edit_page(&self, id: usize) -> Option<usize> {
+        let rows = self.data.as_ref()?.as_ref().ok()?;
+        let n = rows
+            .iter()
+            .position(|row| matches!(row.title,Cell::Editable(_,item) if item==id))?;
+        Some(n / self.page_size() * self.page_size())
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn editable(&self, id: usize) -> bool {
+        self.edit_page(id) == Some(self.offset)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn reveal_edit(&mut self, id: usize) -> bool {
+        if let Some(page) = self.edit_page(id) {
+            self.offset = page;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn update_item(&mut self, id: usize, detail: Cell) {
         if self.item(id).is_some() {
             if let Some(Ok(rows)) = &mut self.data {
@@ -446,6 +469,32 @@ impl List {
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
                     if !busy {
+                        #[cfg(feature = "sdk-preferences")]
+                        if let Cell::Editable(_, id) = row.title {
+                            let mut cell = row.visible(labels);
+                            let width = w - 100.;
+                            // Keep the source of an address visible on
+                            // narrow screens with long translated labels.
+                            if f.measure(&cell.title, BODY) + f.measure(&cell.state, LABEL)
+                                > width - 30.
+                                && !cell.state.is_empty()
+                            {
+                                let second = format!("{}  ·  {}", cell.detail, cell.state);
+                                if f.measure(&second, LABEL) <= width - 20. {
+                                    cell.detail = second.into();
+                                    cell.state = "".into();
+                                }
+                            }
+                            draw(f, &cell, Area(x, y, width, 54.));
+                            i.button(
+                                f,
+                                Area(x + w - 100., y + 10., 90., 34.),
+                                id,
+                                labels.text("Edit"),
+                                false,
+                            );
+                            continue;
+                        }
                         if let Some((key, connected)) = row.detail.connection(self.power.as_ref()) {
                             let (start, caption) = if connected {
                                 (DISCONNECT, "Disconnect")
@@ -767,6 +816,45 @@ mod tests {
         list.refresh();
         assert!(list.item(FIRST_ITEM).is_none());
         assert_eq!(paint(&mut list, false), [Action::None; 2]);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn profile_edits_follow_the_visible_row_across_pages() {
+        use finn_native::{Renderer, Theme};
+        let mut list = List::new(crate::network::SOURCE);
+        let edit = 341;
+        list.data = Some(Ok((0..6)
+            .map(|n| Row {
+                title: if n == 5 {
+                    Cell::Editable("DNS", edit)
+                } else {
+                    "IPv4".into()
+                },
+                state: "Manual".into(),
+                detail: "192.0.2.51".into(),
+            })
+            .collect()));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, busy| {
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, &mut input, 0., 360., busy, Language::Turkish);
+            input.hit(295., 149.)
+        };
+        assert!(!list.editable(edit));
+        assert_eq!(paint(&mut list, false), Action::None);
+        assert!(!list.reveal_edit(edit + 1));
+        assert!(list.reveal_edit(edit));
+        assert!(list.editable(edit));
+        assert_eq!(paint(&mut list, false), Action::Control(edit));
+        assert_eq!(paint(&mut list, true), Action::None);
+        list.key(NamedKey::PageUp);
+        assert!(!list.editable(edit));
+        list.data = None;
+        assert!(!list.reveal_edit(edit));
+        assert!(!list.editable(edit));
     }
 
     #[test]

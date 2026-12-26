@@ -145,6 +145,13 @@ Wi-Fi → Saved networks → Options modifies the stored network policy.
 Reconnect to use changed link settings. Network → VPN can change
 actual routing.
 
+Run `python3 check-native-wayland.py bin profile-ip --address-editor`
+for the IPv4 and DNS editors. The test uses private NetworkManager
+fixtures and checks the exact changed properties. Look for disabled
+Save on invalid inputs and no Edit buttons for unsupported combinations.
+Changing to automatic clears the corresponding manual values. Live
+saves affect the stored profile, with no automatic reconnection.
+
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,
 a separate proxy directory and synthetic interface data. It exercises

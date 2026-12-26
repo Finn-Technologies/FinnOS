@@ -12,6 +12,15 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Edit
+IPv4 address
+Subnet mask
+DNS servers
+Enter a valid IPv4 address.
+Enter a valid gateway.
+Enter valid DNS servers.
+Enter valid search domains.
+Set DNS to Automatic before disabling IPv4.
 Saved networks
 Saved network
 No saved networks
@@ -209,6 +218,12 @@ NATIVE = {
     "Keep current": ("Beibehalten", "Mevcut"),
     "Unchanged": ("Unverändert", "Değişmedi"),
     "IPv4 gateway": ("IPv4-Gateway", "IPv4 ağ geçidi"),
+    "Enter a subnet mask or a prefix from 1 to 32.": ("Subnetzmaske oder Präfix von 1 bis 32 eingeben.", "Alt ağ maskesi veya 1 ile 32 arasında bir ön ek girin."),
+    "Use DNS supplied by the network.": ("Vom Netzwerk bereitgestellte DNS-Server verwenden.", "Ağın sağladığı DNS sunucularını kullanın."),
+    "Get the IPv4 address automatically.": ("IPv4-Adresse automatisch beziehen.", "IPv4 adresini otomatik olarak alın."),
+    "This profile will not use IPv4.": ("Dieses Profil verwendet kein IPv4.", "Bu profil IPv4 kullanmaz."),
+    "This clears saved DNS servers and search domains.": ("Gespeicherte DNS-Server und Suchdomains werden gelöscht.", "Kayıtlı DNS sunucuları ve arama alan adları silinir."),
+    "This clears the saved address and gateway.": ("Gespeicherte Adresse und Gateway werden gelöscht.", "Kayıtlı adres ve ağ geçidi silinir."),
     "IPv6 gateway": ("IPv6-Gateway", "IPv6 ağ geçidi"),
     "IPv6 DNS": ("IPv6-DNS", "IPv6 DNS"),
     "Automatic MTU": ("Automatische MTU", "Otomatik MTU"),

@@ -8,8 +8,8 @@ use crate::{
     network::terse,
     probe,
 };
-pub(super) use link::Editor;
 pub use link::Link;
+pub(super) use link::{address, Editor};
 const FIELDS: &str = concat!(
     "connection.id,connection.type,connection.uuid,connection.autoconnect,",
     "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search,ipv4.ignore-auto-dns,",
@@ -66,6 +66,7 @@ pub(super) fn snapshot() -> Snapshot {
     let data = profile::query(&profile.uuid, FIELDS, UNAVAILABLE)?;
     let mut rows = profile.rows(&data)?;
     if let Some(device) = hardware::read(&profile)? {
+        address::controls(&mut rows);
         rows.extend(device);
     } else {
         // Keep the profile visible, but don't edit it without a
@@ -174,7 +175,11 @@ impl Profile {
             "DNS",
             "IP4.DNS",
             Some(("Configured DNS", get("ipv4.dns"))),
-            dns_mode.into(),
+            if get("ipv4.method") == "disabled" {
+                "Disabled".into()
+            } else {
+                dns_mode.into()
+            },
         );
         group(
             "Search domains",

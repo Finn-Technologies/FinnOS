@@ -9,6 +9,7 @@ use crate::{
     i18n::Language,
     proxy,
 };
+use active::address;
 pub use active::Link;
 use finn_native::{
     tokens::*,
@@ -53,6 +54,16 @@ pub fn links(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Langua
 enum Editor {
     Saved(options::Editor),
     Active(Box<active::Editor>),
+    Address(Box<address::Editor>),
+}
+
+impl Editor {
+    fn target(&self) -> usize {
+        match self {
+            Self::Address(editor) => editor.id,
+            _ => options::OPEN,
+        }
+    }
 }
 
 pub struct Panel {
@@ -61,7 +72,7 @@ pub struct Panel {
     pub list: List,
     previous: Option<Box<Panel>>,
     editor: Option<Editor>,
-    restore_options: bool,
+    restore_options: Option<usize>,
     pending_tunnel: Option<String>,
 }
 
@@ -105,7 +116,7 @@ impl Panel {
             list,
             previous: None,
             editor: None,
-            restore_options: false,
+            restore_options: None,
             pending_tunnel: None,
         })
     }
@@ -129,7 +140,7 @@ impl Panel {
                 list,
                 previous: None,
                 editor: None,
-                restore_options: false,
+                restore_options: None,
                 pending_tunnel: None,
             },
         );
@@ -142,7 +153,7 @@ impl Panel {
     }
 
     pub fn handles(&self, id: usize) -> bool {
-        id == options::OPEN || self.editor.is_some()
+        matches!(id, options::OPEN | address::DNS | address::IPV4) || self.editor.is_some()
     }
 
     pub fn request_vpn(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
@@ -155,9 +166,12 @@ impl Panel {
     }
 
     pub fn key(&mut self, key: NamedKey, i: &mut Input) -> Option<usize> {
-        self.editor.as_ref()?;
+        let editor = self.editor.as_ref()?;
         match key {
-            NamedKey::Space => options::Editor::space(i),
+            NamedKey::Space => match editor {
+                Editor::Address(editor) => editor.space(i),
+                _ => options::Editor::space(i),
+            },
             NamedKey::F5 => Some(crate::details::REFRESH),
             _ => None,
         }
@@ -170,31 +184,43 @@ impl Panel {
     pub fn field(&mut self, id: usize) -> Option<&mut crate::search::Search> {
         match self.editor.as_mut()? {
             Editor::Active(editor) => editor.field(id),
+            Editor::Address(editor) => editor.field(id),
             Editor::Saved(_) => None,
         }
     }
 
     pub fn navigate(&self, key: NamedKey, i: &mut Input) -> bool {
-        self.editing() && options::Editor::key(key, i)
+        match &self.editor {
+            Some(Editor::Address(editor)) => editor.navigate(key, i),
+            Some(_) => options::Editor::key(key, i),
+            None => false,
+        }
     }
 
     pub fn edit(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
         if let Some(editor) = &mut self.editor {
             if options::Editor::cancel(id) || id == crate::details::REFRESH {
+                let target = editor.target();
                 self.editor = None;
                 if id == crate::details::REFRESH {
                     self.list.refresh();
-                    self.restore_options = true;
+                    self.restore_options = Some(target);
                 }
-                i.focus = Action::Control(options::OPEN);
+                i.focus = Action::Control(target);
                 return None;
             }
             return match editor {
                 Editor::Saved(saved) => saved.activate(id),
                 Editor::Active(active) => active.activate(id, i),
+                Editor::Address(editor) => editor.activate(id, i),
             };
         }
-        if id == options::OPEN {
+        if self.list.editable(id) {
+            if let Some(Cell::Link(link)) = self.list.first_detail() {
+                self.editor = Some(Editor::Address(Box::new(address::Editor::new(link, id)?)));
+                i.focus = Action::None;
+            }
+        } else if id == options::OPEN {
             self.editor = Some(match self.list.first_detail()? {
                 Cell::Saved(profile) => Editor::Saved(options::Editor::new(profile)),
                 Cell::Link(link) => Editor::Active(Box::new(active::Editor::new(link))),
@@ -211,6 +237,7 @@ impl Panel {
             return;
         }
         if let Some(editor) = self.editor.take() {
+            self.restore_options = Some(editor.target());
             if let (true, Editor::Saved(editor), Some(parent)) =
                 (confirmed, editor, &mut self.previous)
             {
@@ -227,7 +254,6 @@ impl Panel {
                 );
             }
             self.list.refresh();
-            self.restore_options = true;
         }
     }
 
@@ -244,6 +270,7 @@ impl Panel {
             match editor {
                 Editor::Saved(saved) => saved.paint(f, i, left, width, busy, labels),
                 Editor::Active(active) => active.paint(f, i, left, width, busy, labels),
+                Editor::Address(editor) => editor.paint(f, i, left, width, busy, labels),
             }
             return;
         }
@@ -253,13 +280,15 @@ impl Panel {
         );
         self.list
             .set_extra(editable.then_some((options::OPEN, "Options")));
-        if !self.list.pending()
-            && std::mem::take(&mut self.restore_options)
-            && editable
-            && !busy
-            && i.focus == Action::None
-        {
-            i.focus = Action::Control(options::OPEN);
+        if !self.list.pending() && !busy {
+            if let Some(target) = self.restore_options.take() {
+                if editable
+                    && i.focus == Action::None
+                    && (target == options::OPEN || self.list.reveal_edit(target))
+                {
+                    i.focus = Action::Control(target);
+                }
+            }
         }
         self.list.paint(f, i, left, width, busy, labels);
         if !busy {

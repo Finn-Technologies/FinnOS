@@ -7,6 +7,8 @@ use std::borrow::Cow;
 pub enum Cell {
     Literal(String),
     Label(&'static str),
+    #[cfg(feature = "sdk-preferences")]
+    Editable(&'static str, usize),
     Format(&'static str, String),
     Percent(u32),
     Measures(&'static str, Vec<f64>),
@@ -48,6 +50,8 @@ impl Cell {
         match self {
             Self::Literal(value) => Cow::Borrowed(value),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Editable(key, _) => Cow::Borrowed(lang.text(key)),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
             Self::Percent(level) => Cow::Owned(lang.percent(level)),
             Self::Bluetooth(device) if device.connected && device.paired => {

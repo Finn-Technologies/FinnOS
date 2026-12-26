@@ -1,5 +1,6 @@
 //! Edit only the saved profile of the selected link. The running
 //! interface stays up, including when the user saves a different MTU.
+pub mod address;
 use super::{profile, Profile};
 use crate::details::Cell;
 use std::collections::BTreeMap;
@@ -126,9 +127,11 @@ impl Link {
             "uuid",
             self.profile.uuid.as_str(),
         ];
-        for key in [AUTO, size, policy] {
-            let value = next.stored[key].as_str();
-            if self.stored[key] != value {
+        for key in [AUTO, size, policy].into_iter().chain(address::KEYS) {
+            let Some(value) = next.stored.get(key).map(String::as_str) else {
+                continue;
+            };
+            if self.stored.get(key).map(String::as_str) != Some(value) {
                 args.extend([
                     key,
                     if key == size && value == "auto" {
@@ -144,6 +147,18 @@ impl Link {
 
     fn save(&self, next: Self) -> Result<(), &'static str> {
         profile::confirm(self, &next, self.changes(&next), Self::reread)
+    }
+
+    fn submit(&self, next: Self) -> Option<Receiver<Result<(), String>>> {
+        if next == *self {
+            return None;
+        }
+        let original = self.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(original.save(next).map_err(str::to_owned));
+        });
+        Some(rx)
     }
 }
 
@@ -202,18 +217,7 @@ impl Editor {
     pub fn activate(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
         match id {
             options::AUTO => self.automatic = !self.automatic,
-            options::SAVE => {
-                let next = self.draft().ok()?;
-                if next == self.link {
-                    return None;
-                }
-                let original = self.link.clone();
-                let (tx, rx) = mpsc::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(original.save(next).map_err(str::to_owned));
-                });
-                return Some(rx);
-            }
+            options::SAVE => return self.link.submit(self.draft().ok()?),
             n if (CLEAR..CLEAR + 2).contains(&n) => {
                 self.fields[n - CLEAR].clear();
                 i.focus = Action::Control(SIZE + n - CLEAR);
@@ -316,7 +320,7 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
-    fn link(wired: bool) -> Link {
+    pub(super) fn link(wired: bool) -> Link {
         let (kind, [size, policy]) = if wired {
             ("802-3-ethernet", WIRED)
         } else {

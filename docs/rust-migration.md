@@ -729,6 +729,46 @@ Check any warning before retrying. The running interface stays up.
 Reconnect to use the new link parameters. Use full Settings if an
 administrator prompt or immediate reactivation is required.
 
+**Network → Details → IPv4 or DNS → Edit** opens the saved values
+for the selected profile, even when Details shows a live DHCP lease.
+Use Automatic for DHCP, Manual for one address with a subnet mask
+or prefix length from 1 to 32 and an optional gateway, or Disabled to
+turn off IPv4 for that profile. Set DNS to Automatic before disabling
+IPv4. The DNS form accepts one or more IPv4 servers and optional
+search domains in order, separated by commas or spaces. Automatic
+clears the saved DNS entries and allows network-supplied values.
+Reconnect to use changed settings.
+
+Each form changes only its own fields. They use the same UUID, device
+and readback checks as Options. Multi-address and mixed DHCP and
+static configurations stay read-only in the affected form. The same
+applies to route-only domains, unsupported resolver formats and values
+too long for the fields. Use full Settings for advanced profiles. Only
+the first IPv4 and DNS rows offer their respective controls. Paging
+away hides those controls. A refresh after saving follows the edited
+row even when the number of live addresses changes.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/profile-ip --address-editor`
+to exercise these forms in an isolated home. The simulated client checks
+UUID, method and property arguments for manual IPv4, custom DNS, automatic
+DNS, disabling IPv4 and returning to DHCP. It also checks malformed
+subnet masks and DNS input, cancel, keyboard selection and a concurrent
+profile change. The form must appear before typing into newly revealed
+fields.
+
+The German 1× and Turkish 2× reviews produced 66 matching x86_64 and
+emulated ARM64 frame pairs. All four runs and the extracted x86_64
+bundle recorded the same 62 commands. Separate 360×480 Sway runs
+with real NetworkManager 1.52.1 clients used a private service. Each
+architecture recorded 56 requests for Ethernet and 56 for Wi-Fi.
+The 39 paired frames matched, including a noncontiguous mask, custom
+servers, cleared search domains and returning to DHCP. On an installed
+test network, verify applied leases, routing, name resolution and
+policy prompts. These checks never reconnect a device.
+The 120-frame German network panel regression also matched. With these
+clients, offscreen Qt completed live scaling and delivered a fresh frame
+after 12 paired disconnects on x86_64 and eight on emulated ARM64.
+
 **Network → VPN** uses `finn-vpn list` to show VPN and WireGuard
 profiles. The integrated client checks NetworkManager's UUID, type,
 name, activity and connection state. A stable, unique match offers
@@ -1380,7 +1420,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU and MAC settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
