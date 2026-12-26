@@ -931,6 +931,46 @@ the new values. Older tools may return just the profile. Missing
 readings and zero speed or MTU show as **Not reported**. Link speed
 uses the rate from NetworkManager. It does not measure throughput.
 
+**Network → Details → Wi-Fi interfaces** opens the per-device switches
+from the Qt Interfaces section. This list also works when there is no
+active profile. Each switch controls NetworkManager management of one
+adapter. The Wi-Fi page still has the radio switch. The name, MAC
+address and link state identify the device. A managed interface can be
+disconnected. Missing identity, conflicting readings, a connection in
+progress or a changing device state leave the row read-only.
+
+Click a switch or use Tab and Space to review the change. Cancel has
+initial focus. Escape returns to the list. F5 discards the review and
+reads the service again. Stopping management can drop the current
+connection. Starting it can trigger scans and automatic connection to
+a saved network. Use full Settings if administrator approval is needed.
+
+The integrated preview reads the device list between two checks of the
+NetworkManager bus owner. Confirming repeats the check and compares the
+device object, name, address, state and active connection. A separate
+property read verifies the Wi-Fi type, interface, management flag,
+state and active object. The signed-in user requests just the device's
+`Managed` property on the same bus owner, with interactive authorization
+disabled. A successful request requires matching readback. A concurrent
+change between the check and request is still possible. On a warning,
+refresh before trying again. Settings never retries a change automatically.
+
+Use `python3 tests/check-native-wayland.py BIN_DIR build/interfaces --wifi-interfaces`
+to exercise the switches with private commands and an absent system bus.
+The review covers cancellation, an in-progress connection, device and
+service replacement, a changed active connection, a wrong device type,
+denied writes, stale readback, a reordered list and a fresh overview on
+return. The reference was the original Qt 6.8.2 Network Details page
+rendered offscreen with Ethernet, managed Wi-Fi and unmanaged Wi-Fi rows.
+
+On x86_64 and emulated AArch64 the German light and Turkish dark
+reviews produced 76 matching pairs of frames and identical command
+logs. A separate 360 × 480 run used real nmcli 1.52.1 and busctl
+clients against a simulated NetworkManager on isolated buses. The 24
+frame pairs matched. Only the two reviewed Wi-Fi adapters received
+property writes. Ethernet stayed managed. Real radio transitions,
+authorization policy and reconnection still need installed testing.
+
 **Network → Details → Options** edits the saved Ethernet or Wi-Fi
 profile. Change automatic connection, enter an MTU from 576 to 9000
 or clear it for automatic sizing. Choose Keep current, Random or Stable
@@ -1828,7 +1868,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

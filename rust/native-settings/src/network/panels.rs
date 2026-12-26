@@ -2,6 +2,7 @@
 mod active;
 mod adapters;
 mod forget;
+mod interfaces;
 mod manager;
 mod options;
 mod profile;
@@ -20,6 +21,7 @@ use finn_native::{
     window::{Action, Input, NamedKey},
     Area, Frame,
 };
+pub use interfaces::Interface;
 pub use options::Profile;
 use std::sync::mpsc::Receiver;
 pub use vpn::{Import, Tunnel, IMPORT};
@@ -29,6 +31,7 @@ pub const VPN: usize = DETAILS + 1;
 pub const BACK: usize = VPN + 1;
 pub const SAVED: usize = BACK + 1;
 pub const ADAPTERS: usize = SAVED + 1;
+const INTERFACES: usize = ADAPTERS + 1;
 
 pub fn saved_link(f: &mut Frame, i: &mut Input, left: f32, width: f32, labels: Language) {
     i.button(
@@ -61,15 +64,22 @@ enum Editor {
     Forget(Box<forget::Review>),
     Active(Box<active::Editor>),
     Address(Box<address::Editor>),
+    Interface(usize, Box<Interface>),
 }
 
 impl Editor {
     fn target(&self) -> usize {
         match self {
             Self::Address(editor) => editor.id,
+            Self::Interface(id, _) => *id,
             _ => options::OPEN,
         }
     }
+}
+
+enum Refresh {
+    Profile(String),
+    Interfaces,
 }
 
 pub struct Panel {
@@ -80,7 +90,7 @@ pub struct Panel {
     editor: Option<Editor>,
     restore_options: Option<usize>,
     pending_connection: Option<String>,
-    refresh_back: Option<String>,
+    refresh_back: Option<Refresh>,
 }
 
 impl Panel {
@@ -93,6 +103,15 @@ impl Panel {
                     loading: "Reading saved networks…",
                     empty: "No saved networks",
                     more: crate::wifi::SOURCE.more,
+                },
+            ),
+            INTERFACES => (
+                "Wi-Fi management",
+                Source {
+                    read: Reader::Rows(interfaces::rows),
+                    loading: "Reading Wi-Fi status…",
+                    empty: "No Wi-Fi adapter reported",
+                    more: super::SOURCE.more,
                 },
             ),
             DETAILS => (
@@ -130,6 +149,11 @@ impl Panel {
     }
 
     pub fn open_item(&mut self, id: usize) -> bool {
+        if id == INTERFACES && self.entry == DETAILS && self.list.footer_available() {
+            let previous = std::mem::replace(self, Self::open(INTERFACES).unwrap());
+            self.previous = Some(Box::new(previous));
+            return true;
+        }
         let (title, query): (_, crate::details::Query) = if id == ADAPTERS && self.list.editable(id)
         {
             let Some(Cell::Saved(p)) = self.list.first_detail() else {
@@ -170,25 +194,32 @@ impl Panel {
         true
     }
 
-    pub fn back(&mut self, input: &mut Input, wifi: Option<&mut List>) -> Option<Self> {
+    pub fn back(&mut self, input: &mut Input, overview: Option<&mut List>) -> Option<Self> {
         let mut previous = self.previous.take().map(|panel| *panel);
         input.focus = Action::Control(self.entry);
         // Re-read suspended pages on return after any link request. An
         // active profile may have moved to a different page of the list.
-        if let Some(uuid) = self.refresh_back.take() {
+        if let Some(refresh) = self.refresh_back.take() {
             match &mut previous {
                 Some(parent) => {
                     input.focus = Action::None;
-                    if parent.entry == SAVED {
-                        parent.list.refresh_connection(uuid.clone());
-                    } else {
-                        parent.list.refresh();
-                        parent.restore_options = Some(ADAPTERS);
+                    match &refresh {
+                        Refresh::Profile(uuid) if parent.entry == SAVED => {
+                            parent.list.refresh_connection(uuid.clone())
+                        }
+                        Refresh::Profile(_) => {
+                            parent.list.refresh();
+                            parent.restore_options = Some(ADAPTERS);
+                        }
+                        Refresh::Interfaces => {
+                            parent.list.refresh();
+                            parent.restore_options = Some(INTERFACES);
+                        }
                     }
-                    parent.refresh_back = Some(uuid);
+                    parent.refresh_back = Some(refresh);
                 }
                 None => {
-                    if let Some(page) = wifi {
+                    if let Some(page) = overview {
                         page.refresh();
                     }
                 }
@@ -198,7 +229,9 @@ impl Panel {
     }
 
     pub fn handles(&self, id: usize) -> bool {
-        matches!(id, options::OPEN | address::DNS | address::IPV4) || self.editor.is_some()
+        matches!(id, options::OPEN | address::DNS | address::IPV4)
+            || self.editor.is_some()
+            || self.list.interface(id).is_some()
     }
 
     pub fn can_import(&self) -> bool {
@@ -216,7 +249,7 @@ impl Panel {
             }
             (ADAPTERS, Cell::Binding(b)) => {
                 self.pending_connection = Some(b.key().to_owned());
-                self.refresh_back = Some(b.uuid().to_owned());
+                self.refresh_back = Some(Refresh::Profile(b.uuid().to_owned()));
                 Some(b.as_ref().clone().start())
             }
             _ => None,
@@ -255,7 +288,7 @@ impl Panel {
         match self.editor.as_mut()? {
             Editor::Active(editor) => editor.field(id),
             Editor::Address(editor) => editor.field(id),
-            Editor::Saved(_) | Editor::Forget(_) => None,
+            Editor::Saved(_) | Editor::Forget(_) | Editor::Interface(_, _) => None,
         }
     }
 
@@ -277,6 +310,12 @@ impl Panel {
                 }
             }
             if options::Editor::cancel(id) || id == crate::details::REFRESH {
+                if let (crate::details::REFRESH, Editor::Interface(_, device)) = (id, &*editor) {
+                    self.list.refresh_connection(device.key());
+                    self.editor = None;
+                    i.focus = Action::None;
+                    return None;
+                }
                 let target = editor.target();
                 self.editor = None;
                 if id == crate::details::REFRESH {
@@ -295,12 +334,20 @@ impl Panel {
                 }
                 Editor::Forget(review) if id == forget::CONFIRM => review.confirm(),
                 Editor::Forget(_) => None,
+                Editor::Interface(_, device) if id == options::SAVE => {
+                    self.refresh_back = Some(Refresh::Interfaces);
+                    Some(device.start())
+                }
+                Editor::Interface(_, _) => None,
                 Editor::Saved(saved) => saved.activate(id),
                 Editor::Active(active) => active.activate(id, i),
                 Editor::Address(editor) => editor.activate(id, i),
             };
         }
-        if self.list.editable(id) {
+        if let Some(device) = self.list.interface(id) {
+            self.editor = Some(Editor::Interface(id, Box::new(device.clone())));
+            i.focus = Action::Control(options::CANCEL);
+        } else if self.list.editable(id) {
             if let Some(Cell::Link(link)) = self.list.first_detail() {
                 self.editor = Some(Editor::Address(Box::new(address::Editor::new(link, id)?)));
                 i.focus = Action::None;
@@ -322,6 +369,10 @@ impl Panel {
             return;
         }
         if let Some(editor) = self.editor.take() {
+            if let Editor::Interface(_, device) = &editor {
+                self.list.refresh_connection(device.key());
+                return;
+            }
             if let Editor::Forget(review) = &editor {
                 // A timeout can follow a completed action. Always return to
                 // a new listing. Never re-enable an old confirmation.
@@ -329,7 +380,7 @@ impl Panel {
                     *self = *parent;
                     let id = review.profile.uuid().to_owned();
                     self.list.refresh_connection(id.clone());
-                    self.refresh_back = Some(id);
+                    self.refresh_back = Some(Refresh::Profile(id));
                 } else {
                     self.list.refresh();
                 }
@@ -366,6 +417,13 @@ impl Panel {
     ) {
         if let Some(editor) = &mut self.editor {
             match editor {
+                Editor::Interface(_, device) => device.paint(
+                    f,
+                    i,
+                    Area(left + SP_3, 64., width - SP_6, 372.),
+                    busy,
+                    labels,
+                ),
                 Editor::Forget(review) => review.paint(
                     f,
                     i,
@@ -404,6 +462,8 @@ impl Panel {
             {
                 let available = if target == IMPORT {
                     self.can_import()
+                } else if target == INTERFACES {
+                    self.entry == DETAILS && self.list.footer_available()
                 } else {
                     editable && (target == options::OPEN || self.list.reveal_edit(target))
                 };
@@ -418,17 +478,30 @@ impl Panel {
             // Keep the destination clear when both buttons are visible.
             let back = match self.entry {
                 SAVED => "Back to Wi-Fi",
+                INTERFACES => "Back to Network Details",
                 ADAPTERS => "Back to saved network",
                 DETAILS | VPN => "Back to Network",
                 _ => "Back to saved networks",
             };
+            let w = width - SP_6;
+            let interfaces = self.entry == DETAILS && self.list.footer_available();
+            let part = if interfaces { (w - SP_2) / 2. } else { w };
             i.button(
                 f,
-                Area(left + SP_3, 400., width - SP_6, 36.),
+                Area(left + SP_3, 400., part, 36.),
                 BACK,
                 labels.text(back),
                 false,
             );
+            if interfaces {
+                i.button(
+                    f,
+                    Area(left + SP_3 + part + SP_2, 400., part, 36.),
+                    INTERFACES,
+                    labels.text("Wi-Fi interfaces"),
+                    false,
+                );
+            }
         }
     }
 }

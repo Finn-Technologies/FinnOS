@@ -184,6 +184,16 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub fn interface(&self, id: usize) -> Option<&crate::network::Interface> {
+        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < PAGE)?;
+        let rows = self.data.as_ref()?.as_ref().ok()?;
+        match &rows.get(self.offset + n)?.detail {
+            Cell::Interface(device) => Some(device),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn first_detail(&self) -> Option<&Cell> {
         Some(&self.data.as_ref()?.as_ref().ok()?.first()?.detail)
     }
@@ -346,6 +356,10 @@ impl List {
                 #[cfg(feature = "sdk-preferences")]
                 if let Cell::SavedStatus(id, _) = &row.state {
                     return id == address;
+                }
+                #[cfg(feature = "sdk-preferences")]
+                if let Cell::Interface(device) = &row.detail {
+                    return device.key() == *address;
                 }
                 self.device_action(row)
                     .is_some_and(|(key, _, _)| key == address)
@@ -549,6 +563,22 @@ impl List {
                     let y = top + 60. * slot as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
+                    #[cfg(feature = "sdk-preferences")]
+                    if let Cell::Interface(device) = &row.detail {
+                        let id = FIRST_ITEM + n;
+                        if !busy
+                            && i.focus == Action::None
+                            && self
+                                .restore_device
+                                .as_ref()
+                                .is_some_and(|key| *key == device.key())
+                        {
+                            i.focus = Action::Control(id);
+                        }
+                        i.switch(f, area, id, "", device.managed, !busy);
+                        draw(f, &row.visible(labels), Area(x, y, w - 62., 54.));
+                        continue;
+                    }
                     if matches!(self.source.read, Reader::Radio(Kind::Wifi))
                         && row.state == Cell::Label("Connected")
                     {

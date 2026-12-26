@@ -36,22 +36,8 @@ fn mac(value: &str, wireless: bool) -> Result<String, &'static str> {
     match text {
         "" | "preserve" | "random" | "stable" | "permanent" => Ok(text.to_owned()),
         "stable-ssid" if wireless => Ok(text.to_owned()),
-        _ => {
-            let bytes = text
-                .split(':')
-                .map(|part| {
-                    if part.len() != 2 || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err(BAD_MAC);
-                    }
-                    u8::from_str_radix(part, 16).map_err(|_| BAD_MAC)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if bytes.len() != 6 || bytes[0] & 1 != 0 || bytes == [0; 6] {
-                Err(BAD_MAC)
-            } else {
-                Ok(text.to_ascii_uppercase())
-            }
-        }
+        _ if profile::hardware_address(text) => Ok(text.to_ascii_uppercase()),
+        _ => Err(BAD_MAC),
     }
 }
 

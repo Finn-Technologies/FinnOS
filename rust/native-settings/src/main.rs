@@ -921,7 +921,7 @@ impl Client for Settings {
                 match id {
                     network::BACK | navigation::BACK => {
                         self.error = None;
-                        self.network = panel.back(i, self.lists[WIFI].as_mut());
+                        self.network = panel.back(i, self.lists[self.page].as_mut());
                         return;
                     }
                     navigation::FORWARD
@@ -1445,6 +1445,14 @@ impl Client for Settings {
         }
         if matches!(self.page, WIFI | BLUETOOTH | NETWORK) && !self.menu && self.pending.is_none() {
             if let (Key::Named(NamedKey::Space), Action::Control(id)) = (key, i.focus) {
+                #[cfg(feature = "sdk-preferences")]
+                if self
+                    .network
+                    .as_ref()
+                    .is_some_and(|p| !p.editing() && p.list.interface(id).is_some())
+                {
+                    return self.activate(id, i);
+                }
                 if details::is_radio_target(id) {
                     return self.activate(id, i);
                 }

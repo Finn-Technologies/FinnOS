@@ -77,6 +77,24 @@ pub fn parse(text: &str) -> Result<BTreeMap<&str, &str>, &'static str> {
     Ok(fields)
 }
 
+pub fn hardware_address(value: &str) -> bool {
+    let mut bytes = [0u8; 6];
+    let mut parts = value.split(':');
+    for byte in &mut bytes {
+        let Some(part) = parts
+            .next()
+            .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            return false;
+        };
+        let Ok(value) = u8::from_str_radix(part, 16) else {
+            return false;
+        };
+        *byte = value;
+    }
+    parts.next().is_none() && bytes[0] & 1 == 0 && bytes != [0; 6]
+}
+
 pub fn mac_policy(value: &str) -> crate::details::Cell {
     match value {
         "" => "Default".into(),

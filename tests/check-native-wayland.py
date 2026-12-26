@@ -2931,7 +2931,96 @@ esac
     print("Verified inactive-only Trash, cancellation, replacement, denial, readback and recovery metadata")
 
 
-def network_panels(client, desktop, env, root, helper, pause, changed, imports=False, forget=False):
+def install_interface_fixture(commands, private, root):
+    """Private NetworkManager replies. No command contacts a system service."""
+    private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/absent"
+    tool = commands / "interface-service"
+    tool.write_text(r"""#!/bin/sh
+set -eu
+test "$DBUS_SYSTEM_BUS_ADDRESS" = "unix:path=$HOME/absent"
+mode=$(cat "$HOME/network-mode")
+log="$HOME/network-actions"
+service=org.freedesktop.NetworkManager
+base=/org/freedesktop/NetworkManager
+dev=$base/Devices
+active=$base/ActiveConnection/5
+id=ce253b94-06d3-48ba-9cac-6714cd596ef4
+report() {
+    cat <<END
+GENERAL.DEVICE:wifi$1
+GENERAL.TYPE:wifi
+GENERAL.DBUS-PATH:$dev/$2
+GENERAL.NM-MANAGED:$3
+GENERAL.STATE:$4
+GENERAL.CON-UUID:$5
+GENERAL.CON-PATH:$6
+GENERAL.HWADDR:02:00:00:00:00:0$1
+
+END
+}
+if test "$1" = inventory; then
+    echo interfaces >>"$log"
+    if test "$mode" = missing; then exit 1; fi
+    if test "$mode" = empty; then exit 0; fi
+    if test "$mode" = duplicate; then report 0 8 yes 30 "" ""; fi
+    if ! test -f "$HOME/stopped"; then
+        path=1
+        if test "$mode" = replaced; then path=9; fi
+        report 0 "$path" yes 100 "$id" "$active"
+    fi
+    if test -f "$HOME/managed"; then
+        report 1 2 yes 30 "" ""
+    else
+        report 1 2 no 10 "" ""
+    fi
+    report 2 3 yes 50 "" ""
+    report 3 4 no 10 "" ""
+    report 4 5 yes 30 "" ""
+    if test -f "$HOME/stopped"; then report 0 1 no 10 "" ""; fi
+    exit 0
+fi
+test "$LC_ALL" = C
+test "$1 $2 $3 $4" = "--system --no-pager --allow-interactive-authorization=no --timeout=5s"
+shift 4
+case "$*" in
+    "call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s $service")
+        echo owner >>"$log"
+        if test "$mode" = restarted; then echo 's ":1.23"'; else echo 's ":1.12"'; fi ;;
+    "get-property :1.12 $dev/1 $service.Device DeviceType Interface Managed State ActiveConnection")
+        echo inspect0 >>"$log"
+        type=2
+        if test "$mode" = wrongtype; then type=1; fi
+        if test "$mode" = switched; then active=$base/ActiveConnection/6; fi
+        printf '%s\n' "u $type" 's "wifi0"' 'b true' 'u 100' "o \"$active\"" ;;
+    "get-property :1.12 $dev/2 $service.Device DeviceType Interface Managed State ActiveConnection")
+        echo inspect1 >>"$log"
+        printf '%s\n' 'u 2' 's "wifi1"' 'b false' 'u 10' 'o "/"' ;;
+    "set-property :1.12 $dev/1 $service.Device Managed b false")
+        echo stop >>"$log"
+        if test "$mode" = denied; then exit 1; fi
+        if test "$mode" = stop; then touch "$HOME/stopped"; fi ;;
+    "set-property :1.12 $dev/2 $service.Device Managed b true")
+        echo manage >>"$log"
+        test "$mode" = manage
+        touch "$HOME/managed" ;;
+    "get-property :1.12 $dev/1 $service.Device DeviceType Interface Managed")
+        echo confirm0 >>"$log"
+        value=true
+        if test -f "$HOME/stopped"; then value=false; fi
+        printf '%s\n' 'u 2' 's "wifi0"' "b $value" ;;
+    "get-property :1.12 $dev/2 $service.Device DeviceType Interface Managed")
+        echo confirm1 >>"$log"
+        test -f "$HOME/managed"
+        printf '%s\n' 'u 2' 's "wifi1"' 'b true' ;;
+    *) echo unexpected >>"$log"; exit 1 ;;
+esac
+""")
+    tool.chmod(0o700)
+    (commands / "busctl").symlink_to(tool)
+
+
+def network_panels(client, desktop, env, root, helper, pause, changed, imports=False, forget=False,
+                   interfaces=False):
     """Use finn-vpn list and private nmcli fixtures for all reads and writes."""
     from PIL import Image, ImageStat
     if helper is not None and (not helper.is_file() or not os.access(helper, os.X_OK)):
@@ -2967,6 +3056,8 @@ imported=c33a78f4-c01a-4ef2-9296-501e21912539
 active=yes
 if test -e "$HOME/tunnel-off"; then active=no; fi
 case "$*" in
+    '-t -e no -m multiline -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.DBUS-PATH,GENERAL.NM-MANAGED,GENERAL.STATE,GENERAL.CON-UUID,GENERAL.CON-PATH,GENERAL.HWADDR device show')
+        exec "$HOME/network-bin/interface-service" inventory ;;
     '-t -f DEVICE device status')
         echo devices >>"$HOME/network-actions"
         echo review0 ;;
@@ -3225,7 +3316,7 @@ esac
                                 for n, y in enumerate((233, 293, 353, 413))))
         return ready
 
-    def step(name, action, reads="", state="normal", pages="", rows=1):
+    def step(name, action, reads="", state="normal", pages="", rows=1, clear_error=False):
         nonlocal previous
         mode.write_text(state)
         desktop.form_action(action)
@@ -3235,7 +3326,10 @@ esac
         pause(.35)
         result = presented(pages, rows)
         updated = changed(previous, (505, 225, 1027, 468), .15)
-        previous = desktop.still(name, lambda data: result(data) and updated(data))
+        # A fresh read can return identical rows after an error. Wait for
+        # the footer to clear in that case, even if focus has already moved.
+        previous = desktop.still(name, lambda data: result(data) and
+                                 (not form_error(data) if clear_error else updated(data)))
         if expected != log.read_text().splitlines() or keep != config.read_bytes():
             raise RuntimeError(f"Unexpected commands or preference writes on {name}")
         return previous
@@ -3244,6 +3338,70 @@ esac
         footer = rgb.crop((505, 505, 1027, 552))
         return any(r - max(g, b) > 65 for _, (r, g, b) in
                    footer.getcolors(footer.width * footer.height))
+
+    def manage_interfaces():
+        nonlocal previous
+        inventory = "owner interfaces owner"
+        first_switch = click(991, 258)
+        confirm = click(904, 584)
+
+        def review(name, action=first_switch):
+            nonlocal previous
+            desktop.form_action(action)
+            pause(.35)
+
+            def ready(data):
+                with Image.open(io.BytesIO(data)) as image:
+                    r, g, b = image.convert("RGB").getpixel((808, 581))
+                    return b - max(r, g) > 65
+            previous = desktop.still(name + "-check", ready)
+            if log.read_text().splitlines() != expected:
+                raise RuntimeError("Review issued an unexpected command")
+
+        step("interfaces", click(898, 584), inventory, pages="n", rows=4)
+        # The third interface is still changing state and has no switch.
+        desktop.form_action(click(991, 378))
+        pause(.35)
+        previous = desktop.still("interfaces-read-only", presented("n", 4))
+        review("initial")
+        step("cancel", key("Enter"), pages="n", rows=4)
+        review("keyboard", key("Space"))
+        step("escape", key("Escape"), pages="n", rows=4)
+        review("refresh", key("Enter"))
+        step("refresh", key("F5"), inventory, pages="n", rows=4)
+        for case, calls in [
+                ("replaced", inventory), ("restarted", inventory),
+                ("wrongtype", inventory + " inspect0"), ("switched", inventory + " inspect0"),
+                ("denied", inventory + " inspect0 owner stop"),
+                ("stale", inventory + " inspect0 owner stop confirm0")]:
+            review(case)
+            result = step(case, confirm, calls + " " + inventory, case, "n", 4)
+            if not form_error(result) or (root / "stopped").exists():
+                raise RuntimeError("Unexpected Wi-Fi management result for " + case)
+            step(case + "-refresh", key("F5"), inventory, pages="n", rows=4, clear_error=True)
+
+        review("stop")
+        desktop.form_action(key("Tab"))
+        result = step("stopped", key("Enter"),
+                      inventory + " inspect0 owner stop confirm0 owner " + inventory, "stop", "p", 1)
+        if form_error(result) or not (root / "stopped").exists():
+            raise RuntimeError("Could not confirm the selected interface was released")
+        step("updated", key("PageUp"), pages="n", rows=4)
+        review("manage")
+        result = step("managed", confirm,
+                      inventory + " inspect1 owner manage confirm1 owner " + inventory, "manage", "n", 4)
+        if form_error(result) or not (root / "managed").exists():
+            raise RuntimeError("Could not confirm the second interface is managed")
+        step("interfaces-invalid", key("F5"), inventory, "duplicate")
+        step("interfaces-empty", key("F5"), inventory, "empty")
+        step("interfaces-missing", key("F5"), "owner interfaces", "missing")
+        step("interfaces-back", key("Escape"), reads, pages="n", rows=4)
+        step("interfaces-overview", key("Escape"))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("Wi-Fi interface review did not close normally")
+        wait_until(lambda: not desktop.windows(), "Wi-Fi interface review still mapped")
+        (desktop.destination / "interface-commands.txt").write_text(log.read_text())
 
     def edit_addresses():
         nonlocal previous
@@ -3524,6 +3682,9 @@ esac
         (desktop.destination / "actions.txt").write_text(log.read_text())
         print("Verified Forget, cancellation, identity checks, authority failures and readback")
 
+    if interfaces:
+        install_interface_fixture(commands, private, root)
+
     if forget:
         private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/no-system-bus"
         bus = commands / "busctl"
@@ -3570,6 +3731,8 @@ esac
         previous = desktop.still("network", presented())
         reads = "active details hardware"
         first = step("details", click(577, 584), reads, pages="n", rows=4)
+        if interfaces:
+            return manage_interfaces()
         if helper is None:
             return edit_addresses()
         step("details-dns", key("PageDown"), pages="pn", rows=4)
@@ -4932,7 +5095,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False):
+           forget=False, interfaces=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4979,9 +5142,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                   accents, dark, pause, changed)
         if hostname:
             return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
-        if network or addresses or imports or forget:
+        if network or addresses or imports or forget or interfaces:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
-                                  imports or network, pause, changed, bool(imports), forget)
+                                  imports or network, pause, changed, bool(imports), forget, interfaces)
         if proxy:
             return proxy_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                 proxy, pause, changed)
@@ -5200,6 +5363,8 @@ if __name__ == "__main__":
                         help="check keyboard lighting with a private LED inventory")
     parser.add_argument("--wifi-scan", action="store_true",
                         help="test explicit Wi-Fi requests against a private command fixture")
+    parser.add_argument("--wifi-interfaces", action="store_true",
+                        help="review per-interface Wi-Fi management on a private command fixture")
     parser.add_argument("--forget-profile", action="store_true",
                         help="review Forget for an inactive Wi-Fi profile with a private nmcli fixture")
     parser.add_argument("--wifi-devices", action="store_true",
@@ -5228,7 +5393,7 @@ if __name__ == "__main__":
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
                      args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options,
-                     args.photo_sources, args.forget_profile))) > 1:
+                     args.photo_sources, args.forget_profile, args.wifi_interfaces))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -5249,4 +5414,4 @@ if __name__ == "__main__":
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
-                   args.wallpaper_options, args.photo_sources, args.forget_profile)
+                   args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces)

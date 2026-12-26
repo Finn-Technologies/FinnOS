@@ -25,6 +25,8 @@ pub enum Cell {
     #[cfg(feature = "sdk-preferences")]
     Binding(Box<crate::network::Binding>),
     #[cfg(feature = "sdk-preferences")]
+    Interface(Box<crate::network::Interface>),
+    #[cfg(feature = "sdk-preferences")]
     Link(Box<crate::network::Link>),
     #[cfg(feature = "sdk-preferences")]
     Tunnel(Box<crate::network::Tunnel>),
@@ -86,6 +88,8 @@ impl Cell {
             } else {
                 "Available"
             })),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Interface(device) => Cow::Borrowed(&device.mac),
             #[cfg(feature = "sdk-preferences")]
             Self::Link(link) => Cow::Borrowed(link.device()),
             #[cfg(feature = "sdk-preferences")]
