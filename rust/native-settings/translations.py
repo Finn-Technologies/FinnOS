@@ -87,6 +87,8 @@ Change
 Installed
 Ready
 Connected
+Connect
+Disconnect
 Offline
 AC Power
 Power source
@@ -390,6 +392,10 @@ NATIVE = {
     "unmanaged": ("Nicht verwaltet", "Yönetilmiyor"),
     "Bluetooth controller unavailable": ("Bluetooth-Adapter nicht verfügbar", "Bluetooth denetleyicisi kullanılamıyor"),
     "Bluetooth service unavailable": ("Bluetooth-Dienst nicht verfügbar", "Bluetooth servisi kullanılamıyor"),
+    "Checking Bluetooth connection…": ("Bluetooth-Verbindung wird geprüft…", "Bluetooth bağlantısı kontrol ediliyor…"),
+    "Device changed or unavailable. Check the list.": ("Gerät geändert oder nicht verfügbar. Liste prüfen.", "Aygıt değişti veya kullanılamıyor. Listeyi kontrol edin."),
+    "Connection change unconfirmed. Refresh to check.": ("Verbindung unbestätigt. Bitte aktualisieren.", "Değişiklik doğrulanmadı. Kontrol için yenileyin."),
+    "Could not change the Bluetooth connection.": ("Bluetooth-Verbindung konnte nicht geändert werden.", "Bluetooth bağlantısı değiştirilemedi."),
     "Default controller": ("Standardadapter", "Varsayılan denetleyici"),
     "Invalid Bluetooth device list": ("Ungültige Bluetooth-Geräteliste", "Geçersiz Bluetooth cihaz listesi"),
     "No Bluetooth controller reported": ("Kein Bluetooth-Adapter gemeldet", "Bluetooth denetleyicisi bildirilmedi"),

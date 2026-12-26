@@ -11,6 +11,7 @@ pub enum Cell {
     Percent(u32),
     Measures(&'static str, Vec<f64>),
     Joined(&'static str, Vec<Cell>),
+    Bluetooth(crate::bluetooth::Device),
 }
 
 impl From<String> for Cell {
@@ -32,6 +33,10 @@ impl Cell {
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             Self::Format(key, value) => Cow::Owned(lang.text(key).replace("%1", value)),
             Self::Percent(level) => Cow::Owned(lang.percent(level)),
+            Self::Bluetooth(device) if device.connected && device.paired => {
+                Cow::Owned(format!("{}  ·  {}", lang.text("Paired"), device.address))
+            }
+            Self::Bluetooth(device) => Cow::Borrowed(&device.address),
             Self::Measures(key, values) => {
                 let mut result = lang.text(key).to_owned();
                 for (n, value) in values.iter().enumerate() {

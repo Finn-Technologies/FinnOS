@@ -395,6 +395,126 @@ def radio_power(client, desktop, env, root, pause):
             wait_until(lambda: not desktop.windows(), f"{page} window leaked")
     (desktop.destination / "radio-commands.txt").write_text(log.read_text())
     print("Verified both radio switches, keyboard, rejection, missing changes, replacement and disabled targets")
+    bluetooth_devices(client, desktop, env, root, pause)
+
+
+def bluetooth_devices(client, desktop, env, root, pause):
+    """Use one private controller, duplicate aliases and an unpaired connection."""
+    from PIL import Image
+
+    directory = root / "blue"
+    directory.mkdir()
+    log = directory / "calls"
+    log.touch()
+    state = directory / "connected"
+    state.write_text("no")
+    mode = directory / "mode"
+    mode.write_text("normal")
+    helper = directory / "bluetoothctl"
+    helper.write_text(f"#!{sys.executable}\n" + r"""
+import pathlib, sys
+root = pathlib.Path(__file__).parent
+state = root / "connected"
+connected = state.read_text()
+mode = (root / "mode").read_text()
+target = "02:00:00:00:00:04"
+args = sys.argv[1:]
+with (root / "calls").open("a") as f:
+    print(" ".join(args), file=f)
+if args == ["show"]:
+    address = "02:00:00:00:01:00" if mode == "swapped" else "02:00:00:00:00:00"
+    print(f"Controller {address} (public)\n Alias: Test adapter\n Powered: yes")
+elif args == ["devices", "Paired"]:
+    for n in range(1, 5):
+        print(f"Device 02:00:00:00:00:0{n} Headphones")
+elif args == ["devices", "Connected"]:
+    print("Device 02:00:00:00:00:FF Unpaired")
+    if connected == "yes":
+        print(f"Device {target} Headphones")
+elif args == ["info", target]:
+    print(f"Device {target} (public)")
+    print("Alias: " + ("Replacement" if mode == "renamed" else "Headphones"))
+    print("Paired: " + ("no" if mode == "forgotten" else "yes"))
+    print("Blocked: " + ("yes" if mode == "blocked" else "no"))
+    print("Connected: " + ("yes" if mode == "external" else connected))
+elif args == ["disconnect" if connected == "yes" else "connect", target]:
+    if mode == "denied":
+        sys.exit(1)
+    if mode != "unchanged":
+        state.write_text("no" if connected == "yes" else "yes")
+    print("Connection successful")
+else:
+    sys.exit(2)
+""")
+    helper.chmod(0o700)
+    address = "02:00:00:00:00:04"
+    expected = []
+    expected_state = "no"
+
+    def calls():
+        return log.read_text().splitlines()
+
+    def verify():
+        reads = {"show", "devices Paired", "devices Connected", "info " + address}
+        writes = [line for line in calls() if line not in reads]
+        if writes != expected or state.read_text() != expected_state:
+            raise RuntimeError(f"Unexpected Bluetooth state or commands: {calls()}")
+
+    def visible(data, second=False, warning=False):
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+            notice = image.crop((505, 564, 860, 596)).convert("RGB")
+            red = any(r - max(g, b) > 60 for r, g, b in notice.getdata())
+
+        def ink(box):
+            lo, hi = frame.crop(box).getextrema()
+            return hi - lo > 80
+
+        return (red == warning and ink((511, 293, 711, 317))
+                and ink((510, 412, 711, 440)) != second
+                and ink((516, 479, 650, 506)) == second
+                and ink((886, 479, 1009, 506)))
+
+    button = click(965, 317)
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def step(name, action, second, warning=False, read=True):
+        before = calls().count("devices Connected")
+        desktop.form_action(action)
+        if read:
+            wait_until(lambda: calls().count("devices Connected") > before,
+                       f"Missing Bluetooth refresh during {name}")
+        desktop.still("device-" + name, lambda data: visible(data, second, warning))
+        verify()
+
+    with process([client, "--page=bluetooth"], dict(env, PATH=str(directory))) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.still("device-first", visible)
+        before = calls()
+        desktop.form_action(button)
+        pause(.4)
+        if calls() != before:
+            raise RuntimeError("An unpaired connection exposed an action")
+        step("second", key("PageDown"), True, read=False)
+        expected.append("connect " + address)
+        expected_state = "yes"
+        step("connect", button, False)
+        expected.append("disconnect " + address)
+        expected_state = "no"
+        step("disconnect", key("Space"), True)
+        for case in ("renamed", "forgotten", "blocked", "external", "denied", "unchanged", "swapped"):
+            mode.write_text(case)
+            if case in ("denied", "unchanged"):
+                expected.append("connect " + address)
+            step(case, button, True, warning=True)
+        mode.write_text("normal")
+        step("recovered", key("F5"), False)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Bluetooth Settings exited abnormally")
+    (desktop.destination / "device-commands.txt").write_text(log.read_text())
+    print("Verified Bluetooth pairing checks, controller identity, paging, keyboard and readback")
 
 
 def settings_routes(broker, client, desktop, env, root, pause, changed):

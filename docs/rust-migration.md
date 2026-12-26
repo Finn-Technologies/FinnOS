@@ -579,8 +579,23 @@ and cached networks. It passes `--rescan no`, never asks for credentials
 and keeps distinct security modes separate. Bluetooth reads the default
 controller with `bluetoothctl` and separately requests paired and connected
 devices. Unknown, off and unavailable states are distinct. Both pages use
-the same Refresh and paging controls as Display. Full Settings retains
-scanning, connection, pairing and saved-network changes.
+the same Refresh and paging controls as Display. Use full Settings for
+Bluetooth discovery and pairing, Wi-Fi scans and connection changes.
+
+On Bluetooth, choose Connect or Disconnect on a paired device. A
+connected device absent from the paired list stays read-only. The
+address on each row distinguishes identical names. After a change,
+keyboard focus follows that address even if the row moves to a different
+page. Disconnecting a keyboard or mouse may leave you without input.
+
+Before sending a command, Settings checks the address, alias, pairing
+and connection against `bluetoothctl info`. Connect also requires an
+explicit unblocked status. Settings rechecks the powered controller,
+allows up to 18 seconds for the command and then reads the lists again.
+The new state must appear on the same device and adapter. F5 clears a
+warning by reading the current state again. The checks and request are
+separate operations. Test hotplug, changes from another client and
+slow connections on a real radio before switching clients.
 
 With `sdk-preferences`, **Wi-Fi → Saved networks** lists known profiles
 even when the radio is off. Open uses the profile UUID, so profiles
@@ -621,15 +636,25 @@ the client PATH. It checks command arguments, readback, keyboard focus,
 service refusal, stale adapters, blocked radios and older tool output.
 Repeat with a fresh directory and `--dark --scale 2`.
 
+The same test exercises four identically named paired devices across
+two pages, an unpaired connection, renamed and forgotten devices,
+external changes and an unconfirmed request. German 1× and Turkish 2×
+runs produced 64 matching frame pairs on x86_64 and emulated ARM64.
+Separately, Sway runs used both architectures' real BlueZ 5.82 clients
+on private buses with simulated devices. One service fixture persisted
+the connected flag across queries. The other reported success without
+updating that flag, which produced the expected warning. All ten
+compact and wide frame pairs matched, including keyboard activation.
+
 The broker review supplies temporary command fixtures. Images named
 `fixture-*` show test data. The capture checks wait for the expected row
 and button counts as devices disappear and return. A change from the
 previous page can be an intermediate loading frame. This host lacks
 the radio helpers and devices.
 Check live services, hotplug, disabled radios and the full controls on a
-real system. Device helpers, including the existing network and volume
-queries, now have a three-second timeout per invocation and a 1 MiB
-output bound. The client drains output while the helper runs.
+real system. Device queries, including the existing network and volume
+reads, have a three-second timeout per invocation and a 1 MiB output
+bound. The client drains output while the helper runs.
 
 ### Display and Network
 
@@ -1234,7 +1259,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, saved Wi-Fi profiles, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles, network details, VPN profiles, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN changes, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

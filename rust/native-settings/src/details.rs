@@ -1,7 +1,7 @@
 //! Paginated lists. Each page owns its worker and snapshot.
 mod cell;
 use crate::i18n::Language;
-use crate::radio::{Kind, Power, Reading};
+use crate::radio::{Kind, Power, Reading, Request};
 pub use cell::Cell;
 use finn_native::{
     tokens::*,
@@ -18,6 +18,9 @@ pub const MORE: usize = 33;
 const TURN_ON: usize = 36;
 const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
+const CONNECT: usize = 300;
+const DISCONNECT: usize = CONNECT + PAGE;
+const END_DEVICE: usize = DISCONNECT + PAGE;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
 pub struct Stat {
@@ -95,7 +98,7 @@ impl Row {
 }
 
 pub fn is_radio_target(id: usize) -> bool {
-    matches!(id, TURN_ON | TURN_OFF)
+    matches!(id, TURN_ON | TURN_OFF) || (CONNECT..END_DEVICE).contains(&id)
 }
 
 #[cfg(feature = "sdk-preferences")]
@@ -141,6 +144,7 @@ pub struct List {
     power: Option<Power>,
     warning: Option<&'static str>,
     restore_switch: bool,
+    restore_device: Option<String>,
     restore_refresh: bool,
     offset: usize,
 }
@@ -176,6 +180,7 @@ impl List {
             power: None,
             warning: None,
             restore_switch: false,
+            restore_device: None,
             restore_refresh: false,
             offset: 0,
         }
@@ -193,7 +198,7 @@ impl List {
         self.start(None);
     }
 
-    fn start(&mut self, request: Option<Power>) {
+    fn start(&mut self, request: Option<Request>) {
         if self.pending.is_some() {
             return;
         }
@@ -203,7 +208,11 @@ impl List {
         self.summary = None;
         self.power = None;
         self.warning = None;
-        self.restore_switch = request.is_some();
+        self.restore_switch = matches!(request, Some(Request::Power(_)));
+        self.restore_device = match &request {
+            Some(Request::Device(_, peer)) => Some(peer.address.clone()),
+            _ => None,
+        };
         self.restore_refresh = false;
         self.offset = 0;
         #[cfg(feature = "sdk-preferences")]
@@ -257,6 +266,16 @@ impl List {
             Err(TryRecvError::Empty) => return false,
             Err(_) => Err("Could not finish reading this list"),
         });
+        if let (Some(address), Some(Ok(rows))) = (&self.restore_device, &self.data) {
+            // Connected rows sort first. Keep the same device in view
+            // even if connecting or disconnecting moved it to another page.
+            if let Some(index) = rows.iter().position(|row| {
+                matches!(&row.detail,
+                Cell::Bluetooth(peer) if &peer.address == address)
+            }) {
+                self.offset = index / PAGE * PAGE;
+            }
+        }
         self.pending = None;
         true
     }
@@ -294,7 +313,19 @@ impl List {
             TURN_ON | TURN_OFF if self.offset == 0 => {
                 if let Some(power) = &self.power {
                     if power.on == (id == TURN_OFF) {
-                        self.start(self.power.clone());
+                        self.start(Some(Request::Power(power.clone())));
+                    }
+                }
+            }
+            _ if (CONNECT..END_DEVICE).contains(&id) => {
+                let index = self.offset + (id - CONNECT) % PAGE;
+                let Some(Ok(rows)) = &self.data else { return };
+                let Some(Cell::Bluetooth(peer)) = rows.get(index).map(|row| &row.detail) else {
+                    return;
+                };
+                if let Some(power) = &self.power {
+                    if peer.paired && peer.connected == (id >= DISCONNECT) && power.on {
+                        self.start(Some(Request::Device(power.clone(), peer.clone())));
                     }
                 }
             }
@@ -357,6 +388,7 @@ impl List {
             .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
+            None if self.restore_device.is_some() => "Checking Bluetooth connection…",
             None => self.source.loading,
             Some(Err(message)) => message,
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
@@ -367,10 +399,34 @@ impl List {
                     .take(self.page_size())
                     .enumerate()
                 {
-                    let row = &row.visible(labels);
                     let y = top + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
+                    if let Cell::Bluetooth(peer) = &row.detail {
+                        if !busy && peer.paired && self.power.as_ref().is_some_and(|p| p.on) {
+                            let (start, caption) = if peer.connected {
+                                (DISCONNECT, "Disconnect")
+                            } else {
+                                (CONNECT, "Connect")
+                            };
+                            let id = start + n;
+                            if self.restore_device.as_ref() == Some(&peer.address)
+                                && i.focus == Action::None
+                            {
+                                i.focus = Action::Control(id);
+                            }
+                            draw(f, &row.visible(labels), Area(x, y, w - 114., 54.));
+                            i.button(
+                                f,
+                                Area(x + w - 114., y + 10., 104., 34.),
+                                id,
+                                labels.text(caption),
+                                false,
+                            );
+                            continue;
+                        }
+                    }
+                    let row = &row.visible(labels);
                     #[cfg(feature = "sdk-preferences")]
                     if !busy && !self.items.is_empty() {
                         draw(f, row, Area(x, y, w - 98., 54.));
@@ -454,6 +510,7 @@ impl List {
         }
         if self.pending.is_none() {
             self.restore_switch = false;
+            self.restore_device = None;
         }
         if let Some(warning) = self.warning {
             f.label(labels.text(warning), x + 4., 414., LABEL, w - 8., DANGER);

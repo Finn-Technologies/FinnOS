@@ -2,9 +2,9 @@
 use crate::{
     details::{Cell, Reader, Row, Snapshot, Source},
     probe,
-    radio::{Kind, Power, Scan},
+    radio::{Kind, Power, Reading, Scan},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, process::Command, time::Duration};
 
 pub const SOURCE: Source = Source {
     read: Reader::Radio(Kind::Bluetooth),
@@ -71,43 +71,141 @@ fn devices(text: &str) -> Result<BTreeMap<String, String>, &'static str> {
         if !valid_address(address) || name.chars().any(char::is_control) {
             return Err(bad);
         }
-        names.insert(address.to_ascii_uppercase(), name.to_owned());
+        if names
+            .insert(address.to_ascii_uppercase(), name.to_owned())
+            .is_some()
+        {
+            return Err(bad);
+        }
     }
     Ok(names)
 }
 
-fn inventory(paired: &str, connected: &str) -> Snapshot {
-    fn device_name(name: String) -> Cell {
-        if name.is_empty() {
-            "Unnamed device".into()
-        } else {
-            name.into()
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub address: String,
+    name: String,
+    pub paired: bool,
+    pub connected: bool,
+}
+
+impl Device {
+    fn row(self) -> Row {
+        Row {
+            title: if self.name.is_empty() {
+                "Unnamed device".into()
+            } else {
+                self.name.clone().into()
+            },
+            state: if self.connected {
+                "Connected"
+            } else {
+                "Paired"
+            }
+            .into(),
+            detail: Cell::Bluetooth(self),
         }
     }
+
+    // The info query must describe exactly the device behind this button.
+    // Never issue a connect on the strength of an old pairing alone.
+    fn matches_info(&self, info: &str) -> bool {
+        let once = |key: &str| {
+            let mut fields = info
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix(key))
+                .map(str::trim);
+            let value = fields.next()?;
+            fields.next().is_none().then_some(value)
+        };
+        let flag = |value| if value { "yes" } else { "no" };
+        once("Device ")
+            .and_then(|d| d.split_whitespace().next())
+            .is_some_and(|addr| self.address.eq_ignore_ascii_case(addr))
+            && once("Alias:") == Some(self.name.as_str())
+            && once("Paired:") == Some(flag(self.paired))
+            && once("Connected:") == Some(flag(self.connected))
+            && self.paired
+            && (self.connected || once("Blocked:") == Some("no"))
+    }
+
+    fn request(&self, expected: &Power) -> Result<(), &'static str> {
+        let changed = "Device changed or unavailable. Check the list.";
+        if !expected.on
+            || !valid_address(&self.address)
+            || !self.matches_info(&bluez(&["info", &self.address]).map_err(|_| changed)?)
+            || current().as_ref() != Some(expected)
+        {
+            return Err(changed);
+        }
+        let action = if self.connected {
+            "disconnect"
+        } else {
+            "connect"
+        };
+        probe::bytes(
+            Command::new("bluetoothctl").args([action, &self.address]),
+            Duration::from_secs(18),
+        )
+        .map_err(|_| "Could not change the Bluetooth connection.")?;
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(())
+    }
+
+    fn confirmed(&self, scan: &Scan, expected: &Power) -> bool {
+        let Ok((rows, Some(power))) = scan else {
+            return false;
+        };
+        if power != expected {
+            return false;
+        }
+        rows.iter().any(|row| {
+            matches!(&row.detail, Cell::Bluetooth(peer)
+            if self.address == peer.address && self.paired == peer.paired
+            && self.connected != peer.connected && self.name == peer.name)
+        })
+    }
+
+    pub fn change(self, expected: Power) -> Reading {
+        let result = self.request(&expected);
+        let scan = snapshot();
+        let warning = result.err().or_else(|| {
+            (!self.confirmed(&scan, &expected))
+                .then_some("Connection change unconfirmed. Refresh to check.")
+        });
+        Reading { scan, warning }
+    }
+}
+
+fn inventory(paired: &str, connected: &str) -> Snapshot {
     let mut paired = devices(paired)?;
     let mut rows = Vec::new();
     for (address, name) in devices(connected)? {
         let known = paired.remove(&address);
-        rows.push(Row {
-            title: device_name(if name.is_empty() {
-                known.clone().unwrap_or_default()
-            } else {
-                name
-            }),
-            state: "Connected".into(),
-            detail: if known.is_some() {
-                Cell::Joined("  ·  ", vec!["Paired".into(), address.into()])
-            } else {
-                address.into()
-            },
-        });
+        rows.push(
+            Device {
+                address,
+                paired: known.is_some(),
+                connected: true,
+                name: if name.is_empty() {
+                    known.unwrap_or_default()
+                } else {
+                    name
+                },
+            }
+            .row(),
+        );
     }
     for (address, title) in paired {
-        rows.push(Row {
-            title: device_name(title),
-            state: "Paired".into(),
-            detail: address.into(),
-        });
+        rows.push(
+            Device {
+                address,
+                name: title,
+                paired: true,
+                connected: false,
+            }
+            .row(),
+        );
     }
     Ok(rows)
 }
@@ -176,6 +274,74 @@ mod tests {
         assert_eq!(rows[2].english().state, "Paired");
         assert!(devices("Device invalid Keyboard").is_err());
         assert!(devices("Unknown command").is_err());
+    }
+
+    #[test]
+    fn device_info_requires_the_same_peer_pairing_and_connection() {
+        let info = "Device 02:00:00:00:00:aa (public)\nAlias: Audio\nPaired: yes\nBlocked: no\nConnected: no";
+        let mut peer = Device {
+            address: "02:00:00:00:00:AA".into(),
+            name: "Audio".into(),
+            paired: true,
+            connected: false,
+        };
+        assert!(peer.matches_info(info));
+        for (from, to) in [
+            ("aa", "ab"),
+            ("Audio", "Sound"),
+            ("Alias:", "Name:"),
+            ("Paired: yes", "Paired: no"),
+            ("Blocked: no", "Blocked: yes"),
+            ("Blocked: no", ""),
+            ("Connected: no", "Connected: yes"),
+            ("Connected: no", "Connected: no\nConnected: no"),
+            ("Audio", "Audio\nAlias: Other"),
+        ] {
+            assert!(!peer.matches_info(&info.replace(from, to)));
+        }
+        peer.connected = true;
+        let online = info.replace("Connected: no", "Connected: yes");
+        assert!(peer.matches_info(&online));
+        peer.paired = false;
+        assert!(!peer.matches_info(&online.replace("Paired: yes", "Paired: no")));
+        assert!(devices("Device 02:00:00:00:00:aa A\nDevice 02:00:00:00:00:AA A").is_err());
+    }
+
+    #[test]
+    fn fresh_inventory_must_show_the_requested_change_on_the_same_controller() {
+        let paired = "Device 02:00:00:00:00:01 Audio";
+        let peer = Device {
+            address: "02:00:00:00:00:01".into(),
+            name: "Audio".into(),
+            paired: true,
+            connected: false,
+        };
+        let expected = Power {
+            adapters: vec!["02:00:00:00:00:00".into()],
+            on: true,
+        };
+        let result = |paired, connected| {
+            Ok((
+                inventory(paired, connected).unwrap(),
+                Some(expected.clone()),
+            ))
+        };
+        let confirmed = result(paired, paired);
+        assert!(peer.confirmed(&confirmed, &expected));
+        assert!(!peer.confirmed(&result("", paired), &expected));
+        assert!(!peer.confirmed(&result(paired, ""), &expected));
+        assert!(!peer.confirmed(
+            &result(paired, &paired.replace("Audio", "Other")),
+            &expected
+        ));
+        assert!(!peer.confirmed(
+            &confirmed,
+            &Power {
+                on: true,
+                adapters: vec!["02:00:00:00:00:02".into()]
+            }
+        ));
+        assert!(!peer.confirmed(&Err("No service"), &expected));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Explicit radio power requests. Never scan, connect, pair or ask for a secret.
+//! Explicit radio power and Bluetooth connection requests. Never scan or pair.
 //! Only a fresh, matching adapter and state can authorize the command.
 use crate::{bluetooth, details::Row, probe, wifi};
 
@@ -16,22 +16,33 @@ pub struct Power {
 
 pub type Scan = Result<(Vec<Row>, Option<Power>), &'static str>;
 
+pub enum Request {
+    Power(Power),
+    Device(Power, bluetooth::Device),
+}
+
 pub struct Reading {
     pub scan: Scan,
     pub warning: Option<&'static str>,
 }
 
 impl Kind {
-    pub fn read(self, request: Option<Power>) -> Reading {
+    pub fn read(self, request: Option<Request>) -> Reading {
         let scan = || match self {
             Self::Wifi => wifi::snapshot(),
             Self::Bluetooth => bluetooth::snapshot(),
         };
-        let Some(expected) = request else {
-            return Reading {
-                scan: scan(),
-                warning: None,
-            };
+        let expected = match request {
+            Some(Request::Device(power, device)) if matches!(self, Self::Bluetooth) => {
+                return device.change(power);
+            }
+            Some(Request::Power(p)) => p,
+            _ => {
+                return Reading {
+                    scan: scan(),
+                    warning: None,
+                }
+            }
         };
         let current = match self {
             Self::Wifi => wifi::current(),
