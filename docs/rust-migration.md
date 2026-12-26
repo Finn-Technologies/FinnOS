@@ -2117,6 +2117,19 @@ devices with the installed compositor.
   activation. Opening the menu over an input method preview cancels it,
   prevents a late commit, then restores editing on dismissal.
 
+  Select text and open the menu before the next paint. The first
+  frame now takes the selection and empty state from the newly drawn
+  field. A different field, changed position or changed labels still
+  dismiss the menu. Once visible or navigated by keyboard the commands
+  cannot switch to a different selection state. The seat check sends
+  Ctrl+A and Shift+F10 together, then right-clicks immediately after
+  editing. With input queued on each private Linux seat, six of nine
+  right-clicks previously lost the menu. All nine now match the settled
+  reference, as do twelve more samples per target with normal dispatch.
+  Wait for the menu pixels to settle. A fixed 1.1-second sample missed
+  frames under load. A separate reader confirmed all three queued
+  keyboard copies on each target.
+
   The integrated SDK fades the whole menu including its shadow. Pointer
   hits track the scaled card. The departing card has no input targets.
   The first reveal and each dismissal use 110 ms for opacity and 130 ms

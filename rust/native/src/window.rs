@@ -996,7 +996,11 @@ impl<C: Client> App<C> {
             w.get() as f32 / scale,
             h.get() as f32 / scale,
         );
-        if self.menu.as_ref().is_some_and(|m| !m.valid(&self.input)) {
+        if self
+            .menu
+            .as_mut()
+            .is_some_and(|m| !m.sync_editor(&self.input))
+        {
             self.menu = None;
             self.menu_motion.cancel();
             win.set_cursor(CursorIcon::Default);

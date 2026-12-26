@@ -551,6 +551,9 @@ PY
                 swaymsg -q seat seat0 cursor press button3
                 swaymsg -q seat seat0 cursor release button3
                 swaymsg -q seat seat0 cursor set 1 1
+            elif [[ $2 == select-and-open ]]; then
+                # The selection and menu request can precede the same paint.
+                wtype -M ctrl -k a -m ctrl -M shift -k F10 -m shift
             else
                 wtype -M shift -k F10 -m shift
             fi
@@ -561,12 +564,12 @@ PY
             click_text
             swaymsg -q seat seat0 cursor set 1 1
         }
-        wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700 -M ctrl -k a -m ctrl -s 600
-        edit_popup edit-copy keyboard
+        wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700
+        edit_popup edit-copy select-and-open
         wtype -k Down -k Down -k Return
         expect_offer 'café 86'
         wait_region edit-copied edit-copy-base same
-        wtype -k End -s 150 Z -s 650
+        wtype -k End -s 150 Z
         edit_popup edit-select pointer
         edit_click 360 373
         wait_region edit-selected edit-select-base same

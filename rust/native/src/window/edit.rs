@@ -439,8 +439,26 @@ pub(super) enum Route {
 }
 
 impl Menu {
-    pub(super) fn valid(&self, input: &Input) -> bool {
-        input.fields.editor(input.visible_focus()) == Some(self.field)
+    pub(super) fn sync_editor(&mut self, input: &Input) -> bool {
+        let Some(field) = input.fields.editor(input.visible_focus()) else {
+            return false;
+        };
+        if self.field == field {
+            return true;
+        }
+        // A preceding edit and the menu request can arrive between two
+        // paints. Use the new selection only before showing the first row
+        // or navigating by keyboard, and only for the same editor.
+        if self.bounds.is_some()
+            || self.keyboard.is_some()
+            || field.id != self.field.id
+            || field.area != self.field.area
+            || field.labels != self.field.labels
+        {
+            return false;
+        }
+        *self = Self::new(field, self.anchor, self.enabled[2], input.can_copy());
+        true
     }
 }
 
@@ -571,28 +589,73 @@ mod tests {
     }
 
     #[test]
+    fn first_menu_frame_uses_edits_queued_before_the_open_request() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let before = field(true, false);
+        i.edit_labels(before.labels);
+        i.focus = Action::Control(before.id);
+        i.clipboard_available = true;
+        let register = |i: &mut Input, f: &Frame, text: &str, selected| {
+            i.fields.clear();
+            let line = TextLine::new(f, 30., LABEL, text, 0..text.len());
+            i.register_editor(before.area, before.id, line, selected);
+        };
+        register(&mut i, &f, "abc", true);
+        let mut m = Menu::new(before, (20., 20.), true, true);
+        assert!(m.sync_editor(&i));
+        assert_eq!(m.enabled, [true; 4]);
+        m.paint(&mut f, 360., 480., Visual::SHOWN);
+        register(&mut i, &f, "abcd", false);
+        assert!(!m.sync_editor(&i), "close a visible menu on a change");
+
+        let mut pending = Menu::new(field(true, true), (20., 20.), false, true);
+        pending.step(true);
+        assert!(!pending.sync_editor(&i), "never change a pending command");
+        let mut m = Menu::new(field(true, true), (20., 20.), false, true);
+        assert!(m.sync_editor(&i));
+        assert_eq!(m.enabled, [false, false, false, true]);
+        register(&mut i, &f, "", false);
+        assert!(m.sync_editor(&i));
+        assert_eq!(m.enabled, [false; 4]);
+        i.clipboard_available = false;
+        register(&mut i, &f, "abc", true);
+        assert!(m.sync_editor(&i));
+        assert_eq!(m.enabled, [false, false, false, true]);
+    }
+
+    #[test]
     fn editor_must_still_be_visible_focused_and_editable() {
         let mut renderer = Renderer::new().unwrap();
         let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut i = Input::default();
         let field = field(true, true);
         let mut m = Menu::new(field, (358., 477.), true, true);
-        let line = || TextLine::new(&f, 30., LABEL, "abc", 0..3);
+        let line = |f: &Frame| TextLine::new(f, 30., LABEL, "abc", 0..3);
         i.edit_labels(field.labels);
-        i.register_editor(field.area, field.id, line(), true);
-        assert!(!m.valid(&i));
+        i.register_editor(field.area, field.id, line(&f), true);
+        assert!(!m.sync_editor(&i));
         i.focus = Action::Control(42);
-        assert!(m.valid(&i));
+        assert!(m.sync_editor(&i));
         i.inactive = true;
-        assert!(!m.valid(&i));
+        assert!(!m.sync_editor(&i));
         i.inactive = false;
         i.fields.clear();
-        i.register_editor(field.area, field.id, line(), false);
-        assert!(!m.valid(&i));
+        i.register_editor(Area(20., 10., 180., 30.), field.id, line(&f), true);
+        assert!(!m.sync_editor(&i), "the field moved");
         i.fields.clear();
-        i.register_text(field.area, field.id, line());
-        assert!(!m.valid(&i));
+        i.focus = Action::Control(43);
+        i.register_editor(field.area, 43, line(&f), true);
+        assert!(!m.sync_editor(&i), "focus changed");
+        i.focus = Action::Control(field.id);
         m.paint(&mut f, 360., 480., Visual::SHOWN);
+        i.fields.clear();
+        i.register_editor(field.area, field.id, line(&f), false);
+        assert!(!m.sync_editor(&i));
+        i.fields.clear();
+        i.register_text(field.area, field.id, line(&f));
+        assert!(!m.sync_editor(&i));
         let Area(x, y, w, h) = m.bounds.unwrap();
         assert!(x >= SP_2 && y >= SP_2 && x + w <= 352. && y + h <= 472.);
         assert_eq!(m.at((x + 20., y + 128.)), Some(3));
