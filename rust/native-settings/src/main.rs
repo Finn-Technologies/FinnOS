@@ -954,6 +954,7 @@ impl Client for Settings {
                     }
                     navigation::FORWARD
                     | network::DETAILS
+                    | network::APPLE_WIFI
                     | network::VPN
                     | network::SAVED
                     | proxy::OPEN => return,
@@ -974,7 +975,11 @@ impl Client for Settings {
                     i.focus = Action::None;
                 }
                 return;
-            } else if (self.page == NETWORK && matches!(id, network::DETAILS | network::VPN))
+            } else if (self.page == NETWORK
+                && (matches!(id, network::DETAILS | network::VPN)
+                    || (id == network::APPLE_WIFI
+                        && !self.menu
+                        && self.list().is_some_and(|list| list.editable(id)))))
                 || (self.page == WIFI
                     && id == network::SAVED
                     && self.list().is_some_and(|list| list.footer_available()))

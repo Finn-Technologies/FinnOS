@@ -12,6 +12,13 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Apple Wi-Fi
+Chip
+Wi-Fi driver
+firmware missing
+firmware present
+no driver
+No Apple Broadcom Wi-Fi card was found.
 Cut
 Copy
 Edit
@@ -199,6 +206,11 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Cannot read Apple Wi-Fi details": ("Apple-WLAN-Details nicht lesbar", "Apple Wi-Fi ayrıntıları okunamadı"),
+    "Expected driver": ("Erwarteter Treiber", "Beklenen sürücü"),
+    "Firmware files": ("Firmware-Dateien", "Bellenim dosyaları"),
+    "Requires broadcom-wl": ("Benötigt broadcom-wl", "broadcom-wl gerekiyor"),
+    "Use Ethernet or a USB Wi-Fi adapter.": ("Ethernet oder einen USB-WLAN-Adapter verwenden.", "Ethernet veya USB Wi-Fi adaptörü kullanın."),
     "Paste": ("Einfügen", "Yapıştır"),
     "Select All": ("Alles auswählen", "Tümünü Seç"),
     "Avatar color": ("Avatarfarbe", "Avatar rengi"),

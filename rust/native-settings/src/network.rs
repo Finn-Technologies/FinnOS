@@ -3,6 +3,10 @@
 use crate::details::{Row, Snapshot};
 use std::net::IpAddr;
 #[cfg(feature = "sdk-preferences")]
+mod apple;
+#[cfg(feature = "sdk-preferences")]
+pub use apple::APPLE_WIFI;
+#[cfg(feature = "sdk-preferences")]
 mod panels;
 #[cfg(feature = "sdk-preferences")]
 mod portal;
@@ -92,14 +96,15 @@ fn parse(text: &str) -> Snapshot {
 }
 
 fn snapshot() -> Snapshot {
-    let rows = parse(&crate::probe::run(
+    let rows = crate::probe::run(
         "ip",
         &["-brief", "address", "show"],
         "Cannot list network interfaces",
-    )?)?;
+    )
+    .and_then(|text| parse(&text));
     #[cfg(feature = "sdk-preferences")]
-    let rows = portal::prepend(rows);
-    Ok(rows)
+    let rows = apple::prepend(rows).map(portal::prepend);
+    rows
 }
 
 #[cfg(test)]

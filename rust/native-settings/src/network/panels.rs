@@ -8,6 +8,7 @@ mod options;
 mod profile;
 mod saved;
 mod vpn;
+use super::{apple, APPLE_WIFI};
 use crate::{
     details::{Cell, List, Reader, Source},
     i18n::Language,
@@ -96,6 +97,15 @@ pub struct Panel {
 impl Panel {
     pub fn open(entry: usize) -> Option<Self> {
         let (title, source) = match entry {
+            APPLE_WIFI => (
+                "Apple Wi-Fi",
+                Source {
+                    read: Reader::Rows(apple::rows),
+                    loading: "Reading Wi-Fi status…",
+                    empty: "No Apple Broadcom Wi-Fi card was found.",
+                    more: super::SOURCE.more,
+                },
+            ),
             SAVED => (
                 "Saved networks",
                 Source {
@@ -197,6 +207,14 @@ impl Panel {
     pub fn back(&mut self, input: &mut Input, overview: Option<&mut List>) -> Option<Self> {
         let mut previous = self.previous.take().map(|panel| *panel);
         input.focus = Action::Control(self.entry);
+        if self.entry == APPLE_WIFI {
+            // A new driver or a missing card can remove the notice.
+            if let Some(page) = overview {
+                page.refresh();
+            }
+            input.focus = Action::Control(crate::details::REFRESH);
+            return None;
+        }
         // Re-read suspended pages on return after any link request. An
         // active profile may have moved to a different page of the list.
         if let Some(refresh) = self.refresh_back.take() {
@@ -480,7 +498,7 @@ impl Panel {
                 SAVED => "Back to Wi-Fi",
                 INTERFACES => "Back to Network Details",
                 ADAPTERS => "Back to saved network",
-                DETAILS | VPN => "Back to Network",
+                DETAILS | VPN | APPLE_WIFI => "Back to Network",
                 _ => "Back to saved networks",
             };
             let w = width - SP_6;

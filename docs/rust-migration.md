@@ -995,6 +995,43 @@ After waiting for the completed page all eight 360×480 Sway frame pairs
 matched. Each run recorded one broker launch and six cached reads.
 Real browser startup, portal redirection and login need installed testing.
 
+#### Apple Wi-Fi
+
+The integrated Network page shows **Apple Wi-Fi → Details** below
+any sign-in notice when a known Apple Broadcom card needs attention
+or its driver or firmware status is uncertain. The notice can appear
+even if the interface query fails. Refresh or F5 reads the card again.
+Back rechecks the overview so a resolved notice can disappear.
+
+Settings checks the DMI vendor or Mac model, then looks for the first
+recognized Broadcom wireless PCI function in address order. Details
+keeps the full chip name and distinguishes a driver binding from the
+expected module. A bus bridge alone leaves the binding unknown.
+For b43 and brcmsmac the firmware row reports matching files in the
+standard directory, including compressed files. An unreadable path
+gives an unknown result. Neither a binding nor a file establishes
+that firmware loaded or a connection works. A BCM4360 without wl
+shows the driver requirement and alternative adapters. Use **Open
+full network settings** for the existing administration workflow.
+Native Settings does not install, remove or license drivers.
+
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-settings-native --features sdk-preferences network::apple`
+for the 16 device IDs, unrelated hardware, driver bridges, missing and
+compressed firmware, changed cards, paging and localized labels.
+The reference was the German FinnOS [Network](apple-wifi/03-network-window.png),
+[b43](apple-wifi/04-apple-wifi-window.png), [installed](apple-wifi/06-apple-wifi-installed-window.png)
+and [BCM4360](apple-wifi/10-bcm4360-window.png) captures. The SDK
+keeps its own sidebar, cards and bottom actions. Separate test builds
+read synthetic DMI, PCI and firmware directories under private Sway
+sessions. We compared 360×480 and 800×540 windows, simulated driver
+and file changes, unplug, interface failure and simultaneous sign-in.
+Four Turkish captures still showed a pending read. After waiting for
+Refresh, all 34 German light and Turkish dark frame pairs matched
+between x86_64 and emulated AArch64. Physical Macs, live firmware,
+driver loading and installed network setup still need testing.
+
+#### Network Details
+
 With `sdk-preferences`, **Network → Details** reads the first active
 Ethernet or Wi-Fi profile. The interface overview remains available when
 NetworkManager is missing. Details requests a small set of fields from
@@ -2114,7 +2151,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, cached network sign-in, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, cached network sign-in, read-only Apple Wi-Fi status, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
