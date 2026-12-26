@@ -1,7 +1,7 @@
-//! Reversible removal of an inactive library copy. This module never
-//! unlinks files, empties the Trash or requests elevated privileges.
+//! Reset active assignments separately before a reversible move. Never
+//! unlink files, empty the Trash or request elevated privileges.
 use super::{
-    open_picture, Action, Area, File, Frame, Gallery, Input, Language, Location, Picture,
+    open_picture, Action, Area, File, Frame, Gallery, Input, Language, Location, Picture, Target,
     Wallpaper, CANCEL, FIRST_IMAGE, PAGE,
 };
 use crate::{i18n, probe};
@@ -45,8 +45,7 @@ fn checked(folder: &Location, photo: &Picture) -> Option<(Stamp, File)> {
 }
 
 pub(super) struct Controls {
-    folder: Location,
-    stamps: [Option<Stamp>; PAGE],
+    entries: [Option<Request>; PAGE],
 }
 
 impl Controls {
@@ -57,42 +56,63 @@ impl Controls {
             return None;
         }
         let folder = Location::library().ok()?;
-        let stamps = std::array::from_fn(|slot| {
+        let entries = std::array::from_fn(|slot| {
             g.previews.get(slot)?.as_ref()?;
             let photo = g.items.get(g.offset + slot)?;
             let (stamp, _) = checked(&folder, photo)?;
-            (!g.prefs.uses(photo)).then_some(stamp)
+            let reset = if g.prefs.uses(photo) {
+                Some(g.prefs.removal_reset(photo)?)
+            } else {
+                None
+            };
+            Some(Request {
+                folder: folder.clone(),
+                photo: photo.clone(),
+                stamp,
+                prefs: g.prefs.clone(),
+                reset,
+            })
         });
-        if stamps.iter().all(Option::is_none) {
+        if entries.iter().all(Option::is_none) {
             return None;
         }
         probe::run("gio", &["help", "trash"], FAILED).ok()?;
-        Some(Self { folder, stamps })
+        Some(Self { entries })
     }
 
     pub(super) fn enabled(&self, slot: usize) -> bool {
-        self.stamps.get(slot).is_some_and(Option::is_some)
+        self.entries.get(slot).is_some_and(Option::is_some)
     }
 
-    pub(super) fn request(&self, g: &Gallery, slot: usize) -> Option<Request> {
-        Some(Request {
-            folder: self.folder.clone(),
-            photo: g.items.get(g.offset + slot)?.clone(),
-            stamp: self.stamps.get(slot).copied().flatten()?,
-            prefs: g.prefs.clone(),
+    pub(super) fn review(&self, slot: usize) -> Option<Review> {
+        Some(Review {
+            request: self.entries.get(slot)?.clone()?,
+            slot,
+            error: None,
+            ready: false,
         })
     }
 }
 
+#[derive(Clone)]
 pub struct Request {
     folder: Location,
     photo: Picture,
     stamp: Stamp,
     prefs: Wallpaper,
+    pub(super) reset: Option<(Target, Wallpaper)>,
 }
 
 impl Request {
     pub fn submit(self) -> Result<(), String> {
+        if let Some((target, _)) = self.reset {
+            return self
+                .prefs
+                .reset_picture(&self.photo, target, || {
+                    self.reopen().map(drop).map_err(io::Error::other)
+                })
+                .map_err(|_| "Reset unconfirmed. Cancel and refresh.".into());
+        }
         let mut result = Err(CHANGED);
         let guarded = self.prefs.with_unused_picture(&self.photo, || {
             result = self.move_checked();
@@ -104,11 +124,16 @@ impl Request {
         result.map_err(str::to_owned)
     }
 
-    fn move_checked(&self) -> Result<(), &'static str> {
+    fn reopen(&self) -> Result<File, &'static str> {
         let (stamp, file) = checked(&self.folder, &self.photo).ok_or(CHANGED)?;
         if stamp != self.stamp {
             return Err(CHANGED);
         }
+        Ok(file)
+    }
+
+    fn move_checked(&self) -> Result<(), &'static str> {
+        let file = self.reopen()?;
         let path = self.photo.path();
         let sent = probe::bytes(
             Command::new("gio")
@@ -174,6 +199,7 @@ pub(super) fn badge(f: &mut Frame, input: &mut Input, tile: Area, slot: usize) {
 }
 
 pub(super) struct Review {
+    pub(super) request: Request,
     pub(super) slot: usize,
     pub(super) error: Option<String>,
     pub(super) ready: bool,
@@ -203,8 +229,19 @@ impl Review {
             && lines.len() <= 10
             && lines.iter().all(|line| f.measure(line, LABEL) <= inner);
         self.ready = readable && !busy && self.error.is_none();
+        let reset = self.request.reset.as_ref().map(|(target, _)| *target);
+        let title = match reset {
+            None => "My Wallpapers",
+            Some(Target::Lock) => "Lock screen will follow desktop",
+            Some(Target::Desktop) if !g.prefs.follows_desktop() => "Desktop will use the default",
+            Some(_) => "Desktop and lock screen will use the default",
+        };
         f.label(
-            labels.text("Move photo to Trash?"),
+            labels.text(if reset.is_some() {
+                "Reset wallpaper first?"
+            } else {
+                "Move photo to Trash?"
+            }),
             x,
             77.,
             SECTION,
@@ -222,7 +259,7 @@ impl Review {
             );
         }
         f.label(
-            labels.text("My Wallpapers"),
+            labels.text(title),
             x + SP_3,
             128. + image_height,
             LABEL,
@@ -243,8 +280,12 @@ impl Review {
             error.as_str()
         } else if !readable {
             "The complete name must be visible."
+        } else if busy && reset.is_some() {
+            "Resetting wallpaper…"
         } else if busy {
             "Moving to Trash…"
+        } else if reset.is_some() {
+            "The photo stays here. Choose × again to move it to Trash."
         } else {
             "Only this file in My Wallpapers will move."
         };
@@ -273,9 +314,48 @@ impl Review {
             f,
             Area(x + half + SP_2, 412., half, 36.),
             CONFIRM,
-            labels.text("Move to Trash"),
+            labels.text(if reset.is_some() {
+                "Reset"
+            } else {
+                "Move to Trash"
+            }),
             false,
             self.ready,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn compact_reset_identifies_the_affected_screens_and_separate_move() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1, 2] {
+            let frame = renderer
+                .frame(360 * scale, 480 * scale, scale as f32, Theme::default())
+                .unwrap();
+            for labels in [Language::English, Language::German, Language::Turkish] {
+                for title in [
+                    "Lock screen will follow desktop",
+                    "Desktop will use the default",
+                    "Desktop and lock screen will use the default",
+                ] {
+                    assert!(frame.measure(labels.text(title), LABEL) <= 312.);
+                }
+                assert!(frame.measure(labels.text("Reset wallpaper first?"), SECTION) <= 336.);
+                assert!(frame.measure(labels.text("Reset"), LABEL) <= 144.);
+                for message in [
+                    "The photo stays here. Choose × again to move it to Trash.",
+                    "Reset unconfirmed. Cancel and refresh.",
+                ] {
+                    let (first, second) = i18n::lines(&frame, labels.text(message), LABEL, 336.);
+                    assert!(frame.measure(first, LABEL) <= 336.);
+                    assert!(frame.measure(second.unwrap_or(""), LABEL) <= 336.);
+                }
+            }
+        }
     }
 }

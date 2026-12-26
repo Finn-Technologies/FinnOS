@@ -384,13 +384,12 @@ impl Editor {
     }
 
     pub fn removal(&mut self) -> Option<trash::Request> {
-        let g = self.gallery.as_ref()?;
         let review = self
             .review
             .as_mut()
             .filter(|r| r.ready && r.error.is_none())?;
         review.ready = false;
-        g.trash.as_ref()?.request(g, review.slot)
+        Some(review.request.clone())
     }
 
     pub fn removed(&mut self, error: Option<String>) {
@@ -410,6 +409,16 @@ impl Editor {
             return;
         };
         let removed = g.offset + review.slot;
+        if let Some((_, after)) = review.request.reset.take() {
+            // Reset alone never moves a photo. Reload the controls and
+            // require a fresh review even if the user still wants to move it.
+            g.prefs = after;
+            self.focus_after_load = Some(FIRST_IMAGE + review.slot);
+            self.review = None;
+            let selection = g.selected.filter(|&i| i != removed);
+            self.load_with_selection(Some(g), selection);
+            return;
+        }
         g.items.remove(removed);
         g.offset = g.offset.min(g.len().saturating_sub(1) / PAGE * PAGE);
         // Keep the draft (including dimming) when a different copy moves.
@@ -478,13 +487,7 @@ impl Editor {
         }
         let gallery = self.gallery.as_mut()?;
         if let Some(slot) = id.checked_sub(trash::FIRST) {
-            if gallery.trash.as_ref().is_some_and(|t| t.enabled(slot)) {
-                self.review = Some(trash::Review {
-                    slot,
-                    error: None,
-                    ready: false,
-                });
-            }
+            self.review = gallery.trash.as_ref()?.review(slot);
             return None;
         }
         if let Some(picker) = &gallery.place {

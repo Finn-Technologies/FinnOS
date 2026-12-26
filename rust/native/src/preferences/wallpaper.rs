@@ -247,6 +247,50 @@ impl Wallpaper {
         })
     }
 
+    /// Preview the minimum reset needed before moving an active library
+    /// photo. Match only literal overrides. An alias or unreadable path
+    /// left in use must still block removal. Run on the preview worker.
+    pub fn removal_reset(&self, picture: &Picture) -> Option<(Target, Self)> {
+        if picture.is_default() {
+            return None;
+        }
+        let path = picture.path().to_str()?;
+        let mut after = self.clone();
+        let target = match (self.desktop == path, self.lock == path) {
+            (true, true) => Target::Both,
+            (true, false) => Target::Desktop,
+            (false, true) => Target::Lock,
+            (false, false) => return None,
+        };
+        if target != Target::Lock {
+            after.desktop.clear();
+        }
+        if target != Target::Desktop {
+            after.lock.clear();
+        }
+        (!after.uses(picture)).then_some((target, after))
+    }
+
+    /// Clear only the reviewed assignments, without moving the file.
+    /// Revalidate the plan and the caller's library checks under the
+    /// preference lock. A later move still needs with_unused_picture.
+    pub fn reset_picture(
+        &self,
+        picture: &Picture,
+        target: Target,
+        verify: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.write_selection(&location()?, system(), target, self.dim, || {
+            if !picture.unchanged() || self.removal_reset(picture).map(|(t, _)| t) != Some(target) {
+                return Err(io::Error::other(
+                    "Wallpaper changed. Refresh and try again.",
+                ));
+            }
+            verify()?;
+            Ok(Selection::Reset)
+        })
+    }
+
     pub fn save(&self, target: Target, picture: Option<&Picture>, dim: bool) -> io::Result<()> {
         self.write_to(&location()?, system(), target, picture, dim)
     }
@@ -341,6 +385,50 @@ impl Wallpaper {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn removal_resets_only_literal_assignments_and_preserves_independent_choices() {
+        let dir = std::env::temp_dir().join(format!("picture-plan-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("photo.webp");
+        fs::write(&path, [1]).unwrap();
+        let photo = Picture::inspect(path.clone(), false).unwrap();
+        let file = path.to_str().unwrap();
+        let other = dir.join("other.webp");
+        fs::write(&other, [2]).unwrap();
+        let second = other.to_str().unwrap();
+        let settings = |desktop: &str, lock: &str| Wallpaper {
+            desktop: desktop.into(),
+            lock: lock.into(),
+            dim: false,
+        };
+        for (desktop, lock, target, after) in [
+            (file, second, Target::Desktop, settings("", second)),
+            (second, file, Target::Lock, settings(second, "")),
+            (file, file, Target::Both, settings("", "")),
+            (file, "", Target::Desktop, settings("", "")),
+            ("", file, Target::Lock, settings("", "")),
+        ] {
+            let before = settings(desktop, lock);
+            assert!(before.uses(&photo));
+            assert_eq!(before.removal_reset(&photo), Some((target, after.clone())));
+            assert!(!after.uses(&photo));
+        }
+        let alias = dir.join("alias.webp");
+        symlink(&path, &alias).unwrap();
+        let link = alias.to_str().unwrap();
+        for state in [
+            settings(second, ""),
+            settings(link, ""),
+            settings(file, link),
+            settings(link, file),
+        ] {
+            assert_eq!(state.removal_reset(&photo), None);
+        }
+        let stock = Picture::inspect(path.clone(), true).unwrap();
+        assert_eq!(settings(file, "").removal_reset(&stock), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn resetting_paths_preserves_dimming_and_guards_the_pair() {

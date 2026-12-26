@@ -2681,6 +2681,7 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
 
 def wallpaper_trash(client, desktop, env, root, dark, pause, changed):
     """Exercise only files created here, including a real move to a private Trash."""
+    import fcntl
     import shutil
     from urllib.parse import unquote
     from PIL import Image
@@ -2758,8 +2759,9 @@ esac
     def gallery(frame):
         return color(frame, 585, red) and color(frame, 765, sea) and color(frame, 944, blue)
 
-    def reviewing(frame):
-        return color(frame, 765, red) and color(frame, 765, red, 417)
+    def reviewing(frame, expected=red):
+        return (color(frame, 765, expected) and color(frame, 765, expected, 417)
+                and not gallery(frame))
 
     def ring(frame, rect):
         # The isolated profile uses the default blue accent. A matching
@@ -2845,11 +2847,11 @@ esac
         verify()
         alias.unlink()
         refresh("installed")
-        for name, x in (("desktop", 765), ("lock", 944)):
+        for name, x, paint in (("desktop", 765, sea), ("lock", 944, blue)):
             desktop.act(click(x, 360), key("Delete"), park())
-            pause(0.3)
-            desktop.still("protected-" + name, selected if name == "lock" else
-                          lambda d: gallery(d) and not enabled(d) and not ring(d, refresh_ring))
+            desktop.still("review-" + name, lambda d: reviewing(d, paint) and cancel_focus(d))
+            desktop.act(key("Enter"))
+            desktop.still("protected-" + name, lambda d: gallery(d) and not cancel_focus(d))
             verify()
 
         choose("cancel")
@@ -2895,17 +2897,105 @@ esac
                 raise RuntimeError("Failed Trash request lost the photo")
             refresh(failure)
 
+        # Only literal overrides can be reset. Do not offer removal when
+        # another active path would resolve to this same photo afterwards.
+        alias.symlink_to(candidate)
+        linked = initial.replace(str(current), str(candidate)).replace(str(locked), str(alias))
+        prefs.write_text(linked)
+        refresh("other-alias")
+        desktop.act(click(585, 360), key("Delete"), park())
+        pause(0.3)
+        desktop.still("alias-no-reset", lambda d: gallery(d) and not remove(d)
+                      and not ring(d, refresh_ring))
+        verify(linked)
+        alias.unlink()
+
+        def assignments(left, right):
+            return initial.replace(str(current), str(left)).replace(str(locked), str(right))
+
+        for name in ("preferences", "permissions", "busy"):
+            prefs.write_text(new_active)
+            refresh("reset-" + name)
+            choose("reset-" + name)
+            if name == "preferences":
+                prefs.write_text(initial)
+                blocked("reset-" + name)
+            elif name == "busy":
+                directory = os.open(prefs.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    blocked("reset-" + name, new_active)
+                finally:
+                    os.close(directory)
+            else:
+                candidate.chmod(0o664)
+                blocked("reset-" + name, new_active)
+                candidate.chmod(0o600)
+
+        # Reset the last tile with the keyboard. Focus must return to that
+        # exact tile, even when its new assignment is no longer highlighted.
+        prefs.write_text(initial)
+        refresh("last")
+        desktop.act(click(944, 360), key("Delete"), park())
+        desktop.still("last-review", lambda d: reviewing(d, blue) and cancel_focus(d))
+        desktop.act(key("Tab"))
+        desktop.still("last-focused", lambda d: reviewing(d, blue)
+                      and ring(d, (790, 576, 1000, 581)))
+        desktop.act(key("Enter"))
+        desktop.still("last-reset", lambda d: gallery(d) and not enabled(d) and not cancel_focus(d))
+        released = "".join(s + "\n" for s in initial.splitlines()
+                           if not s.startswith("lock_wallpaper=")) + "lock_wallpaper=\n"
+        verify(released)
+        desktop.act(key("Delete"))
+        desktop.still("last-second", lambda d: reviewing(d, blue) and cancel_focus(d))
+        desktop.act(key("Escape"))
+        desktop.still("last-cancel", lambda d: gallery(d) and not cancel_focus(d))
+        verify(released)
+
+        def reset(name, left, right, changed_keys, draft=False):
+            content = assignments(left, right)
+            prefs.write_text(content)
+            refresh(name)
+            if draft:
+                desktop.act(click(944, 360), click(993, 506), park())
+                desktop.still(name + "-draft", selected)
+            choose(name)
+            verify(content)
+            desktop.act(click(915, 596), park())
+            desktop.still(name + "-reset", lambda d: gallery(d) and remove(d)
+                          and not cancel_focus(d) and enabled(d) == draft)
+            kept = [line for line in content.splitlines() if line.partition("=")[0] not in changed_keys]
+            expected = "".join(line + "\n" for line in kept + [k + "=" for k in changed_keys])
+            verify(expected)
+            if candidate.read_bytes() != saved[original]:
+                raise RuntimeError("Reset moved or changed the selected photo")
+            (desktop.destination / (name + "-reset.txt")).write_text(expected.replace(str(folder), "GALLERY"))
+            desktop.act(key("Delete"))
+            desktop.still(name + "-second", ready)
+            verify(expected)
+            return expected
+
+        for name, left, right, keys in [
+                ("desktop", candidate, locked, ["wallpaper"]),
+                ("lock", current, candidate, ["lock_wallpaper"]),
+                ("following", candidate, "", ["wallpaper"])]:
+            content = reset(name, left, right, keys)
+            desktop.act(key("Enter"))
+            desktop.still(name + "-stay", lambda d: gallery(d) and remove(d) and not cancel_focus(d))
+            verify(content)
+
+        # A new assignment between reset and move must still block GIO.
+        reset("reassigned", candidate, candidate, ["wallpaper", "lock_wallpaper"])
+        prefs.write_text(new_active)
+        blocked("reassigned", new_active)
+
         mode.write_text("confirmed")
-        # Draft a switch to the lock photo and change the dimming toggle.
-        # Trash must leave both choices in the gallery and keep preferences
-        # intact until the separate Save below.
-        desktop.act(click(944, 360), click(993, 506), park())
-        desktop.still("before-move", lambda d: gallery(d) and enabled(d))
-        choose("confirm")
+        # A separate draft and its dimming change survive both steps.
+        cleared = reset("both", candidate, candidate, ["wallpaper", "lock_wallpaper"], draft=True)
         calls.append("confirmed")
         desktop.act(click(915, 596), park())
         desktop.still("moved", lambda d: color(d, 585, sea) and color(d, 765, blue) and enabled(d))
-        verify()
+        verify(cleared)
         trash = data / "Trash"
         copy = trash / "files" / candidate.name
         info = trash / "info" / (candidate.name + ".trashinfo")
@@ -2918,7 +3008,7 @@ esac
         (desktop.destination / "requests.txt").write_text(trace.read_text())
         (desktop.destination / "recovery.txt").write_text(unquote(fields["Path"]).replace(str(root), "HOME"))
         desktop.act(click(915, 596))
-        expected = dict(line.split("=", 1) for line in initial.splitlines())
+        expected = dict(line.split("=", 1) for line in cleared.splitlines())
         expected.update(wallpaper=str(locked), dim_wallpaper_in_dark_mode="0")
         wait_until(lambda: dict(line.split("=", 1) for line in prefs.read_text().splitlines()) == expected,
                    "The draft was lost or the wrong image was selected after moving a photo")
@@ -2928,7 +3018,7 @@ esac
         if settings.wait(timeout=30):
             raise RuntimeError("Settings exited abnormally after Trash review")
         wait_until(lambda: not desktop.windows(), "Trash review window leaked")
-    print("Verified inactive-only Trash, cancellation, replacement, denial, readback and recovery metadata")
+    print("Verified separate reset and Trash, cancellation, replacement, denial, readback and recovery metadata")
 
 
 def install_interface_fixture(commands, private, root):

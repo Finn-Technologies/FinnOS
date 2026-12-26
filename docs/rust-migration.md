@@ -1868,7 +1868,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -2353,8 +2353,24 @@ presentation latency and sustained frame rate still need measurement.
   selection of another image and pending dimming changes are retained.
   They still need a separate Save.
 
-  Choose a replacement first for a desktop or lock image. The native
-  client protects both active paths, including aliases. The action needs
+  For an active photo the first review offers **Reset**. The label
+  identifies which wallpaper will change. A separate lock image stays
+  in place when only the desktop resets. Resetting only the lock image
+  makes it follow the desktop, which can make the desktop photo visible
+  before unlock. If both use this photo they return to the default.
+  To keep a custom image, cancel and choose a replacement instead.
+
+  Reset checks the reviewed settings, file and library again under the
+  preferences lock and reads back the new assignments. It leaves the
+  photo in the gallery with keyboard focus. Use × or Delete again to
+  review moving it to Trash. Cancel at that point keeps the reset.
+  A change to either assignment since the second review blocks the
+  move. The Qt controller removes the file before updating active
+  paths. The native client keeps these operations separate so a failed
+  reset never moves a photo.
+
+  The native client protects both active paths, including aliases.
+  Reset matches only explicitly saved paths. The action needs
   a regular user, an available `gio trash` command and a decoded,
   singly linked file directly in My Wallpapers. The user must own the
   file and the directories from Home down to the library, without
@@ -2380,8 +2396,9 @@ presentation latency and sustained frame rate still need measurement.
   as a regular user with GIO, dwebp and Pillow WebP support. The test
   supplies its own home, data folder and local Trash. It checks absent
   tools, shared write access, hard links, cancellation, active photos,
-  a changed preference, file replacement, a redirected parent, a
-  refusal and a success exit without a move. The final request uses
+  aliases, reset of each assignment and both together, a busy lock,
+  permission and assignment changes, file replacement, a redirected
+  parent, a refusal and a success exit without a move. The final request uses
   real GIO and verifies the moved bytes and recovery metadata. Check
   the installed desktop's Trash provider and recovery UI separately.
 
@@ -2397,6 +2414,21 @@ presentation latency and sustained frame rate still need measurement.
   from the Trash, gallery and photo folder regressions.
   The extracted x86_64 package reproduced the German Trash and Turkish
   folder reviews, including the saved preferences.
+
+  The expanded active-photo review produced 192 matching frame pairs
+  on x86_64 and emulated ARM64 in German light at 1× and Turkish dark
+  at 2×. The 16 records matched, including the reset assignments, GIO
+  requests, recovery paths and saved drafts. The extracted x86_64
+  package reproduced all 96 German frames and eight records. In the
+  separate 360×480 Sway check the first ARM64 run clicked before the
+  previews appeared. With a wait for the gallery, both languages
+  completed reset, refocus, second review and real GIO move. The 14
+  compact frame pairs differed only in previews by up to two RGB levels.
+  Across the options, gallery, source and folder regression checks,
+  124 of 136 frame pairs matched exactly. The other 12 differed by one
+  RGB level inside the default thumbnail, as in earlier reviews. Both
+  C++ readers and serializers accepted all 66 settings files from
+  the two architectures and the extracted package.
 - [x] Review a mixed folder with
   `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
   This requires Pillow with PNG, JPEG and WebP support and both `cwebp`
