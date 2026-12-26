@@ -112,13 +112,16 @@ impl Editor {
     pub fn new(link: &Link, id: usize) -> Option<Self> {
         let get = |key: &str| link.stored.get(key).map(String::as_str);
         let method = get(METHOD)?;
+        let subnet;
         let (mode, values) = match id {
             IPV4 => match (method, get(ADDRESS)?, get(GATEWAY)?) {
                 ("auto", "", "") => (AUTOMATIC, ["", "", ""]),
                 ("disabled", "", "") => (DISABLED, ["", "", ""]),
                 ("manual", pair, gateway) => {
-                    let (address, mask) = pair.split_once('/')?;
-                    (MANUAL, [address, mask, gateway])
+                    let (address, length) = pair.split_once('/')?;
+                    let bits = prefix(length).ok()?;
+                    subnet = Ipv4Addr::from(!0u32 << (32 - bits)).to_string();
+                    (MANUAL, [address, subnet.as_str(), gateway])
                 }
                 _ => return None,
             },
@@ -418,6 +421,23 @@ mod tests {
     }
 
     #[test]
+    fn manual_profiles_open_as_dotted_masks_and_keep_the_same_prefix() {
+        for bits in 1..=32 {
+            let mut profile = link();
+            profile
+                .stored
+                .insert(ADDRESS.into(), format!("192.0.2.12/{bits}"));
+            let mut editor = Editor::new(&profile, IPV4).unwrap();
+            let dotted = editor.fields[1].text().parse::<Ipv4Addr>().unwrap();
+            assert_eq!(u32::from(dotted).count_ones(), bits);
+            assert_eq!(editor.draft().unwrap(), profile);
+            editor.fields[1] = Search::default();
+            editor.fields[1].paste(&bits.to_string());
+            assert_eq!(editor.draft().unwrap(), profile);
+        }
+    }
+
+    #[test]
     fn masks_and_typed_ips_are_unambiguous() {
         for bits in 1..=32 {
             let mask = Ipv4Addr::from(!0u32 << (32 - bits));
@@ -459,6 +479,9 @@ mod tests {
         for (key, value, id) in [
             (ADDRESS, "192.0.2.1/24,192.0.2.2/24", IPV4),
             (ADDRESS, "192.0.2.2/24 extra", IPV4),
+            (ADDRESS, "192.0.2.2/0", IPV4),
+            (ADDRESS, "192.0.2.2/33", IPV4),
+            (ADDRESS, "192.0.2.2/255.255.255.0", IPV4),
             (METHOD, "auto", IPV4),
             (METHOD, "shared", IPV4),
             (METHOD, "disabled", DNS),

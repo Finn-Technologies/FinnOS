@@ -3164,7 +3164,7 @@ END
         printf '%s\n' connection.type:802-3-ethernet "ipv4.method:$method" \
             "ipv4.addresses:$address" "ipv4.gateway:$gateway" "ipv4.dns:$servers" \
             "ipv4.dns-search:$domains" "ipv4.ignore-auto-dns:$ignore" ipv6.method:auto
-        if test "$mode" = normal; then
+        if test "$mode" = normal || test "$mode" = scopes; then
             cat <<'END'
 IP4.ADDRESS[1]:192.0.2.8/24
 IP4.GATEWAY:192.0.2.1
@@ -3175,6 +3175,9 @@ IP6.ADDRESS[1]:2001:db8::89/64
 IP6.GATEWAY:fe80::1
 IP6.DNS[1]:2001:db8::53
 END
+        fi
+        if test "$mode" = scopes; then
+            printf '%s\n' 'IP6.ADDRESS[3]:fd12:3456::42/48' 'IP6.ADDRESS[2]:FE80::1234%review0/64'
         fi ;;
     '-t -f NAME,TYPE,ACTIVE connection show')
         echo profiles >>"$HOME/network-actions"
@@ -3237,6 +3240,11 @@ esac
             raise RuntimeError(f"Unexpected commands or preference writes on {name}")
         return previous
 
+    def profile_warning(rgb):
+        footer = rgb.crop((505, 505, 1027, 552))
+        return any(r - max(g, b) > 65 for _, (r, g, b) in
+                   footer.getcolors(footer.width * footer.height))
+
     def edit_addresses():
         nonlocal previous
         ip_button, dns_button = click(975, 317), click(975, 437)
@@ -3246,9 +3254,12 @@ esac
         def replace(y, text):
             return click(824, y), key("Ctrl+A"), dict(action="type", text=text)
 
-        def edit(name, mode_x, *actions, enabled=False, warning=False):
+        def edit(name, mode_x, *actions, enabled=False, warning=False, focus_x=None):
             nonlocal previous
             desktop.form_action(*actions)
+            # A prefix of a pasted name or typed address may itself be
+            # valid. Honor --settle here too, before the stability check.
+            pause(.35)
 
             def visible(data):
                 with Image.open(io.BytesIO(data)) as frame:
@@ -3257,11 +3268,10 @@ esac
                     def selected(x, y):
                         r, g, b = rgb.getpixel((x, y))
                         return b - max(r, g) > 65
-                    footer = rgb.crop((505, 505, 1027, 552))
-                    error = any(r - max(g, b) > 65 for _, (r, g, b) in
-                                footer.getcolors(footer.width * footer.height))
+                    # The segment can repaint before the focus ring.
                     return (selected(mode_x, 308) and selected(818, 573) == enabled
-                            and error == warning)
+                            and (focus_x is None or selected(focus_x, 310))
+                            and profile_warning(rgb) == warning)
             previous = desktop.still(name, visible)
             if expected != log.read_text().splitlines() or keep != config.read_bytes():
                 raise RuntimeError(f"Unexpected profile write on {name}")
@@ -3272,8 +3282,20 @@ esac
                 raise RuntimeError(f"Could not confirm {name}")
 
         edit("ipv4", 702, ip_button)
-        edit("ipv4-dns-conflict", 878, right, warning=True)
-        edit("ipv4-manual", 702, middle)
+        # Re-enter the equivalent prefix and dotted mask. Neither should
+        # enable Save. Await the error state between these two valid forms
+        # so a delayed frame cannot satisfy the next check.
+        changed_mask = changed(previous, (665, 405, 850, 431), .5)
+        edit("ipv4-zero", 702, *replace(418, "0"), warning=True)
+        edit("ipv4-prefix", 702, *replace(418, "24"), click(824, 469))
+        if not changed_mask(previous):
+            raise RuntimeError("Manual profile did not open with a dotted mask")
+        edit("ipv4-range", 702, *replace(418, "33"), warning=True)
+        edit("ipv4-dotted", 702, *replace(418, "255.255.255.0"), click(824, 469))
+        if changed_mask(previous):
+            raise RuntimeError("Saved and re-entered subnet masks differ")
+        edit("ipv4-dns-conflict", 878, right, warning=True, focus_x=855)
+        edit("ipv4-manual", 702, middle, focus_x=678)
         edit("ipv4-mask", 702, *replace(418, "255.0.255.0"), warning=True)
         edit("ipv4-invalid-save", 702, save, warning=True)
         edit("ipv4-new", 702, *replace(418, "255.255.255.0"),
@@ -3291,20 +3313,23 @@ esac
         apply("ipv4-saved")
         edit("dns", 790, dns_button)
         edit("dns-invalid", 790, *replace(383, "192.0.2.257"), warning=True)
-        edit("domains-invalid", 790, *replace(383, "192.0.2.54, 192.0.2.55"),
-             *replace(460, "lab..example"), warning=True)
+        # The DNS and domain errors share a footer. Verify a valid draft
+        # between them to avoid accepting the previous warning twice.
+        edit("dns-servers", 790, *replace(383, "192.0.2.54, 192.0.2.55"), enabled=True)
+        edit("domains-invalid", 790, *replace(460, "lab..example"), warning=True)
         edit("dns-draft", 790, *replace(460, "office.example, lab.example"), enabled=True)
         apply("dns-saved")
         edit("dns-custom", 790, dns_button)
-        edit("dns-clearing", 525, left, enabled=True)
+        edit("dns-clearing", 525, left, enabled=True, focus_x=500)
         apply("dns-auto")
         edit("ipv4-static", 702, ip_button)
-        edit("ipv4-disabling", 878, middle, key("Right"), key("Space"), enabled=True)
+        edit("ipv4-disabling", 878, middle, key("Right"), key("Space"),
+             enabled=True, focus_x=855)
         apply("ipv4-off")
         desktop.form_action(dns_button)
         previous = desktop.still("dns-disabled", presented("n", 4))
         edit("ipv4-disabled", 878, ip_button)
-        edit("ipv4-automatic", 525, left, enabled=True)
+        edit("ipv4-automatic", 525, left, enabled=True, focus_x=500)
         apply("ipv4-dhcp")
         step("ipv4-back", key("Escape"))
         desktop.act(click(1020, 186))
@@ -3551,6 +3576,9 @@ esac
         step("details-mtu", click(762, 493), pages="pn", rows=4)
         step("details-link", key("PageDown"), pages="p", rows=3)
         step("details-previous", key("PageUp"), pages="pn", rows=4)
+        step("details-scopes", key("F5"), reads, "scopes", "n", 4)
+        step("details-scopes-link", key("PageDown"), pages="pn", rows=4)
+        step("details-scopes-local", key("PageDown"), pages="pn", rows=4)
         step("details-configured", key("F5"), reads, "configured", "n", 4)
         step("details-hotplug", key("F5"), reads, "hotplug")
         step("details-fallback", key("F5"), reads, "olddevice", "n", 4)
@@ -3563,7 +3591,7 @@ esac
         if changed(first, (505, 235, 1027, 468), .1)(restored):
             raise RuntimeError("Connection details did not recover")
 
-        def link(name, *actions, stable=False, dirty=False):
+        def link(name, *actions, stable=False, dirty=False, warning=False):
             nonlocal previous
             desktop.form_action(*actions)
 
@@ -3579,6 +3607,7 @@ esac
                     # as its fill. The previous preset can still own focus.
                     return (selected(875 if stable else 704, 473)
                             and (not (stable and dirty) or selected(875, 455))
+                            and profile_warning(pixels) == warning
                             and selected(818, 573) == dirty)
             previous = desktop.still("link-" + name, visible)
             if expected != log.read_text().splitlines() or keep != config.read_bytes():
@@ -3588,8 +3617,8 @@ esac
         save = click(883, 578)
         size = click(616, 360)
         link("open", options)
-        link("invalid", size, key("Ctrl+A"), dict(action="type", text="9001"))
-        link("invalid-save", save)
+        link("invalid", size, key("Ctrl+A"), dict(action="type", text="9001"), warning=True)
+        link("invalid-save", save, warning=True)
         link("clear", click(995, 360), dirty=True)
         step("link-cancel", key("Escape"), pages="n", rows=4)
         link("return", key("Enter"))

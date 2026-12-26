@@ -918,7 +918,11 @@ displaying them. Refresh after switching connections. Live IPv4 addresses,
 gateway, DNS and search domains take precedence. A value from the saved
 profile is labelled as configured. The page also lists reported IPv6
 addresses, gateway and DNS, autoconnect, configured MTU and the saved
-MAC address policy.
+MAC address policy. Live IPv6 address labels distinguish global
+unicast in `2000::/3`, link-local in `fe80::/10` and unique local in
+`fc00::/7`. Other values keep the IPv6 label. Each reported address
+keeps its original spelling, zone and prefix. The labels describe
+the address range. They do not establish Internet access.
 
 The last cards show the driver, current MAC address, link speed and
 current MTU. A second query checks the device name, type, connection
@@ -950,8 +954,10 @@ administrator prompt or immediate reactivation is required.
 for the selected profile, even when Details shows a live DHCP lease.
 Use Automatic for DHCP, Manual for one address with a subnet mask
 or prefix length from 1 to 32 and an optional gateway, or Disabled to
-turn off IPv4 for that profile. Set DNS to Automatic before disabling
-IPv4. The DNS form accepts one or more IPv4 servers and optional
+turn off IPv4 for that profile. Manual profiles open with a dotted
+subnet mask. Entering `24` in place of `255.255.255.0` leaves the
+profile unchanged. Set DNS to Automatic before disabling IPv4.
+The DNS form accepts one or more IPv4 servers and optional
 search domains in order, separated by commas or spaces. Automatic
 clears the saved DNS entries and allows network-supplied values.
 Reconnect to use changed settings.
@@ -973,7 +979,27 @@ subnet masks and DNS input, cancel, keyboard selection and a concurrent
 profile change. The form must appear before typing into newly revealed
 fields.
 
-The German 1× and Turkish 2× reviews produced 66 matching x86_64 and
+The Qt 6.8.2 reference was the original FinnOS Network Details QML page
+rendered offscreen on Linux x86_64 and emulated ARM64 with sample
+controller values. It showed a dotted mask and separate global and
+link-local addresses. The host lacks the controller's fixed
+`/usr/bin/nmcli` path. These reference captures test the view only.
+
+After the mask change, all 76 address editor frames matched between
+x86_64 and emulated ARM64 in German at 1× and Turkish at 2×. The test
+now waits for segment focus and verifies a valid DNS draft before
+checking the domain warning. The 254 network panel frame pairs also
+matched, including the three IPv6 labels and the MTU warning. On slow
+emulators use `--settle 1`. Earlier runs captured the same DNS warning
+twice or a partially typed domain. In the 360×480 Sway check, keep the virtual
+keyboard attached through the last refresh. A timed keyboard ended
+early during a slower emulated run. With the keyboard retained, the
+43 Ethernet and Wi-Fi frame pairs matched. An independent clipboard
+reader received `255.255.255.0` on both. Entering `24` and clicking Save
+made no additional request in either 56-command sequence. These checks
+used real NetworkManager 1.52.1 clients with a simulated service.
+
+The earlier German 1× and Turkish 2× reviews produced 66 matching x86_64 and
 emulated ARM64 frame pairs. All four runs and the extracted x86_64
 bundle recorded the same 62 commands. Separate 360×480 Sway runs
 with real NetworkManager 1.52.1 clients used a private service. Each

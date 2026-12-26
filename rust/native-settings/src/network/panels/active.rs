@@ -91,6 +91,38 @@ fn method(name: &str) -> Cell {
     }
 }
 
+// Classify only live unicast addresses. Keep the original spelling, zone
+// and prefix in the value. Even a global address can be unreachable.
+fn ipv6_title(value: &str) -> &'static str {
+    let literal = match value.split_once('/') {
+        Some((ip, bits))
+            if bits.bytes().all(|b| b.is_ascii_digit())
+                && matches!(bits.parse::<u8>(), Ok(0..=128)) =>
+        {
+            ip
+        }
+        Some(_) => return "IPv6",
+        None => value,
+    };
+    let (address, zone) = match literal.split_once('%') {
+        Some((ip, zone)) if hardware::interface(zone) && !zone.contains('%') => (ip, true),
+        Some(_) => return "IPv6",
+        None => (literal, false),
+    };
+    let Ok(ip) = address.parse::<std::net::Ipv6Addr>() else {
+        return "IPv6";
+    };
+    if ip.is_unicast_link_local() {
+        "IPv6 link-local"
+    } else if !zone && ip.is_unique_local() {
+        "IPv6 unique local"
+    } else if !zone && (0x2000..=0x3fff).contains(&ip.segments()[0]) {
+        "IPv6 global"
+    } else {
+        "IPv6"
+    }
+}
+
 impl Profile {
     fn rows(&self, text: &str) -> Snapshot {
         let fields = profile::fields(text, &self.uuid, &self.name, &self.kind)?;
@@ -151,8 +183,13 @@ impl Profile {
                 });
             } else {
                 for (_, value) in entries {
+                    let title = if key == "IP6.ADDRESS" {
+                        ipv6_title(value)
+                    } else {
+                        label
+                    };
                     rows.push(Row {
-                        title: label.into(),
+                        title: title.into(),
                         state: state.clone(),
                         detail: value.to_owned().into(),
                     });
@@ -272,6 +309,7 @@ mod tests {
         assert_eq!(rows[2].english().title, "Configured gateway");
         assert_eq!(rows[3].english().title, "Configured DNS");
         assert_eq!(rows[4].english().detail, "dept.test,docs.test");
+        assert_eq!(rows[5].english().title, "IPv6");
         assert_eq!(rows[5].english().detail, "Not reported");
         assert_eq!(
             rows[8].visible(Language::Turkish).detail,
@@ -286,8 +324,48 @@ mod tests {
         assert_eq!(live[1].english().detail, "192.0.2.8/24");
         assert_eq!(live[3].english().detail, "192.0.2.54");
         assert_eq!(live[4].english().detail, "192.0.2.55");
+        assert_eq!(live[6].english().title, "IPv6 global");
         assert_eq!(live[6].english().detail, "2001:db8::89/64");
+        assert_eq!(live[7].english().title, "IPv6 gateway");
         assert_eq!(live[7].english().detail, "fe80::1");
+    }
+
+    #[test]
+    fn ipv6_classes_preserve_every_live_address_and_its_method() {
+        let live = read(&format!(
+            "{DATA}IP6.ADDRESS[3]:fd12:3456::42/48\nIP6.ADDRESS[2]:FE80::1234%review0/64\n\
+            IP6.ADDRESS[10]:unknown\nIP6.ADDRESS[1]:2001:db8::89/64\nIP6.DNS[1]:fd12::53\n"
+        ))
+        .unwrap();
+        for (row, (label, value)) in live[5..9].iter().zip([
+            ("IPv6 global", "2001:db8::89/64"),
+            ("IPv6 link-local", "FE80::1234%review0/64"),
+            ("IPv6 unique local", "fd12:3456::42/48"),
+            ("IPv6", "unknown"),
+        ]) {
+            assert_eq!(row.english().title, label);
+            assert_eq!(row.english().detail, value);
+            assert_eq!(row.english().state, "Automatic");
+        }
+        assert_eq!(live[10].english().title, "IPv6 DNS");
+        assert_eq!(ipv6_title("febf::8/128"), "IPv6 link-local");
+        assert_eq!(ipv6_title("fc00::7"), "IPv6 unique local");
+        for other in [
+            "::",
+            "::1",
+            "ff02::1",
+            "::ffff:192.0.2.1",
+            "fec0::1",
+            "2001:db8::1/129",
+            "2001:db8::1/+64",
+            "2001:db8::1%review0",
+            "fe80::1%",
+            "fe80::1%1%2",
+            "fe80::1/64/64",
+            "fe80:invalid",
+        ] {
+            assert_eq!(ipv6_title(other), "IPv6", "{other}");
+        }
     }
 
     #[test]
