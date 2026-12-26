@@ -76,9 +76,15 @@ impl Picture {
         Ok(pictures)
     }
 
+    /// Where the signed-in user's imports live. Querying this location
+    /// never creates the library.
+    pub fn library_folder() -> Option<PathBuf> {
+        home_file(env!("kUserWallpapersRel"))
+    }
+
     pub fn available() -> io::Result<Vec<Self>> {
         let mut pictures = Self::scan(Path::new(env!("kWallpaperDir")), true)?;
-        if let Some(dir) = home_file(env!("kUserWallpapersRel")) {
+        if let Some(dir) = Self::library_folder() {
             pictures.extend(Self::scan(&dir, false)?);
         }
         Ok(pictures)

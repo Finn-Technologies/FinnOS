@@ -9,6 +9,29 @@ use std::{
 };
 
 impl Picture {
+    /// List via an already checked directory handle so a concurrent rename
+    /// cannot redirect enumeration. Retain the ordinary path for preference
+    /// storage and identity checks. The caller must reopen relative to the
+    /// checked directory and verify the returned picture before using it.
+    #[cfg(target_os = "linux")]
+    pub fn in_open_folder(directory: &File, path: &Path) -> io::Result<Vec<Self>> {
+        use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+        let opened = directory.metadata()?;
+        let named = path.symlink_metadata()?;
+        if !path.is_absolute()
+            || !named.is_dir()
+            || (named.dev(), named.ino()) != (opened.dev(), opened.ino())
+        {
+            return Err(io::Error::other("Cannot read photo folder."));
+        }
+        let fd_path = format!("/proc/self/fd/{}", directory.as_raw_fd());
+        let mut pictures = Self::scan(Path::new(&fd_path), false)?;
+        for picture in &mut pictures {
+            picture.path = path.join(picture.path.file_name().unwrap());
+        }
+        Ok(pictures)
+    }
+
     /// Non-recursive listing for an explicitly opened photo folder.
     pub fn in_folder(folder: &Path) -> io::Result<Vec<Self>> {
         match folder.symlink_metadata() {
@@ -126,6 +149,27 @@ mod tests {
         let root = std::env::temp_dir().join(format!("photo-{name}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         root
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn folder_descriptor_must_still_match_the_named_directory() {
+        let root = sandbox("descriptor");
+        let folder = root.join("photos");
+        fs::create_dir(&folder).unwrap();
+        let image = folder.join("portrait.jpg");
+        fs::write(&image, [1, 2, 3]).unwrap();
+        let handle = File::open(&folder).unwrap();
+        let photos = Picture::in_open_folder(&handle, &folder).unwrap();
+        assert_eq!(photos, Picture::in_folder(&folder).unwrap());
+        assert_eq!(photos[0].path(), image);
+        assert!(Picture::in_open_folder(&handle, &root).is_err());
+        assert!(Picture::in_open_folder(&File::open(&image).unwrap(), &image).is_err());
+        let moved = root.join("moved");
+        fs::rename(&folder, &moved).unwrap();
+        symlink(&moved, &folder).unwrap();
+        assert!(Picture::in_open_folder(&handle, &folder).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

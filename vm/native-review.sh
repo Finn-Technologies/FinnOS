@@ -280,6 +280,10 @@ check Add, folder switching, cancel, source changes, conflicts and private
 copies with localized XDG folders in a temporary home. This uses dwebp
 and Pillow with WebP support. Repeat in a fresh directory with
 `--dark --scale 2`. This check reads the saved preferences and files.
+Use `python3 check-native-wayland.py bin folders --photo-folders` with
+the same tools for subfolders, Home folder, My Wallpapers, Up, Backspace,
+returning to the same page, rejecting a redirected parent and reusing
+an imported photo without making another copy.
 Run `python3 check-native-wayland.py bin formats --photo-formats` with
 cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and

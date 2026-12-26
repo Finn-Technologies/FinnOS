@@ -1,6 +1,6 @@
 //! Bound the dimensions before invoking the image tools. Only a small
 //! preview is converted. The library always receives the original bytes.
-use super::{open_picture, Picture, Thumbnail};
+use super::{open_picture, Location, Picture, Thumbnail};
 use crate::probe;
 use std::{
     io::{self, Read, Seek},
@@ -115,8 +115,11 @@ fn helper(error: io::Error, missing: &'static str) -> &'static str {
     }
 }
 
-pub(super) fn decode(picture: &Picture) -> Result<Thumbnail, &'static str> {
-    let mut file = open_picture(picture).map_err(|_| INVALID)?;
+pub(super) fn decode(
+    picture: &Picture,
+    location: Option<&Location>,
+) -> Result<Thumbnail, &'static str> {
+    let mut file = open_picture(picture, location).map_err(|_| INVALID)?;
     let ext = picture.extension();
     if ext == "bmp" {
         let thumbnail = Thumbnail::bmp(io::BufReader::new(&file)).ok_or(INVALID)?;

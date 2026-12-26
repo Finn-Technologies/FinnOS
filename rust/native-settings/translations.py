@@ -73,6 +73,7 @@ Saving…
 Add
 Pictures
 Downloads
+Up
 Import
 Choose Wallpaper Photo
 Default
@@ -314,6 +315,11 @@ NATIVE = {
     "Apply to": ("Anwenden auf", "Uygulanacak yer"),
     "Wallpaper name unavailable.": ("Kein freier Bildname verfügbar.", "Duvar kâğıdı adı kullanılamıyor."),
     "Cannot read photo folder.": ("Fotoordner nicht lesbar.", "Fotoğraf klasörü okunamadı."),
+    "Folder": ("Ordner", "Klasör"),
+    "Home folder": ("Persönlich", "Ana klasör"),
+    "Open a folder to find photos.": ("Ordner öffnen, um Fotos zu sehen.", "Fotoğrafları görmek için bir klasör açın."),
+    "Apply uses the original without copying it.": ("Das Original wird ohne Kopie verwendet.", "Özgün resim kopyalanmadan kullanılır."),
+    "My Wallpapers": ("Eigene Bilder", "Duvar kâğıtlarım"),
     "Cannot create wallpaper library.": ("Bilderordner konnte nicht erstellt werden.", "Duvar kâğıdı klasörü oluşturulamadı."),
     "Import saves a copy and applies it.": ("Das Bild wird kopiert und als Hintergrund festgelegt.", "Resim kopyalanır ve duvar kâğıdı olarak uygulanır."),
     "Choose another folder or open full Settings.": ("Anderen Ordner wählen oder Einstellungen öffnen.", "Başka bir klasör seçin veya tam Ayarlar’ı açın."),

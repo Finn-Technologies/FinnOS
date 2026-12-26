@@ -819,7 +819,7 @@ impl Client for Settings {
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &mut self.schedules {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
-                } else if let Some(editor) = &self.wallpaper {
+                } else if let Some(editor) = &mut self.wallpaper {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
                 if !editing {
@@ -1105,6 +1105,8 @@ impl Client for Settings {
                     }
                 } else if let Some(change) = editor.activate(id) {
                     self.save_appearance(move || change.save());
+                } else if editor.pending() {
+                    i.focus = Action::None;
                 }
                 return;
             }
@@ -1434,6 +1436,7 @@ impl Client for Settings {
                 match key {
                     Key::Named(NamedKey::Escape) => return self.activate(wallpaper::CANCEL, i),
                     Key::Named(NamedKey::F5) => return self.activate(wallpaper::REFRESH, i),
+                    Key::Named(NamedKey::Backspace) => return self.activate(wallpaper::UP, i),
                     Key::Named(NamedKey::PageDown) => return self.activate(wallpaper::NEXT, i),
                     Key::Named(NamedKey::PageUp) => return self.activate(wallpaper::PREV, i),
                     Key::Named(NamedKey::Home) => return self.activate(wallpaper::HOME, i),

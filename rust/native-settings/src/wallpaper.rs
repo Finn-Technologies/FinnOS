@@ -10,7 +10,7 @@ use finn_native::{
     tokens::*,
     Thumbnail,
 };
-use places::{Place, PLACES};
+use places::{Folder, Location, Place, PLACES};
 use rustix::fs::{open, Mode, OFlags};
 use std::{
     fs::File,
@@ -30,7 +30,8 @@ const FIRST_IMAGE: usize = 150;
 pub const HOME: usize = 153;
 pub const END: usize = 154;
 pub const ADD: usize = 155;
-const FIRST_PLACE: usize = 156;
+const FIRST_PLACE: usize = 410;
+pub const UP: usize = FIRST_PLACE + PLACES.len();
 const PAGE: usize = 3;
 const TARGETS: [(Target, &str); 3] = [
     (Target::Desktop, "Desktop"),
@@ -38,9 +39,12 @@ const TARGETS: [(Target, &str); 3] = [
     (Target::Both, "Both"),
 ];
 
-fn open_picture(picture: &Picture) -> io::Result<File> {
+fn open_picture(picture: &Picture, location: Option<&Location>) -> io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-    let file = File::from(open(picture.path(), flags, Mode::empty()).map_err(io::Error::other)?);
+    let file = match location {
+        Some(folder) => folder.open_picture(picture, flags)?,
+        None => File::from(open(picture.path(), flags, Mode::empty()).map_err(io::Error::other)?),
+    };
     if !picture.matches_file(&file) {
         return Err(io::Error::other("Picture changed"));
     }
@@ -78,15 +82,15 @@ pub struct Change {
 
 enum Choice {
     Library(Option<Picture>),
-    Import(Picture),
+    Import(Picture, Location),
 }
 
 impl Change {
     pub fn save(self) -> io::Result<()> {
         match self.choice {
             Choice::Library(picture) => self.prefs.save(self.target, picture.as_ref(), self.dim),
-            Choice::Import(picture) => {
-                let file = open_picture(&picture)
+            Choice::Import(picture, location) => {
+                let file = open_picture(&picture, Some(&location))
                     .map_err(|_| io::Error::other("Picture changed. Refresh and try again."))?;
                 self.prefs.import(self.target, &picture, file, self.dim)
             }
@@ -96,7 +100,8 @@ impl Change {
 
 struct Gallery {
     prefs: Wallpaper,
-    place: Option<Place>,
+    place: Option<Location>,
+    folders: Vec<Folder>,
     dim: bool,
     target: Target,
     items: Vec<Picture>,
@@ -114,6 +119,7 @@ impl Gallery {
             dim: prefs.dim,
             prefs,
             place: None,
+            folders: Vec::new(),
             items,
             offset: 0,
             target,
@@ -125,16 +131,17 @@ impl Gallery {
         Ok(gallery)
     }
 
-    fn picker(&self, place: Place) -> Self {
+    fn picker(&self, place: Location, offset: usize) -> Self {
         Self {
             prefs: self.prefs.clone(),
             dim: self.dim,
             target: self.target,
             place: Some(place),
+            folders: Vec::new(),
             items: Vec::new(),
             previews: Vec::new(),
             selected: None,
-            offset: 0,
+            offset,
             message: None,
         }
     }
@@ -146,21 +153,34 @@ impl Gallery {
         }
     }
 
+    fn len(&self) -> usize {
+        self.folders.len() + self.items.len()
+    }
+
     fn load_previews(&mut self) {
         self.previews.clear();
         self.selected = None;
-        if let Some(place) = self.place.filter(|_| self.items.is_empty()) {
-            match place.photos() {
-                Ok(items) => self.items = items,
+        if let (0, Some(place)) = (self.len(), &mut self.place) {
+            match place.list() {
+                Ok((folders, items)) => {
+                    self.folders = folders;
+                    self.items = items;
+                    self.offset = self.offset.min(self.len().saturating_sub(1) / PAGE * PAGE);
+                }
                 Err(_) => {
                     self.message = Some("Cannot read photo folder.");
                     return;
                 }
             }
         }
-        self.message = self.items.is_empty().then_some("No wallpapers found.");
-        for picture in self.items.iter().skip(self.offset).take(PAGE) {
-            match preview::decode(picture) {
+        self.message = (self.len() == 0).then_some("No wallpapers found.");
+        for index in self.offset..self.len().min(self.offset + PAGE) {
+            if index < self.folders.len() {
+                self.previews.push(None);
+                continue;
+            }
+            let picture = &self.items[index - self.folders.len()];
+            match preview::decode(picture, self.place.as_ref()) {
                 Ok(preview) => self.previews.push(Some(preview)),
                 Err(message) => {
                     // Keep showing other formats when one helper is absent.
@@ -173,8 +193,14 @@ impl Gallery {
         }
     }
 
+    fn reusing(&self) -> bool {
+        self.place
+            .as_ref()
+            .is_some_and(|place| place.place == Place::Library && place.at_root())
+    }
+
     fn current(&self, picture: &Picture) -> bool {
-        self.place.is_none()
+        (self.place.is_none() || self.reusing())
             && picture.path() == self.prefs.path(self.target)
             && match self.target {
                 Target::Desktop => true,
@@ -187,18 +213,25 @@ impl Gallery {
         self.previews.iter().any(Option::is_some)
     }
 
-    fn change(&self) -> Option<Change> {
-        let picture = self
-            .selected
+    fn new_picture(&self) -> Option<&Picture> {
+        self.selected
             .and_then(|i| self.items.get(i))
-            .filter(|p| !self.current(p))
-            .cloned();
-        let choice = if self.place.is_some() {
-            Choice::Import(picture?)
-        } else if picture.is_some() || self.dim != self.prefs.dim {
-            Choice::Library(picture)
-        } else {
+            .filter(|p| !self.current(p) || self.dim != self.prefs.dim && self.reusing())
+    }
+
+    fn can_save(&self) -> bool {
+        self.new_picture().is_some() || self.place.is_none() && self.dim != self.prefs.dim
+    }
+
+    fn change(&self) -> Option<Change> {
+        if !self.can_save() {
             return None;
+        }
+        let picture = self.new_picture().cloned();
+        let choice = if let Some(place) = &self.place {
+            Choice::Import(picture?, place.clone())
+        } else {
+            Choice::Library(picture)
         };
         Some(Change {
             prefs: self.prefs.clone(),
@@ -222,7 +255,7 @@ impl Gallery {
             }
         } else if let Some(at) = id.checked_sub(FIRST_IMAGE) {
             if self.previews.get(at).is_some_and(Option::is_some) {
-                self.selected = Some(self.offset + at);
+                self.selected = (self.offset + at).checked_sub(self.folders.len());
             }
         }
     }
@@ -234,6 +267,7 @@ pub struct Editor {
     loading: Option<Receiver<io::Result<Gallery>>>,
     gallery: Option<Gallery>,
     library: Option<Gallery>,
+    focus_after_load: Option<usize>,
     failed: bool,
 }
 
@@ -285,6 +319,7 @@ impl Editor {
         };
         self.loading = None;
         self.failed = false;
+        self.focus_after_load = None;
         self.gallery = Some(library);
         true
     }
@@ -308,43 +343,92 @@ impl Editor {
         }
         if id == REFRESH {
             *self = Self::start(self.lock_first);
+            self.focus_after_load = Some(REFRESH);
             return None;
         }
         if id == ADD && self.library.is_none() {
             let gallery = self.gallery.take()?;
-            let picker = gallery.picker(Place::Pictures);
+            let picker = gallery.picker(Location::new(Place::Pictures), 0);
             self.library = Some(gallery);
+            self.focus_after_load = Some(FIRST_PLACE);
             self.load(Some(picker));
             return None;
         }
         let gallery = self.gallery.as_mut()?;
-        if let Some(place) = id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i)) {
-            if gallery.place.is_some_and(|current| current != *place) {
-                let picker = gallery.picker(*place);
+        if let Some(current) = &gallery.place {
+            let destination =
+                if let Some(place) = id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i)) {
+                    (current.place != *place || !current.at_root() || gallery.len() == 0)
+                        .then(|| (Location::new(*place), 0))
+                } else if id == UP {
+                    current.up()
+                } else if (FIRST_IMAGE..FIRST_IMAGE + PAGE).contains(&id) {
+                    gallery
+                        .folders
+                        .get(gallery.offset + id - FIRST_IMAGE)
+                        .and_then(|folder| current.down(folder, gallery.offset))
+                        .map(|place| (place, 0))
+                } else {
+                    None
+                };
+            if let Some((place, offset)) = destination {
+                let picker = gallery.picker(place, offset);
                 self.gallery = None;
+                self.focus_after_load = Some(if (FIRST_PLACE..UP).contains(&id) {
+                    id
+                } else {
+                    FIRST_IMAGE
+                });
                 self.load(Some(picker));
+                return None;
             }
-            return None;
         }
         let before = gallery.offset;
         match id {
             SAVE => return gallery.change(),
             PREV if gallery.offset >= PAGE => gallery.offset -= PAGE,
-            NEXT if gallery.offset + PAGE < gallery.items.len() => gallery.offset += PAGE,
+            NEXT if gallery.offset + PAGE < gallery.len() => gallery.offset += PAGE,
             HOME => gallery.offset = 0,
-            END => gallery.offset = gallery.items.len().saturating_sub(1) / PAGE * PAGE,
+            END => gallery.offset = gallery.len().saturating_sub(1) / PAGE * PAGE,
             _ => gallery.activate(id),
         }
         if gallery.offset == before {
             return None;
         }
         let gallery = self.gallery.take();
+        self.focus_after_load = Some(FIRST_IMAGE);
         self.load(gallery);
         None
     }
 
+    fn restore_focus(&mut self, input: &mut Input) {
+        // An intermediate loading frame has no tile or place targets.
+        // Give fast and slow reads the same focus, without stealing it
+        // if the user has already navigated to Cancel or the sidebar.
+        if self.pending() {
+            return;
+        }
+        let Some(id) = self.focus_after_load.take() else {
+            return;
+        };
+        if input.focus != Action::None {
+            return;
+        }
+        let Some(g) = &self.gallery else { return };
+        let target = if id == FIRST_IMAGE {
+            g.previews
+                .iter()
+                .enumerate()
+                .find(|(n, preview)| g.offset + n < g.folders.len() || preview.is_some())
+                .map_or(REFRESH, |(n, _)| FIRST_IMAGE + n)
+        } else {
+            id
+        };
+        input.focus = Action::Control(target);
+    }
+
     pub fn paint(
-        &self,
+        &mut self,
         f: &mut Frame,
         input: &mut Input,
         left: f32,
@@ -352,6 +436,7 @@ impl Editor {
         busy: bool,
         labels: Language,
     ) {
+        self.restore_focus(input);
         let x = left + SP_3;
         let w = width - SP_6;
         let half = (w - SP_2) * 0.5;
@@ -368,7 +453,14 @@ impl Editor {
         } else {
             LABEL
         };
-        f.label(title, x, 78., size, available, WINDOW_INK);
+        f.label(
+            title,
+            x,
+            if picking { 67. } else { 78. },
+            size,
+            available,
+            WINDOW_INK,
+        );
         if !busy {
             input.button(
                 f,
@@ -413,16 +505,34 @@ impl Editor {
             return;
         };
         let tile = (w - 2. * SP_2) / 3.;
-        if let Some(place) = g.place {
+        if let Some(place) = &g.place {
+            let caption = place.caption(labels.text(place.place.label()), f, available);
+            f.label(&caption, x, 86., LABEL, available, WINDOW_CAPTION);
             for (n, folder) in PLACES.into_iter().enumerate() {
-                let a = Area(x + n as f32 * (tile + SP_2), 105., tile, 34.);
+                let a = Area(
+                    x + (n % 3) as f32 * (tile + SP_2),
+                    100. + (n / 3) as f32 * 34.,
+                    tile,
+                    28.,
+                );
                 let caption = labels.text(folder.label());
-                if busy {
-                    f.label(caption, a.0 + 4., 122., LABEL, tile - SP_2, WINDOW_CAPTION);
-                } else {
-                    input.button(f, a, FIRST_PLACE + n, caption, folder == place);
-                }
+                input.button_enabled(
+                    f,
+                    a,
+                    FIRST_PLACE + n,
+                    caption,
+                    folder == place.place && place.at_root(),
+                    !busy,
+                );
             }
+            input.button_enabled(
+                f,
+                Area(x + w - tile, 134., tile, 28.),
+                UP,
+                labels.text("Up"),
+                false,
+                !busy && place.can_go_up(),
+            );
         }
         let targets_y = if picking { 330. } else { 105. };
         if picking {
@@ -449,8 +559,9 @@ impl Editor {
                 input.button(f, a, FIRST_TARGET + n, caption, g.target == target);
             }
         }
-        if g.items.is_empty() {
-            f.card(Area(x, 151., w, 116.), false);
+        let top = if picking { 170. } else { 151. };
+        if g.len() == 0 {
+            f.card(Area(x, top, w, 267. - top), false);
             i18n::wrapped(
                 f,
                 labels.text(g.message.unwrap_or("No wallpapers found.")),
@@ -475,12 +586,31 @@ impl Editor {
             );
         }
         for (index, preview) in g.previews.iter().enumerate() {
-            let item = &g.items[g.offset + index];
-            let a = Area(x + index as f32 * (tile + SP_2), 151., tile, 116.);
+            let i = g.offset + index;
+            let a = Area(x + index as f32 * (tile + SP_2), top, tile, 267. - top);
+            if let Some(folder) = g.folders.get(i) {
+                let ink = input.button_surface(f, a, FIRST_IMAGE + index, false, !busy);
+                if f.has_icon("Folder") {
+                    f.icon("Folder", a.0 + tile * 0.5 - 12., top + 22.);
+                } else {
+                    let kind = labels.text("Folder");
+                    f.label(
+                        kind,
+                        a.0 + (tile - f.measure(kind, LABEL)) * 0.5,
+                        top + 34.,
+                        LABEL,
+                        tile - SP_4,
+                        WINDOW_CAPTION,
+                    );
+                }
+                f.label(folder.name(), a.0 + SP_2, 251., LABEL, tile - SP_4, ink);
+                continue;
+            }
+            let item = &g.items[i - g.folders.len()];
             let action = Action::Control(FIRST_IMAGE + index);
             let selected = g
                 .selected
-                .map_or_else(|| g.current(item), |id| id == g.offset + index);
+                .map_or_else(|| g.current(item), |id| id == i - g.folders.len());
             let enabled = !busy && preview.is_some();
             if enabled {
                 input.register(a, action);
@@ -501,13 +631,13 @@ impl Editor {
             };
             f.rect(a, R_SM, fill, Some(edge));
             if let Some(image) = preview {
-                f.cover(image, Area(a.0 + 4., a.1 + 4., tile - 8., 80.), R_SM);
+                f.cover(image, Area(a.0 + 4., a.1 + 4., tile - 8., a.3 - 36.), R_SM);
             } else {
                 i18n::wrapped(
                     f,
                     labels.text("Unavailable"),
                     a.0 + SP_2,
-                    a.1 + 44.,
+                    top + (a.3 - 28.) * 0.5,
                     LABEL,
                     tile - SP_4,
                     WINDOW_HINT,
@@ -515,21 +645,21 @@ impl Editor {
             }
             let space = if selected { tile - 30. } else { tile - SP_4 };
             let caption = name(item, labels, f, space);
-            f.label(&caption, a.0 + SP_2, a.1 + 100., LABEL, space, WINDOW_INK);
+            f.label(&caption, a.0 + SP_2, 251., LABEL, space, WINDOW_INK);
             if selected {
                 f.rect(
-                    Area(a.0 + tile - 17., a.1 + 96., 8., 8.),
+                    Area(a.0 + tile - 17., 247., 8., 8.),
                     R_PILL,
                     f.theme.focus(),
                     None,
                 );
             }
         }
-        if !g.items.is_empty() && (!picking || g.items.len() > PAGE) {
+        if g.len() > 0 && (!picking || g.len() > PAGE) {
             let title = labels
                 .text("%1 of %2")
                 .replace("%1", &(g.offset / PAGE + 1).to_string())
-                .replace("%2", &g.items.len().div_ceil(PAGE).to_string());
+                .replace("%2", &g.len().div_ceil(PAGE).to_string());
             f.label(
                 &title,
                 x + (w - f.measure(&title, LABEL)) / 2.,
@@ -547,7 +677,7 @@ impl Editor {
                     false,
                 );
             }
-            if !busy && g.offset + PAGE < g.items.len() {
+            if !busy && g.offset + PAGE < g.len() {
                 input.button(
                     f,
                     Area(x + w - tile, 275., tile, 32.),
@@ -569,6 +699,13 @@ impl Editor {
             }
         }
         let status = match g.target {
+            _ if g.reusing() => "Apply uses the original without copying it.",
+            _ if picking
+                && !g.previews.is_empty()
+                && g.offset + g.previews.len() <= g.folders.len() =>
+            {
+                "Open a folder to find photos."
+            }
             _ if picking => "Import saves a copy and applies it.",
             Target::Both => "The lock screen will follow the desktop.",
             Target::Lock => "Choose a separate lock screen wallpaper.",
@@ -577,7 +714,7 @@ impl Editor {
         };
         i18n::wrapped(
             f,
-            labels.text(if g.items.is_empty() {
+            labels.text(if g.len() == 0 {
                 status
             } else {
                 g.message.unwrap_or(status)
@@ -589,8 +726,14 @@ impl Editor {
             WINDOW_CAPTION,
         );
         let save = Area(x + half + SP_2, 412., half, 36.);
-        let action = labels.text(if picking { "Import" } else { "Save" });
-        if !busy && g.change().is_some() {
+        let action = labels.text(if g.reusing() {
+            "Apply"
+        } else if picking {
+            "Import"
+        } else {
+            "Save"
+        });
+        if !busy && g.can_save() {
             input.button(f, save, SAVE, action, true);
         } else {
             f.rect(save, R_SM, TILE, Some(WINDOW_DIVIDER));

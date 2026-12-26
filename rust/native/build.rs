@@ -1,5 +1,15 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
+    // Some standalone SDK revisions export only the sidebar artwork.
+    // Use the original shell glyph whenever the asset is available.
+    println!("cargo:rustc-check-cfg=cfg(has_folder_icon)");
+    let folder = "../../assets/icons/shell/folder.svg";
+    if PathBuf::from(folder).is_file() {
+        println!("cargo:rerun-if-changed={folder}");
+        println!("cargo:rustc-cfg=has_folder_icon");
+    } else {
+        println!("cargo:rerun-if-changed=../../assets/icons/shell");
+    }
     let source = "../../ui/_tokens.fui";
     let header = "../../src/common/paths.hpp";
     println!("cargo:rerun-if-changed={source}");

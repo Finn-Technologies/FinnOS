@@ -244,8 +244,7 @@ impl Renderer {
             "SunDim",
             "Volume3"
         );
-        // These are also available in the standalone SDK export.
-        let sidebar: [(&str, &[u8]); 5] = [
+        let artwork: &[(&str, &[u8])] = &[
             (
                 "Info",
                 include_bytes!("../../../assets/icons/shell/info.svg"),
@@ -256,12 +255,17 @@ impl Renderer {
             ),
             ("Profile", avatar::PROFILE.as_bytes()),
             ("Power", include_bytes!("../../ui/icons/power.svg")),
+            #[cfg(has_folder_icon)]
+            (
+                "Folder",
+                include_bytes!("../../../assets/icons/shell/folder.svg"),
+            ),
             (
                 "Intelligence",
                 include_bytes!("../../../assets/icons/apps/deepsystem.svg"),
             ),
         ];
-        for (name, svg) in sidebar {
+        for &(name, svg) in artwork {
             let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
                 .map_err(|e| format!("{name}: {e}"))?;
             icons.insert(name, tree);
@@ -418,6 +422,9 @@ impl Frame<'_> {
             }
         }
     }
+    pub fn has_icon(&self, name: &str) -> bool {
+        self.renderer.icons.contains_key(name)
+    }
     pub fn icon(&mut self, name: &str, x: f32, y: f32) {
         let tree = &self.renderer.icons[name];
         let size = tree.size();
@@ -428,6 +435,7 @@ impl Frame<'_> {
         };
         // Use the original SVG alpha as a mask for the selected ink.
         let mask = match name {
+            "Folder" => Some(self.theme.focus()),
             "Language" | "Power" => Some(FILL),
             "Search2" | "Light" | "Expand" | "Minimise" | "X" if self.theme.dark => {
                 Some(WINDOW_INK)
@@ -621,12 +629,12 @@ mod tests {
     #[test]
     fn figma_assets_and_colors_are_present() {
         let r = Renderer::new().unwrap();
-        assert_eq!(r.icons.len(), 18);
+        assert_eq!(r.icons.len(), 18 + usize::from(cfg!(has_folder_icon)));
         for (&name, tree) in &r.icons {
             let expected = match name {
                 "Info" => 15.,
                 "Language" => 46.,
-                "Power" => 24.,
+                "Power" | "Folder" => 24.,
                 "Profile" => 60.,
                 "Intelligence" => 72.,
                 "Expand" | "Minimise" | "X" | "Search2" => 20.,

@@ -1675,7 +1675,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation and library reuse, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -1969,15 +1969,16 @@ presentation latency and sustained frame rate still need measurement.
   portrait for both targets. The only pixel differences in the two
   gallery frames were two blue values in the neighboring stock thumbnail.
 - [x] To add a local photo, open Appearance → Wallpaper → Add. Select
-  Pictures, Downloads or Desktop, a preview and the destination, then
+  a folder, a preview and the destination, then
   Import. The chosen picture is copied into the user's wallpaper
   library and applied to Desktop, Lock Screen or Both. Cancel, Escape
   or Back returns to the previous gallery draft without copying. F5 or
   Refresh discards both drafts and reloads the library and preferences.
 
-  Only the chosen folder is listed, starting with Pictures on Add. The
-  picker reads literal XDG user directory settings under Home, including
-  localized paths. Missing entries use the standard folder names.
+  Only the chosen folder is listed, starting with Pictures on Add.
+  Pictures, Downloads and Desktop use the literal XDG user directory
+  settings under Home, including localized paths. Missing entries use
+  the standard folder names.
   Redirected folders, links, hidden entries and disabled places are
   excluded. It never runs the directory configuration as a script.
   The same file count, byte, dimension and preview limits apply as in
@@ -2000,6 +2001,55 @@ presentation latency and sustained frame rate still need measurement.
   Its saved settings matched. Hover and thumbnail pixels varied in
   some compact frames. The C++ settings parser and serializer on both
   targets read all 20 files from these reviews and the gallery rerun.
+- [x] The picker also offers Home folder and My Wallpapers. Home is
+  opened only by explicit navigation. Up or Backspace returns to the
+  parent and restores the page. Home and the hidden library root are
+  boundaries. Apply reuses a library photo without making a second copy.
+  A dimming draft and the chosen target survive folder navigation.
+
+  The listing shows up to 64 visible folders in name order before up to
+  64 photos, newest first. Each scan examines at most 1,024 entries.
+  Directory reads and preview work run off the UI thread. Each descent
+  opens a directory relative to its parent without following links.
+  Linux enumerates photos through the checked handle using procfs.
+  Preview and import reopen the chain and check device and inode at
+  every level. A changed ancestor invalidates the selection even if
+  a link would still reach the same file.
+
+  The Qt 6.8.2 FinnOS Settings reference ran offscreen on Linux x86_64
+  and emulated ARM64 at 800×620. A test driver opened the picker and
+  sent pointer clicks for Landscapes, Up, Home, My Wallpapers and Cancel.
+  The native layout keeps the three-column gallery, target buttons and
+  separate confirmation. It uses two rows for the places and Up so they
+  remain visible at 360×480. The integrated SDK uses the original shell
+  folder SVG with the focus color. SDK exports without that asset show
+  a translated Folder label.
+
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/folders --photo-folders`
+  with the same dependencies as `--wallpaper-import`. It checks mixed
+  pages, key and pointer navigation, Home and library boundaries,
+  cancellation, a redirected parent, private import and reuse.
+  The keyboard test reopens a folder with Enter after paging and after
+  Backspace. Focus must survive a loading frame without moving away
+  from a control the user selected in the meantime.
+
+  German 1× and Turkish 2× reviews of the folder picker matched across
+  x86_64 and emulated ARM64 for all 62 screenshots and four preference
+  files. The extracted x86_64 bundle matched the German run. In the
+  separate 360×480 Sway runs a fixed delay initially let clicks reach
+  the preceding screen under load. The repeat checked the displayed
+  folder and tile names before sending input. Four of 18 frame pairs
+  matched pixel for pixel. In each other pair, at most five pixels
+  inside a WebP thumbnail differed, by up to two levels per channel.
+  The compact review used the matching architecture's WebP 1.5.0 tools.
+  The original `--wallpaper-editor` review also passed. Twelve of its
+  23 frame pairs differed by one level in the same 8×8 region at the
+  edge of a wallpaper preview.
+  After moving the pointer clear of the asynchronously replaced
+  Downloads button, all 76 WebP, mixed-format and BMP import frame
+  pairs matched. The existing C++ settings reader and serializer on
+  both targets round-tripped all 34 saved preference samples from
+  these reviews, including the extracted bundle.
 - [x] Review a mixed folder with
   `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
   This requires Pillow with PNG, JPEG and WebP support and both `cwebp`

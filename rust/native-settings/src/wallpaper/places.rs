@@ -1,6 +1,9 @@
 //! Resolve the selected XDG place without executing user-dirs.dirs.
 use super::{io, open, File, Mode, OFlags, Picture};
+use rustix::fs::openat;
+use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,9 +11,17 @@ pub(super) enum Place {
     Pictures,
     Downloads,
     Desktop,
+    Home,
+    Library,
 }
 
-pub(super) const PLACES: [Place; 3] = [Place::Pictures, Place::Downloads, Place::Desktop];
+pub(super) const PLACES: [Place; 5] = [
+    Place::Pictures,
+    Place::Downloads,
+    Place::Desktop,
+    Place::Home,
+    Place::Library,
+];
 
 fn unavailable() -> io::Error {
     io::Error::other("Cannot read photo folder.")
@@ -40,6 +51,8 @@ impl Place {
             Self::Pictures => "Pictures",
             Self::Downloads => "Downloads",
             Self::Desktop => "Desktop",
+            Self::Home => "Home folder",
+            Self::Library => "My Wallpapers",
         }
     }
 
@@ -48,6 +61,8 @@ impl Place {
             Self::Pictures => "XDG_PICTURES_DIR",
             Self::Downloads => "XDG_DOWNLOAD_DIR",
             Self::Desktop => "XDG_DESKTOP_DIR",
+            Self::Home => return Ok(home.to_owned()),
+            Self::Library => return Picture::library_folder().ok_or_else(unavailable),
         };
         let value = config
             .lines()
@@ -99,17 +114,216 @@ impl Place {
         Ok(path)
     }
 
-    pub(super) fn photos(self) -> io::Result<Vec<Picture>> {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .ok_or_else(unavailable)?;
+    fn resolve(self, home: &Path) -> io::Result<PathBuf> {
+        if matches!(self, Self::Home | Self::Library) {
+            return self.path(home, "");
+        }
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
         let data = read_dirs(&config.join("user-dirs.dirs"))?;
-        Picture::in_folder(&self.path(&home, &data)?)
+        self.path(home, &data)
+    }
+}
+
+// Every level is a directory we opened, including the place itself.
+// Never follow a replacement link when descending, paging or saving.
+const DIR_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NONBLOCK);
+
+#[derive(Clone)]
+pub(super) struct Folder {
+    path: PathBuf,
+    identity: (u64, u64),
+    offset: usize,
+}
+
+impl Folder {
+    fn inspect(path: PathBuf, file: &File) -> io::Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            path,
+            identity: (meta.dev(), meta.ino()),
+            offset: 0,
+        })
+    }
+
+    fn verify(&self, file: &File) -> io::Result<()> {
+        let meta = file.metadata()?;
+        if self.identity != (meta.dev(), meta.ino()) {
+            return Err(unavailable());
+        }
+        Ok(())
+    }
+
+    pub(super) fn name(&self) -> &str {
+        self.path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or_default()
+    }
+}
+
+fn child(dir: &File, name: &OsStr) -> io::Result<File> {
+    Ok(openat(dir, name, DIR_FLAGS, Mode::empty())?.into())
+}
+
+fn visible(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+}
+
+#[derive(Clone)]
+pub(super) struct Location {
+    pub(super) place: Place,
+    trail: Vec<Folder>,
+    base: usize,
+}
+
+impl Location {
+    pub(super) fn new(place: Place) -> Self {
+        Self {
+            place,
+            trail: Vec::new(),
+            base: 0,
+        }
+    }
+
+    pub(super) fn at_root(&self) -> bool {
+        self.trail.len() == self.base
+    }
+
+    pub(super) fn caption(&self, label: &str, frame: &super::Frame, width: f32) -> String {
+        let mut path = label.to_owned();
+        for level in self.trail.iter().skip(self.base) {
+            path.push_str(" / ");
+            path.push_str(level.name());
+        }
+        if !self.at_root() && frame.measure(&path, super::LABEL) > width {
+            return format!("… / {}", self.trail.last().unwrap().name());
+        }
+        path
+    }
+
+    pub(super) fn can_go_up(&self) -> bool {
+        self.trail.len() > 1 && !(self.place == Place::Library && self.at_root())
+    }
+
+    pub(super) fn up(&self) -> Option<(Self, usize)> {
+        if !self.can_go_up() {
+            return None;
+        }
+        let mut next = self.clone();
+        next.trail.pop();
+        if next.trail.len() < next.base {
+            next.place = Place::Home;
+            next.base = 1;
+        }
+        let offset = next.trail.last()?.offset;
+        Some((next, offset))
+    }
+
+    pub(super) fn down(&self, folder: &Folder, offset: usize) -> Option<Self> {
+        let mut next = self.clone();
+        let last = next.trail.last_mut()?;
+        if folder.path.parent() != Some(last.path.as_path()) {
+            return None;
+        }
+        last.offset = offset;
+        next.trail.push(folder.clone());
+        Some(next)
+    }
+
+    fn start(&mut self, home: &Path, path: &Path) -> io::Result<File> {
+        let relative = path.strip_prefix(home).map_err(|_| unavailable())?;
+        let mut file = File::from(open(home, DIR_FLAGS, Mode::empty())?);
+        let mut current = home.to_owned();
+        let mut trail = vec![Folder::inspect(current.clone(), &file)?];
+        for part in relative.components() {
+            let Component::Normal(name) = part else {
+                return Err(unavailable());
+            };
+            if self.place != Place::Library && !visible(name.to_str().ok_or_else(unavailable)?) {
+                return Err(unavailable());
+            }
+            file = child(&file, name)?;
+            current.push(name);
+            trail.push(Folder::inspect(current.clone(), &file)?);
+        }
+        self.base = trail.len();
+        self.trail = trail;
+        Ok(file)
+    }
+
+    fn reopen(&self) -> io::Result<File> {
+        let (home, rest) = self.trail.split_first().ok_or_else(unavailable)?;
+        let mut file = File::from(open(&home.path, DIR_FLAGS, Mode::empty())?);
+        home.verify(&file)?;
+        for folder in rest {
+            file = child(&file, folder.path.file_name().ok_or_else(unavailable)?)?;
+            folder.verify(&file)?;
+        }
+        Ok(file)
+    }
+
+    pub(super) fn open_picture(&self, picture: &Picture, flags: OFlags) -> io::Result<File> {
+        let parent = self.trail.last().ok_or_else(unavailable)?;
+        let path = picture.path();
+        if path.parent() != Some(parent.path.as_path()) {
+            return Err(unavailable());
+        }
+        let dir = self.reopen()?;
+        Ok(openat(
+            dir,
+            path.file_name().ok_or_else(unavailable)?,
+            flags,
+            Mode::empty(),
+        )?
+        .into())
+    }
+
+    pub(super) fn list(&mut self) -> io::Result<(Vec<Folder>, Vec<Picture>)> {
+        let file = if self.trail.is_empty() {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.parent().is_some())
+                .ok_or_else(unavailable)?;
+            let path = self.place.resolve(&home)?;
+            self.start(&home, &path)?
+        } else {
+            self.reopen()?
+        };
+        let path = &self.trail.last().ok_or_else(unavailable)?.path;
+        let mut folders = Vec::new();
+        for entry in rustix::fs::Dir::read_from(&file)?.take(1024).flatten() {
+            use rustix::fs::FileType;
+            if !matches!(entry.file_type(), FileType::Directory | FileType::Unknown) {
+                continue;
+            }
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if !visible(name) {
+                continue;
+            }
+            let Ok(next) = child(&file, OsStr::new(name)) else {
+                continue;
+            };
+            folders.push(Folder::inspect(path.join(name), &next)?);
+        }
+        folders.sort_by(|a, b| a.path.cmp(&b.path));
+        folders.truncate(64);
+        #[cfg(target_os = "linux")]
+        let items = Picture::in_open_folder(&file, path)?;
+        #[cfg(not(target_os = "linux"))]
+        let items = Picture::in_folder(path)?;
+        Ok((folders, items))
     }
 }
 
@@ -117,6 +331,80 @@ impl Place {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn folder_visits_keep_the_page_and_check_each_opened_parent() {
+        let root = std::env::temp_dir().join(format!("native-trail-{}", std::process::id()));
+        let pictures = root.join("Album/Bilder");
+        let lake = pictures.join("Göl");
+        for folder in [
+            &lake,
+            &pictures.join("Alps"),
+            &pictures.join(".hidden"),
+            &pictures.join("Bad\nname"),
+        ] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        symlink(&lake, pictures.join("alias")).unwrap();
+        fs::write(pictures.join("outside.jpg"), b"one").unwrap();
+        fs::write(lake.join("see.webp"), b"two").unwrap();
+        let mut place = Location::new(Place::Pictures);
+        place.start(&root, &pictures).unwrap();
+        let (folders, photos) = place.list().unwrap();
+        assert_eq!(
+            folders.iter().map(Folder::name).collect::<Vec<_>>(),
+            ["Alps", "Göl"]
+        );
+        assert_eq!(photos.len(), 1);
+        let mut inside = place.down(&folders[1], 3).unwrap();
+        let (subdirs, images) = inside.list().unwrap();
+        assert!(subdirs.is_empty());
+        assert_eq!(images.len(), 1);
+        assert!(inside.open_picture(&photos[0], OFlags::RDONLY).is_err());
+        let photo = &images[0];
+        let read = || inside.open_picture(photo, OFlags::RDONLY);
+        assert!(photo.matches_file(&read().unwrap()));
+        let (parent, offset) = inside.up().unwrap();
+        assert_eq!(offset, 3);
+        assert!(parent.at_root() && parent.place == Place::Pictures);
+        let (album, _) = parent.up().unwrap();
+        assert!(album.place == Place::Home && !album.at_root());
+        let (home, _) = album.up().unwrap();
+        assert!(home.at_root() && home.up().is_none());
+
+        // Even a symlink back to the same image must not bypass the
+        // directory check. A replacement directory must fail as well.
+        let original = root.join("moved");
+        fs::rename(root.join("Album"), &original).unwrap();
+        symlink(&original, root.join("Album")).unwrap();
+        assert!(photo.unchanged());
+        assert!(read().is_err());
+        fs::remove_file(root.join("Album")).unwrap();
+        fs::create_dir_all(&lake).unwrap();
+        fs::hard_link(original.join("Bilder/Göl/see.webp"), photo.path()).unwrap();
+        assert!(photo.unchanged() && read().is_err());
+        assert!(place.list().is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn library_does_not_expose_its_hidden_ancestors_and_listing_is_bounded() {
+        let root = std::env::temp_dir().join(format!("native-shelf-{}", std::process::id()));
+        let dir = root.join(".private/library");
+        for i in 0..72 {
+            fs::create_dir_all(dir.join(format!("{i:02}"))).unwrap();
+        }
+        let mut place = Location::new(Place::Library);
+        place.start(&root, &dir).unwrap();
+        assert!(place.up().is_none());
+        let folders = place.list().unwrap().0;
+        assert_eq!(folders.len(), 64);
+        assert_eq!(folders.last().unwrap().name(), "63");
+        let inner = place.down(&folders[0], 0).unwrap();
+        assert!(inner.can_go_up() && !inner.up().unwrap().0.can_go_up());
+        assert!(Location::new(Place::Home).start(&root, &dir).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn places_honor_localized_names_and_reject_disabled_or_redirected_locations() {

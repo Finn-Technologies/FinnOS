@@ -1930,7 +1930,8 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
-def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False, bitmaps=False):
+def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False, bitmaps=False,
+                     folders=False):
     """Drive a private photo picker. No real user folders are consulted."""
     import shutil
     from PIL import Image
@@ -2019,7 +2020,10 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
     def pick(name, color):
         desktop.act(click(863, 244))
         desktop.still(name + "-pictures", lambda d: tile(d, red) and tile(d, sea, 765))
-        desktop.act(click(765, 290))
+        # Leave the pointer over the title before the asynchronous read
+        # replaces the place buttons. The hover animation may start on
+        # a later frame when the target under the pointer reappears.
+        desktop.act(click(765, 290), dict(action="pointer", x=755, y=242))
         desktop.still(name + "-downloads", lambda d: tile(d, color) and not enabled(d))
         desktop.act(click(585, 360), click(765, 506))
         desktop.still(name + "-selected",
@@ -2044,6 +2048,114 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         if original.read_bytes() != keep or not occupied.is_symlink() or occupied.readlink() != original:
             raise RuntimeError("Import replaced an existing image or symlink")
 
+    def browse(settings, enabled, lock_focus):
+        """Walk a mixed folder and return to the same page after going up."""
+        album = pictures / "Landscapes"
+        nested = album / "Ova"
+        for name in ("Alps", "Dunes", "Islands", "Ova"):
+            (album / name).mkdir(parents=True)
+        (pictures / "Winter").mkdir()
+        (pictures / "00-link").symlink_to(downloads, target_is_directory=True)
+        (pictures / ".hidden").mkdir()
+        sample(album / "Coast.webp", violet)
+        selected = nested / "Güneş.webp"
+        content = sample(selected, moss)
+        sample(root / "Home.webp", gold)
+
+        def folder(data, x):
+            with Image.open(io.BytesIO(data)) as frame:
+                crop = frame.crop((x - 14, 355, x + 14, 385)).convert("RGB")
+                return sum(b > r + 58 and b > g + 20 for r, g, b in crop.getdata()) > 24
+
+        def mixed(data):
+            return folder(data, 587) and folder(data, 765) and tile(data, red, 940)
+
+        def last(data):
+            return folder(data, 587) and tile(data, violet, 765) and not enabled(data)
+
+        def visit(name):
+            desktop.act(click(585, 366))
+            desktop.still(name + "-albums", lambda d: all(folder(d, x) for x in (587, 765, 943)))
+            desktop.act(dict(action="key", chord="End"))
+            desktop.still(name + "-last", last)
+            # Loading may clear all tile targets for one frame. The first
+            # available entry should regain keyboard focus after paging.
+            desktop.act(dict(action="key", chord="Enter") if name == "draft" else click(585, 366))
+            desktop.still(name + "-nested", lambda d: tile(d, moss) and not enabled(d))
+
+        desktop.act(click(993, 506), click(863, 244))
+        desktop.still("mixed", mixed)
+        visit("draft")
+        desktop.act(click(585, 366), click(765, 506))
+        desktop.still("selected", lambda d: tile(d, moss) and enabled(d) and lock_focus(d))
+        desktop.act(dict(action="key", chord="BackSpace"))
+        desktop.still("parent-page", last)
+        desktop.act(dict(action="key", chord="Enter"))
+        desktop.still("keyboard-return", lambda d: tile(d, moss) and not enabled(d))
+        desktop.act(click(943, 312))
+        desktop.still("up-page", last)
+        desktop.act(click(943, 312))
+        desktop.still("up", mixed)
+        desktop.act(click(585, 312))
+        desktop.still("home", lambda d: folder(d, 587) and folder(d, 765) and tile(d, gold, 940))
+        desktop.act(click(943, 312))
+        pause(0.3)
+        desktop.still("home-boundary", lambda d: tile(d, gold, 940))
+        desktop.act(click(765, 312))
+        desktop.still("mine", lambda d: tile(d, sea) and not enabled(d))
+        desktop.act(click(943, 312))
+        pause(0.3)
+        desktop.still("library-boundary", lambda d: tile(d, sea) and not enabled(d))
+        desktop.act(dict(action="key", chord="Escape"))
+        desktop.still("restored", lambda d: tile(d, sea) and enabled(d))
+        unchanged(initial)
+
+        # Rename an ancestor and link back to it. The photo still has
+        # the very same inode, size and timestamp. A path-only test or
+        # O_NOFOLLOW on the last component would allow this import.
+        desktop.act(click(863, 244))
+        desktop.still("reopen", mixed)
+        visit("swap")
+        desktop.act(click(585, 366))
+        desktop.still("swap-selected", lambda d: tile(d, moss) and enabled(d))
+        moved = pictures / ".moved"
+        album.rename(moved)
+        album.symlink_to(moved, target_is_directory=True)
+        save_conflict("ancestor", initial)
+        album.unlink()
+        moved.rename(album)
+
+        desktop.act(click(863, 244))
+        desktop.still("clean", mixed)
+        visit("import")
+        desktop.act(click(585, 366), click(765, 506))
+        desktop.still("save-lock", lambda d: tile(d, moss) and enabled(d) and lock_focus(d))
+        desktop.act(click(915, 596))
+        added = gallery / selected.name
+        verify("nested-lock.txt", initial, original, added)
+        if (added.read_bytes() != content or added.samefile(selected) or added.is_symlink()
+                or added.stat().st_mode & 0o077 or selected.read_bytes() != content):
+            raise RuntimeError("Nested import did not create a private copy")
+        wait_until(lambda: not tile(desktop.screenshot(), moss), "Nested import did not finish")
+        desktop.act(click(934, 596))
+        desktop.still("saved", lambda d: tile(d, moss) and tile(d, sea, 765))
+        desktop.act(click(863, 244))
+        desktop.still("add-again", mixed)
+        desktop.act(click(765, 312))
+        desktop.still("reuse", lambda d: tile(d, moss) and tile(d, sea, 765) and not enabled(d))
+        desktop.act(click(585, 366), click(943, 506))
+        desktop.still("apply-both", lambda d: tile(d, moss) and enabled(d) and both_focus(d))
+        desktop.act(click(915, 596))
+        verify("library-both.txt", initial, added, "")
+        if set(gallery.iterdir()) != {original, occupied, added} or added.read_bytes() != content:
+            raise RuntimeError("Applying a library photo made a duplicate or modified it")
+        wait_until(lambda: not tile(desktop.screenshot(), moss), "Library selection did not finish")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after browsing photo folders")
+        wait_until(lambda: not desktop.windows(), "Photo window leaked")
+        print("Verified folder order, parent pages, place boundaries, link refusal, import and reuse")
+
     with process([client, "--page=appearance"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(0.5)
@@ -2053,6 +2165,9 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         # The photo enables Import first. A subsequent frame moves focus
         # from Downloads to the Lock Screen target. Check its outer ring.
         lock_focus = changed(first, (695, 494, 835, 496), 40)
+        both_focus = changed(first, (880, 494, 1010, 496), 40)
+        if folders:
+            return browse(settings, enabled, lock_focus)
         desktop.act(click(993, 506), click(863, 244))
         desktop.still("pictures", lambda d: tile(d, red) and tile(d, gold, 940) and not enabled(d))
         desktop.act(dict(action="key", chord="End"))
@@ -3963,7 +4078,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
-           imports=None):
+           imports=None, folders=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4034,9 +4149,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
-        if photos or formats or bitmaps:
+        if photos or formats or bitmaps or folders:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
-                                    root, dark, pause, changed, formats, bitmaps)
+                                    root, dark, pause, changed, formats, bitmaps, folders)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -4195,6 +4310,8 @@ if __name__ == "__main__":
                         help="review a private gallery using the three FinnOS WebP files from DIR")
     parser.add_argument("--wallpaper-import", action="store_true",
                         help="check private WebP imports from temporary XDG photo folders")
+    parser.add_argument("--photo-folders", action="store_true",
+                        help="check photo folder navigation, boundaries, import and library reuse")
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
@@ -4240,7 +4357,7 @@ if __name__ == "__main__":
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
-                     args.vpn_import))) > 1:
+                     args.vpn_import, args.photo_folders))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -4260,4 +4377,4 @@ if __name__ == "__main__":
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
-                   args.avatar_fixture, args.vpn_import)
+                   args.avatar_fixture, args.vpn_import, args.photo_folders)
