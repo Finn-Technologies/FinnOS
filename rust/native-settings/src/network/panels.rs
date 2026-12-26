@@ -20,7 +20,7 @@ use finn_native::{
 };
 pub use options::Profile;
 use std::sync::mpsc::Receiver;
-pub use vpn::Tunnel;
+pub use vpn::{Import, Tunnel, IMPORT};
 
 pub const DETAILS: usize = 260;
 pub const VPN: usize = DETAILS + 1;
@@ -198,6 +198,10 @@ impl Panel {
         matches!(id, options::OPEN | address::DNS | address::IPV4) || self.editor.is_some()
     }
 
+    pub fn can_import(&self) -> bool {
+        self.entry == VPN && self.list.loaded() && !rustix::process::geteuid().is_root()
+    }
+
     pub fn request_connection(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
         if self.pending_connection.is_some() {
             return None;
@@ -329,14 +333,31 @@ impl Panel {
             self.list.first_detail(),
             Some(Cell::Saved(_) | Cell::Link(_))
         );
-        self.list
-            .set_extra(editable.then_some((options::OPEN, "Options")));
-        if !self.list.pending() && !busy {
-            if let Some(target) = self.restore_options.take() {
-                if editable
-                    && i.focus == Action::None
-                    && (target == options::OPEN || self.list.reveal_edit(target))
-                {
+        self.list.set_extra(if self.can_import() {
+            Some((IMPORT, "Import…"))
+        } else {
+            editable.then_some((options::OPEN, "Options"))
+        });
+        if self.entry == VPN && self.list.pending() {
+            // The user may close the form while the post-import read
+            // is still in flight. Its button is absent until then.
+            if i.focus == Action::Control(IMPORT) {
+                self.restore_options = Some(IMPORT);
+            } else if i.focus != Action::None {
+                self.restore_options = None;
+            }
+        } else if !self.list.pending() && !busy {
+            if let Some(target) = self
+                .restore_options
+                .take()
+                .filter(|_| i.focus == Action::None)
+            {
+                let available = if target == IMPORT {
+                    self.can_import()
+                } else {
+                    editable && (target == options::OPEN || self.list.reveal_edit(target))
+                };
+                if available {
                     i.focus = Action::Control(target);
                 }
             }
@@ -383,6 +404,69 @@ mod tests {
                 assert_eq!(input.hit(x, 418.), Action::Control(id));
                 assert_eq!(input.hit(x, 396.), Action::None);
             }
+        }
+    }
+
+    #[test]
+    fn vpn_import_waits_for_a_successful_list_and_restores_focus_after_refresh() {
+        use finn_native::{Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let import = Action::Control(IMPORT);
+        let more = Action::Control(crate::details::MORE);
+        for (ready, moved) in [(true, false), (false, false), (true, true)] {
+            let mut panel = Panel {
+                entry: VPN,
+                title: "VPN",
+                list: List::new(Source {
+                    read: Reader::Item(std::sync::Arc::new(move || {
+                        if ready {
+                            Ok(vec![])
+                        } else {
+                            Err("Cannot read VPN profiles.")
+                        }
+                    })),
+                    loading: "Reading VPN profiles…",
+                    empty: "No VPN profiles",
+                    more: super::super::SOURCE.more,
+                }),
+                previous: None,
+                editor: None,
+                restore_options: None,
+                pending_connection: None,
+                refresh_back: None,
+            };
+            let mut paint = |panel: &mut Panel, input: &mut Input| {
+                input.chrome(&mut frame, 360.);
+                panel.paint(&mut frame, input, 0., 360., false, Language::German);
+                input.hit(288., 375.)
+            };
+            let mut i = Input::default();
+            i.focus = import;
+            panel.list.refresh();
+            assert_ne!(paint(&mut panel, &mut i), import);
+            i.focus = if moved { more } else { Action::None };
+            assert_ne!(paint(&mut panel, &mut i), import);
+            let start = std::time::Instant::now();
+            while !panel.list.poll() {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+            let available = ready && !rustix::process::geteuid().is_root();
+            assert_eq!(paint(&mut panel, &mut i) == import, available);
+            assert_eq!(
+                i.focus,
+                if moved {
+                    more
+                } else if available {
+                    import
+                } else {
+                    Action::None
+                }
+            );
+            i.focus = Action::None;
+            paint(&mut panel, &mut i);
+            assert_eq!(i.focus, Action::None);
         }
     }
 

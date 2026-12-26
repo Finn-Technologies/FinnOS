@@ -6,7 +6,8 @@ use std::net::IpAddr;
 mod panels;
 #[cfg(feature = "sdk-preferences")]
 pub use panels::{
-    links, saved_link, Binding, Link, Panel, Profile, Tunnel, ADAPTERS, BACK, DETAILS, SAVED, VPN,
+    links, saved_link, Binding, Import, Link, Panel, Profile, Tunnel, ADAPTERS, BACK, DETAILS,
+    IMPORT, SAVED, VPN,
 };
 
 // nmcli's terse mode escapes both colon and backslash in profile names.

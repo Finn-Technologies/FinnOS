@@ -149,6 +149,13 @@ Wi-Fi → Saved networks → Options modifies the stored network policy.
 Reconnect to use changed link settings. Network → VPN can change
 actual routing.
 
+Run `python3 check-native-wayland.py bin import --vpn-import /path/to/FinnOS/tools/finn-vpn`
+as a regular user. This checks WireGuard import against a private command
+fixture, including cancellation, file replacement, collisions and readback.
+In live Settings only enter a trusted file path. NetworkManager may store
+the profile for all users and connect automatically after confirmation.
+Use a disposable test session to check routing and policy prompts.
+
 Run `python3 check-native-wayland.py bin profile-ip --address-editor`
 for the IPv4 and DNS editors. The test uses private NetworkManager
 fixtures and checks the exact changed properties. Look for disabled

@@ -351,7 +351,7 @@ impl Settings {
                 "wifi" => "wireless wlan saved ssid",
                 "bluetooth" => "paired headphones",
                 "sound" => "volume audio mute speaker",
-                "network" => "ethernet ipaddress proxy http https socks5 vpn wireguard dns ipv4 ipv6",
+                "network" => "ethernet ipaddress proxy http https socks5 vpn wireguard import dns ipv4 ipv6",
                 "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
                 "displays" => "screen resolution brightness scale zoom screenzoom sizeoftextandapps refresh rate mode",
                 "about" => "storage memory ram cpu gpu system",
@@ -949,6 +949,11 @@ impl Client for Settings {
             && id > MENU
             && id != search::CLEAR
             && (self.form.is_some()
+                || (id == network::IMPORT
+                    && self
+                        .network
+                        .as_ref()
+                        .is_some_and(network::Panel::can_import))
                 || (self.page == NETWORK && id == proxy::OPEN && self.network.is_none())
                 || (self.page == GENERAL && id == hostname::OPEN && self.security.is_none()))
         {
@@ -961,6 +966,8 @@ impl Client for Settings {
                 }
                 i.focus = Action::Control(if self.page == GENERAL {
                     hostname::OPEN
+                } else if self.network.is_some() {
+                    network::IMPORT
                 } else {
                     proxy::OPEN
                 });
@@ -970,7 +977,9 @@ impl Client for Settings {
                     self.pending = Some(result);
                 }
             } else {
-                self.form = Some(if id == hostname::OPEN {
+                self.form = Some(if id == network::IMPORT {
+                    Box::new(network::Import::default())
+                } else if id == hostname::OPEN {
                     Box::new(hostname::Editor::open())
                 } else {
                     Box::new(proxy::Editor::open())
@@ -1282,6 +1291,10 @@ impl Client for Settings {
             if let Some(editor) = &mut self.form {
                 editor.finished(self.error.take());
             }
+            if let Some(panel) = &mut self.network {
+                // An import can finish after the service timed out.
+                panel.list.refresh();
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if matches!(
@@ -1316,6 +1329,7 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.network.is_some()
+            && self.form.is_none()
             && !self.menu
             && i.focus != Action::Control(SEARCH)
             && self.pending.is_none()

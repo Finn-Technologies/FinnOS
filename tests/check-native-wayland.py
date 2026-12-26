@@ -2121,7 +2121,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
-def network_panels(client, desktop, env, root, helper, pause, changed):
+def network_panels(client, desktop, env, root, helper, pause, changed, imports=False):
     """Use finn-vpn list and private nmcli fixtures for all reads and writes."""
     from PIL import Image, ImageStat
     if helper is not None and (not helper.is_file() or not os.access(helper, os.X_OK)):
@@ -2153,9 +2153,25 @@ id=ce253b94-06d3-48ba-9cac-6714cd596ef4
 first=e1285c26-4f23-4514-8a01-113d374bef77
 second=9bba7f04-7d82-4c21-b606-45f3483b2681
 target=b33a78f4-c01a-4ef2-9296-501e21912534
+imported=c33a78f4-c01a-4ef2-9296-501e21912539
 active=yes
 if test -e "$HOME/tunnel-off"; then active=no; fi
 case "$*" in
+    '-t -f DEVICE device status')
+        echo devices >>"$HOME/network-actions"
+        echo review0 ;;
+    "--wait 15 connection import type wireguard file $HOME/finn-vpn-"*"/wg-test.conf")
+        echo import >>"$HOME/network-actions"
+        test "$#" = 8 && test -L "$8" && test "$(readlink "$8")" = /proc/self/fd/0 || exit 2
+        test "$8" -ef "$HOME/Private files/wg-test.conf" || exit 2
+        test "$(stat -c %a "$(dirname "$8")")" = 700 || exit 2
+        case "$mode" in
+            import-denied) exit 1 ;;
+            import-unconfirmed) ;;
+            import-save) touch "$HOME/imported" ;;
+            *) echo unexpected >>"$HOME/network-actions"; exit 2 ;;
+        esac
+        printf "Connection 'wg-test' (%s) successfully added.\n" "$imported" ;;
     "--wait 15 connection down uuid $target"|"--wait 15 connection up uuid $target")
         echo "$4" >>"$HOME/network-actions"
         test "$#" = 6 || exit 2
@@ -2168,6 +2184,12 @@ case "$*" in
         esac ;;
     '-t -f NAME,UUID,TYPE,ACTIVE,STATE connection show')
         echo ids >>"$HOME/network-actions"
+        case "$mode" in
+            import-*)
+                if test "$mode" = import-conflict; then echo "wg-test:$id:ethernet:no:"; fi
+                if test -e "$HOME/imported"; then echo "wg-test:$imported:wireguard:no:"; fi
+                exit 0 ;;
+        esac
         test "$mode" != legacy || exit 1
         if test "$mode" = swapped; then target=$id; fi
         state=activated
@@ -2330,6 +2352,11 @@ END
         fi ;;
     '-t -f NAME,TYPE,ACTIVE connection show')
         echo profiles >>"$HOME/network-actions"
+        case "$mode" in
+            import-*)
+                if test -e "$HOME/imported"; then echo 'wg-test:wireguard:no'; fi
+                exit 0 ;;
+        esac
         test "$mode" != empty || exit 0
         test "$mode" != missing || exit 1
         printf '%s\n' 'Other:802-3-ethernet:yes' 'Campus\: staff:vpn:yes' 'Studio\\Review:vpn:no' \
@@ -2459,6 +2486,119 @@ esac
             raise RuntimeError("Network Details did not close normally")
         wait_until(lambda: not desktop.windows(), "Network Details still mapped")
         (desktop.destination / "network-commands.txt").write_text(log.read_text())
+
+    def import_profiles():
+        # Use a deterministic path inside the client's temporary working
+        # directory, even under qemu-user. This file has no peers or keys.
+        folder = root / "Private files"
+        folder.mkdir(mode=0o700)
+        source = folder / "wg-test.conf"
+        original = b"[Interface]\nAddress=192.0.2.23/32\n"
+        source.write_bytes(original)
+        source.chmod(0o600)
+        (folder / "review0.conf").write_bytes(original)
+        (folder / "link.conf").symlink_to(source)
+        path = "/proc/self/cwd/Private files/"
+        draft = path + source.name
+        review, confirm = click(948, 577), click(627, 577)
+
+        def form(name, *actions, reads="", state="import-open", stage="draft", warning=False):
+            nonlocal previous
+            mode.write_text(state)
+            desktop.form_action(*actions)
+            expected.extend(reads.split())
+            wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                       f"Missing import query on {name}")
+
+            def visible(data):
+                with Image.open(io.BytesIO(data)) as frame:
+                    rgb = frame.convert("RGB")
+
+                    def blue(x):
+                        r, _, b = rgb.getpixel((x, 576))
+                        return b - r > 100
+
+                    # Trust and routing notices are present throughout.
+                    if any(ImageStat.Stat(rgb.crop((516, y, 1002, y + 30)).convert("L")).stddev[0] < 5
+                           for y in (376, 409, 446)):
+                        return False
+                    text = rgb.crop((503, 501, 1024, 541))
+                    danger = any(r - max(g, b) > 70 for y in range(text.height)
+                                 for r, g, b in (text.getpixel((x, y)) for x in range(text.width)))
+                    return (blue(516) == (stage == "review")
+                            and blue(901) == (stage == "draft")
+                            and danger == warning)
+
+            previous = desktop.still("import-" + name, visible)
+            if (expected != log.read_text().splitlines() or keep != config.read_bytes()
+                    or source.read_bytes() != original or list(root.glob("finn-vpn-*"))):
+                raise RuntimeError(f"Unexpected VPN import side effects on {name}")
+
+        def enter(name, value=draft):
+            # The first edit enables Review on the next presented frame.
+            # A single MCP batch could otherwise click a disabled target.
+            form("draft-" + name, click(763, 329), key("Ctrl+A"), dict(action="type", text=value))
+
+        def back(label):
+            after = step("vpn-" + label, key("Escape"), state="import-open")
+            with Image.open(io.BytesIO(after)) as frame:
+                r, _, b = frame.convert("RGB").getpixel((890, 533))
+                if b - r < 100:
+                    raise RuntimeError(f"Import lost keyboard focus on {label}")
+            return after
+
+        opened = click(963, 539)
+        initial = step("vpn-empty", click(946, 584), "profiles", "import-open")
+        form("empty", opened, stage="empty")
+        enter("invalid", "wg-test.conf")
+        form("invalid", review, warning=True)
+        enter("link", path + "link.conf")
+        form("link", review, warning=True)
+        enter("device", path + "review0.conf")
+        form("device", review, reads="ids devices", warning=True)
+        enter("duplicate")
+        form("duplicate", review, reads="ids", state="import-conflict", warning=True)
+        form("check", review, reads="ids devices", stage="review")
+        # A repeated click at Review cannot confirm the request.
+        form("edit", review)
+        form("keyboard", key("Enter"), reads="ids devices", stage="review")
+        first = back("cancel")
+        if changed(initial, (505, 236, 1026, 281), .1)(first):
+            raise RuntimeError("Cancel changed the VPN list")
+        for case, reads in [
+                ("replaced", "ids devices profiles"),
+                ("conflict", "ids profiles"),
+                ("denied", "ids devices import ids profiles"),
+                ("unconfirmed", "ids devices import ids profiles"),
+                ("save", "ids devices import ids profiles ids")]:
+            form("start-" + case, opened, stage="empty")
+            enter(case)
+            form("review-" + case, review, reads="ids devices", stage="review")
+            if case == "replaced":
+                swap = folder / "new"
+                swap.write_bytes(original)
+                swap.chmod(0o600)
+                swap.replace(source)
+            saved = case == "save"
+            form(case, confirm, reads=reads, state="import-" + case, stage="result", warning=not saved)
+            # A second click cannot repeat a completed or uncertain request.
+            desktop.form_action(confirm)
+            after = back("after-" + case)
+            if changed(initial, (505, 236, 1026, 281), .3)(after) != saved:
+                raise RuntimeError(f"Incorrect VPN list after {case}")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=10):
+            raise RuntimeError("VPN import did not close normally")
+        wait_until(lambda: not desktop.windows(), "VPN import still mapped")
+        (desktop.destination / "import-commands.txt").write_text(log.read_text())
+        print("Verified WireGuard review, cancellation, replacement, denial and UUID readback")
+
+    if imports:
+        private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/no-system-bus"
+        with process([client, "--page=network"], private, cwd=root) as settings:
+            desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+            previous = desktop.still("network", presented())
+            return import_profiles()
 
     with process([client, "--page=network"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -2624,6 +2764,17 @@ esac
                     def selected(x, y):
                         r, g, b = pixels.getpixel((x, y))
                         return b - max(r, g) > 65
+                    if name.endswith("-draft"):
+                        # All four edits must be visible. On a busy host
+                        # a held frame may still show the old switch hover
+                        # and only a partial focus ring around Random.
+                        idle = pixels.getpixel((805, 252))
+                        row = pixels.getpixel((805, 281))
+                        if (not all(selected(*xy) for xy in [(977, 288), (881, 443),
+                                                            (695, 521), (699, 502)])
+                                or min(pixels.getpixel((699, 504))) < 220
+                                or max(abs(a - b) for a, b in zip(idle, row)) > 4):
+                            return False
                     return (selected(551 if not dirty else 885, 357)
                             and selected(818, 573) == dirty)
             previous = desktop.still("edit-" + name, shown)
@@ -3811,7 +3962,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None):
+           addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
+           imports=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3858,9 +4010,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                   accents, dark, pause, changed)
         if hostname:
             return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
-        if network or addresses:
+        if network or addresses or imports:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
-                                  network, pause, changed)
+                                  imports or network, pause, changed, bool(imports))
         if proxy:
             return proxy_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                 proxy, pause, changed)
@@ -4051,6 +4203,8 @@ if __name__ == "__main__":
                         help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",
                         help="exercise tools/finn-proxy in a temporary home without using a network")
+    parser.add_argument("--vpn-import", type=Path, metavar="HELPER",
+                        help="review synthetic WireGuard imports with the finn-vpn list helper")
     parser.add_argument("--network-panels", type=Path, metavar="HELPER",
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
     parser.add_argument("--address-editor", action="store_true",
@@ -4085,7 +4239,8 @@ if __name__ == "__main__":
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
-                     args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture))) > 1:
+                     args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
+                     args.vpn_import))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -4105,4 +4260,4 @@ if __name__ == "__main__":
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
-                   args.avatar_fixture)
+                   args.avatar_fixture, args.vpn_import)

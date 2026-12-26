@@ -876,9 +876,64 @@ refresh before retrying. The service may complete a request after the
 client times out. Changes can affect connectivity and routing.
 
 Both views support Refresh, Page Up, Page Down and Escape to return.
-Use full Settings for import, administrator prompts and profiles that
+Use full Settings for administrator prompts and profiles that
 need credentials. The native views never ask for secrets. The helpers
 run with a UTF-8 locale so non-ASCII network names survive terse output.
+
+**VPN → Import…** accepts a trusted WireGuard file. Enter the absolute
+path (up to 128 UTF-8 bytes) and choose Review. Check the file and
+profile name. Cancel or Escape leaves the file and profiles alone.
+Import is a separate button. NetworkManager may store the profile
+system-wide and connect automatically, including changing routes.
+Never paste keys or file contents into Settings.
+
+The signed-in user must own the file. It must be readable, nonempty,
+regular, without a final symlink or group or other write access. The
+name before `.conf` becomes the interface name. Use 1–15 ASCII letters,
+digits, dots, underscores or hyphens. A name used by a visible profile
+or device blocks import. Settings rechecks these conditions and file
+identity before submission. It passes an open file descriptor to
+`nmcli` with a temporary filename pointing to `/proc/self/fd/0` under
+the private runtime directory. Only NetworkManager's tool parses the
+file. Settings stores no copy and sends no activation command.
+
+Confirmation requires the added UUID, name and WireGuard type on
+readback. A change during import, an unexpected reply or a timeout
+can leave the result uncertain. Check VPN and refresh before retrying.
+File checks cannot prevent an in-place edit during the service request
+or a concurrent profile addition.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/vpn-import --vpn-import tools/finn-vpn`
+as a regular user. The private command fixture checks a path containing
+spaces, an invalid path, a symlink, device and profile conflicts,
+cancellation, a replaced file, denied and unconfirmed writes, cleanup
+and the refreshed profile list. The test uses a synthetic address
+without keys or peers.
+
+Across German 1× and Turkish 2× runs on x86_64 and emulated ARM64,
+all 80 import frame pairs and 248 network panel frame pairs matched.
+The import fixture recorded 39 calls per run and the wider panel test
+recorded 181. The saved Wi-Fi draft check waits for all four edited
+values and the settled focus ring before recording a frame.
+
+For the existing design reference, a Qt Test pointer opened the
+Network → VPN page of FinnOS Settings offscreen at 800×720 with
+Qt 6.8.2 on x86_64 and emulated ARM64. Both showed an empty profile
+list, file path field, disabled Import and a separate authentication
+section. The helpers were isolated and could not contact a system
+service. That comparison covers layout only. The native form keeps
+the path and profile workflow, adds review before import and leaves
+authorization with NetworkManager.
+
+In 360×480 private Sway tests, both architectures used the real
+`nmcli` 1.52.1 importer on an isolated bus with a simulated service.
+The German test added the expected WireGuard profile with automatic
+connection enabled. The Turkish test refused the request and left the
+list empty. The service reports an older protocol version, so the tool
+printed a version warning. All 12 frame pairs matched after fixing
+keyboard focus when the list refresh finishes after leaving the form.
+Check actual authorization, key storage, auto-connection and routing
+in an installed test session with disposable profiles.
 
 Run `python3 tests/check-native-wayland.py BIN_DIR build/profiles --network-panels tools/finn-vpn`.
 The review uses the real list helper with a private `nmcli` fixture and
@@ -1620,7 +1675,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

@@ -167,6 +167,11 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub fn loaded(&self) -> bool {
+        self.footer_available() && matches!(self.data, Some(Ok(_)))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn item(&self, id: usize) -> Option<Query> {
         // Only expose the four links currently displayed. Refresh drops
         // both the rows and their queries before the worker is started.

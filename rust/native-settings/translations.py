@@ -43,6 +43,7 @@ Details
 Network Details
 VPN
 WireGuard
+WireGuard file
 No VPN profiles
 Active
 Automatic
@@ -236,6 +237,27 @@ NATIVE = {
     "Disconnecting…": ("Trennen…", "Bağlantı kesiliyor…"),
     "Could not change the VPN connection.": ("VPN-Verbindung konnte nicht geändert werden.", "VPN bağlantısı değiştirilemedi."),
     "Invalid VPN response": ("Ungültige VPN-Antwort", "Geçersiz VPN yanıtı"),
+    "Import…": ("Importieren…", "İçe aktar…"),
+    "Back to VPN": ("Zurück zu VPN", "VPN’e dön"),
+    "Review": ("Prüfen", "Gözden geçir"),
+    "Edit path": ("Pfad ändern", "Yolu düzenle"),
+    "Profile name": ("Profilname", "Profil adı"),
+    "Enter a file path. Do not paste keys or file contents.": ("Nur den Pfad eingeben. Keine Schlüssel oder Dateiinhalte einfügen.", "Yalnızca dosya yolunu girin. Anahtar veya dosya içeriği yapıştırmayın."),
+    "Only import files you trust.": ("Nur vertraute Dateien importieren.", "Yalnızca güvendiğiniz dosyaları içe aktarın."),
+    "NetworkManager may save the profile for all users.": ("NetworkManager kann das Profil für alle Benutzer speichern.", "NetworkManager profili tüm kullanıcılar için kaydedebilir."),
+    "It may connect automatically and change network routes.": ("Es kann sich automatisch verbinden und Netzwerkrouten ändern.", "Otomatik bağlanabilir ve ağ yollarını değiştirebilir."),
+    "Checking file and profile name…": ("Datei und Profilname werden geprüft…", "Dosya ve profil adı denetleniyor…"),
+    "Importing profile…": ("Profil wird importiert…", "Profil içe aktarılıyor…"),
+    "Profile imported. Check its connection status in VPN.": ("Profil importiert. Verbindungsstatus unter VPN prüfen.", "Profil içe aktarıldı. Bağlantı durumunu VPN’de kontrol edin."),
+    "Enter an absolute path to a .conf file.": ("Absoluten Pfad zu einer .conf-Datei eingeben.", "Bir .conf dosyasının tam yolunu girin."),
+    "Use 1–15 letters, numbers, dots, underscores or hyphens before .conf.": ("Vor .conf 1–15 Buchstaben, Ziffern, Punkte, Unter- oder Bindestriche verwenden.", ".conf öncesinde 1–15 harf, rakam, nokta, alt çizgi veya tire kullanın."),
+    "Choose a readable file you own. Avoid links and shared write access.": ("Eigene lesbare Datei wählen. Keine Links oder Schreibrechte für andere.", "Size ait okunabilir bir dosya seçin. Bağlantı veya ortak yazma izni kullanmayın."),
+    "The file changed. Review it again.": ("Datei geändert. Erneut prüfen.", "Dosya değişti. Yeniden gözden geçirin."),
+    "The file is empty.": ("Die Datei ist leer.", "Dosya boş."),
+    "A profile or device already uses this name.": ("Ein Profil oder Gerät hat bereits diesen Namen.", "Bir profil veya aygıt bu adı zaten kullanıyor."),
+    "Cannot prepare a private import.": ("Geschützter Import nicht möglich.", "Güvenli içe aktarma hazırlanamadı."),
+    "Import failed. Check the file and your permissions.": ("Import fehlgeschlagen. Datei und Berechtigungen prüfen.", "İçe aktarılamadı. Dosyayı ve izinlerinizi denetleyin."),
+    "Import unconfirmed. Check VPN profiles before retrying.": ("Import unbestätigt. Vor erneutem Versuch VPN-Profile prüfen.", "İçe aktarma doğrulanamadı. Tekrar denemeden önce VPN profillerini kontrol edin."),
     "Inactive": ("Inaktiv", "Etkin değil"),
     "Invalid connection details": ("Ungültige Verbindungsdetails", "Geçersiz bağlantı ayrıntıları"),
     "Connection changed. Refresh to check.": ("Verbindung geändert. Bitte aktualisieren.", "Bağlantı değişti. Kontrol etmek için yenileyin."),

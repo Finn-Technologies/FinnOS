@@ -155,7 +155,15 @@ impl Language {
             "power" => &["Battery"],
             "users" => &["Avatar color"],
             #[cfg(feature = "sdk-preferences")]
-            "network" => &["Network Details", "DNS", "VPN", "Proxy", "Ethernet"],
+            "network" => &[
+                "Network Details",
+                "DNS",
+                "VPN",
+                "Proxy",
+                "Ethernet",
+                "WireGuard file",
+                "Import",
+            ],
             #[cfg(feature = "sdk-preferences")]
             "wifi" => &[
                 "Saved networks",

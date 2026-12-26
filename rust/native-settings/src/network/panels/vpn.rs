@@ -1,12 +1,15 @@
 //! Let the signed-in user's NetworkManager policy govern VPN requests.
 //! The list helper reports names. Match a unique, stable UUID independently
 //! before exposing an action and again just before sending it.
+mod editor;
+mod import;
 use super::profile;
 use crate::{
     details::{Cell, Row, Snapshot},
     network::terse,
     probe,
 };
+pub use editor::{Editor as Import, OPEN as IMPORT};
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::Command,
@@ -15,6 +18,13 @@ use std::{
 };
 
 const BAD: &str = "Invalid VPN response";
+const FIELDS: [&str; 5] = [
+    "-t",
+    "-f",
+    "NAME,UUID,TYPE,ACTIVE,STATE",
+    "connection",
+    "show",
+];
 const FAILED: &str = "Could not change the VPN connection.";
 const UNCONFIRMED: &str = "Connection change unconfirmed. Refresh to check.";
 
@@ -31,17 +41,7 @@ pub(super) fn profiles() -> Snapshot {
     if brief.is_empty() {
         return Ok(Vec::new());
     }
-    let report = probe::run(
-        "nmcli",
-        &[
-            "-t",
-            "-f",
-            "NAME,UUID,TYPE,ACTIVE,STATE",
-            "connection",
-            "show",
-        ],
-        profile::UNAVAILABLE,
-    );
+    let report = probe::run("nmcli", &FIELDS, profile::UNAVAILABLE);
     inventory(&brief, report.as_deref().ok())
 }
 
