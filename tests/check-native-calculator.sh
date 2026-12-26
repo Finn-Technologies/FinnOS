@@ -400,7 +400,7 @@ with Image.open(sys.argv[1]) as frame:
 PY
         }
         capture_change() {
-            local capture="$dest/$1.png" stable=0
+            local capture="$dest/$1.png" stable=0 kind=${3:-selection}
             local sample="$runtime/sample.png"
             grim -g "$region" "$capture"
             for _ in {1..35}; do
@@ -409,7 +409,7 @@ PY
                 if cmp -s "$capture" "$sample"; then
                     stable=$((stable + 1))
                     if ((stable >= 3)) && ! cmp -s "$capture" "$dest/$2.png"; then
-                        if [[ $1 == fitted-switch-off ]] || selection_visible "$capture"; then
+                        if [[ $kind == surface ]] || selection_visible "$capture"; then
                             return
                         fi
                         stable=0
@@ -554,7 +554,7 @@ PY
             else
                 wtype -M shift -k F10 -m shift
             fi
-            wait_region "$1" "$1-base" different
+            capture_change "$1" "$1-base" surface
         }
         edit_click() {
             swaymsg -q seat seat0 cursor set "$1" "$2"
@@ -600,6 +600,16 @@ PY
             wait_region ime-hidden ime-selected different
             wtype -k Escape
             wait_region ime-escape ime-selected same
+            # Opening the popup clears the draft and disconnects the field.
+            # An input method must not be able to commit into a menu.
+            input_step preview ACTIVE
+            wait_region ime-before-menu ime-preview same
+            edit_popup edit-composing pointer
+            input_step commit INACTIVE
+            wtype -k Escape
+            wait_region edit-closed edit-composing-base same
+            region="252,230 226x30"
+            wait_region ime-after-menu ime-selected same
             input_step preview ACTIVE
             wait_region ime-retry ime-preview same
             input_step commit ACTIVE
@@ -655,7 +665,7 @@ PY
         grep -qx 'custom=retained' "$prefs"
         # The file can be visible before Settings has presented the new
         # position. Wait for the track to change and Refresh to return.
-        capture_change fitted-switch-off fitted-switch-on
+        capture_change fitted-switch-off fitted-switch-on surface
         region="20,300 45x15"
         wait_region fitted-ready fitted-refresh same
         grim "$dest/fitted-mouse.png"

@@ -1930,8 +1930,21 @@ devices with the installed compositor.
   Sway seats on x86_64 and emulated ARM64 the independent reader checked
   Copy, Select All, Cut and Paste. A non-text offer disabled Paste.
   A separate owner saw no data request on open and a single request on
-  activation. These checks cover the menu states. Opening and closing
-  motion, installed seats and assistive technology need separate checks.
+  activation. Opening the menu over an input method preview cancels it,
+  prevents a late commit, then restores editing on dismissal.
+
+  The integrated SDK fades the whole menu including its shadow. Pointer
+  hits track the scaled card. The departing card has no input targets.
+  The first reveal and each dismissal use 110 ms for opacity and 130 ms
+  for zoom. Subsequent reveals take 80 ms. Reduce Motion keeps the scale
+  fixed and fades over 60 ms. Compared 211 Qt card property samples with
+  the Rust curves at reconstructed animation ticks on the two Linux
+  targets. In three open and close cycles per mode on each private Sway
+  seat, all 14 pairs of settled regions matched across architectures.
+  Surface commits stopped at rest. Another 26 menu and input method
+  capture pairs matched. Emulation skipped intermediate frames and a
+  loaded ARM64 run took over a second to settle. Check presentation
+  timing, real input methods and assistive technology on installed seats.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests bytes only on the shortcut or menu action, on a

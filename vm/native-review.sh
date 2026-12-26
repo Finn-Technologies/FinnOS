@@ -86,13 +86,18 @@ and Latin text, verifies arrow direction, scrolls a long number sequence
 and reads the logical selection from another client.
 In Settings, right-click a selection or press Shift+F10. Verify Cut, Copy,
 Paste and Select All. Switch to another window while the menu is open,
-then return and check the selection. The combined test checks clipboard
+then return and check the selection. Open and dismiss the menu several
+times. With Reduce Motion on, check for a short fade without zoom.
+With it off, check that hover and clicks follow the moving rows.
+The combined test checks clipboard
 contents after editing and dismisses the popup over the Clear button.
 The private compositor test with `--settings-paste` verifies that opening
 the menu does not request clipboard text. It covers owners that close
 after a single reply and owners that withdraw an incomplete reply.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
+It also opens the menu during composition, attempts a late commit and
+checks that the original selection survives dismissal.
 It reads back a selected accent, flag and joined emoji after editing.
 With Noto Color Emoji installed, inspect the flag and joined glyph in
 `clipboard/grapheme-joined.png`. Clipboard checks also work without this font.

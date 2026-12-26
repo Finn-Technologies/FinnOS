@@ -843,6 +843,7 @@ impl FrameScheduler {
 struct App<C> {
     client: C,
     menu: Option<edit::Menu>,
+    menu_motion: edit::Motion,
     renderer: Renderer,
     input: Input,
     title: &'static str,
@@ -871,6 +872,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
     let mut app = App {
         client,
         menu: None,
+        menu_motion: edit::Motion::default(),
         renderer,
         input: Input::default(),
         title,
@@ -996,12 +998,19 @@ impl<C: Client> App<C> {
         );
         if self.menu.as_ref().is_some_and(|m| !m.valid(&self.input)) {
             self.menu = None;
+            self.menu_motion.cancel();
             win.set_cursor(CursorIcon::Default);
         }
-        if let Some(menu) = &mut self.menu {
+        if self.menu.is_some() {
             self.input.ime.requested = None;
-            menu.paint(&mut f, w.get() as f32 / scale, h.get() as f32 / scale);
         }
+        self.menu_motion.paint(
+            self.menu.as_mut(),
+            &mut f,
+            w.get() as f32 / scale,
+            h.get() as f32 / scale,
+            now,
+        );
         let pixels = f.pixels;
         // A filter or resize can move a target without a pointer event.
         let (x, y) = content_point(self.cursor, self.fit);
@@ -1026,8 +1035,10 @@ impl<C: Client> App<C> {
             self.input.focus = Action::None;
         }
         self.input.sync_ime(win, self.fit);
-        self.scheduler
-            .finish_paint(now, self.input.has_active_transitions());
+        self.scheduler.finish_paint(
+            now,
+            self.input.has_active_transitions() || self.menu_motion.active(),
+        );
         let Some(surface) = self.surface.as_mut() else {
             return Ok(());
         };
@@ -1095,7 +1106,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             if theme_changed {
                 self.theme = theme;
                 let _ = self.input.sync_transitions(now, self.theme);
-                if !self.input.has_active_transitions() {
+                if !self.input.has_active_transitions() && !self.menu_motion.active() {
                     self.scheduler.clear_frame();
                 }
             }
@@ -1118,12 +1129,12 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
         }
         if let Some(frame_at) = self.scheduler.next_frame {
-            if !self.input.has_active_transitions() {
+            if !self.input.has_active_transitions() && !self.menu_motion.active() {
                 self.scheduler.clear_frame();
             } else if now >= frame_at {
                 self.scheduler.clear_frame();
                 let visual_changed = self.input.step_transitions(now, self.theme);
-                if visual_changed {
+                if visual_changed || self.menu_motion.active() {
                     if let Some(w) = self.window.clone() {
                         self.request_redraw(&w);
                     }
@@ -1408,7 +1419,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         }
         if redraw {
             self.request_redraw(&win);
-        } else if self.input.has_active_transitions() {
+        } else if self.input.has_active_transitions() || self.menu_motion.active() {
             self.scheduler.schedule_frame(now);
         } else {
             self.scheduler.clear_frame();

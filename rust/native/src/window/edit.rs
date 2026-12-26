@@ -1,6 +1,9 @@
 //! Context actions for editable text fields. This is a modal layer in the
 //! client window. It never takes the seat selection to inspect its contents.
 use super::*;
+mod motion;
+pub(super) use motion::Motion;
+use motion::Visual;
 
 /// Localized labels for the same four actions as FinnSearchField.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,7 @@ pub(super) struct Menu {
     field: Editor,
     anchor: (f32, f32),
     bounds: Option<Area>,
+    zoom: f32,
     enabled: [bool; 4],
     hover: Option<usize>,
     pressed: Option<usize>,
@@ -53,6 +57,7 @@ impl Menu {
             field,
             anchor,
             bounds: None,
+            zoom: 1.,
             enabled: [selection, selection, offer, field.filled],
             hover: None,
             pressed: None,
@@ -86,7 +91,15 @@ impl Menu {
 
     fn at(&self, (x, y): (f32, f32)) -> Option<usize> {
         let bounds = self.bounds?;
+        let (x, y) = self.unscaled(bounds, (x, y));
         (0..4).find(|&idx| self.enabled[idx] && Self::row(bounds, idx).contains(x, y))
+    }
+
+    fn unscaled(&self, bounds: Area, (x, y): (f32, f32)) -> (f32, f32) {
+        (
+            bounds.0 + (x - bounds.0) / self.zoom,
+            bounds.1 + (y - bounds.1) / self.zoom,
+        )
     }
 
     fn step(&mut self, forward: bool) {
@@ -118,7 +131,7 @@ impl Menu {
         }
     }
 
-    pub(super) fn paint(&mut self, f: &mut Frame, width: f32, height: f32) {
+    fn paint(&mut self, f: &mut Frame, width: f32, height: f32, visual: Visual) {
         let labels = self.field.labels;
         let names = [labels.cut, labels.copy, labels.paste, labels.select_all];
         let hints = HINTS.map(|s| f.measure(s, LABEL_SM));
@@ -132,7 +145,13 @@ impl Menu {
         let x = self.anchor.0.min(width - w - SP_2).max(SP_2);
         let y = self.anchor.1.min(height - HEIGHT - SP_2).max(SP_2);
         let area = Area(x, y, w, HEIGHT);
-        self.bounds = Some(area);
+        self.bounds = (visual.opacity > 0.).then_some(area);
+        self.zoom = visual.zoom;
+        visual.render(f, area, |f, area| self.draw(f, area, names, hints));
+    }
+
+    fn draw(&self, f: &mut Frame, area: Area, names: [&str; 4], hints: [f32; 4]) {
+        let Area(x, y, w, _) = area;
         let card = Area(x + INSET, y + INSET, w - 2. * INSET, HEIGHT - 2. * INSET);
         if !f.theme.high_contrast {
             for spread in [3., 2., 1.] {
@@ -204,7 +223,8 @@ impl Menu {
         };
         self.keyboard = None;
         self.hover = self.at(at);
-        if state == ElementState::Pressed && !bounds.contains(at.0, at.1) {
+        let (x, y) = self.unscaled(bounds, at);
+        if state == ElementState::Pressed && !bounds.contains(x, y) {
             return Response::Close;
         }
         if button != MouseButton::Left {
@@ -286,6 +306,7 @@ impl<C: Client> App<C> {
         i.hover = Action::None;
         win.set_cursor(CursorIcon::Default);
         self.menu = Some(Menu::new(field, anchor, available, i.can_copy()));
+        self.menu_motion.open(Instant::now());
         true
     }
 
@@ -293,6 +314,19 @@ impl<C: Client> App<C> {
     /// still reach the normal resize, focus, redraw and close handlers.
     pub(super) fn edit_event(&mut self, event: &WindowEvent, win: &Window) -> bool {
         let cursor = content_point(self.cursor, self.fit);
+        if matches!(
+            event,
+            WindowEvent::Focused(false)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::CloseRequested
+        ) {
+            self.menu_motion.cancel();
+            if self.menu.take().is_some() {
+                win.set_cursor(CursorIcon::Default);
+            }
+            return false;
+        }
         if self.menu.is_none() {
             return match event {
                 WindowEvent::MouseInput {
@@ -312,18 +346,6 @@ impl<C: Client> App<C> {
                 _ => false,
             };
         }
-        if matches!(
-            event,
-            WindowEvent::Focused(false)
-                | WindowEvent::Resized(_)
-                | WindowEvent::ScaleFactorChanged { .. }
-                | WindowEvent::CloseRequested
-        ) {
-            self.menu = None;
-            win.set_cursor(CursorIcon::Default);
-            return false;
-        }
-
         let Some(menu) = self.menu.as_mut() else {
             return false;
         };
@@ -359,27 +381,29 @@ impl<C: Client> App<C> {
         if previous_cursor != next_cursor {
             win.set_cursor(next_cursor);
         }
-        match response {
-            Response::Stay => return true,
-            Response::Close => self.menu = None,
-            Response::Invoke(index) => {
-                let field = menu.field;
-                self.menu = None;
-                if self.input.fields.editor(self.input.visible_focus()) != Some(field)
-                    || (index == 2 && !self.text_offered())
-                {
-                    return true;
-                }
-                // Use the client's existing command path, including form
-                // validation, selection ownership and paste limits. Restore
-                // the actual seat modifiers before processing another event.
-                let i = &mut self.input;
-                let modifiers = (i.shortcut, i.shift);
-                i.shortcut = true;
-                i.shift = false;
-                self.client.key(&Key::Character(SHORTCUTS[index].into()), i);
-                (i.shortcut, i.shift) = modifiers;
+        if response == Response::Stay {
+            return true;
+        }
+        let Some(menu) = self.menu.take() else {
+            return true;
+        };
+        let field = menu.field;
+        self.menu_motion.close(menu, Instant::now());
+        if let Response::Invoke(index) = response {
+            if self.input.fields.editor(self.input.visible_focus()) != Some(field)
+                || (index == 2 && !self.text_offered())
+            {
+                return true;
             }
+            // Use the client's existing command path, including form
+            // validation, selection ownership and paste limits. Restore
+            // the actual seat modifiers before processing another event.
+            let i = &mut self.input;
+            let modifiers = (i.shortcut, i.shift);
+            i.shortcut = true;
+            i.shift = false;
+            self.client.key(&Key::Character(SHORTCUTS[index].into()), i);
+            (i.shortcut, i.shift) = modifiers;
         }
         true
     }
@@ -413,7 +437,7 @@ mod tests {
         }
     }
 
-    fn menu(offer: bool, copy: bool) -> Menu {
+    pub(super) fn menu(offer: bool, copy: bool) -> Menu {
         let mut m = Menu::new(field(true, true), (0., 0.), offer, copy);
         m.bounds = Some(Area(0., 0., 184., HEIGHT));
         m
@@ -515,7 +539,7 @@ mod tests {
         i.fields.clear();
         i.register_text(field.area, field.id, line());
         assert!(!m.valid(&i));
-        m.paint(&mut f, 360., 480.);
+        m.paint(&mut f, 360., 480., Visual::SHOWN);
         let Area(x, y, w, h) = m.bounds.unwrap();
         assert!(x >= SP_2 && y >= SP_2 && x + w <= 352. && y + h <= 472.);
         assert_eq!(m.at((x + 20., y + 128.)), Some(3));
