@@ -1101,8 +1101,8 @@ impl Client for Settings {
             if let Some(editor) = &mut self.wallpaper {
                 self.error = None;
                 if matches!(id, wallpaper::CANCEL | navigation::BACK) {
-                    if let Some(tile) = editor.dismiss_review() {
-                        i.focus = Action::Control(tile);
+                    if let Some(previous) = editor.dismiss_review() {
+                        i.focus = Action::Control(previous);
                     } else if editor.dismiss_picker() {
                         i.focus = Action::Control(wallpaper::ADD);
                     } else {
@@ -1121,7 +1121,7 @@ impl Client for Settings {
                     }
                 } else if let Some(change) = editor.activate(id) {
                     self.save_appearance(move || change.save());
-                } else if editor.reviewing() {
+                } else if editor.reviewing() || id == wallpaper::OPTIONS {
                     i.focus = Action::Control(wallpaper::CANCEL);
                 } else if editor.pending() {
                     i.focus = Action::None;

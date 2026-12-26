@@ -1,4 +1,5 @@
 //! Choose an installed wallpaper or import a local static photo.
+mod options;
 mod places;
 mod preview;
 mod trash;
@@ -11,6 +12,7 @@ use finn_native::{
     tokens::*,
     Thumbnail,
 };
+pub use options::OPEN as OPTIONS;
 use places::{Folder, Location, Place, PLACES};
 use rustix::fs::{open, Mode, OFlags};
 use std::{
@@ -83,6 +85,7 @@ pub struct Change {
 }
 
 enum Choice {
+    Reset,
     Library(Option<Picture>),
     Import(Picture, Location),
 }
@@ -90,6 +93,7 @@ enum Choice {
 impl Change {
     pub fn save(self) -> io::Result<()> {
         match self.choice {
+            Choice::Reset => self.prefs.reset(self.target),
             Choice::Library(picture) => self.prefs.save(self.target, picture.as_ref(), self.dim),
             Choice::Import(picture, location) => {
                 let file = open_picture(&picture, Some(&location))
@@ -275,6 +279,7 @@ pub struct Editor {
     gallery: Option<Gallery>,
     library: Option<Gallery>,
     review: Option<trash::Review>,
+    options: Option<options::Options>,
     focus_after_load: Option<usize>,
     failed: bool,
 }
@@ -327,7 +332,7 @@ impl Editor {
     }
 
     pub fn pending(&self) -> bool {
-        self.loading.is_some()
+        self.loading.is_some() || self.options.as_ref().is_some_and(options::Options::pending)
     }
 
     pub fn delete_target(&self, focus: Action) -> Option<usize> {
@@ -335,7 +340,10 @@ impl Editor {
             return None;
         };
         let slot = id.checked_sub(FIRST_IMAGE)?;
-        if self.review.is_some() || !self.gallery.as_ref()?.trash.as_ref()?.enabled(slot) {
+        if self.review.is_some()
+            || self.options.is_some()
+            || !self.gallery.as_ref()?.trash.as_ref()?.enabled(slot)
+        {
             return None;
         }
         Some(trash::FIRST + slot)
@@ -346,6 +354,9 @@ impl Editor {
     }
 
     pub fn dismiss_review(&mut self) -> Option<usize> {
+        if self.options.take().is_some() {
+            return Some(options::OPEN);
+        }
         self.review.take().map(|review| FIRST_IMAGE + review.slot)
     }
 
@@ -400,6 +411,9 @@ impl Editor {
     }
 
     pub fn poll(&mut self) -> bool {
+        if let Some(options) = &mut self.options {
+            return options.poll();
+        }
         let Some(rx) = &self.loading else {
             return false;
         };
@@ -419,6 +433,16 @@ impl Editor {
         if id == REFRESH {
             *self = Self::start(self.lock_first);
             self.focus_after_load = Some(REFRESH);
+            return None;
+        }
+        if let Some(options) = &mut self.options {
+            return options.activate(self.gallery.as_ref()?, id);
+        }
+        if id == options::OPEN {
+            let g = self.gallery.as_ref()?;
+            if g.place.is_none() && !g.can_save() {
+                self.options = Some(options::Options::open(g));
+            }
             return None;
         }
         if id == ADD && self.library.is_none() {
@@ -524,6 +548,10 @@ impl Editor {
         self.restore_focus(input);
         let x = left + SP_3;
         let w = width - SP_6;
+        if let (Some(options), Some(g)) = (&self.options, &self.gallery) {
+            options.paint(g, f, input, Area(x, 61., w, 387.), busy, labels);
+            return;
+        }
         if let (Some(review), Some(g)) = (&mut self.review, &self.gallery) {
             review.paint(g, f, input, Area(x, 61., w, 387.), busy, labels);
             return;
@@ -804,6 +832,17 @@ impl Editor {
             Target::Desktop if g.prefs.follows_desktop() => "The lock screen follows the desktop.",
             _ => "The lock screen uses a separate wallpaper.",
         };
+        let show_options = !picking && !g.can_save();
+        if show_options {
+            input.button_enabled(
+                f,
+                Area(x + w - 98., 370., 98., 32.),
+                options::OPEN,
+                labels.text("Options"),
+                false,
+                !busy,
+            );
+        }
         i18n::wrapped(
             f,
             labels.text(if g.len() == 0 {
@@ -814,7 +853,7 @@ impl Editor {
             x,
             386.,
             LABEL,
-            w,
+            if show_options { w - 106. } else { w },
             WINDOW_CAPTION,
         );
         let save = Area(x + half + SP_2, 412., half, 36.);

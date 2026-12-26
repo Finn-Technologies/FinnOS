@@ -1,6 +1,6 @@
 //! Copy a selected photo only after the preference conflict check. Never
 //! replace an existing file, even if it has the same name and size.
-use super::{fs, home_file, io, location, system, Path, Picture, Target, Wallpaper};
+use super::{fs, home_file, io, location, system, Path, Picture, Selection, Target, Wallpaper};
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek},
@@ -134,7 +134,7 @@ impl Wallpaper {
         self.write_selection(&location()?, system(), target, dim, || {
             let dir =
                 library(&home).map_err(|_| io::Error::other("Cannot create wallpaper library."))?;
-            picture.copy_into(file, &dir).map(Some)
+            picture.copy_into(file, &dir).map(Selection::Choose)
         })
     }
 }

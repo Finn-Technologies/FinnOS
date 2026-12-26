@@ -1968,6 +1968,68 @@ presentation latency and sustained frame rate still need measurement.
   In a separate 360×480 Sway review both builds selected and saved that
   portrait for both targets. The only pixel differences in the two
   gallery frames were two blue values in the neighboring stock thumbnail.
+- [x] In Appearance → Wallpaper, choose Options to review the desktop
+  and lock pictures side by side. Finish a pending picture or dimming
+  change first. The controls use the existing Settings preference keys.
+  Show on Lock Screen clears the lock override on Save. With the two
+  linked, turning it off pins the reviewed desktop file to the lock
+  screen. Later desktop changes leave that path alone. Pinning requires
+  a readable preview. To choose a different file, return to the gallery.
+
+  Reset to Default previews clearing both paths. Undo Reset returns to
+  the previous draft. Cancel, Escape and Back discard the options draft.
+  Refresh or F5 reloads the gallery. Only Save changes preferences.
+  Reset preserves dimming and the photo library and works even after an
+  image goes missing. A missing default image has no preview.
+
+  In the original Qt 6.8.2 Settings on Linux x86_64 and emulated ARM64,
+  private offscreen runs at 800×1130 checked six saved states. Choosing
+  Lock while synced wrote the current desktop path to the lock setting.
+  Qt's switch still looked on when the two paths were identical. The
+  native switch reports whether the lock follows *future* changes. It
+  stays off for an explicit lock path even if the previews match.
+
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/options --wallpaper-options`
+  with dwebp and Pillow WebP support. Repeat in a fresh directory with
+  `--dark --scale 2`. This uses a temporary home, separate gallery pages,
+  a photo outside the library, an intervening preference change and a
+  replacement image with the same contents. It checks Cancel, undo,
+  recovery, saved paths, dimming and the original files.
+
+  On the first x86_64 and emulated ARM64 comparison all 70 German 1×
+  and Turkish 2× frame pairs and ten saved files matched. A disabled Save can mean
+  the previous request is still running. The test waits for the Motion
+  control on Appearance before opening the gallery again. It also checks
+  that Refresh is available before toggling the lock setting. A repeat
+  with the revised checks matched 68 of 70 pairs. Two Turkish frames
+  differed around button focus. All saved values matched, including
+  the extracted x86_64 package.
+
+  The review host lacked the installed wallpaper directory. In 20
+  compact Sway pairs both clients kept the default preview unavailable
+  when the file was absent. In a separate test build the SDK read the
+  three original WebP files from a temporary directory. Both clients
+  showed the default image in the two cards after Reset and could
+  pin it independently. In the eight additional compact pairs and the
+  original 20, differences stayed within the previews at up to two
+  levels per RGB channel. Installed outputs still need review.
+
+  Adding two more stock entries exercised a page boundary during
+  selection. In 36 further virtual frame pairs, 25 matched and the
+  rest differed in previews and one Cancel focus transition. Both
+  C++ readers and serializers checked 82 saved preference files
+  from these reviews and the gallery, folder and Trash regressions.
+
+  Use separate Cargo targets for test trees with different path headers.
+  Reusing a target after the temporary directory test left a test path
+  in a later review build. `vm/native-review.sh` checks for the default
+  wallpaper path from the current header in the staged Settings binary
+  before creating the archive. A fresh build directory also avoids
+  carrying over unrelated cached settings that this check cannot detect.
+  The check refused both temporary builds and the affected client and
+  package. Rebuilding the clients after isolating the cached SDK outputs
+  restored their original checksums. The rebuilt review package passed
+  both options checks.
 - [x] To add a local photo, open Appearance → Wallpaper → Add. Select
   a folder, a preview and the destination, then
   Import. The chosen picture is copied into the user's wallpaper

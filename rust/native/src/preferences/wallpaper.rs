@@ -120,6 +120,12 @@ pub struct Wallpaper {
     pub dim: bool,
 }
 
+enum Selection {
+    Unchanged,
+    Reset,
+    Choose(Picture),
+}
+
 impl Wallpaper {
     pub fn load() -> io::Result<Self> {
         Ok(Self::parse(&settings()?))
@@ -149,6 +155,16 @@ impl Wallpaper {
         self.lock.is_empty()
     }
 
+    /// A stored path remains an override even if the file is missing
+    /// or happens to be the same as the current default.
+    pub fn has_overrides(&self) -> bool {
+        !self.desktop.is_empty() || !self.follows_desktop()
+    }
+
+    pub fn uses_default(&self, target: Target) -> bool {
+        self.path(target) == Path::new(env!("kDefaultWallpaperPath"))
+    }
+
     /// Keep both configured pictures reachable even when a library is
     /// full or an active image lives outside it. Inspect only these two
     /// paths, without browsing the rest of either parent directory.
@@ -164,8 +180,7 @@ impl Wallpaper {
             if !path.is_absolute() || pictures.iter().any(|item| item.path() == path) {
                 continue;
             }
-            let default = path == Path::new(env!("kDefaultWallpaperPath"));
-            if let Some(picture) = Picture::inspect(path.to_owned(), default) {
+            if let Some(picture) = Picture::inspect(path.to_owned(), self.uses_default(target)) {
                 pictures.push(picture);
             }
         }
@@ -236,6 +251,14 @@ impl Wallpaper {
         self.write_to(&location()?, system(), target, picture, dim)
     }
 
+    /// Clear a desktop override, resume following the desktop on the
+    /// lock screen, or restore both defaults. No image files are needed.
+    pub fn reset(&self, target: Target) -> io::Result<()> {
+        self.write_selection(&location()?, system(), target, self.dim, || {
+            Ok(Selection::Reset)
+        })
+    }
+
     fn write_to(
         &self,
         path: &Path,
@@ -244,7 +267,11 @@ impl Wallpaper {
         picture: Option<&Picture>,
         dim: bool,
     ) -> io::Result<()> {
-        self.write_selection(path, fallback, target, dim, || Ok(picture.cloned()))
+        self.write_selection(path, fallback, target, dim, || {
+            Ok(picture
+                .cloned()
+                .map_or(Selection::Unchanged, Selection::Choose))
+        })
     }
 
     fn write_selection(
@@ -253,7 +280,7 @@ impl Wallpaper {
         fallback: &Path,
         target: Target,
         dim: bool,
-        select: impl FnOnce() -> io::Result<Option<Picture>>,
+        select: impl FnOnce() -> io::Result<Selection>,
     ) -> io::Result<()> {
         let mut next = self.clone();
         update(path, Some(fallback), |source| {
@@ -263,20 +290,24 @@ impl Wallpaper {
                 ));
             }
             let mut pairs = Vec::new();
-            if let Some(picture) = select()? {
-                if !picture.unchanged() {
-                    return Err(io::Error::other("Picture changed. Refresh and try again."));
+            let choice = select()?;
+            let paths = match &choice {
+                Selection::Unchanged => None,
+                Selection::Reset => Some(("", "")),
+                Selection::Choose(picture) => {
+                    if !picture.unchanged() {
+                        return Err(io::Error::other("Picture changed. Refresh and try again."));
+                    }
+                    let name = picture
+                        .path
+                        .to_str()
+                        .ok_or_else(|| io::Error::other("Invalid picture path"))?;
+                    Some((if picture.default { "" } else { name }, name))
                 }
-                let name = picture
-                    .path
-                    .to_str()
-                    .ok_or_else(|| io::Error::other("Invalid picture path"))?;
+            };
+            if let Some((desktop, lock)) = paths {
                 if target != Target::Lock {
-                    next.desktop = if picture.default {
-                        String::new()
-                    } else {
-                        name.to_owned()
-                    };
+                    next.desktop = desktop.to_owned();
                     pairs.push(("wallpaper", next.desktop.clone()));
                 }
                 if target != Target::Desktop {
@@ -284,7 +315,7 @@ impl Wallpaper {
                     next.lock = if target == Target::Both {
                         String::new()
                     } else {
-                        name.to_owned()
+                        lock.to_owned()
                     };
                     pairs.push(("lock_wallpaper", next.lock.clone()));
                 }
@@ -310,6 +341,53 @@ impl Wallpaper {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn resetting_paths_preserves_dimming_and_guards_the_pair() {
+        let root = std::env::temp_dir().join(format!("wallpaper-reset-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("settings");
+        let fallback = root.join("system");
+        let original = "# retained\nwallpaper=/old\nlock_wallpaper=/gone\nother=unchanged\n\
+                        wallpaper=/missing\nlock_wallpaper=/missing\n\
+                        dim_wallpaper_in_dark_mode=0\n";
+        fs::write(&fallback, original).unwrap();
+        let initial = Wallpaper::parse(original);
+        let reset = |state: &Wallpaper, target| {
+            state.write_selection(&path, &fallback, target, state.dim, || Ok(Selection::Reset))
+        };
+        let read_back = || Wallpaper::parse(&fs::read_to_string(&path).unwrap());
+        assert!(initial.has_overrides());
+        assert!(!initial.follows_desktop());
+        reset(&initial, Target::Lock).unwrap();
+        let linked = read_back();
+        assert!(linked.follows_desktop());
+        assert!(linked.has_overrides());
+        assert_eq!(linked.path(Target::Lock), Path::new("/missing"));
+        assert!(reset(&initial, Target::Both).is_err());
+        assert_eq!(read_back(), linked);
+        fs::write(&path, original).unwrap();
+        reset(&initial, Target::Desktop).unwrap();
+        let separate = read_back();
+        assert!(separate.uses_default(Target::Desktop));
+        assert!(!separate.uses_default(Target::Lock));
+        assert_eq!(separate.path(Target::Lock), Path::new("/missing"));
+        assert_eq!(
+            separate.path(Target::Desktop),
+            Path::new(env!("kDefaultWallpaperPath"))
+        );
+        assert!(separate.has_overrides());
+        reset(&separate, Target::Both).unwrap();
+        let defaults = read_back();
+        assert!(!defaults.has_overrides());
+        assert!(defaults.uses_default(Target::Lock));
+        assert!(!defaults.dim);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# retained\nother=unchanged\ndim_wallpaper_in_dark_mode=0\n"));
+        assert_eq!(text.matches("wallpaper=").count(), 2);
+        assert_eq!(fs::read_to_string(&fallback).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn library_operation_guards_the_active_pair_and_never_edits_preferences() {

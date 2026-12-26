@@ -18,6 +18,17 @@ name=finn-native-$arch-$profile
 stage="$work/$name"
 mkdir -p "$stage/bin"
 target=${CARGO_TARGET_DIR:-"$PWD/rust/target"}
+# A shared Cargo target may retain an SDK build script's output from
+# an older checkout. Reject a missing installed path before packaging.
+check_wallpaper_path() {
+    local expected
+    expected=$(awk -F'"' '/ kDefaultWallpaperPath = / {print $2}' src/common/paths.hpp)
+    if [[ "$expected" != /* || "$expected" == *$'\n'* ]] ||
+        ! LC_ALL=C grep -aFq -- "$expected" "$1"; then
+        echo "Settings lacks the configured default wallpaper path. Rebuild with a fresh CARGO_TARGET_DIR." >&2
+        return 1
+    fi
+}
 cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
     --features finn-settings-native/sdk-preferences \
     -p finn-comp-rs -p finn-tools-rs -p finn-settings-native -p finn-calculator-native \
@@ -32,6 +43,7 @@ for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
         exit 1
     fi
 done
+check_wallpaper_path "$stage/bin/finn-settings-native"
 install -m644 LICENSE NOTICE CREDITS rust/native/LICENSE-UNICODE rust/Cargo.lock \
     tests/check-native-{captures,wayland,terminal,clipboard}.py tests/clipboard-reader.c \
     tests/check-native-calculator.sh tests/bench-native-windows.py "$stage/"
@@ -275,6 +287,10 @@ the dwebp command and Pillow with WebP support. Run
 This verifies landscape and portrait crops, active custom images outside
 the library, Home and End navigation and replacement conflicts in a temporary
 home. The portrait fixture stays unchanged after saving the lock choice.
+Run `python3 check-native-wayland.py bin options --wallpaper-options` with
+dwebp and Pillow WebP support to check sync, pinning the desktop image to
+the lock screen, stale settings, a replaced file, reset and undo. The test
+uses a temporary home. Repeat in a fresh folder with `--dark --scale 2`.
 Run `python3 check-native-wayland.py bin photos --wallpaper-import` to
 check Add, folder switching, cancel, source changes, conflicts and private
 copies with localized XDG folders in a temporary home. This uses dwebp

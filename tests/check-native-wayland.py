@@ -2237,6 +2237,194 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
+def wallpaper_options(client, desktop, env, root, dark, pause):
+    """Check both stored paths, including pinning the same photo independently."""
+    import shutil
+    from PIL import Image
+
+    if not shutil.which("dwebp", path=env["PATH"]):
+        raise RuntimeError("Wallpaper options review needs dwebp")
+    folder = root / ".local/share/finn/wallpapers"
+    folder.mkdir(parents=True)
+    prefs = root / ".config/finn/settings"
+    first, other, last = [folder / name for name in ("A Sun.webp", "B Sea.webp", "C Moon.webp")]
+    # An active photo outside the library must be visible even when not
+    # on the gallery's first page.
+    lock = root / "D City.webp"
+    sun, sea, moon, city = (224, 76, 44), (22, 169, 154), (58, 85, 175), (153, 76, 174)
+    for path, color in ((first, sun), (other, sea), (last, moon), (lock, city)):
+        Image.new("RGB", (221, 125), color).save(path, "WEBP", lossless=True)
+        os.utime(path, (100, 100))
+    originals = {p: p.read_bytes() for p in (first, other, last, lock)}
+    initial = dict(dark=str(int(dark)), custom="retained", wallpaper=str(first),
+                   lock_wallpaper=str(lock), dim_wallpaper_in_dark_mode="0")
+
+    def write(fields):
+        prefs.write_text("".join(f"{k}={v}\n" for k, v in fields.items()))
+
+    def read():
+        return dict(line.split("=", 1) for line in prefs.read_text().splitlines() if "=" in line)
+
+    def pixel(frame, x, y, expected):
+        with Image.open(io.BytesIO(frame)) as image:
+            return all(abs(a - b) <= 12 for a, b in zip(image.getpixel((x, y)), expected))
+
+    def accent(frame, x, y):
+        with Image.open(io.BytesIO(frame)) as image:
+            r, g, b = image.getpixel((x, y))
+            return b - r > 120 and b - g > 65
+
+    def enabled(frame):
+        return accent(frame, 977, 596)
+
+    def gallery(frame):
+        # Stock wallpapers may precede the private collection. Check
+        # the selected Desktop tab, even for a missing active image.
+        # Its left edge extends beyond the Light appearance button.
+        return accent(frame, 508, 286) and accent(frame, 656, 286)
+
+    def ocean(frame):
+        return next((x for x in (585, 765, 944) if pixel(frame, x, 360, sea)), None)
+
+    def pair(frame, left, right):
+        return pixel(frame, 631, 350, left) and pixel(frame, 899, 350, right)
+
+    def act(*steps):
+        desktop.form_action(*steps)
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def capture(name, ready):
+        pause(0.15)
+        return desktop.still(name, ready)
+
+    def loaded(frame):
+        # Both active photos may be on screen before a stock preview
+        # finishes on the worker. Refresh uses full ink only when ready.
+        with Image.open(io.BytesIO(frame)) as image:
+            low, high = image.crop((936, 232, 1018, 251)).convert("L").getextrema()
+            return high >= 210 if dark else low <= 50
+
+    def show(name, left, right):
+        act(click(977, 551))
+        return capture(name, lambda d: pair(d, left, right) and loaded(d) and not enabled(d)
+                       and accent(d, 983, 463) == (left == right))
+
+    def open_gallery(name):
+        act(click(934, 596))
+        return capture(name, lambda d: gallery(d) and not enabled(d) and not form_error(d))
+
+    def verify(name, expected):
+        wait_until(lambda: read() == expected, "Wrong lock or desktop wallpaper after " + name)
+        if len(prefs.read_text().splitlines()) != len(expected):
+            raise RuntimeError("Unexpected or duplicate wallpaper keys")
+        for p, data in originals.items():
+            if p.read_bytes() != data:
+                raise RuntimeError("Wallpaper options modified a photo")
+        if set(folder.iterdir()) != {first, other, last}:
+            raise RuntimeError("Unexpected change to the photo library")
+        text = prefs.read_text().replace(str(folder), "GALLERY").replace(str(root), "HOME")
+        (desktop.destination / (name + ".txt")).write_text(text)
+        # A disabled Save can also mean that the preferences worker is
+        # still running. Wait for Appearance's Standard motion control.
+        capture(name + "-applied", lambda d: accent(d, 539, 389) and not gallery(d))
+
+    write(initial)
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(0.5)
+        capture("appearance", lambda d: accent(d, 539, 389))
+        open_gallery("initial-gallery")
+        show("separate", sun, city)
+        desktop.act(key("Enter"))
+        capture("cancelled", gallery)
+        show("options", sun, city)
+        act(click(994, 462))
+        capture("follow", lambda d: pair(d, sun, sun) and enabled(d))
+        act(click(750, 512))
+        capture("reset", lambda d: not pair(d, sun, sun) and enabled(d))
+        act(click(750, 512))
+        capture("undo", lambda d: pair(d, sun, sun) and enabled(d))
+        desktop.act(key("Escape"))
+        capture("escaped", gallery)
+        if read() != initial:
+            raise RuntimeError("Cancel, Undo or preview wrote wallpaper preferences")
+
+        show("conflict-options", sun, city)
+        act(click(994, 462))
+        capture("conflict-draft", lambda d: pair(d, sun, sun) and enabled(d))
+        external = dict(initial, dim_wallpaper_in_dark_mode="1")
+        write(external)
+        act(click(915, 596))
+        capture("conflict", lambda d: pair(d, sun, sun) and form_error(d))
+        if read() != external:
+            raise RuntimeError("Stale options replaced another setting")
+        desktop.act(key("F5"))
+        capture("refreshed", lambda d: gallery(d) and not form_error(d))
+        show("sync", sun, city)
+        act(click(994, 462))
+        capture("sync-draft", lambda d: pair(d, sun, sun) and enabled(d))
+        act(click(915, 596))
+        synced = dict(external, lock_wallpaper="")
+        verify("synced", synced)
+
+        open_gallery("synced-gallery")
+        show("linked", sun, sun)
+        act(click(994, 462))
+        capture("pin", lambda d: pair(d, sun, sun) and enabled(d))
+        replacement = root / "changed.webp"
+        replacement.write_bytes(first.read_bytes())
+        os.utime(replacement, (100, 100))
+        replacement.replace(first)
+        act(click(915, 596))
+        capture("replaced", lambda d: pair(d, sun, sun) and form_error(d))
+        if read() != synced:
+            raise RuntimeError("Replaced image was pinned")
+        desktop.act(key("F5"))
+        capture("updated", lambda d: gallery(d) and not form_error(d))
+        show("pin-again", sun, sun)
+        act(click(994, 462))
+        capture("retry", lambda d: pair(d, sun, sun) and enabled(d))
+        act(click(915, 596))
+        pinned = dict(synced, lock_wallpaper=str(first))
+        verify("pinned", pinned)
+
+        frame = open_gallery("pinned-gallery")
+        if ocean(frame) is None:
+            desktop.act(key("PageDown"))
+            frame = capture("next-page", lambda d: gallery(d) and ocean(d) is not None)
+        act(click(ocean(frame), 360))
+        capture("desktop-draft", lambda d: gallery(d) and enabled(d))
+        act(click(915, 596))
+        changed = dict(pinned, wallpaper=str(other))
+        verify("desktop-only", changed)
+        open_gallery("independent-gallery")
+        show("independent", sea, sun)
+        act(click(750, 512))
+        capture("reset-again", lambda d: not pair(d, sea, sun) and enabled(d))
+        act(click(915, 596))
+        defaults = dict(changed, wallpaper="", lock_wallpaper="")
+        verify("defaults", defaults)
+
+        # A lost or unsupported photo must not trap the user. Reset only
+        # clears the stored paths and does not need either original image.
+        missing = dict(initial, wallpaper=str(root / "missing.webp"), lock_wallpaper=str(last))
+        write(missing)
+        open_gallery("missing-gallery")
+        act(click(977, 551))
+        capture("missing", lambda d: pixel(d, 899, 350, moon) and loaded(d) and not enabled(d))
+        act(click(750, 512))
+        capture("missing-reset", lambda d: not pixel(d, 899, 350, moon) and enabled(d))
+        act(click(915, 596))
+        verify("recovered", dict(initial, wallpaper="", lock_wallpaper=""))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after wallpaper options")
+        wait_until(lambda: not desktop.windows(), "Wallpaper options leaked a window")
+    print("Verified independent lock, sync, stale image and preferences, reset, undo and recovery")
+
+
 def wallpaper_trash(client, desktop, env, root, dark, pause, changed):
     """Exercise only files created here, including a real move to a private Trash."""
     import shutil
@@ -4331,7 +4519,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
-           imports=None, folders=False, trash=False):
+           imports=None, folders=False, trash=False, wallpaper_controls=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4402,6 +4590,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
+        if wallpaper_controls:
+            return wallpaper_options(bin_dir / "finn-settings-native", desktop, env,
+                                     root, dark, pause)
         if trash:
             return wallpaper_trash(bin_dir / "finn-settings-native", desktop, env,
                                    root, dark, pause, changed)
@@ -4570,6 +4761,8 @@ if __name__ == "__main__":
                         help="check photo folder navigation, boundaries, import and library reuse")
     parser.add_argument("--photo-trash", action="store_true",
                         help="check reversible library removal with a real, isolated GIO Trash")
+    parser.add_argument("--wallpaper-options", action="store_true",
+                        help="review lock screen sync, independent images and default reset")
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
@@ -4615,7 +4808,7 @@ if __name__ == "__main__":
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
-                     args.vpn_import, args.photo_folders, args.photo_trash))) > 1:
+                     args.vpn_import, args.photo_folders, args.photo_trash, args.wallpaper_options))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -4635,4 +4828,5 @@ if __name__ == "__main__":
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
-                   args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash)
+                   args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
+                   args.wallpaper_options)
