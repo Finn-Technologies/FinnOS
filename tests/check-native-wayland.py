@@ -1671,8 +1671,9 @@ print("Display DOWN")
                 clear = ink((455, 238, 472, 251))
                 bottom_badge = ink((267, 606, 278, 621))
                 # A single "d" has a clear control too. Wait for the
-                # upright stroke in the last letter of "darstel".
-                if searching and not ink((325, 239, 328, 252)):
+                # upright stroke in the last letter of "darstel" and
+                # reject the longer German prefix from the prior frame.
+                if searching and (not ink((325, 239, 328, 252)) or ink((333, 239, 350, 252))):
                     return False
                 return actual == language and clear == searching and bottom_badge != searching
         return ready
@@ -1681,7 +1682,9 @@ print("Display DOWN")
     with process([client, "--page=general"], dict(env, LANG="C", PATH=str(helpers))) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, title="Settings", focused=True)
         pause(1)
-        desktop.capture("english-general", presented("en"))
+        # At 2× a scaled version of the first buffer can satisfy the
+        # title checks before the full-resolution repaint arrives.
+        desktop.still("english-general", presented("en"))
 
         def first_letter(data):
             # Appearance, Display and Mouse & Touchpad precede Power.
@@ -1691,6 +1694,37 @@ print("Display DOWN")
 
         desktop.act(key("Ctrl+F"), enter("p"))
         desktop.capture("english-first-letter", first_letter)
+
+        def sound_result(data, prefix=False):
+            with Image.open(io.BytesIO(data)) as frame:
+                def ink(box):
+                    lo, hi = frame.crop(box).convert("L").getextrema()
+                    return hi - lo > 65
+
+                # Require two separate lines, the red Sound badge and
+                # no following result. A centered page title fails this.
+                badge = frame.crop((257, 285, 283, 311)).convert("RGB")
+                colors = badge.getcolors(badge.width * badge.height)
+                red = sum(n for n, (r, g, b) in colors if r - max(g, b) > 90)
+                complete = (ink((335, 239, 341, 252)) and not ink((347, 239, 380, 252))
+                            if prefix else ink((366, 239, 372, 252)))
+                return (complete and red > 150 and ink((293, 284, 350, 293))
+                        and ink((293, 303, 395, 313)) and not ink((293, 325, 392, 350)))
+
+        # English and translated captions must lead to the same result.
+        # Keep the English query across a language change, then replace
+        # it with the German prefix without leaving the field.
+        caption = (293, 301, 454, 314)
+        desktop.act(key("Ctrl+F"), enter("output volume"))
+        english = desktop.still("setting-en", sound_result)
+        switch("de_DE", "Einstellungen")
+        translated = changed(english, caption, 3)
+        localized = desktop.still("setting-de", lambda data: sound_result(data) and translated(data))
+        desktop.act(key("Ctrl+A"), enter("ausgangs"))
+        different = changed(localized, caption, 1)
+        desktop.still("setting-prefix-de", lambda data:
+                      sound_result(data, prefix=True) and not different(data))
+        switch("en_US", "Settings")
         desktop.act(key("Ctrl+F"), enter("darstel"))
         desktop.capture("english-query", presented("en", searching=True))
         switch("de_DE", "Einstellungen")

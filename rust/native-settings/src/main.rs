@@ -364,48 +364,11 @@ impl Settings {
         changed
     }
 
+    fn results(&self) -> sidebar::Results {
+        sidebar::filter(self.search.text(), self.labels)
+    }
     fn matches(&self, id: usize) -> bool {
-        PAGES.get(id).is_some_and(|(label, key, ..)| {
-            let text = self.search.text().trim();
-            let listed = id <= ABOUT || cfg!(feature = "sdk-preferences") && is_native(id);
-            if text.is_empty() {
-                return listed;
-            }
-            let q = i18n::normalized(text);
-            let multi = q.chars().nth(1).is_some();
-            // Match sidebar labels from the first character. Keep hidden
-            // routes, aliases and internal page keys behind the longer query.
-            if !multi && !listed {
-                return false;
-            }
-            if q.is_empty() {
-                // Separators in a name such as Wi-Fi usually fold away.
-                return label.contains(text) || self.labels.text(label).contains(text);
-            }
-            let related = match *key {
-                "wifi" => "wireless wlan saved ssid",
-                "bluetooth" => "paired headphones",
-                "sound" => "volume audio mute speaker",
-                "network" => "ethernet interface activeinterface activeipv4address ipaddress proxy http https socks5 vpn wireguard import dns ipv4 ipv6",
-                "appearance" => "theme dark light color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
-                "displays" => "screen resolution brightness scale zoom screenzoom sizeoftextandapps refresh rate mode",
-                "about" => "storage memory ram cpu gpu system",
-                #[cfg(feature = "sdk-preferences")]
-                "general" => "hostname device security autolock lockscreen inactivity",
-                #[cfg(not(feature = "sdk-preferences"))]
-                "general" => "hostname device",
-                "power" => "battery charging energy",
-                "users" => "accounts profile avatar avatarcolor avatarcolour filteraccounts username",
-                "deepsystem" => "assistant profile models ondevice providers api apiproviders",
-                "compat" => "runtime windows linux android wine flatpak macos darwin openharmony appimage xwayland",
-                "language" => "layout region locale variant",
-                "mouse" => "pointer trackpad",
-                _ => "",
-            };
-            i18n::normalized(label).contains(&q)
-                || (multi && (key.contains(&q) || related.split_whitespace().any(|s| s.starts_with(&q))))
-                || self.labels.matches(label, key, &q)
-        })
+        self.results().pages.contains(&id)
     }
     fn list(&mut self) -> Option<&mut details::List> {
         #[cfg(feature = "sdk-preferences")]
@@ -471,7 +434,7 @@ impl Settings {
     fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32) {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
-        let rows = (0..PAGES.len()).filter(|&id| self.matches(id)).collect();
+        let sidebar::Results { pages, captions } = self.results();
         let grouped = self.search.text().trim().is_empty();
         // The pinned SDK has only the first eight sidebar rows. General
         // is the parent of the extra destinations in that build.
@@ -481,7 +444,7 @@ impl Settings {
             self.page
         };
         self.sidebar
-            .layout(rows, grouped, sidebar, height, active, i.focus);
+            .layout(pages, grouped, sidebar, height, active, i.focus);
         self.sidebar.indicator(f);
         for (id, area) in self.sidebar.targets() {
             let name = PAGES[id].0;
@@ -498,10 +461,23 @@ impl Settings {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
             }
             self.badge(f, id, y);
+            let center = if let Some(caption) = captions[id] {
+                f.label(
+                    self.labels.text(caption),
+                    53.,
+                    y + 26.,
+                    LABEL,
+                    width - 50.,
+                    WINDOW_CAPTION,
+                );
+                y + 10.
+            } else {
+                y + 18.
+            };
             f.label(
                 self.labels.text(name),
                 53.,
-                y + 18.,
+                center,
                 BODY,
                 width - 50.,
                 WINDOW_INK,
@@ -1734,7 +1710,7 @@ impl Client for Settings {
                 if self.pending.is_none()
                     && matches!(i.focus, Action::Control(id) if id < SEARCH) =>
             {
-                let mut matches = (0..PAGES.len()).filter(|&n| self.matches(n));
+                let mut matches = self.results().pages.into_iter();
                 let next = if *k == NamedKey::Home {
                     matches.next()
                 } else {
@@ -1748,11 +1724,11 @@ impl Client for Settings {
                     if id <= SEARCH && self.pending.is_none() {
                         // Keyboard events can arrive before the filtered targets
                         // are repainted. Traverse only current search results.
+                        let mut pages = self.results().pages.into_iter();
                         let next = if up {
-                            (0..id).rev().find(|&n| self.matches(n))
+                            pages.rev().find(|&n| n < id)
                         } else {
-                            let first = if id == SEARCH { 0 } else { id + 1 };
-                            (first..PAGES.len()).find(|&n| self.matches(n))
+                            pages.find(|&n| id == SEARCH || n > id)
                         };
                         i.focus = Action::Control(next.unwrap_or(SEARCH));
                         return;
@@ -1763,7 +1739,7 @@ impl Client for Settings {
             Key::Named(NamedKey::Enter) => {
                 if let Action::Control(id) = i.focus {
                     if id == SEARCH {
-                        if let Some(n) = (0..PAGES.len()).find(|&n| self.matches(n)) {
+                        if let Some(&n) = self.results().pages.first() {
                             self.activate(n, i)
                         }
                     } else {
@@ -2121,6 +2097,53 @@ mod tests {
                 Action::Control(*expected.last().unwrap_or(&SEARCH))
             );
             assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn search_caption_and_title_open_only_the_page_shown() {
+        use i18n::Language::{English, German, Turkish};
+        let mut renderer = Renderer::new().unwrap();
+        for (labels, query, caption) in [
+            (English, "outPut-volUme", "Output volume"),
+            (German, "Ausgangslautstärke", "Output volume"),
+            (Turkish, "Output volume", "Output volume"),
+            (Turkish, "UYARI SESİ", "Alert sound"),
+        ] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            s.labels = labels;
+            for (width, scale) in [(360., 1.), (620., 1.25), (800., 2.)] {
+                let mut f = renderer
+                    .frame(
+                        (width * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme {
+                            dark: scale > 1.,
+                            ..Theme::default()
+                        },
+                    )
+                    .unwrap();
+                s.activate(MENU, &mut i);
+                s.key(&Key::Character(query.into()), &mut i);
+                let results = s.results();
+                assert_eq!(results.pages, [SOUND]);
+                assert_eq!(results.captions[SOUND], Some(caption));
+                s.paint(&mut f, &mut i, width, 480.);
+                for y in [124., 140.] {
+                    assert_eq!(i.hit(65., y), Action::Control(SOUND));
+                }
+                assert_eq!(i.hit(65., 160.), Action::None);
+                // A queued click from the unfiltered list must not open About.
+                s.activate(ABOUT, &mut i);
+                assert_eq!(s.search.text(), query);
+                s.key(&Key::Named(NamedKey::Escape), &mut i);
+            }
+            s.key(&Key::Character(query.into()), &mut i);
+            s.key(&Key::Named(NamedKey::Enter), &mut i);
+            assert_eq!(s.page, SOUND);
+            assert!(!s.menu && s.search.text().is_empty() && s.pending.is_none());
         }
     }
 

@@ -1,11 +1,85 @@
 //! Window the sidebar in complete rows. The first eight retain their
 //! positions at the minimum window height, including both group gaps.
-use super::{ABOUT, GENERAL};
+use super::{
+    i18n::{normalized, Language},
+    is_native, ABOUT, GENERAL, PAGES,
+};
 use finn_native::{tokens::*, window::Action, Area, Frame};
 
 const TOP: f32 = 114.;
 const HEIGHT: f32 = 36.;
 const STEP: f32 = 41.;
+
+pub struct Results {
+    pub pages: Vec<usize>,
+    pub captions: [Option<&'static str>; PAGES.len()],
+}
+
+// Route using only static labels. In particular, searching never reads
+// account names, paired devices or network profiles.
+pub fn filter(text: &str, labels: Language) -> Results {
+    let mut results = Results {
+        pages: Vec::with_capacity(PAGES.len()),
+        captions: [None; PAGES.len()],
+    };
+    let text = text.trim();
+    let query = normalized(text);
+    let multi = query.chars().nth(1).is_some();
+    for (id, &(label, key, ..)) in PAGES.iter().enumerate() {
+        let listed = id <= ABOUT || cfg!(feature = "sdk-preferences") && is_native(id);
+        // Single characters only search visible page titles. A literal
+        // separator (as in Wi-Fi) would otherwise match every page.
+        if !multi && !listed {
+            continue;
+        }
+        let title = labels.text(label);
+        if query.is_empty() {
+            if text.is_empty() || label.contains(text) || title.contains(text) {
+                results.pages.push(id);
+            }
+            continue;
+        }
+        if normalized(label).contains(&query)
+            || title != label && normalized(title).contains(&query)
+            || multi && key.contains(&query)
+        {
+            results.pages.push(id);
+            continue;
+        }
+        if !multi {
+            continue;
+        }
+        if let Some(caption) = labels.setting(key, &query) {
+            results.captions[id] = Some(caption);
+            results.pages.push(id);
+            continue;
+        }
+        let related = match key {
+            "wifi" => "wireless wlan saved ssid",
+            "bluetooth" => "paired headphones",
+            "sound" => "volume audio mute speaker",
+            "network" => "ethernet interface activeinterface activeipv4address ipaddress proxy http https socks5 vpn wireguard import dns ipv4 ipv6",
+            "appearance" => "theme dark darkmode light lightmode color colour accent motion schedule eyecare wallpaper background contrast highcontrast accessibility",
+            "displays" => "screen resolution brightness scale zoom screenzoom sizeoftextandapps refresh rate mode",
+            "about" => "storage memory ram cpu gpu system",
+            #[cfg(feature = "sdk-preferences")]
+            "general" => "hostname device security autolock lockscreen inactivity",
+            #[cfg(not(feature = "sdk-preferences"))]
+            "general" => "hostname device",
+            "power" => "battery charging energy",
+            "users" => "accounts profile avatar avatarcolor avatarcolour filteraccounts username",
+            "deepsystem" => "assistant profile models ondevice providers api apiproviders",
+            "compat" => "runtime windows linux android wine flatpak macos darwin openharmony appimage xwayland",
+            "language" => "layout region locale variant",
+            "mouse" => "pointer trackpad",
+            _ => "",
+        };
+        if related.split_whitespace().any(|s| s.starts_with(&query)) {
+            results.pages.push(id);
+        }
+    }
+    results
+}
 
 #[derive(Default)]
 pub struct Sidebar {
@@ -131,6 +205,30 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_keeps_exact_titles_and_shortcuts_on_one_line() {
+        use crate::{APPEARANCE, DISPLAY, LANGUAGE, NETWORK, SOUND};
+        for (query, page) in [
+            ("Sound", SOUND),
+            ("audio", SOUND),
+            ("displays", DISPLAY),
+            ("dark mode", APPEARANCE),
+        ] {
+            let results = filter(query, Language::English);
+            assert_eq!(results.pages, [page]);
+            assert_eq!(results.captions[page], None);
+        }
+        let settings = filter("keyboard layout", Language::German);
+        assert_eq!(settings.pages, [LANGUAGE]);
+        assert_eq!(settings.captions[LANGUAGE], Some("Keyboard layout"));
+        assert_eq!(
+            filter("apple wi-fi", Language::English)
+                .pages
+                .contains(&NETWORK),
+            cfg!(feature = "sdk-preferences")
+        );
+    }
 
     #[test]
     fn keyboard_reveals_whole_rows_and_reflows_on_resize_and_filter() {

@@ -128,15 +128,33 @@ impl Language {
         number(detail)
     }
 
-    pub fn matches(self, label: &'static str, key: &str, query: &str) -> bool {
-        if self == Self::English {
-            return false;
-        }
-        if normalized(self.text(label)).contains(query) {
-            return true;
-        }
-        let terms: &[&str] = match key {
-            "sound" => &["Output device", "Output volume", "Mute", "Alert sound"],
+    /// Return the source caption so a result found by its English name
+    /// can still be displayed in the session language.
+    pub fn setting(self, key: &str, query: &str) -> Option<&'static str> {
+        // Prefix checks run for every result on every paint. Compare
+        // only the needed characters, without allocating folded captions.
+        let starts = |s: &str| {
+            let mut letters = folded(s);
+            query.chars().all(|c| letters.next() == Some(c))
+        };
+        Self::terms(key)
+            .iter()
+            .copied()
+            .find(|term| starts(term) || self != Self::English && starts(self.text(term)))
+    }
+
+    fn terms(key: &str) -> &'static [&'static str] {
+        match key {
+            "sound" => &[
+                "Output device",
+                "Output volume",
+                "Mute",
+                "Alert sound",
+                #[cfg(feature = "sdk-preferences")]
+                "Play sound on startup",
+                #[cfg(feature = "sdk-preferences")]
+                "Play feedback when volume is changed",
+            ],
             "displays" => &[
                 "Brightness",
                 "Size of text and apps",
@@ -146,6 +164,7 @@ impl Language {
                 "Refresh rate",
             ],
             "appearance" => &[
+                "Color scheme",
                 "Light",
                 "Dark",
                 "High contrast",
@@ -153,9 +172,15 @@ impl Language {
                 "Motion",
                 "Accent color",
                 "Eye Care",
+                #[cfg(feature = "sdk-preferences")]
+                "Schedule Dark Mode",
+                #[cfg(feature = "sdk-preferences")]
+                "Schedule Eye Care",
+                #[cfg(feature = "sdk-preferences")]
+                "Dim wallpaper in Dark Mode",
             ],
             "about" => &["Storage", "Memory", "About this device"],
-            "power" => &["Battery"],
+            "power" => &["Battery", "Battery level"],
             "users" => &["Avatar color", "Accounts", "Filter accounts"],
             #[cfg(not(feature = "sdk-preferences"))]
             "network" => &["Active interface", "Active IPv4 address"],
@@ -164,6 +189,9 @@ impl Language {
                 "Active interface",
                 "Active IPv4 address",
                 "Network Details",
+                "Apple Wi-Fi",
+                "Wi-Fi driver",
+                "Firmware files",
                 "DNS",
                 "VPN",
                 "Proxy",
@@ -174,6 +202,7 @@ impl Language {
             #[cfg(feature = "sdk-preferences")]
             "wifi" => &[
                 "Saved networks",
+                "Wi-Fi devices",
                 "SSID",
                 "Metered network",
                 "Hidden network",
@@ -188,25 +217,37 @@ impl Language {
             #[cfg(not(feature = "sdk-preferences"))]
             "general" => &["Hostname"],
             "deepsystem" => &["Assistant", "On-device models", "API providers", "Profile"],
-            "mouse" => &["Mouse speed", "Natural scrolling"],
-            "language" => &["System language"],
+            "mouse" => &[
+                "Mouse speed",
+                "Natural scrolling",
+                "Trackpad speed",
+                "Two-finger scroll speed",
+                "Wheel scroll speed",
+                "Tap to click",
+            ],
+            "language" => &[
+                "System language",
+                "Preferred language",
+                "Keyboard layout",
+                "Variant",
+                "Keyboard brightness",
+            ],
             _ => &[],
-        };
-        query.chars().nth(1).is_some()
-            && terms
-                .iter()
-                .any(|term| normalized(self.text(term)).starts_with(query))
+        }
     }
 }
 
 pub fn normalized(text: &str) -> String {
+    folded(text).collect()
+}
+
+fn folded(text: &str) -> impl Iterator<Item = char> + '_ {
     // Turkish dotted capital I lowercases to i + combining dot in Unicode.
     // Keep both physical keyboard spellings searchable.
     text.chars()
         .flat_map(char::to_lowercase)
         .filter(|c| !matches!(c, '-' | ' ' | '&' | '\u{307}'))
         .map(|c| if c == 'ı' { 'i' } else { c })
-        .collect()
 }
 
 /// Fit a translated control name without moving its input area. Prefer
@@ -371,14 +412,32 @@ mod tests {
             assert_eq!(Language::German.text(source), german);
             assert_eq!(Language::Turkish.text(source), turkish);
         }
-        for &(label, key, ..) in &PAGES {
+        for (id, &(label, ..)) in PAGES.iter().enumerate() {
             assert!(LABELS.iter().any(|row| row.0 == label), "{label}");
             for lang in [Language::German, Language::Turkish] {
-                assert!(lang.matches(label, key, &normalized(lang.text(label))));
+                assert!(crate::sidebar::filter(lang.text(label), lang)
+                    .pages
+                    .contains(&id));
             }
         }
         assert_eq!(normalized("DİL ve KLAVYE"), normalized("Dil ve Klavye"));
         assert_eq!(normalized("HAKKINDA"), normalized("Hakkında"));
         assert_eq!(normalized("Wi-Fi"), "wifi");
+    }
+
+    #[test]
+    fn every_setting_caption_is_localized_and_routes_in_all_three_languages() {
+        for (id, &(_, key, ..)) in PAGES.iter().enumerate() {
+            for &term in Language::terms(key) {
+                assert!(LABELS.iter().any(|row| row.0 == term), "{term}");
+                for lang in [Language::English, Language::German, Language::Turkish] {
+                    for query in [term, lang.text(term)] {
+                        let results = crate::sidebar::filter(query, lang);
+                        assert!(results.pages.contains(&id), "{query} missing {key}");
+                        assert_eq!(results.pages.iter().filter(|&&page| page == id).count(), 1);
+                    }
+                }
+            }
+        }
     }
 }

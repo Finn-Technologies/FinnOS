@@ -1912,14 +1912,21 @@ without `--check`. The script keeps native-only copy separate. Verify with
 `python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
 both themes. It replaces the private locale file during a search, then
 checks the same window and page through German, Turkish and fallback.
+It searches for “output volume”, switches to German with the English
+query still focused, then searches for “ausgangs”. Both German results
+must show the same translated Sound page and output volume caption.
+The check waits for the end of each query so an earlier frame cannot
+pass just because it has a clear button and a matching badge.
 With an incomplete time focused, it checks the German and Turkish
 validation messages, unchanged digits, completion of the same field
 and cancellation without a settings write.
 It also supplies a private `ip` fixture with five interfaces. The last
 one is named `Display`. The test checks that its name stays intact as
 the state and address message change, and that the helper ran only once.
-All 32 captures matched between x86_64 and emulated AArch64 at 1× light
-and 2× dark. Separate compact Sway checks changed language during
+All 46 captures in the expanded translation check matched between
+x86_64 and emulated AArch64 at 1× light and 2× dark. The initial frame
+must settle before comparing a 2× run. An earlier check could capture
+the interim scaled buffer. Separate compact Sway checks changed language during
 schedule and wallpaper edits and on the unavailable assistant page.
 The saved time, wallpaper and unrelated entries matched across CPUs.
 Eight compact captures matched exactly. In each of the other three,
@@ -2221,6 +2228,25 @@ devices with the installed compositor.
   as “volume”, “dark”, “IP address” and “Wi Fi”. Text stays within 128
   bytes and editing preserves UTF-8 boundaries. The field scrolls to
   the caret.
+- [x] With two or more letters, Settings searches selected control labels
+  in English and the current language. Try “refresh rate”, “output volume”
+  and “keyboard layout”. A matching control appears below the page title
+  in the same row. The title, caption and Enter all open that page.
+  Search uses a fixed list of terms. It cannot tell whether a particular
+  device or setting is available. It never queries hardware or searches
+  account names, devices or profiles. A single letter still searches
+  visible page titles only.
+
+  Both Linux Qt 6.8.2 Settings and the previous native build matched
+  “sound” but returned no row for “output volume” on x86_64. The new
+  native build preserves the single-line results for page titles and
+  aliases such as “audio”. At 360×480, clicking the localized caption
+  for “accent color” or pressing Down and Enter opened the same content
+  as a direct Appearance search. The 14 private Sway captures matched
+  on x86_64 and emulated AArch64 in German light and Turkish dark.
+  Compare these interactions on an installed desktop and with macOS
+  System Settings when available.
+
 - [x] In Settings, Ctrl+Z undoes a text edit. Ctrl+Shift+Z and Ctrl+Y
   redo it. Each field keeps up to 64 changes in memory, including both
   ends of the selection. Consecutive typing, Backspace or Delete forms

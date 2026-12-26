@@ -384,6 +384,11 @@ with a malformed address must replace both cards and all previous rows.
 A valid refresh then restores the overview. The temporary home supplies
 the locale file and a test ip helper.
 
+In interactive Settings, search for “output volume” in English or German.
+The Sound row shows the volume label in the current language. Click its
+second line, then repeat with Enter. Both should open the same page
+without changing volume.
+
 To review the wallpaper chooser, use the original three WebP files,
 the dwebp command and Pillow with WebP support. Run
 `python3 check-native-wayland.py bin gallery --wallpaper-editor /path/to/FinnOS/assets/wallpaper`.
