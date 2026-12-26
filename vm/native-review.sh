@@ -338,8 +338,11 @@ This checks the translated window title, search focus across a locale
 change, matching English aliases and the unsupported-language fallback.
 It switches languages with an incomplete schedule time, completes the
 same field without clicking again, then cancels and checks the saved file.
-It also checks a private network inventory across two language switches.
-The temporary home supplies the locale file and a test ip helper.
+The private network inventory checks the active interface and IPv4 cards,
+paging and two language switches without another device query. Refreshing
+with a malformed address must replace both cards and all previous rows.
+A valid refresh then restores the overview. The temporary home supplies
+the locale file and a test ip helper.
 
 To review the wallpaper chooser, use the original three WebP files,
 the dwebp command and Pillow with WebP support. Run

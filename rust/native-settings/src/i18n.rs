@@ -157,8 +157,12 @@ impl Language {
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
             "users" => &["Avatar color", "Accounts", "Filter accounts"],
+            #[cfg(not(feature = "sdk-preferences"))]
+            "network" => &["Active interface", "Active IPv4 address"],
             #[cfg(feature = "sdk-preferences")]
             "network" => &[
+                "Active interface",
+                "Active IPv4 address",
                 "Network Details",
                 "DNS",
                 "VPN",

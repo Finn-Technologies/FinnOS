@@ -1601,6 +1601,16 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
     print("Verified schedule validation, save, cancel, conflicts, refresh and Eye Care override")
 
 
+def has_network_overview(frame):
+    # Require the label and value in each card above the interface list.
+    for x in (512, 781):
+        for y in (245, 266):
+            low, high = frame.crop((x, y, x + 211, y + 19)).convert("L").getextrema()
+            if high - low < 50:
+                return False
+    return True
+
+
 def translation_fixture(client, desktop, env, root, pause, changed):
     """Change only the private desktop's language. Check titles and actual page repaint."""
     from PIL import Image, ImageChops
@@ -1621,6 +1631,10 @@ if sys.argv[1:] != ["-brief", "address", "show"]:
     sys.exit(2)
 with pathlib.Path(__file__).with_name("calls").open("a") as log:
     print("read", file=log)
+sample = pathlib.Path(__file__).with_name("addresses")
+if sample.exists():
+    print(sample.read_text())
+    sys.exit()
 for n in range(4):
     print(f"eth{n} UP 192.0.2.{n + 1}/24")
 print("Display DOWN")
@@ -1739,36 +1753,59 @@ print("Display DOWN")
             raise RuntimeError("English query opened a different page")
         switch("fr_FR", "Settings")
         desktop.capture("fallback", presented("en"))
-        # Page two contains a single interface whose raw name is also a
+        # The last page contains one interface whose raw name is also a
         # catalog key. Only its state and explanatory text may change.
         desktop.act(key("Ctrl+F"), enter("network"), key("Enter"))
 
-        def network(data, first):
+        def network(data, pages):
             with Image.open(io.BytesIO(data)) as frame:
                 def ink(rect):
                     lo, hi = frame.crop(rect).convert("L").getextrema()
                     return hi - lo > 85
-                return (ink((513, 235, 567, 254))
-                        and ink((513, 295, 567, 314)) == first
-                        and ink((727, 481, 801, 505)) == first
-                        and ink((547, 481, 632, 505)) != first)
+                return (has_network_overview(frame) and ink((513, 319, 567, 338))
+                        and ink((513, 379, 567, 398)) == ("n" in pages)
+                        and ink((727, 481, 801, 505)) == ("n" in pages)
+                        and ink((547, 481, 632, 505)) == ("p" in pages))
 
-        desktop.capture("network-first", lambda data: network(data, True))
+        desktop.capture("network-first", lambda data: network(data, "n"))
         desktop.act(key("PageDown"))
-        previous = desktop.capture("network-second", lambda data: network(data, False))
+        desktop.capture("network-second", lambda data: network(data, "pn"))
+        desktop.act(key("PageDown"))
+        previous = desktop.capture("network-last", lambda data: network(data, "p"))
         for code, title, language in (("de_DE", "Einstellungen", "de"),
                                       ("tr_TR", "Ayarlar", "tr")):
             switch(code, title)
-            state = changed(previous, (933, 235, 1019, 257), 2)
-            detail = changed(previous, (512, 258, 696, 279), 2)
+            state = changed(previous, (933, 319, 1019, 341), 2)
+            detail = changed(previous, (512, 342, 696, 363), 2)
+            caption = changed(previous, (512, 245, 742, 263), 2)
             current = desktop.capture("network-" + language, lambda data:
-                                      presented(language)(data) and network(data, False)
-                                      and state(data) and detail(data))
-            if changed(previous, (512, 235, 604, 255), 1)(current):
+                                      presented(language)(data) and network(data, "p")
+                                      and state(data) and detail(data) and caption(data))
+            if changed(previous, (512, 319, 604, 339), 1)(current):
                 raise RuntimeError("Translation changed a literal interface name")
             previous = current
         if calls.read_text().splitlines() != ["read"]:
             raise RuntimeError("Changing language queried network interfaces again")
+
+        def unreadable(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                def ink(rect):
+                    lo, hi = frame.crop(rect).convert("L").getextrema()
+                    return hi - lo > 65
+                # An error must replace both cards and all data rows.
+                # Refresh returns only when the helper has finished.
+                return (not has_network_overview(frame) and ink((512, 245, 826, 270))
+                        and not ink((512, 314, 930, 428)) and ink((887, 480, 998, 505)))
+
+        addresses = helpers / "addresses"
+        addresses.write_text("Display UP 192.0.2.8/24\nbad UP malformed\n")
+        desktop.act(key("F5"))
+        desktop.still("network-invalid", unreadable)
+        addresses.write_text("Display UP 192.0.2.8/24\n")
+        desktop.act(key("F5"))
+        desktop.still("network-recovered", lambda data: network(data, ""))
+        if calls.read_text().splitlines() != ["read"] * 3:
+            raise RuntimeError("Unexpected network reads after refresh")
         if prefs.read_bytes() != original:
             raise RuntimeError("Translation changed unrelated preferences")
         desktop.act(click(1020, 186))
@@ -3164,7 +3201,8 @@ esac
             warning = sum(n for n, (r, g, b) in colors if r - max(g, b) > 35) > 30
             # A translated link status can reach into the top edge of
             # the button's column. Only its centered caption is a target.
-            return (ink((513, 234, 759, 258)) and ink((513, 294, 759, 318)) == portal
+            return (has_network_overview(frame) == (not portal and reads != 0)
+                    and ink((513, 234, 759, 258)) and ink((513, 294, 759, 318)) == portal
                     and ink((949, 253, 997, 265)) == active and warning == error
                     and ink((889, 479, 989, 505)))
 
@@ -3597,7 +3635,7 @@ esac
     def key(chord):
         return dict(action="key", chord=chord)
 
-    def presented(pages="", rows=1):
+    def presented(pages="", rows=1, overview=False):
         # Refresh is absent while waiting for a helper. A settled loading
         # caption is not a snapshot, even if the helper has already exited.
         def ready(data):
@@ -3615,13 +3653,15 @@ esac
                 # inside the focus rings, away from localized captions.
                 fills = [mono.getpixel((x, 490)) for x, shown in
                          zip((524, 712, 882), visible) if shown]
+                positions = (317, 377) if overview else (233, 293, 353, 413)
                 return (visible == ("p" in pages, "n" in pages, True)
+                        and (not overview or has_network_overview(mono))
                         and max(fills) - min(fills) <= 4
                         and all(text((505, y, 1027, y + 45)) == (n < rows)
-                                for n, y in enumerate((233, 293, 353, 413))))
+                                for n, y in enumerate(positions)))
         return ready
 
-    def step(name, action, reads="", state="normal", pages="", rows=1, clear_error=False):
+    def step(name, action, reads="", state="normal", pages="", rows=1, clear_error=False, overview=False):
         nonlocal previous
         mode.write_text(state)
         desktop.form_action(action)
@@ -3629,7 +3669,7 @@ esac
         wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
                    f"No Network response for {name}")
         pause(.35)
-        result = presented(pages, rows)
+        result = presented(pages, rows, overview)
         updated = changed(previous, (505, 225, 1027, 468), .15)
         # A fresh read can return identical rows after an error. Wait for
         # the footer to clear in that case, even if focus has already moved.
@@ -3701,7 +3741,7 @@ esac
         step("interfaces-empty", key("F5"), inventory, "empty")
         step("interfaces-missing", key("F5"), "owner interfaces", "missing")
         step("interfaces-back", key("Escape"), reads, pages="n", rows=4)
-        step("interfaces-overview", key("Escape"))
+        step("interfaces-overview", key("Escape"), overview=True)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=10):
             raise RuntimeError("Wi-Fi interface review did not close normally")
@@ -3794,7 +3834,7 @@ esac
         edit("ipv4-disabled", 878, ip_button)
         edit("ipv4-automatic", 525, left, enabled=True, focus_x=500)
         apply("ipv4-dhcp")
-        step("ipv4-back", key("Escape"))
+        step("ipv4-back", key("Escape"), overview=True)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=10):
             raise RuntimeError("Network Details did not close normally")
@@ -4027,13 +4067,13 @@ esac
         private["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={root}/no-system-bus"
         with process([client, "--page=network"], private, cwd=root) as settings:
             desktop.expect(x=240, y=166, width=800, height=500, focused=True)
-            previous = desktop.still("network", presented())
+            previous = desktop.still("network", presented(overview=True))
             return import_profiles()
 
     with process([client, "--page=network"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(.6)
-        previous = desktop.still("network", presented())
+        previous = desktop.still("network", presented(overview=True))
         reads = "active details hardware"
         first = step("details", click(577, 584), reads, pages="n", rows=4)
         if interfaces:
@@ -4108,7 +4148,7 @@ esac
         if not (root / "link-saved").exists():
             raise RuntimeError("Link update did not reach the selected UUID")
         step("link-exit", key("Escape"), pages="n", rows=4)
-        step("details-back", key("Escape"))
+        step("details-back", key("Escape"), overview=True)
         first = step("vpn", click(946, 584), "profiles ids", pages="n", rows=4)
         desktop.form_action(click(969, 437))
         pause(.3)
@@ -4151,7 +4191,7 @@ esac
         if not changed(off, (757, 229, 1024, 286), .15)(previous):
             raise RuntimeError("VPN action did not follow the observed state")
         print("Verified VPN identity checks, denial, readback and keyboard requests")
-        step("vpn-back", click(733, 584))
+        step("vpn-back", click(733, 584), overview=True)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=10):
             raise RuntimeError("Settings did not close normally")

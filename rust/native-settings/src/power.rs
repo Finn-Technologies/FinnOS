@@ -1,10 +1,10 @@
 //! A missing battery is not evidence of an AC connection.
-use crate::details::{Cell, Reader, Row, Source, Stat, Summary};
+use crate::details::{Cell, Overview, Reader, Row, Source, Stat, Summary};
 use finn_system::telemetry::{self, BatteryInfo};
 use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
-    read: Reader::Summary(|| read_from(Path::new("/sys/class/power_supply"))),
+    read: Reader::Summary(|| overview(Path::new("/sys/class/power_supply"))),
     loading: "Reading power information…",
     // The two summary cards already report both missing readings.
     empty: "",
@@ -26,6 +26,11 @@ fn adapter(kind: &str) -> Option<&'static str> {
         "Wireless" => "Wireless charging",
         _ => return None,
     })
+}
+
+fn overview(root: &Path) -> Overview {
+    let (summary, rows) = read_from(root);
+    (Some(summary), Ok(rows))
 }
 
 fn read_from(root: &Path) -> (Summary, Vec<Row>) {
@@ -351,7 +356,7 @@ mod tests {
         supply(&root, "C0", "USB_C", &[("online", "0")]);
         let mut app = crate::Settings::new();
         app.lists[crate::POWER] = Some(crate::details::List::new(Source {
-            read: Reader::Summary(|| read_from(&panel_root())),
+            read: Reader::Summary(|| overview(&panel_root())),
             ..SOURCE
         }));
         app.open(crate::POWER);

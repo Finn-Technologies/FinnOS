@@ -397,17 +397,19 @@ mod tests {
         use crate::details::{List, Reader, Source};
         use finn_native::window::{Action, Input, NamedKey};
         let mut list = List::new(Source {
-            read: Reader::Rows(|| {
+            read: Reader::Summary(|| {
                 let interfaces = super::super::parse("eth0 UP\neth1 UP\neth2 DOWN\neth3 DOWN\n");
-                with_card(
-                    interfaces,
-                    Some(Card {
-                        chip: "BCM4360",
-                        expected: Driver::Wl,
-                        bound: Ok(None),
-                        files: None,
-                    }),
-                )
+                super::super::overview(interfaces, |rows| {
+                    with_card(
+                        rows,
+                        Some(Card {
+                            chip: "BCM4360",
+                            expected: Driver::Wl,
+                            bound: Ok(None),
+                            files: None,
+                        }),
+                    )
+                })
             }),
             ..super::super::SOURCE
         });
@@ -418,6 +420,7 @@ mod tests {
             assert!(start.elapsed().as_secs() < 5);
             std::thread::yield_now();
         }
+        assert!(list.summary().is_none());
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         for (key, busy, enabled) in [

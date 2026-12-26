@@ -959,6 +959,34 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+Network shows **Active interface** and **Active IPv4 address** above
+the address rows. The reference was the Connection and IPv4 address
+section in the Linux Qt 6.8.2 Settings window at 800×500 on both
+targets. The native view uses the same cards as Display and Power.
+The cards stack in narrow windows and leave room for two rows per
+page. Use the paging controls, Page Up or Page Down to read every
+address. A sign-in or Apple Wi-Fi notice takes priority, retaining
+the original four-row list and button positions.
+
+One `ip -brief address show` result supplies the cards and rows. Only
+interfaces marked UP contribute to the cards. A single value appears
+in full where it fits. For multiple values the cards show distinct
+counts. The IPv4 card excludes loopback, unspecified and multicast
+addresses. The list keeps all reported addresses on non-loopback
+interfaces, including IPv6 and addresses on down or unknown links.
+If every link is down, the active count is zero. With no UP link and
+an uncertain state, the card reads **Not reported**. The snapshot
+does not establish a default route, a transport type or Internet access.
+
+Run the Wayland check with `--translation-fixture` to page through a
+synthetic snapshot, switch languages on its last row, reject a partial
+read and recover on F5. All 20 captures matched between x86_64 and
+emulated AArch64. A separate private Sway review covered duplicate
+interface rows, multiple addresses, IPv6 only, unknown and down states,
+empty lists, sign-in notices, failed reads and recovery. The 30 German
+light and Turkish dark pairs at 800×500 and 360×480 matched, including
+the command logs. Check real changes of link state on installed systems.
+
 With `sdk-preferences`, **Network** adds a sign-in row above the
 interface list when NetworkManager reports a captive portal. Opening
 the page and using Refresh or F5 reads the cached result of

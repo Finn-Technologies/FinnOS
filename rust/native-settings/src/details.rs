@@ -33,6 +33,7 @@ pub struct Stat {
 }
 
 pub type Summary = [Stat; 2];
+pub type Overview = (Option<Summary>, Snapshot);
 
 // Allow two full device rows below the cards even when stacked on a phone.
 fn paint_summary(f: &mut Frame, summary: &Summary, x: f32, w: f32, labels: Language) -> f32 {
@@ -121,7 +122,7 @@ pub type Links = Result<Vec<(Row, Query)>, &'static str>;
 pub enum Reader {
     Rows(fn() -> Snapshot),
     Accounts(fn() -> Snapshot),
-    Summary(fn() -> (Summary, Vec<Row>)),
+    Summary(fn() -> Overview),
     Radio(Kind),
     #[cfg(feature = "sdk-preferences")]
     Links(fn() -> Links),
@@ -131,7 +132,7 @@ pub enum Reader {
 
 enum ResultSet {
     Rows(Reading),
-    Summary(Summary, Vec<Row>),
+    Summary(Overview),
     #[cfg(feature = "sdk-preferences")]
     Links(Links),
 }
@@ -320,10 +321,7 @@ impl List {
             };
             let result = match read {
                 Reader::Rows(rows) | Reader::Accounts(rows) => snapshot(rows()),
-                Reader::Summary(read) => {
-                    let (summary, rows) = read();
-                    ResultSet::Summary(summary, rows)
-                }
+                Reader::Summary(read) => ResultSet::Summary(read()),
                 Reader::Radio(kind) => ResultSet::Rows(kind.read(request)),
                 #[cfg(feature = "sdk-preferences")]
                 Reader::Links(list) => ResultSet::Links(list()),
@@ -339,9 +337,9 @@ impl List {
             return false;
         };
         self.data = Some(match rx.try_recv() {
-            Ok(ResultSet::Summary(summary, rows)) => {
-                self.summary = Some(summary);
-                Ok(rows)
+            Ok(ResultSet::Summary((summary, rows))) => {
+                self.summary = summary;
+                rows
             }
             #[cfg(feature = "sdk-preferences")]
             Ok(ResultSet::Links(entries)) => entries.map(|entries| {
