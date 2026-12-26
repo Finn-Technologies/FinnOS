@@ -2015,7 +2015,7 @@ case "$*" in
             'İş:9bba7f04-7d82-4c21-b606-45f3483b2682:802-11-wireless:yes:no' \
             '個人:9bba7f04-7d82-4c21-b606-45f3483b2683:802-11-wireless:no:no' \
             "Üniversite\: Nord\\\\West:$second:802-11-wireless:no:no" ;;
-    '-t -e no -m multiline -f connection.id,connection.uuid,connection.type,connection.autoconnect,connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,802-11-wireless-security.key-mgmt connection show uuid '*)
+    '-t -e no -m multiline -f connection.id,connection.uuid,connection.type,connection.autoconnect,connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,802-11-wireless-security.key-mgmt,GENERAL.STATE,GENERAL.DEVICES,GENERAL.UUID connection show uuid '*)
         case "$*" in
             *" uuid $first")
                 echo first >>"$HOME/network-actions"
@@ -2043,6 +2043,13 @@ connection.type:802-11-wireless
 802-11-wireless.mode:infrastructure
 802-11-wireless-security.key-mgmt:sae
 END
+        case "$mode" in
+            live|joining|unrelated)
+                state=activated
+                if test "$mode" = joining; then state=activating; fi
+                if test "$mode" = unrelated; then uuid=$id; fi
+                printf '%s\n' "GENERAL.STATE:$state" "GENERAL.DEVICES:review0" "GENERAL.UUID:$uuid" ;;
+        esac
         ;;
     "--wait 8 connection modify uuid $id connection.autoconnect yes 802-3-ethernet.mtu 1489 802-3-ethernet.cloned-mac-address stable")
         echo link-update >>"$HOME/network-actions"
@@ -2299,7 +2306,11 @@ esac
                     def selected(x, y):
                         r, g, b = pixels.getpixel((x, y))
                         return b - max(r, g) > 65
+                    # Right and Space move focus after the preset changes.
+                    # Wait for the keyboard ring on the final draft as well
+                    # as its fill. The previous preset can still own focus.
                     return (selected(875 if stable else 704, 473)
+                            and (not (stable and dirty) or selected(875, 455))
                             and selected(818, 573) == dirty)
             previous = desktop.still("link-" + name, visible)
             if expected != log.read_text().splitlines() or keep != config.read_bytes():
@@ -2390,6 +2401,12 @@ esac
         previous = desktop.still("wifi-off", presented(rows=2))
         step("saved", click(757, 584), "saved", pages="n", rows=4)
         first = step("profile", click(974, 256), "first", pages="n", rows=4)
+        step("profile-joining", key("F5"), "first", "joining", pages="n", rows=4)
+        live = step("profile-live", key("F5"), "first", "live", pages="n", rows=4)
+        if not changed(first, (777, 292, 1025, 344), .15)(live):
+            raise RuntimeError("Missing live Wi-Fi device")
+        step("profile-unrelated", key("F5"), "first", "unrelated")
+        step("profile-inactive", key("F5"), "first", pages="n", rows=4)
         step("options", key("PageDown"), pages="p", rows=4)
         step("profile-changed", key("F5"), "first", "changed")
         step("profile-missing", key("F5"), "first", "missing")

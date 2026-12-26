@@ -646,6 +646,14 @@ policy. Escape goes back to the same page and Open button. F5 re-reads
 the current view. If the selected profile has changed identity, go back
 and refresh the list before choosing it again.
 
+The SSID row also shows the current connection state and the device
+reported by NetworkManager. **Connected** requires an activated link,
+a device name and the same UUID as the saved profile. Starting and
+stopping are separate states. A mismatched UUID stops the detail read.
+An inactive profile may omit the whole live section. The row then has
+no status and still shows the saved SSID. Automatic connection alone
+does not establish a live link.
+
 On a fully reported infrastructure profile, choose **Options** to edit
 automatic connection, priority, metering and MAC address policy. Check
 the profile name and SSID at the top. The three priority ranks follow
@@ -668,9 +676,11 @@ changes and Forget.
 
 The `--network-panels` review below checks two networks with the same
 display name, different SSIDs, empty and failed reads, keyboard return,
-profile replacement and recovery. It checks the command list with the
-radio disabled, including stale SSID and priority changes, refusal,
-unconfirmed writes and the updated row on return from the editor.
+profile replacement and recovery. It also varies the live connection
+state, removes the live section and supplies an unrelated UUID. The
+test checks the command list with the radio disabled, including stale
+SSID and priority changes, refusal, unconfirmed writes and the updated
+row on return from the editor.
 Before VPN actions were added, German 1× and Turkish 2× runs produced
 130 matching frame pairs on x86_64 and emulated ARM64. All four runs
 and the extracted x86_64 review bundle recorded the same 50 helper actions.

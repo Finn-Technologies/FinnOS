@@ -13,7 +13,7 @@ pub(super) const FIELDS: &str = concat!(
     "connection.id,connection.uuid,connection.type,connection.autoconnect,",
     "connection.autoconnect-priority,connection.metered,802-11-wireless.ssid,",
     "802-11-wireless.hidden,802-11-wireless.cloned-mac-address,802-11-wireless.mode,",
-    "802-11-wireless-security.key-mgmt"
+    "802-11-wireless-security.key-mgmt,GENERAL.STATE,GENERAL.DEVICES,GENERAL.UUID"
 );
 
 pub(super) fn list() -> Links {
@@ -79,6 +79,30 @@ fn profiles(text: &str) -> Links {
     Ok(rows)
 }
 
+// Unlike the saved fields, GENERAL belongs to the current connection.
+// An inactive profile may omit the section entirely. Never present its
+// automatic connection policy or a cached list flag as a live status.
+fn link_status(fields: &BTreeMap<&str, &str>, id: &str) -> Result<Cell, &'static str> {
+    let state = fields.get("GENERAL.STATE").copied().unwrap_or("");
+    let devices = fields.get("GENERAL.DEVICES").copied().unwrap_or("");
+    let uuid = fields.get("GENERAL.UUID").copied().unwrap_or("");
+    if state.is_empty() && devices.is_empty() && uuid.is_empty() {
+        return Ok("".into());
+    }
+    if uuid != id {
+        return Err(profile::CHANGED);
+    }
+    Ok(match state {
+        "activated" if !devices.trim().is_empty() && devices != "--" => {
+            Cell::Joined("  ·  ", vec!["Connected".into(), devices.to_owned().into()])
+        }
+        "activating" => "Connecting…".into(),
+        "deactivating" => "Disconnecting…".into(),
+        "deactivated" => "Inactive".into(),
+        _ => "Unknown".into(),
+    })
+}
+
 fn details(text: &str, id: &str, name: &str) -> Snapshot {
     let fields = profile::fields(text, id, name, WIFI)?;
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
@@ -134,7 +158,11 @@ fn details(text: &str, id: &str, name: &str) -> Snapshot {
             detail: super::Profile::parse(&fields)
                 .map_or_else(|| name.to_owned().into(), |p| Cell::Saved(Box::new(p))),
         },
-        row("SSID", literal(get("802-11-wireless.ssid"))),
+        Row {
+            title: "SSID".into(),
+            state: link_status(&fields, id)?,
+            detail: literal(get("802-11-wireless.ssid")),
+        },
         row("Hidden network", enabled("802-11-wireless.hidden")?.into()),
         row("Key management", mechanism),
         row(
@@ -184,11 +212,45 @@ mod tests {
     }
 
     #[test]
+    fn link_status_uses_the_live_uuid_and_preserves_interface_names() {
+        let read = |status: &str, device: &str, uuid: &str| {
+            details(
+                &format!(
+                    "{DATA}GENERAL.STATE:{status}\nGENERAL.DEVICES:{device}\nGENERAL.UUID:{uuid}\n"
+                ),
+                ID,
+                r"Üniversite: Nord\West",
+            )
+        };
+        let active = read("activated", "Display", ID).unwrap();
+        let visible = active[1].visible(Language::German);
+        assert_eq!(visible.state, "Verbunden  ·  Display");
+        assert_eq!(visible.detail, "Review café");
+        assert!(matches!(active[0].detail, Cell::Saved(_)));
+        assert_eq!(read("activated", "wlan0", "other"), Err(profile::CHANGED));
+        assert_eq!(read("activated", "wlan0", ""), Err(profile::CHANGED));
+        for (state, device, expected) in [
+            ("activating", "wlan0", "Connecting…"),
+            ("deactivating", "wlan0", "Disconnecting…"),
+            ("activated", "", "Unknown"),
+            ("activated", "--", "Unknown"),
+            ("deactivated", "", "Inactive"),
+            ("unrecognized", "wlan0", "Unknown"),
+        ] {
+            assert_eq!(
+                read(state, device, ID).unwrap()[1].english().state,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn preserve_raw_ssid_and_reject_an_unrelated_or_changed_profile() {
         let read = |data: &str| details(data, ID, r"Üniversite: Nord\West");
         let rows = read(DATA).unwrap();
         assert_eq!(rows[0].english().detail, r"Üniversite: Nord\West");
         assert_eq!(rows[1].english().detail, "Review café");
+        assert!(rows[1].english().state.is_empty());
         assert_eq!(rows[0].visible(Language::German).state, "Infrastruktur");
         assert_eq!(rows[3].english().detail, "SAE");
         assert_eq!(rows[5].english().state, "High");
