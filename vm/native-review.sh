@@ -119,6 +119,10 @@ the ten display presets. The test writes only temporary user preferences.
 Check the picker itself with `python3 check-native-wayland.py bin scales --scale-editor`.
 The virtual output stays fixed while the test checks each selection, the
 saved preferences and recovery from another writer's edit.
+The same test changes Screen zoom with a click, Space and Enter. Verify
+actual magnification on the installed desktop. Enable Screen zoom under
+Display → Size of text and apps, then use Ctrl+Alt with Plus, Minus or
+0. Check the upper and lower limits and turn the switch off while zoomed.
 
 Run `python3 check-native-wayland.py bin idle --security-editor` to check
 General → Security in a temporary home. Select each interval, including

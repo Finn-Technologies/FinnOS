@@ -3185,6 +3185,45 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         desktop.still("scale-custom", lambda data: custom_preview(data)
                       and selected(data, None) and not conflict(data))
         choose(125, "scale-retry")
+
+        # The shortcut switch changes neither scale nor the measured
+        # workspace. Distinguish the bright thumb from the accent track.
+        base = prefs.read_text()
+
+        def zoom(on):
+            def presented(data):
+                if not selected(data, 125) or conflict(data):
+                    return False
+                with Image.open(io.BytesIO(data)) as frame:
+                    rgb = frame.convert("RGB")
+                    left = rgb.getpixel((984, 567))
+                    right = rgb.getpixel((1004, 567))
+                thumb, track = (right, left) if on else (left, right)
+                return min(thumb) > 210 and thumb[0]-track[0] > 35
+            return presented
+
+        def toggle(action, on, label):
+            desktop.form_action(action)
+            expected = base + f"screen_zoom_enabled={int(on)}\n"
+            wait_until(lambda: prefs.read_text() == expected, f"Incorrect screen zoom at {label}")
+            desktop.still(label, zoom(on))
+            (desktop.destination / (label + ".txt")).write_text(prefs.read_text())
+
+        switch = click(994, 567)
+        desktop.still("zoom-default", zoom(False))
+        toggle(switch, True, "zoom-on")
+        toggle(dict(action="key", chord="Space"), False, "zoom-space")
+        toggle(dict(action="key", chord="Enter"), True, "zoom-enter")
+        other = base + "screen_zoom_enabled=0\n# external\n"
+        prefs.write_text(other)
+        desktop.form_action(switch)
+        desktop.still("zoom-conflict", conflict)
+        desktop.form_action(switch)
+        pause(.3)
+        if prefs.read_text() != other:
+            raise RuntimeError("A stale screen zoom control overwrote a newer choice")
+        desktop.form_action(dict(action="key", chord="F5"))
+        desktop.still("zoom-refresh", zoom(False))
         desktop.act(dict(action="key", chord="Ctrl+["))
         after_mode = output_values(desktop.still("scale-return", overview))
         if any(a.tobytes() != b.tobytes() for a, b in zip(before_mode, after_mode)):
@@ -3192,7 +3231,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Scale editor exited abnormally")
-    print("Verified ten display presets, concurrent edit protection, refresh and Back")
+    print("Verified ten display presets, screen zoom, concurrent edit protection, refresh and Back")
 
 
 def display_helper(root):

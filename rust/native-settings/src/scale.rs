@@ -1,5 +1,5 @@
-//! The scale grid changes only the user's desktop preference. Active
-//! resolution and per-output pixel density belong to the display service.
+//! Scale and screen zoom shortcuts are independent user preferences.
+//! Output density and live magnification belong to the compositor.
 use crate::i18n::Language;
 use finn_native::{
     preferences::display::Scale,
@@ -16,6 +16,7 @@ pub const OPEN: usize = 170;
 pub const CLOSE: usize = OPEN + 1;
 const REFRESH: usize = CLOSE + 1;
 const FIRST: usize = REFRESH + 1;
+const ZOOM: usize = 184;
 
 const SCREEN_WIDTH: f32 = 112.;
 const SCREEN_HEIGHT: f32 = 76.;
@@ -88,6 +89,8 @@ pub struct Panel {
     pub visible: bool,
     current: Option<Scale>,
     pending: Option<Receiver<io::Result<Scale>>>,
+    saving_zoom: bool,
+    restore_zoom: bool,
     error: Option<String>,
 }
 
@@ -99,6 +102,8 @@ impl Panel {
     fn start(&mut self, task: impl FnOnce() -> io::Result<Scale> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.saving_zoom = false;
+        self.restore_zoom = false;
         self.error = None;
         std::thread::spawn(move || {
             let _ = tx.send(task());
@@ -115,6 +120,7 @@ impl Panel {
             Err(TryRecvError::Disconnected) => Err(io::Error::other("Scale change interrupted")),
         };
         self.pending = None;
+        self.saving_zoom = false;
         match result {
             Ok(saved) => self.current = Some(saved),
             Err(error) => {
@@ -127,6 +133,7 @@ impl Panel {
 
     pub fn activate(&mut self, id: usize, input: &mut Input) {
         if id == CLOSE && self.visible {
+            self.restore_zoom = false;
             self.visible = false;
             input.focus = Action::Control(OPEN);
             return;
@@ -139,6 +146,12 @@ impl Panel {
             self.visible = true;
             self.start(Scale::load);
             input.focus = Action::None;
+        } else if self.visible && id == ZOOM {
+            if let Some(current) = self.current {
+                self.start(move || current.toggle_zoom());
+                self.saving_zoom = true;
+                self.restore_zoom = input.focus == Action::Control(ZOOM);
+            }
         } else if self.visible {
             if let (Some(current), Some(p)) = (self.current, choice(id)) {
                 if !current.selected(p) {
@@ -160,7 +173,7 @@ impl Panel {
                 let Action::Control(id) = input.focus else {
                     return false;
                 };
-                if choice(id).is_none() {
+                if choice(id).is_none() && id != ZOOM {
                     return false;
                 }
                 self.activate(id, input);
@@ -171,7 +184,7 @@ impl Panel {
     }
 
     pub fn paint(
-        &self,
+        &mut self,
         f: &mut Frame,
         i: &mut Input,
         left: f32,
@@ -269,6 +282,15 @@ impl Panel {
         let top = bottom + SP_5;
         if let Some(error) = &self.error {
             f.label(labels.text(error), x, top, LABEL, w, DANGER);
+        } else if self.saving_zoom {
+            f.label(
+                labels.text("Saving screen zoom…"),
+                x,
+                top,
+                LABEL,
+                w,
+                WINDOW_HINT,
+            );
         } else if self.pending() && self.current.is_some() {
             f.label(labels.text("Saving scale…"), x, top, LABEL, w, WINDOW_HINT);
         } else {
@@ -298,6 +320,42 @@ impl Panel {
             false,
             !busy,
         );
+        // Keep the existing scale controls stationary, including while
+        // loading and on the four-column layout at minimum width.
+        if let Some(scale) = self.current {
+            let y = top + 70.;
+            let switch_width = 140.;
+            let title_width = w - switch_width - SP_4;
+            f.card(Area(x, y, w, 54.), false);
+            f.label(
+                labels.text("Screen zoom"),
+                x + SP_3,
+                y + 17.,
+                BODY,
+                title_width,
+                WINDOW_INK,
+            );
+            f.label(
+                labels.text("Ctrl+Alt with +, − or 0"),
+                x + SP_3,
+                y + 38.,
+                LABEL,
+                title_width,
+                WINDOW_CAPTION,
+            );
+            let on = scale.zoom_enabled();
+            if active && std::mem::take(&mut self.restore_zoom) && i.focus == Action::None {
+                i.focus = Action::Control(ZOOM);
+            }
+            i.switch(
+                f,
+                Area(x + w - switch_width, y + 7., switch_width, 40.),
+                ZOOM,
+                labels.text(if on { "On" } else { "Off" }),
+                on,
+                active,
+            );
+        }
     }
 }
 
@@ -376,6 +434,15 @@ mod tests {
                     Language::German,
                 );
                 assert_eq!(i.hit(second, 215.), Action::None);
+                let y = if width == 360. { 441. } else { 401. };
+                assert_eq!(
+                    i.hit(width - 48., y),
+                    if busy {
+                        Action::None
+                    } else {
+                        Action::Control(ZOOM)
+                    }
+                );
                 assert_eq!(
                     i.hit(last_x, last_y),
                     if busy {
@@ -395,6 +462,35 @@ mod tests {
         assert_eq!(i.focus, Action::Control(OPEN));
         panel.activate(FIRST, &mut i);
         assert!(!panel.visible && !panel.pending());
+    }
+
+    #[test]
+    fn zoom_save_disables_repeat_then_returns_focus_to_the_switch() {
+        let (tx, rx) = mpsc::channel();
+        let mut panel = Panel {
+            visible: true,
+            current: Some(Scale::default()),
+            pending: Some(rx),
+            saving_zoom: true,
+            restore_zoom: true,
+            ..Panel::default()
+        };
+        let mut input = Input::default();
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        panel.activate(ZOOM, &mut input);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
+        assert_eq!(input.hit(313., 440.), Action::None);
+        assert_eq!(input.focus, Action::None);
+        tx.send(Ok(Scale::default())).unwrap();
+        assert!(panel.poll());
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
+        assert_eq!(input.hit(313., 440.), Action::Control(ZOOM));
+        assert_eq!(input.focus, Action::Control(ZOOM));
+        panel.activate(CLOSE, &mut input);
+        assert_eq!(input.focus, Action::Control(OPEN));
+        panel.activate(ZOOM, &mut input);
+        assert!(!panel.pending());
     }
 
     #[test]

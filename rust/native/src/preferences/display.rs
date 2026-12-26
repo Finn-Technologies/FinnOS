@@ -23,15 +23,22 @@ pub fn mode_preferences_path() -> io::Result<std::path::PathBuf> {
     Ok(path)
 }
 
-/// Stored desktop scale. Physical output modes and buffer density are
-/// independent of this preference and are controlled by the compositor.
+/// The user's desktop scale and screen zoom shortcut preference.
+/// Physical output modes, buffer density and the live magnification
+/// level remain under compositor control.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scale(f64);
+pub struct Scale {
+    factor: f64,
+    screen_zoom: bool,
+}
 
 impl Default for Scale {
     fn default() -> Self {
         // SettingsData::scale in src/system/sys_files.hpp.
-        Self(1.)
+        Self {
+            factor: 1.,
+            screen_zoom: false,
+        }
     }
 }
 
@@ -45,29 +52,66 @@ impl Scale {
     fn parse(source: &str) -> io::Result<Self> {
         // Read the older SettingsData range as well. Offer only the ten
         // choices accepted by the current Settings UI.
-        let Some((_, value)) = source
-            .lines()
-            .rev()
-            .filter_map(|line| line.split_once('='))
-            .find(|(key, _)| key.trim() == "scale")
-        else {
-            return Ok(Self::default());
+        let value = |name: &str| {
+            source.lines().rev().find_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                (k.trim() == name).then(|| v.trim())
+            })
         };
-        value
-            .trim()
+        let factor = value("scale")
+            .unwrap_or("1")
             .parse::<f64>()
             .ok()
             .filter(|v| (0.5..=4.).contains(v))
-            .map(Self)
-            .ok_or_else(|| io::Error::other("Invalid display scale"))
+            .ok_or_else(|| io::Error::other("Invalid display scale"))?;
+        // Match parse_bool in src/system/sys_files.cpp.
+        let screen_zoom = matches!(
+            value("screen_zoom_enabled"),
+            Some("1" | "true" | "TRUE" | "yes")
+        );
+        Ok(Self {
+            factor,
+            screen_zoom,
+        })
     }
 
     pub fn percent(self) -> f64 {
-        self.0 * 100.
+        self.factor * 100.
     }
 
     pub fn selected(self, percent: u16) -> bool {
-        (self.0 - f64::from(percent) / 100.).abs() < 0.001
+        (self.factor - f64::from(percent) / 100.).abs() < 0.001
+    }
+
+    pub fn zoom_enabled(self) -> bool {
+        self.screen_zoom
+    }
+
+    pub fn toggle_zoom(self) -> io::Result<Self> {
+        self.toggle_at(&location()?, system())
+    }
+
+    fn toggle_at(self, path: &Path, fallback: &Path) -> io::Result<Self> {
+        update(path, Some(fallback), |source| {
+            if Self::parse(source)?.screen_zoom != self.screen_zoom {
+                return Err(io::Error::other(
+                    "Screen zoom changed. Refresh and try again.",
+                ));
+            }
+            Ok(vec![(
+                "screen_zoom_enabled",
+                u8::from(!self.screen_zoom).to_string(),
+            )])
+        })?;
+        let saved = Self::readback(path)?;
+        if saved.screen_zoom == self.screen_zoom {
+            return Err(io::Error::other("Screen zoom changed during save."));
+        }
+        Ok(saved)
+    }
+
+    fn readback(path: &Path) -> io::Result<Self> {
+        Self::parse(&read(path)?.ok_or_else(|| io::Error::other("Missing display settings"))?)
     }
 
     pub fn save(self, percent: u16) -> io::Result<Self> {
@@ -82,7 +126,7 @@ impl Scale {
             ));
         }
         update(path, Some(fallback), |source| {
-            if Self::parse(source)? != self {
+            if Self::parse(source)?.factor != self.factor {
                 return Err(io::Error::other("Scale changed. Refresh and try again."));
             }
             Ok(vec![(
@@ -90,8 +134,7 @@ impl Scale {
                 format!("{}.{:02}", percent / 100, percent % 100),
             )])
         })?;
-        let saved =
-            Self::parse(&read(path)?.ok_or_else(|| io::Error::other("Missing display settings"))?)?;
+        let saved = Self::readback(path)?;
         if !saved.selected(percent) {
             return Err(io::Error::other("Scale changed during save."));
         }
@@ -212,6 +255,50 @@ mod tests {
                 .is_err());
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn screen_zoom_follows_the_installed_boolean_parser_without_changing_scale() {
+        for value in ["1", "true", "TRUE", "yes"] {
+            let source = format!("screen_zoom_enabled=0\n screen_zoom_enabled = {value} \r\n");
+            let scale = Scale::parse(&source).unwrap();
+            assert!(scale.zoom_enabled());
+            assert!(scale.selected(100));
+        }
+        for value in ["", "on", "True", "no", "0", "invalid"] {
+            let source = format!("scale=1.25\nscreen_zoom_enabled=1\nscreen_zoom_enabled={value}");
+            let scale = Scale::parse(&source).unwrap();
+            assert!(!scale.zoom_enabled());
+            assert!(scale.selected(125));
+        }
+    }
+
+    #[test]
+    fn scale_and_shortcuts_preserve_independent_edits_and_reject_a_stale_toggle() {
+        let dir = std::env::temp_dir().join(format!("display-zoom-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("user");
+        let fallback = dir.join("default");
+        let keep = "# keep\nresolution=1920x1080\ntext_scale=1.33\n";
+        let original = format!("{keep}scale=1.5\nscreen_zoom_enabled=0\n");
+        fs::write(&fallback, &original).unwrap();
+        let before = Scale::parse(&original).unwrap();
+        let zoom = before.toggle_at(&path, &fallback).unwrap();
+        assert!(zoom.zoom_enabled() && zoom.selected(150));
+        // Editing an unrelated field is safe. Read back the current pair.
+        let large = before.write_to(&path, &fallback, 200).unwrap();
+        assert!(large.zoom_enabled() && large.selected(200));
+        let newer = fs::read_to_string(&path).unwrap();
+        assert!(before.toggle_at(&path, &fallback).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+        let off = zoom.toggle_at(&path, &fallback).unwrap();
+        assert!(!off.zoom_enabled() && off.selected(200));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{keep}scale=2.00\nscreen_zoom_enabled=0\n")
+        );
+        assert_eq!(fs::read_to_string(&fallback).unwrap(), original);
         fs::remove_dir_all(dir).unwrap();
     }
 

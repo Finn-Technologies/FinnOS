@@ -1111,6 +1111,33 @@ density so each choice can be checked against the saved file. See
 [Live scaling and small windows](#live-scaling-and-small-windows) for
 the complementary Qt compositor test.
 
+In **Size of text and apps**, **Screen zoom** enables the installed
+desktop's magnification shortcuts. The switch changes only
+`screen_zoom_enabled`. It leaves the desktop scale, text scale and
+output mode alone. Click the switch or press Space or Enter while
+focused. If another app changed this setting, use F5 to reload it.
+The private scale editor test checks all three input methods, live
+readback and conflicting writes. Its headless Rust compositor does
+not magnify the desktop.
+
+On a supported FinnOS desktop hold Ctrl+Alt and press Plus or Equals
+to zoom in, Minus to zoom out, or 0 to reset. The Qt desktop goes
+from 1× through 1.25×, 1.5×, 2×, 3× and 4×. Disabling the shortcuts
+also resets the magnification. Check text, cursor tracking, focus,
+shortcut handling and pointer targeting on a physical display with
+each keyboard layout.
+
+On x86_64 and emulated AArch64, native Settings ran on private Sway
+with an offscreen Qt 6.8.2 compositor on its own socket sharing just
+the temporary home. A test driver linked against the existing compositor
+objects checked the live `screenZoom` property after each shortcut.
+Pointer and keyboard toggles enabled all six levels, both end stops and
+reset. Turning the switch off returned to 1× and disabled the shortcuts.
+Qt Test delivered key 0 for Ctrl+Alt+Minus without a scan code, so
+the driver supplied a synthetic Minus event with XKB keycode 20.
+These checks cover live preference handling and shortcut logic. They
+leave GPU rendering, physical keyboards and cursor tracking untested.
+
 Light 1× and dark 2× reviews passed on x86_64 and emulated AArch64.
 Each run saved the ten choices and one retry. All 22 pairs of files
 matched across targets. Both builds of the C++ settings parser and

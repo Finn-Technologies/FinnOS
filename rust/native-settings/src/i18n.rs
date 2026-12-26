@@ -137,6 +137,7 @@ impl Language {
             "displays" => &[
                 "Brightness",
                 "Size of text and apps",
+                "Screen zoom",
                 "Display mode",
                 "Resolution",
                 "Refresh rate",
@@ -152,6 +153,7 @@ impl Language {
             ],
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
+            "users" => &["Avatar color"],
             #[cfg(feature = "sdk-preferences")]
             "network" => &["Network Details", "DNS", "VPN", "Proxy", "Ethernet"],
             #[cfg(feature = "sdk-preferences")]
