@@ -1,10 +1,12 @@
 //! Single-line Settings search. Both ends of the selection are UTF-8 boundaries.
+mod history;
 use super::{Action, Area, Frame, Input, Key, NamedKey, SEARCH};
 #[cfg(feature = "sdk-preferences")]
 use finn_native::grapheme::boundaries;
 use finn_native::tokens::*;
 #[cfg(feature = "sdk-preferences")]
 use finn_native::window::{TextLine, TextSelection};
+use history::{Edit, History};
 use std::ops::Range;
 
 pub const CLEAR: usize = super::MENU + 1;
@@ -54,6 +56,7 @@ pub struct Search {
     text: String,
     anchor: usize,
     caret: usize,
+    history: History,
     #[cfg(feature = "sdk-preferences")]
     scroll: std::cell::Cell<f32>,
 }
@@ -78,6 +81,7 @@ impl Search {
                 caret: at_or_after(&text, start + caret),
                 anchor: at_or_after(&text, start + anchor),
                 scroll: self.scroll.clone(),
+                history: History::default(),
                 text,
             },
             start..start + end,
@@ -93,7 +97,18 @@ impl Search {
         *self = Self::default();
     }
 
+    /// Loading or confirming a stored value starts a new editing session.
+    #[cfg(feature = "sdk-preferences")]
+    pub fn load(&mut self, value: &str) {
+        self.clear();
+        if value.len() <= LIMIT && !value.chars().any(char::is_control) {
+            self.text.push_str(value);
+            self.move_to(value.len(), false);
+        }
+    }
+
     pub fn select_all(&mut self) {
+        self.history.separate();
         self.anchor = 0;
         self.caret = self.text.len();
     }
@@ -103,6 +118,7 @@ impl Search {
     }
 
     fn move_to(&mut self, at: usize, extend: bool) {
+        self.history.separate();
         self.caret = at;
         if !extend {
             self.anchor = at;
@@ -121,6 +137,7 @@ impl Search {
             return;
         }
         if matches!(selection, TextSelection::Word(_)) {
+            self.history.separate();
             if self.text.is_empty() {
                 return;
             }
@@ -164,23 +181,22 @@ impl Search {
     }
 
     fn replace(&mut self, insert: &str) {
-        let range = self.range();
-        if insert.len() > LIMIT - (self.text.len() - range.len())
-            || insert.chars().any(char::is_control)
-        {
-            return;
-        }
-        let end = range.start + insert.len();
-        self.text.replace_range(range, insert);
-        // Insertion or deletion can join a mark or emoji on the right
-        // to its new neighbour on the left.
-        self.move_to(at_or_after(&self.text, end), false);
+        self.change(self.range(), insert, Edit::Type);
+    }
+
+    fn erase_to(&mut self, edge: usize, edit: Edit) {
+        let range = if self.anchor == self.caret {
+            edge.min(self.caret)..edge.max(self.caret)
+        } else {
+            self.range()
+        };
+        self.change(range, "", edit);
     }
 
     #[cfg(feature = "sdk-preferences")]
     pub fn paste(&mut self, text: &str) {
         if !text.is_empty() {
-            self.replace(text);
+            self.change(self.range(), text, Edit::Single);
         }
     }
 
@@ -208,10 +224,7 @@ impl Search {
                     _ => self.previous_arrow(k),
                 });
                 if matches!(k, NamedKey::Backspace | NamedKey::Delete) {
-                    if self.range().is_empty() {
-                        self.anchor = edge;
-                    }
-                    self.replace("");
+                    self.erase_to(edge, Edit::Single);
                 } else {
                     self.move_to(edge, input.shift);
                 }
@@ -220,12 +233,14 @@ impl Search {
             if let Key::Character(c) = key {
                 match c.to_ascii_lowercase().as_str() {
                     "a" => self.select_all(),
+                    "z" => self.recall(input.shift),
+                    "y" if !input.shift => self.recall(true),
                     #[cfg(feature = "sdk-preferences")]
                     "v" => input.request_paste(LIMIT),
                     "c" | "x" if !self.range().is_empty() && input.can_copy() => {
                         input.copy(&self.text[self.range()]);
                         if c.eq_ignore_ascii_case("x") {
-                            self.replace("");
+                            self.change(self.range(), "", Edit::Single);
                         }
                     }
                     _ => {}
@@ -257,16 +272,8 @@ impl Search {
                 };
                 self.move_to(at, input.shift);
             }
-            Key::Named(k @ (NamedKey::Backspace | NamedKey::Delete)) => {
-                if range.is_empty() {
-                    self.anchor = if *k == NamedKey::Backspace {
-                        previous
-                    } else {
-                        next
-                    };
-                }
-                self.replace("");
-            }
+            Key::Named(NamedKey::Backspace) => self.erase_to(previous, Edit::Backspace),
+            Key::Named(NamedKey::Delete) => self.erase_to(next, Edit::Delete),
             Key::Named(NamedKey::Space) => self.replace(" "),
             Key::Character(s) if !s.is_empty() => self.replace(s),
             _ => {}

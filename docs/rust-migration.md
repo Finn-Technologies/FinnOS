@@ -2185,6 +2185,22 @@ devices with the installed compositor.
   as “volume”, “dark”, “IP address” and “Wi Fi”. Text stays within 128
   bytes and editing preserves UTF-8 boundaries. The field scrolls to
   the caret.
+- [x] In Settings, Ctrl+Z undoes a text edit. Ctrl+Shift+Z and Ctrl+Y
+  redo it. Each field keeps up to 64 changes in memory, including both
+  ends of the selection. Consecutive typing, Backspace or Delete forms
+  one step until the caret moves or the selection changes. Word removals,
+  cuts, pastes and confirmed input-method text are separate steps.
+  A new edit discards any redo branch. Clearing or reloading the field
+  resets its history. Undo never sends a system request.
+  The Linux Qt 6.8.2 Settings search reference grouped typing and
+  repeated deletions and restored the original selection on undo.
+  A direct Qt input-method commit without a draft joined the typing
+  group. Native Settings keeps each commit separate so undo can recover
+  the selection that preceded composition.
+  The headless Sway check reads back both redo shortcuts, paste,
+  replacement, branching and, with `FINN_TEST_IME=1`, a committed
+  selection. The `--hostname-editor` fixture also checks validation,
+  cancellation and a fresh history after saving.
 - [x] Integrated Settings enables Wayland text input only on focused,
   visible search, language filter and keyboard sample fields. The SDK
   places the candidate rectangle at the shaped caret in surface coordinates.

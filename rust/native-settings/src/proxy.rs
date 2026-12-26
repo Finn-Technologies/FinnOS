@@ -76,7 +76,7 @@ impl Form for Editor {
                 if let Config::Manual(values) = &snapshot.config {
                     self.manual = true;
                     for (field, value) in self.fields.iter_mut().zip(values) {
-                        field.paste(value);
+                        field.load(value);
                     }
                 }
                 self.original = Some(snapshot);

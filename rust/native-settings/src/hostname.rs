@@ -159,7 +159,7 @@ impl Form for Editor {
         self.query = None;
         match result {
             Ok(saved) => {
-                self.name.paste(&saved);
+                self.name.load(&saved);
                 self.original = Some(saved);
             }
             Err(error) => self.error = Some(error.into()),
@@ -176,8 +176,7 @@ impl Form for Editor {
             };
         } else {
             let saved = self.name.text().trim().to_owned();
-            self.name.clear();
-            self.name.paste(&saved);
+            self.name.load(&saved);
             self.original = Some(saved);
             self.live = general::hostname();
             self.confirmed = true;

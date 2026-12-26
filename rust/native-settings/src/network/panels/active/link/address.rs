@@ -139,7 +139,7 @@ impl Editor {
         }
         let mut fields: [Search; 3] = Default::default();
         for (field, value) in fields.iter_mut().zip(values) {
-            field.paste(value);
+            field.load(value);
         }
         let editor = Self {
             link: link.clone(),

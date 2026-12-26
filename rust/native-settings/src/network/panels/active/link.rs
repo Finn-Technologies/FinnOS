@@ -181,9 +181,9 @@ impl Editor {
         let [size, policy] = link.properties();
         let mut fields: [Search; 2] = Default::default();
         if link.stored[size] != "auto" {
-            fields[0].paste(&link.stored[size]);
+            fields[0].load(&link.stored[size]);
         }
-        fields[1].paste(&link.stored[policy]);
+        fields[1].load(&link.stored[policy]);
         Self {
             link: link.clone(),
             automatic: link.stored[AUTO] == "yes",
@@ -209,8 +209,7 @@ impl Editor {
                 i.focus = Action::Control(SIZE + n - CLEAR);
             }
             n if (PRESET..PRESET + 3).contains(&n) => {
-                self.fields[1].clear();
-                self.fields[1].paste(POLICIES[n - PRESET].0);
+                self.fields[1].load(POLICIES[n - PRESET].0);
             }
             _ => {}
         }

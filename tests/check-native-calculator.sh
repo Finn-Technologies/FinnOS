@@ -676,6 +676,26 @@ PY
         expect_copy 'Xcafé 86ZQ'
         echo 'Verified edit menu focus, dismissal, Select All, Cut, Paste and keyboard Copy'
 
+        # The final keystroke, the menu paste and the preceding typing
+        # are separate edits. Each copy must replace a different offer.
+        wtype -M ctrl -k z -m ctrl -s 200 -M ctrl -k a -m ctrl
+        expect_copy 'Xcafé 86Z'
+        wtype -M ctrl -k z -m ctrl -s 200 -M ctrl -k a -m ctrl
+        expect_copy X
+        wtype -M ctrl -M shift -k z -m shift -m ctrl -s 200 -M ctrl -k a -m ctrl
+        expect_copy 'Xcafé 86Z'
+        wtype -M ctrl -k y -m ctrl -s 200 -M ctrl -k a -m ctrl
+        expect_copy 'Xcafé 86ZQ'
+        region="252,230 226x30"
+        wtype 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift
+        capture_change undo-before line
+        wtype 'sea' -s 200 -M ctrl -k z -m ctrl
+        expect_copy Bird
+        wait_region undo-selection undo-before same
+        wtype 'sky' -M ctrl -k y -k a -m ctrl
+        expect_copy askyZ
+        echo 'Verified grouped typing, selection recovery, paste, redo and branching after undo'
+
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
             region="252,230 226x30"
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
@@ -704,6 +724,11 @@ PY
             input_step commit ACTIVE
             wait_region ime-commit ime-preview different
             wtype -M ctrl -k a -m ctrl -s 300
+            expect_copy 'a東京Z'
+            wtype -M ctrl -k z -m ctrl
+            expect_copy Bird
+            wait_region ime-undo ime-selected same
+            wtype -M ctrl -M shift -k z -m shift -m ctrl -s 200 -M ctrl -k a -m ctrl
             expect_copy 'a東京Z'
             input_step invalid ACTIVE
             # Change the selection so a stale clipboard offer cannot pass.

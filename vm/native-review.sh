@@ -103,6 +103,11 @@ times. With Reduce Motion on, check for a short fade without zoom.
 With it off, check that hover and clicks follow the moving rows.
 The combined test checks clipboard
 contents after editing and dismisses the popup over the Clear button.
+Type over part of a query, then use Ctrl+Z to recover the selected text.
+Try Ctrl+Shift+Z or Ctrl+Y to redo, undo again and type something new.
+Check that redo leaves the new query intact. Repeat after a paste and
+after confirming an input-method draft. In a form, check that undo
+changes only the focused field and never applies a setting.
 The private compositor test with `--settings-paste` verifies that opening
 the menu does not request clipboard text. It covers owners that close
 after a single reply and owners that withdraw an incomplete reply.
