@@ -1,5 +1,49 @@
+use std::fmt::Write;
 use std::{env, fs, path::PathBuf};
+
+// The standalone SDK may contain only a subset of the shell artwork.
+// Embed the available originals without introducing a runtime icon path.
+fn status_icons() {
+    let mut table = String::from("&[\n");
+    let shell = "../../assets/icons/shell";
+    let mut missing = false;
+    for name in [
+        "volume-mute",
+        "volume-min",
+        "volume-02",
+        "volume-max",
+        "battery-empty",
+        "battery-low",
+        "battery-medium",
+        "battery-full",
+        "battery-charging",
+        "plug",
+    ] {
+        let path = format!("{shell}/{name}.svg");
+        if PathBuf::from(&path).is_file() {
+            println!("cargo:rerun-if-changed={path}");
+            writeln!(
+                table,
+                r#"("{name}", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/{path}"))),"#
+            )
+            .unwrap();
+        } else {
+            missing = true;
+        }
+    }
+    if missing {
+        println!("cargo:rerun-if-changed={shell}");
+    }
+    table.push(']');
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("status_icons.rs"),
+        table,
+    )
+    .unwrap();
+}
+
 fn main() {
+    status_icons();
     // Some standalone SDK revisions export only the sidebar artwork.
     // Use the original shell glyph whenever the asset is available.
     println!("cargo:rustc-check-cfg=cfg(has_folder_icon)");

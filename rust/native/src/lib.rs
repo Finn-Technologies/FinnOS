@@ -12,6 +12,7 @@ pub mod preferences;
 mod thumbnail;
 pub use thumbnail::Thumbnail;
 mod schedule;
+mod status;
 #[cfg(target_os = "linux")]
 mod wayland;
 use resvg::{tiny_skia::*, usvg};

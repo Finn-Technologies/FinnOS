@@ -90,35 +90,55 @@ const POWER: usize = 12;
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
 
-fn badge(f: &mut Frame, id: usize, y: f32) {
-    let (_, _, icon, color) = PAGES[id];
-    #[cfg(feature = "sdk-preferences")]
-    let (icon, color) = match id {
-        LANGUAGE => ("Language", NETWORK_BADGE),
-        POWER => ("Power", SUCCESS),
-        USERS => return f.icon("Profile", 17., y + 5.),
-        INTELLIGENCE => return f.icon("Intelligence", 17., y + 5.),
-        _ => (icon, color),
-    };
-    f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
-    if id == MOUSE {
-        // The shell mouse outline uses a 14×20 body and a 1.5px stroke.
-        f.rect(Area(22.25, y + 7.25, 15.5, 21.5), R_PILL, FILL, None);
-        f.rect(Area(23.75, y + 8.75, 12.5, 18.5), R_PILL, color, None);
-        f.rect(Area(29.25, y + 11.25, 1.5, 5.5), R_PILL, FILL, None);
-    } else if icon == "Info" {
+impl Settings {
+    fn badge(&self, f: &mut Frame, id: usize, y: f32) {
+        let (_, _, icon, color) = PAGES[id];
         #[cfg(feature = "sdk-preferences")]
-        f.icon(icon, 22.5, y + 10.5);
-        #[cfg(not(feature = "sdk-preferences"))]
-        {
-            // The pinned SDK does not register Info. Draw the same disc
-            // with its controls, without asking it for an unknown asset.
-            f.rect(Area(23.5, y + 11.5, 13., 13.), R_PILL, FILL, None);
-            f.rect(Area(29.2, y + 14.8, 1.6, 1.6), R_PILL, color, None);
-            f.rect(Area(29.35, y + 17.2, 1.3, 3.7), R_PILL, color, None);
+        let (icon, color) = match id {
+            LANGUAGE => ("Language", NETWORK_BADGE),
+            POWER => ("Power", SUCCESS),
+            USERS => return f.icon("Profile", 17., y + 5.),
+            INTELLIGENCE => return f.icon("Intelligence", 17., y + 5.),
+            _ => (icon, color),
+        };
+        f.rect(Area(17., y + 5., 26., 26.), R_PILL, color, None);
+        // Never poll a device just to paint its sidebar icon. Hidden pages
+        // may have stale readings until the next visit.
+        #[cfg(feature = "sdk-preferences")]
+        if id == self.page {
+            let status = match id {
+                SOUND => self.audio.icon(),
+                POWER => self.lists[POWER]
+                    .as_ref()
+                    .and_then(details::List::summary)
+                    .and_then(power::icon),
+                _ => None,
+            };
+            // FinnIcon centers an odd glyph in an even badge by rounding
+            // the origin down in logical pixels, before applying scale.
+            if status.is_some_and(|name| f.status_icon(name, 19., y + 7., 21., FILL)) {
+                return;
+            }
         }
-    } else {
-        f.icon(icon, 19.5, y + 7.5);
+        if id == MOUSE {
+            // The shell mouse outline uses a 14×20 body and a 1.5px stroke.
+            f.rect(Area(22.25, y + 7.25, 15.5, 21.5), R_PILL, FILL, None);
+            f.rect(Area(23.75, y + 8.75, 12.5, 18.5), R_PILL, color, None);
+            f.rect(Area(29.25, y + 11.25, 1.5, 5.5), R_PILL, FILL, None);
+        } else if icon == "Info" {
+            #[cfg(feature = "sdk-preferences")]
+            f.icon(icon, 22.5, y + 10.5);
+            #[cfg(not(feature = "sdk-preferences"))]
+            {
+                // The pinned SDK does not register Info. Draw the same disc
+                // with its controls, without asking it for an unknown asset.
+                f.rect(Area(23.5, y + 11.5, 13., 13.), R_PILL, FILL, None);
+                f.rect(Area(29.2, y + 14.8, 1.6, 1.6), R_PILL, color, None);
+                f.rect(Area(29.35, y + 17.2, 1.3, 3.7), R_PILL, color, None);
+            }
+        } else {
+            f.icon(icon, 19.5, y + 7.5);
+        }
     }
 }
 
@@ -472,7 +492,7 @@ impl Settings {
             if fill.is_some() || focus.is_some() {
                 f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
             }
-            badge(f, id, y);
+            self.badge(f, id, y);
             f.label(
                 self.labels.text(name),
                 53.,

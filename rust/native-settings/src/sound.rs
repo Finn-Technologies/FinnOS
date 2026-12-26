@@ -84,6 +84,25 @@ pub struct Sound {
     restore: Option<Sink>,
 }
 impl Sound {
+    // Use the same rounded percentage as the caption. A failed or
+    // pending read has no known mute state.
+    #[cfg(feature = "sdk-preferences")]
+    pub fn icon(&self) -> Option<&'static str> {
+        let Some(Ok((level, muted))) = self.output else {
+            return None;
+        };
+        if self.pending.is_some() {
+            return None;
+        }
+        Some(match level.round() as u32 {
+            _ if muted => "volume-mute",
+            0 => "volume-mute",
+            1..=33 => "volume-min",
+            34..=66 => "volume-02",
+            _ => "volume-max",
+        })
+    }
+
     #[cfg(feature = "sdk-preferences")]
     pub fn pending(&self) -> bool {
         self.pending.is_some() || self.speakers.pending()
@@ -522,6 +541,63 @@ impl Sound {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn status_uses_the_rounded_level_and_never_reuses_a_pending_reading() {
+        let mut s = Sound::default();
+        assert_eq!(s.icon(), None);
+        for (percent, expected) in [
+            (0., "volume-mute"),
+            (0.49, "volume-mute"),
+            (0.50, "volume-min"),
+            (33.49, "volume-min"),
+            (33.50, "volume-02"),
+            (66.49, "volume-02"),
+            (66.50, "volume-max"),
+            (130., "volume-max"),
+        ] {
+            s.output = Some(Ok((percent, false)));
+            assert_eq!(s.icon(), Some(expected));
+            s.output = Some(Ok((percent, true)));
+            assert_eq!(s.icon(), Some("volume-mute"));
+        }
+        let (_tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        assert_eq!(s.icon(), None);
+        s.pending = None;
+        s.output = Some(Err("Reading failed"));
+        assert_eq!(s.icon(), None);
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn only_the_open_page_shows_its_last_confirmed_status() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut app = crate::Settings::new();
+        for scale in [1., 1.25, 2.] {
+            let mut draw = |s: &crate::Settings| {
+                let mut frame = renderer.frame(96, 96, scale, Theme::default()).unwrap();
+                s.badge(&mut frame, crate::SOUND, 0.);
+                frame.pixels
+            };
+            app.page = crate::GENERAL;
+            app.audio.output = Some(Ok((50., true)));
+            let generic = draw(&app);
+            app.page = crate::SOUND;
+            let active = draw(&app);
+            app.audio.output = Some(Err("No default device"));
+            assert_eq!(draw(&app).data(), generic.data());
+            let mut expected = renderer.frame(96, 96, scale, Theme::default()).unwrap();
+            expected.rect(Area(17., 5., 26., 26.), R_PILL, SOUND_BADGE, None);
+            if expected.status_icon("volume-mute", 19., 7., 21., FILL) {
+                assert_eq!(active.data(), expected.pixels.data());
+                assert_ne!(active.data(), generic.data());
+            } else {
+                assert_eq!(active.data(), generic.data());
+            }
+        }
+    }
+
     #[test]
     fn compact_caption_never_truncates_mute_or_level_in_the_pinned_client() {
         let mut r = Renderer::new().unwrap();

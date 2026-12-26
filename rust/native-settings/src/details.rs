@@ -444,6 +444,11 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub fn summary(&self) -> Option<&Summary> {
+        self.summary.as_ref()
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn set_summary(&mut self, summary: Option<Summary>) {
         self.summary = summary;
         // If the window leaves its output the two cards disappear.

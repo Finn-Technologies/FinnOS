@@ -1539,6 +1539,37 @@ its existing badges, group spacing and compact back button. Language,
 Users, FinnIntelligence and Power use the artwork already carried by the
 SDK export. The mouse outline follows the shell glyph.
 
+On the open Sound or Power page, the integrated sidebar uses the
+current reading and FinnOS shell artwork. The sound glyph follows
+mute and rounded volume, with transitions at 1, 34 and 67 percent.
+For one system battery the Power glyph follows charging, then the
+15, 35 and 75 percent thresholds in the Qt controller. The plug
+requires a reported AC supply and no reported system battery.
+Missing or ambiguous readings, a pending refresh and inactive pages
+keep their generic badges. The sidebar never starts a device query.
+
+The SDK embeds available status SVGs at build time and parses each
+on first use. The standalone tree can omit them. The native layout
+keeps the original 26 px circle and colors. Offscreen Qt 6.8.2
+FinnIcon samples showed that centering a 21 px glyph on an even
+background rounds the origin down in logical pixels. The first
+native samples sat one pixel to the right and below at 1×.
+With the corrected origin, all ten glyphs at 21 and 32 px aligned
+at 1×, 1.25× and 2×. The three native sheets matched across x86_64
+and emulated AArch64. Antialiasing differed from Qt, most visibly
+at the fractional scale.
+
+With temporary power supplies and an isolated audio recorder, the
+Sway review checked the selected glyph against the rendered symbols.
+Refresh alone could still capture an earlier percentage or a pending
+output. Wait for a changed summary or the new output text too.
+All 38 final German light and Turkish dark frame pairs matched.
+The 26 Turkish 2× frames from `--sound-fixture` also matched between
+the two Linux targets and the extracted x86_64 review bundle. Relative
+to the previous version, only the Sound badge region changed. The
+recorded audio commands were identical. Check physical volume changes
+and battery readings separately.
+
 General groups Language & Keyboard, Mouse & Touchpad, Users,
 FinnIntelligence, Power, Compatibility and Software Update. Enter at
 least two characters to include these links in filtered results.

@@ -107,6 +107,21 @@ fn read_from(root: &Path) -> (Summary, Vec<Row>) {
     (summary, rows)
 }
 
+// Match SettingsController::batteryIcon for a single system battery.
+// A missing reading or a peripheral battery is not an AC power report.
+#[cfg(feature = "sdk-preferences")]
+pub fn icon([level, status]: &Summary) -> Option<&'static str> {
+    match (&level.value, &status.value) {
+        (_, Cell::Label("Charging")) => Some("battery-charging"),
+        (Cell::Percent(0..=15), _) => Some("battery-empty"),
+        (Cell::Percent(16..=35), _) => Some("battery-low"),
+        (Cell::Percent(36..=75), _) => Some("battery-medium"),
+        (Cell::Percent(76..=100), _) => Some("battery-full"),
+        (Cell::Label("AC Power"), Cell::Label("Not reported")) => Some("plug"),
+        _ => None,
+    }
+}
+
 fn capacity(b: &BatteryInfo) -> Option<Cell> {
     b.capacity_percent
         .filter(|p| *p <= 100)
@@ -242,6 +257,46 @@ mod tests {
         assert_eq!(summary[1].value.render(Language::English), "2");
         assert_eq!(rows[0].english().state, "10%");
         assert_eq!(rows[1].english().state, "90%");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn sidebar_uses_only_a_reported_system_level_or_confirmed_supply() {
+        let root = std::env::temp_dir().join(format!("settings-power-icon-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let badge = || icon(&read_from(&root).0);
+        assert_eq!(badge(), None);
+        supply(
+            &root,
+            "mouse",
+            "Battery",
+            &[("scope", "Device"), ("capacity", "99")],
+        );
+        assert_eq!(badge(), None);
+        supply(&root, "AC", "Mains", &[("online", "1")]);
+        assert_eq!(badge(), Some("plug"));
+        supply(&root, "BAT0", "Battery", &[("status", "Discharging")]);
+        assert_eq!(badge(), None);
+        for (level, expected) in [
+            ("0", "battery-empty"),
+            ("15", "battery-empty"),
+            ("16", "battery-low"),
+            ("35", "battery-low"),
+            ("36", "battery-medium"),
+            ("75", "battery-medium"),
+            ("76", "battery-full"),
+            ("100", "battery-full"),
+        ] {
+            fs::write(root.join("BAT0/capacity"), level).unwrap();
+            assert_eq!(badge(), Some(expected));
+        }
+        fs::write(root.join("BAT0/capacity"), "101").unwrap();
+        assert_eq!(badge(), None);
+        fs::write(root.join("BAT0/status"), "Charging").unwrap();
+        assert_eq!(badge(), Some("battery-charging"));
+        supply(&root, "BAT1", "Battery", &[("capacity", "50")]);
+        assert_eq!(badge(), None);
         fs::remove_dir_all(root).unwrap();
     }
 
