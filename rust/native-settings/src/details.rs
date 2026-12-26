@@ -267,6 +267,14 @@ impl List {
         }
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub fn set_summary(&mut self, summary: Option<Summary>) {
+        self.summary = summary;
+        // If the window leaves its output the two cards disappear.
+        // Keep the old first item on the newly expanded page.
+        self.offset -= self.offset % self.page_size();
+    }
+
     fn has_next(&self) -> bool {
         matches!(&self.data, Some(Ok(rows)) if self.offset + self.page_size() < rows.len())
     }
@@ -478,6 +486,42 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn changing_output_availability_keeps_rows_reachable() {
+        let mut list = List::new(crate::display::SOURCE);
+        list.data = Some(Ok((0..7)
+            .map(|n| Row {
+                title: n.to_string().into(),
+                detail: "".into(),
+                state: "".into(),
+            })
+            .collect()));
+        let cards = || {
+            crate::display::summary(
+                finn_native::window::OutputMode {
+                    width: 800,
+                    height: 600,
+                    refresh_millihertz: None,
+                },
+                Language::English,
+            )
+        };
+        list.set_summary(Some(cards()));
+        for _ in 0..3 {
+            list.activate(NEXT);
+        }
+        assert_eq!(list.offset, 6);
+        list.set_summary(None);
+        assert_eq!(list.offset, 4);
+        assert!(!list.has_next());
+        list.set_summary(Some(cards()));
+        assert_eq!(list.offset, 4);
+        assert!(list.has_next());
+        list.activate(PREVIOUS);
+        assert_eq!(list.offset, 2);
+    }
 
     #[test]
     fn refresh_keeps_focus_across_slow_reads_without_stealing_it() {

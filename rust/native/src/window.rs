@@ -192,6 +192,41 @@ impl Action {
         !matches!(self, Self::None | Self::Drag)
     }
 }
+
+/// Physical mode reported for the output showing a client window.
+/// Independent of layout scaling, window dimensions and preferred modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputMode {
+    pub width: u32,
+    pub height: u32,
+    pub refresh_millihertz: Option<u32>,
+}
+
+impl OutputMode {
+    fn reported(width: u32, height: u32, rate: Option<u32>) -> Option<Self> {
+        // Wayland sends signed values. Winit presents them as u32 and
+        // returns 0×0 when no mode is marked current.
+        let valid = 1..=i32::MAX as u32;
+        (valid.contains(&width) && valid.contains(&height)).then(|| Self {
+            width,
+            height,
+            refresh_millihertz: rate.filter(|n| valid.contains(n)),
+        })
+    }
+
+    fn read(win: &Window) -> Option<Self> {
+        let monitor = win.current_monitor().or_else(|| {
+            // Some compositors advertise outputs without sending surface
+            // enter events. There is no primary output on Wayland.
+            let mut outputs = win.available_monitors();
+            let only = outputs.next()?;
+            outputs.next().is_none().then_some(only)
+        })?;
+        let size = monitor.size();
+        Self::reported(size.width, size.height, monitor.refresh_rate_millihertz())
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Input {
     pub hover: Action,
@@ -199,6 +234,7 @@ pub struct Input {
     pub focus: Action,
     pub shortcut: bool,
     pub shift: bool,
+    output_mode: Option<OutputMode>,
     clipboard_available: bool,
     pending_copy: Option<String>,
     #[cfg(target_os = "linux")]
@@ -219,6 +255,11 @@ pub struct Input {
     last_step: Option<Instant>,
 }
 impl Input {
+    /// Available to clients that opt in with Client::wants_output_mode.
+    pub fn output_mode(&self) -> Option<OutputMode> {
+        self.output_mode
+    }
+
     // A compositor may repeat the key after the first activation has
     // changed pages or replaced a switch with its opposite action.
     fn accepts_repeat(&self, key: &Key) -> bool {
@@ -653,6 +694,10 @@ impl Input {
 }
 
 pub trait Client {
+    fn wants_output_mode(&self) -> bool {
+        false
+    }
+
     /// The window's localized title may change while its app ID stays fixed.
     fn window_title(&self) -> Option<&'static str> {
         None
@@ -929,6 +974,11 @@ impl<C: Client> App<C> {
         #[cfg(not(target_os = "linux"))]
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
         self.input.ime.requested = None;
+        self.input.output_mode = if self.client.wants_output_mode() {
+            OutputMode::read(win)
+        } else {
+            None
+        };
         self.client.paint(
             &mut f,
             &mut self.input,
@@ -1021,7 +1071,15 @@ impl<C: Client> ApplicationHandler for App<C> {
                     self.scheduler.clear_frame();
                 }
             }
-            if polled || theme_changed {
+            // A refresh-rate change or moving to a different output
+            // need not resize the window. Reuse the existing idle check.
+            let output_changed = due
+                && self.client.wants_output_mode()
+                && self
+                    .window
+                    .as_ref()
+                    .is_some_and(|win| OutputMode::read(win) != self.input.output_mode);
+            if polled || theme_changed || output_changed {
                 if let Some(w) = self.window.clone() {
                     if let Some(title) = self.client.window_title().filter(|&s| s != self.title) {
                         self.title = title;
@@ -1331,6 +1389,28 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_reports_preserve_fractional_rates_and_reject_missing_modes() {
+        assert_eq!(OutputMode::reported(0, 900, Some(60_000)), None);
+        assert_eq!(OutputMode::reported(1440, u32::MAX, None), None);
+        for rate in [None, Some(0), Some(u32::MAX)] {
+            assert_eq!(
+                OutputMode::reported(1280, 832, rate)
+                    .unwrap()
+                    .refresh_millihertz,
+                None
+            );
+        }
+        assert_eq!(
+            OutputMode::reported(1440, 900, Some(59_940)),
+            Some(OutputMode {
+                width: 1440,
+                height: 900,
+                refresh_millihertz: Some(59_940)
+            })
+        );
+    }
 
     #[test]
     fn custom_content_gets_the_standard_button_surface_ink_and_hit_area() {

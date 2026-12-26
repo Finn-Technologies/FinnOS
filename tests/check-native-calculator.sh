@@ -49,6 +49,10 @@ if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
     # Bind before any client enables its first text input on this seat.
     input_step status INACTIVE
 fi
+if [[ ${FINN_TEST_OUTPUT:-0} == 1 && -z $settings ]]; then
+    echo 'Output test needs the integrated Settings binary' >&2
+    exit 1
+fi
 "$bin" >"$dest/client.log" 2>&1 &
 client=$!
 wait_for_width() {
@@ -193,6 +197,59 @@ echo 'Verified wheel and touchpad pages match keyboard history'
 if [[ -n $settings ]]; then
     kill "$client"
     wait "$client" || true
+    if [[ ${FINN_TEST_OUTPUT:-0} == 1 ]]; then
+        # Change only the private headless output. Do not resize, click or
+        # refresh Settings between mode changes. A new refresh rate need
+        # not cause a configure event.
+        swaymsg -q 'output * mode --custom 1280x832@60Hz'
+        swaymsg -q seat seat0 cursor set 1 1
+        "$settings" --page=displays >"$dest/display.log" 2>&1 &
+        client=$!
+        wait_for_width 800
+        python3 -B - "$dest" "$origin_x" "$origin_y" <<'PY'
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from PIL import Image
+
+dest = Path(sys.argv[1])
+area = f"{sys.argv[2]},{sys.argv[3]} 800x500"
+
+def capture(name, rate, ready):
+    until = time.monotonic() + 12
+    while time.monotonic() < until:
+        [output] = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_outputs"], timeout=5))
+        mode = output["current_mode"]
+        if (mode["width"], mode["height"], mode["refresh"]) != (1280, 832, rate):
+            raise RuntimeError(f"Headless output did not apply {name}: {mode}")
+        png = subprocess.check_output(["grim", "-g", area, "-"], timeout=5)
+        with Image.open(io.BytesIO(png)) as frame:
+            values = [frame.crop(box).convert("L")
+                      for box in ((270, 99, 392, 119), (539, 99, 661, 119))]
+        if all(hi - lo > 85 for lo, hi in (value.getextrema() for value in values)):
+            pair = tuple(value.tobytes() for value in values)
+            if ready(pair):
+                (dest / f"output-{name}.png").write_bytes(png)
+                print(name, mode, flush=True)
+                return pair
+        time.sleep(.12)
+    raise RuntimeError(f"No matching Settings output frame for {name}")
+
+time.sleep(1.4)
+normal = capture("normal", 60000, lambda pair: True)
+subprocess.run(["swaymsg", "-q", "output * mode --custom 1280x832@59.94Hz"], check=True)
+capture("fractional", 59940, lambda pair: pair[0] == normal[0] and pair[1] != normal[1])
+subprocess.run(["swaymsg", "-q", "output * mode --custom 1280x832@60Hz"], check=True)
+capture("restored", 60000, lambda pair: pair == normal)
+PY
+        kill "$client"
+        wait "$client" || true
+        echo 'Verified live output refresh without a window resize'
+    fi
     python3 -B - "$(dirname "$0")/check-native-wayland.py" "$settings" >"$dest/settings.log" 2>&1 <<'PY' &
 import os, runpy, sys
 from pathlib import Path

@@ -548,6 +548,11 @@ impl Settings {
 }
 impl Client for Settings {
     #[cfg(feature = "sdk-preferences")]
+    fn wants_output_mode(&self) -> bool {
+        self.page == DISPLAY
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     fn window_title(&self) -> Option<&'static str> {
         Some(self.labels.text("Settings"))
     }
@@ -698,6 +703,10 @@ impl Client for Settings {
             if page == DISPLAY {
                 if !editing {
                     if let Some(list) = self.list() {
+                        #[cfg(feature = "sdk-preferences")]
+                        list.set_summary(
+                            i.output_mode().map(|mode| display::summary(mode, labels)),
+                        );
                         list.paint(f, i, sidebar, w - sidebar, busy, labels);
                     }
                 }

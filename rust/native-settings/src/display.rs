@@ -18,6 +18,41 @@ pub const SOURCE: Source = Source {
     more: "Open full display settings",
 };
 
+#[cfg(feature = "sdk-preferences")]
+pub fn summary(
+    mode: finn_native::window::OutputMode,
+    labels: crate::i18n::Language,
+) -> crate::details::Summary {
+    use crate::{details::Stat, i18n::Language};
+    let rate = match mode.refresh_millihertz {
+        Some(rate) if rate > 0 => {
+            let mut value = (rate / 1000).to_string();
+            if rate % 1000 != 0 {
+                value.push(if labels == Language::English {
+                    '.'
+                } else {
+                    ','
+                });
+                value.push_str(format!("{:03}", rate % 1000).trim_end_matches('0'));
+            }
+            format!("{value} Hz").into()
+        }
+        _ => "Unavailable".into(),
+    };
+    [
+        Stat {
+            label: "Resolution",
+            value: format!("{} × {}", mode.width, mode.height).into(),
+            alert: false,
+        },
+        Stat {
+            label: "Refresh rate",
+            value: rate,
+            alert: false,
+        },
+    ]
+}
+
 fn backlight(info: BacklightInfo) -> Option<Row> {
     if info.max_brightness == 0 || info.brightness > info.max_brightness {
         return None;
@@ -102,6 +137,30 @@ fn snapshot(root: &Path, lights: Vec<BacklightInfo>) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn live_output_keeps_physical_pixels_and_localizes_only_the_frequency() {
+        use crate::i18n::Language::{English, German, Turkish};
+        use finn_native::window::OutputMode;
+        for (rate, labels, expected) in [
+            (None, English, "Unavailable"),
+            (Some(0), English, "Unavailable"),
+            (Some(60_000), German, "60 Hz"),
+            (Some(59_940), English, "59.94 Hz"),
+            (Some(59_940), German, "59,94 Hz"),
+            (Some(60_001), Turkish, "60,001 Hz"),
+        ] {
+            let mode = OutputMode {
+                width: 2560,
+                height: 1664,
+                refresh_millihertz: rate,
+            };
+            let [resolution, hz] = summary(mode, labels);
+            assert_eq!(resolution.value.render(labels), "2560 × 1664");
+            assert_eq!(hz.value.render(labels), expected);
+        }
+    }
 
     #[test]
     fn only_reported_backlight_levels_are_displayed() {

@@ -2199,10 +2199,18 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
     centers = {75 + i * 25: (round(562 + (i % 5) * 101.6), 325 + (i // 5) * 40)
                for i in range(10)}
 
+    # Require both current output values as well as the editor link.
+    # The link can arrive in the first frame before wl_output is ready.
+    def output_values(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            return [frame.crop(box).convert("L") for box in
+                    ((511, 265, 625, 287), (780, 265, 880, 287))]
+
     def overview(data):
         with Image.open(io.BytesIO(data)) as frame:
             lo, hi = frame.crop((664, 575, 865, 598)).convert("L").getextrema()
-            return hi - lo > 85
+        return hi - lo > 85 and all(maximum - minimum > 85 for minimum, maximum in
+                                      (crop.getextrema() for crop in output_values(data)))
 
     def selected(data, percent):
         with Image.open(io.BytesIO(data)) as frame:
@@ -2230,7 +2238,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
 
     with process([client, "--page=displays"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
-        desktop.capture("scale-display", overview)
+        before_mode = output_values(desktop.still("scale-display", overview))
         desktop.act(click(742, 586))
         desktop.capture("scale-presets", lambda data: selected(data, 100))
         before = prefs.stat()
@@ -2254,12 +2262,16 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         pause(0.3)
         if prefs.read_text() != custom:
             raise RuntimeError("A stale or disabled preset overwrote a custom scale")
-        desktop.act(dict(action="key", chord="F5"))
-        desktop.capture("scale-custom", lambda data: not loading(data) and value_changed(data)
-                        and selected(data, None) and not conflict(data))
+        # The pointer was over a disabled preset. Keep its hover fade
+        # out of the first frame after F5 makes the presets available.
+        desktop.form_action(dict(action="key", chord="F5"))
+        desktop.still("scale-custom", lambda data: not loading(data) and value_changed(data)
+                      and selected(data, None) and not conflict(data))
         choose(125, "scale-retry")
         desktop.act(dict(action="key", chord="Ctrl+["))
-        desktop.capture("scale-return", overview)
+        after_mode = output_values(desktop.still("scale-return", overview))
+        if any(a.tobytes() != b.tobytes() for a, b in zip(before_mode, after_mode)):
+            raise RuntimeError("Saved scale changed the reported output mode")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Scale editor exited abnormally")

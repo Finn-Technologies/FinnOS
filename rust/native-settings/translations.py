@@ -127,6 +127,8 @@ Network
 General
 Appearance
 Display
+Resolution
+Refresh rate
 Sound
 Language & Keyboard
 Mouse & Touchpad
