@@ -518,7 +518,10 @@ PY
         click_text
         expect_copy 'café'
         capture_change word search-all
-        wtype 'ice' -s 500
+        wtype 'ice'
+        # The drag must use the shorter replacement's hit map. A fixed
+        # delay can leave the pointer over the previous UTF-8 offsets.
+        capture_change replacement word surface
         swaymsg -q seat seat0 cursor set 414 245
         swaymsg -q seat seat0 cursor press button1
         echo select >&"${POINTER[1]}"

@@ -321,8 +321,7 @@ impl Fields {
             id: *id,
             area: *area,
             labels,
-            selection,
-            filled: line.len > 0,
+            state: super::EditState::rendered(line.len > 0, selection),
         })
     }
 

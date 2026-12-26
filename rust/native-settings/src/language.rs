@@ -262,18 +262,20 @@ impl Page {
         }
     }
 
-    pub fn select_text(&mut self, control: usize, selection: finn_native::window::TextSelection) {
-        if self.pending() {
-            return;
+    pub fn field(&mut self, control: usize) -> Option<&mut Search> {
+        if self.pending() || self.keyboard.visible {
+            return None;
         }
         match control {
-            TEST if !self.editing() => self.sample.select(selection),
-            FILTER => {
-                if let Some(picker) = self.picker.as_mut() {
-                    picker.query.select(selection);
-                }
-            }
-            _ => {}
+            TEST if !self.editing() => Some(&mut self.sample),
+            FILTER => Some(&mut self.picker.as_mut()?.query),
+            _ => None,
+        }
+    }
+
+    pub fn select_text(&mut self, control: usize, selection: finn_native::window::TextSelection) {
+        if let Some(field) = self.field(control) {
+            field.select(selection);
         }
     }
 

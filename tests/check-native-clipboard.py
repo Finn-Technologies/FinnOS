@@ -733,6 +733,15 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
         check(query + "1", key("Ctrl+Shift+" + undo), shortcut(select))
         # Check the menu accelerator independently from the redo key.
         check(query + "1", key("Shift+F10"))
+        # With the caret collapsed, opening the menu and immediately
+        # copying must see Select All even before a new frame is drawn.
+        desktop.act(key("End"))
+        pause(0.3)
+        check(query + "1", shortcut(select), key("Shift+F10"))
+        # In reverse, disabled Copy must leave the menu open. Otherwise
+        # Escape clears the query and the final Copy has no selection.
+        check(query + "1", key("End"), key("Shift+F10"), shortcut(copy),
+              key("Escape"), shortcut(select))
     print(f"Verified {layout} Calculator Copy and Settings typing, Find, Select All, "
           "undo, redo and edit menu Copy")
 

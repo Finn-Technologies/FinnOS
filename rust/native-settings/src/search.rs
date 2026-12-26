@@ -63,6 +63,18 @@ pub struct Search {
 
 impl Search {
     #[cfg(feature = "sdk-preferences")]
+    pub fn edit_state(&self) -> finn_native::window::EditState {
+        use finn_native::window::EditState;
+        if self.text.is_empty() {
+            EditState::Empty
+        } else if self.anchor != self.caret {
+            EditState::Selected
+        } else {
+            EditState::Filled
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     fn preview(
         &self,
         preedit: &finn_native::window::Preedit,

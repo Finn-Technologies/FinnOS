@@ -3,7 +3,7 @@ mod edit;
 mod gesture;
 mod ime;
 mod shortcut;
-pub use edit::EditLabels;
+pub use edit::{EditLabels, EditState};
 mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
 pub use ime::Preedit;
@@ -801,6 +801,12 @@ pub trait Client {
     /// Insert confirmed input method text at the current selection.
     fn commit_text(&mut self, _control: usize, _text: &str) {}
     fn select_text(&mut self, _control: usize, _selection: TextSelection) {}
+    /// Current availability for a registered editor. A selection and
+    /// menu accelerator can both arrive before the next paint. Return
+    /// None if the field is no longer editable.
+    fn edit_state(&mut self, _control: usize, rendered: EditState) -> Option<EditState> {
+        Some(rendered)
+    }
     fn initial_size(&self) -> (u32, u32) {
         (800, 500)
     }

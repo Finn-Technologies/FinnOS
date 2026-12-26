@@ -14,13 +14,37 @@ pub struct EditLabels {
     pub select_all: &'static str,
 }
 
+/// A menu needs only this state, never the contents of a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditState {
+    Empty,
+    Filled,
+    Selected,
+}
+
+impl EditState {
+    pub(super) fn rendered(filled: bool, selection: bool) -> Self {
+        match (filled, selection) {
+            (false, _) => Self::Empty,
+            (true, false) => Self::Filled,
+            (true, true) => Self::Selected,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Editor {
     pub id: usize,
     pub area: Area,
     pub labels: EditLabels,
-    pub selection: bool,
-    pub filled: bool,
+    pub state: EditState,
+}
+
+impl Editor {
+    fn current(mut self, client: &mut impl Client) -> Option<Self> {
+        self.state = client.edit_state(self.id, self.state)?;
+        Some(self)
+    }
 }
 
 impl Input {
@@ -52,13 +76,13 @@ pub(super) struct Menu {
 
 impl Menu {
     fn new(field: Editor, anchor: (f32, f32), offer: bool, copy: bool) -> Self {
-        let selection = field.selection && copy;
+        let selection = field.state == EditState::Selected && copy;
         Self {
             field,
             anchor,
             bounds: None,
             zoom: 1.,
-            enabled: [selection, selection, offer, field.filled],
+            enabled: [selection, selection, offer, field.state != EditState::Empty],
             pointer: None,
             pressed: None,
             keyboard: None,
@@ -310,7 +334,11 @@ impl<C: Client> App<C> {
             return Route::Forward;
         }
         let target = cursor.map_or(i.focus, |(x, y)| i.hit(x, y));
-        let Some(field) = i.fields.editor(target) else {
+        let Some(field) = i
+            .fields
+            .editor(target)
+            .and_then(|field| field.current(&mut self.client))
+        else {
             return Route::Forward;
         };
         let area = field.area;
@@ -414,7 +442,12 @@ impl<C: Client> App<C> {
         let field = menu.field;
         self.menu_motion.close(menu, Instant::now());
         if let Response::Invoke(index) = response {
-            if self.input.fields.editor(self.input.visible_focus()) != Some(field)
+            if self
+                .input
+                .fields
+                .editor(self.input.visible_focus())
+                .and_then(|field| field.current(&mut self.client))
+                != Some(field)
                 || (index == 2 && !self.text_offered())
             {
                 return Route::Redraw;
@@ -480,8 +513,7 @@ mod tests {
                 paste: "Einfügen",
                 select_all: "Alles auswählen",
             },
-            selection,
-            filled,
+            state: EditState::rendered(filled, selection),
         }
     }
 
@@ -587,6 +619,47 @@ mod tests {
         assert_eq!(m.mouse((20., 50.), Left, Pressed), Stay);
         assert_eq!(m.mouse((20., 50.), Left, Released), Invoke(1));
         assert_eq!(m.mouse((20., 160.), Left, Pressed), Close);
+    }
+
+    #[test]
+    fn menu_accelerators_use_the_live_selection_before_the_first_paint() {
+        struct Field(Option<EditState>);
+        impl Client for Field {
+            fn paint(&mut self, _: &mut Frame, _: &mut Input, _: f32, _: f32) {}
+            fn activate(&mut self, _: usize, _: &mut Input) {}
+            fn key(&mut self, _: &Key, _: &mut Input) {}
+            fn edit_state(&mut self, id: usize, _: EditState) -> Option<EditState> {
+                assert_eq!(id, 42);
+                self.0
+            }
+        }
+        let unselected = field(true, false);
+        let selected = field(true, true);
+        let copy = Key::Character("c".into());
+        let mut client = Field(Some(EditState::Selected));
+        let editor = unselected.current(&mut client).unwrap();
+        let mut menu = Menu::new(editor, (10., 10.), false, true);
+        assert_eq!(menu.key(&copy, true, false), Invoke(1));
+        assert_eq!(unselected.current(&mut client), Some(menu.field));
+        client.0 = Some(EditState::Filled);
+        assert_ne!(unselected.current(&mut client), Some(menu.field));
+        let mut menu = Menu::new(
+            selected.current(&mut client).unwrap(),
+            (10., 10.),
+            false,
+            true,
+        );
+        assert_eq!(menu.key(&copy, true, false), Stay);
+        client.0 = Some(EditState::Empty);
+        let mut menu = Menu::new(
+            selected.current(&mut client).unwrap(),
+            (10., 10.),
+            false,
+            true,
+        );
+        assert_eq!(menu.key(&Key::Character("a".into()), true, false), Stay);
+        client.0 = None;
+        assert!(selected.current(&mut client).is_none());
     }
 
     #[test]

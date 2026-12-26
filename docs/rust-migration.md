@@ -2284,6 +2284,23 @@ devices with the installed compositor.
   frames under load. A separate reader confirmed all three queued
   keyboard copies on each target.
 
+  A keyboard accelerator can arrive before even this first paint.
+  The SDK now asks the client for the field's current state at menu
+  open and again before invoking a command. Settings reports whether
+  the field is empty, filled or selected, and rejects fields that are
+  no longer editable. The menu never receives the text. Clients without
+  this hook retain the last painted state. In the layout test, send
+  Select All, Shift+F10 and Copy together with the caret collapsed.
+  Also test End, Shift+F10 and Copy with all text selected. The first
+  sequence must supply a fresh offer and the second must leave the
+  disabled action in the open menu.
+  On the US and Greek x86_64 seats and the emulated ARM64 Russian
+  seat, two of five rapid copies per seat previously missed the offer.
+  All 15 now returned an offer. The reader checked both directions
+  across six layouts on each architecture. For the separate reverse
+  drag test, wait for the shorter replacement to render. A fixed
+  half-second delay missed the new offsets on a busy ARM64 run.
+
   The integrated SDK fades the whole menu including its shadow. Pointer
   hits track the scaled card. The departing card has no input targets.
   The first reveal and each dismissal use 110 ms for opacity and 130 ms

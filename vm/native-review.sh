@@ -137,6 +137,10 @@ Calculator Copy and the Settings search shortcuts, including the text
 returned by the edit menu. On a physical keyboard switch layouts with
 the field focused. Check Ctrl+F, Ctrl+A, Ctrl+C and Ctrl+Z, then type
 without modifiers and check that the text follows the new layout.
+Press End and then Ctrl+A, Shift+F10 and Ctrl+C in rapid succession.
+Paste into a separate scratch field to confirm that the entire query
+was copied. Reverse the selection with End before opening the menu
+again and check that Copy stays disabled.
 
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.

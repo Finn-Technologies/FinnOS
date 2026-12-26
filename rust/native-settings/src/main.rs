@@ -649,6 +649,33 @@ impl Client for Settings {
         true
     }
     #[cfg(feature = "sdk-preferences")]
+    fn edit_state(&mut self, control: usize, _: window::EditState) -> Option<window::EditState> {
+        if control == SEARCH {
+            return Some(self.search.edit_state());
+        }
+        if self.pending.is_some() || self.menu {
+            return None;
+        }
+        if control == users::directory::FILTER {
+            let mut state = None;
+            self.edit_accounts(|field| state = Some(field.edit_state()));
+            return state;
+        }
+        let field = if let Some(editor) = &mut self.form {
+            if editor.pending() {
+                return None;
+            }
+            editor.field(control)?
+        } else if let Some(panel) = &mut self.network {
+            panel.field(control)?
+        } else if self.page == LANGUAGE {
+            self.language.field(control)?
+        } else {
+            return None;
+        };
+        Some(field.edit_state())
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn select_text(&mut self, control: usize, selection: window::TextSelection) {
         if control == SEARCH {
             self.search.select(selection);
@@ -2008,6 +2035,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn menu_reads_only_the_active_fields_latest_selection() {
+        use window::EditState::*;
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        i.shortcut = true;
+        s.key(&Key::Character("f".into()), &mut i);
+        assert_eq!(s.edit_state(SEARCH, Selected), Some(Empty));
+        s.commit_text(SEARCH, "hello");
+        assert_eq!(s.edit_state(SEARCH, Empty), Some(Filled));
+        s.key(&Key::Character("a".into()), &mut i);
+        assert_eq!(s.edit_state(SEARCH, Filled), Some(Selected));
+        s.select_text(SEARCH, window::TextSelection::Place(2));
+        assert_eq!(s.edit_state(SEARCH, Selected), Some(Filled));
+        assert_eq!(s.edit_state(users::directory::FILTER, Selected), None);
+        s.open(GENERAL);
+        assert_eq!(s.edit_state(SEARCH, Selected), Some(Empty));
+        assert_eq!(s.edit_state(usize::MAX, Filled), None);
     }
 
     #[test]
