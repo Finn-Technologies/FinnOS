@@ -2,7 +2,6 @@
 //! slots become writable again only after the compositor releases them.
 mod paste;
 mod seat;
-use super::tokens::R_LG;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::shm::{
     slot::{Buffer, SlotPool},
@@ -240,7 +239,7 @@ impl Presenter {
         self.events.blur
     }
 
-    pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32, fit: f32) -> Result<()> {
+    pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32, radius: f32) -> Result<()> {
         self.queue.dispatch_pending(&mut self.events)?;
         let width = i32::try_from(pixels.width())?;
         let height = i32::try_from(pixels.height())?;
@@ -273,7 +272,7 @@ impl Presenter {
             let size = (
                 (width as f32 / scale).round() as i32,
                 (height as f32 / scale).round() as i32,
-                (R_LG * fit).round() as i32,
+                radius.round() as i32,
             );
             if self.region_size != Some(size) {
                 let region = self.compositor.create_region(&self.queue.handle(), ());

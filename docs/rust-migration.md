@@ -539,6 +539,24 @@ pointer movement can otherwise precede the resize request. Inspect
 `OUT/resize.txt` for the local grab coordinates, origin change and size.
 The compositor must support interactive resize for this check.
 
+As in the Qt 6.8.2 Settings reference, the corners become square when
+maximized or fullscreen. The native SDK keeps its existing glass colors.
+Both layers, the opaque fallback and the Wayland blur region now follow
+the same radius. On returning to the desktop the controls and title
+restore the rounded frame. Fullscreen uses the compositor's exit request
+instead of asking to maximize an already expanded window.
+
+On both Linux targets the private Rust compositor received one full
+1280×832 logical blur rectangle when maximized and the original rounded
+region after restore. Across 32 paired Settings and Calculator captures
+at 1× and 2×, the only changes were in the four corners of maximized
+windows. The rendering tests also cover a 1.25× buffer. The Sway test
+checks Calculator's fallback without blur using `fullscreen.png`. In
+Settings the restore button and title double-click both exited fullscreen
+on a private 1× and 2× seat. Wait for a frame callback before sampling
+the restored corners. On emulated ARM64 a configure could precede the
+new buffer by more than two seconds. Physical outputs remain untested.
+
 ### Text rendering
 
 - [x] The integrated native SDK keeps Fixel Display for existing text glyphs.

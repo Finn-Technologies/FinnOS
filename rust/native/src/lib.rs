@@ -302,6 +302,7 @@ impl Renderer {
             pixels,
             theme,
             scale,
+            window_radius: R_LG,
         })
     }
 }
@@ -310,6 +311,7 @@ pub struct Frame<'a> {
     pub pixels: Pixmap,
     pub theme: Theme,
     scale: f32,
+    window_radius: f32,
 }
 impl Frame<'_> {
     fn transform(&self) -> Transform {
@@ -394,11 +396,11 @@ impl Frame<'_> {
     }
     pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
         let area = Area(0., 0., width, height);
-        self.rect(area, R_LG, WINDOW_GLAZE, None);
+        let r = self.window_radius;
+        self.rect(area, r, WINDOW_GLAZE, None);
         if let Some(start) = detail {
             // The second glaze must share both outer corner arcs with the first.
             let mut path = PathBuilder::new();
-            let r = R_LG;
             let k = r * 0.5522848;
             path.move_to(start, 0.);
             path.line_to(width - r, 0.);

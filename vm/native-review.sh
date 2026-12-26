@@ -80,6 +80,8 @@ frames for History, error and selection feedback separately from the
 copied values. It also drags all four sides and corners of Calculator.
 Use `resize.txt` to check the origin changes and sizes, and `client.log`
 for Wayland requests and callbacks in this private session.
+In `fullscreen.png` all four Calculator corners should be filled. The
+restore button must then exit fullscreen and return to the floating size.
 The optional Settings argument checks wheel navigation
 with a private Wi-Fi fixture, keeps the detail page fixed while scrolling
 the sidebar and checks Home and End on a focused row. It exercises pointer

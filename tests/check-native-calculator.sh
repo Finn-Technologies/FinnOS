@@ -257,6 +257,32 @@ resize_from   3 290   28  0   572 580
 swaymsg -q seat seat0 cursor set 1 1
 echo 'Verified all eight resize directions and their fixed opposite edges'
 
+# Test the fallback surface without a background blur protocol. Fullscreen
+# is a compositor state, separate from requesting a maximized window.
+line=$(wc -l <"$dest/client.log")
+swaymsg -q fullscreen enable
+wait_resize_event "$line" "1280, 832"
+wait_for_size 1280 832
+grim "$dest/fullscreen.png"
+python3 -B - "$dest/fullscreen.png" <<'PY'
+from PIL import Image
+import sys
+
+with Image.open(sys.argv[1]) as image:
+    width, height = image.size
+    for x, inside in ((0, 24), (width - 1, width - 25)):
+        for y in (0, height - 1):
+            if image.getpixel((x, y)) != image.getpixel((inside, y)):
+                raise SystemExit(f"Unfilled fullscreen corner at {(x, y)}")
+PY
+line=$(wc -l <"$dest/client.log")
+swaymsg -q seat seat0 cursor set 1200 20
+swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1'
+wait_resize_event "$line" "572, 580"
+wait_for_size 572 580
+swaymsg -q seat seat0 cursor set 1 1
+echo 'Verified fullscreen corners and restoration from the window controls'
+
 if [[ -n $settings ]]; then
     kill "$client"
     wait "$client" || true

@@ -230,6 +230,41 @@ impl OutputMode {
     }
 }
 
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+enum WindowMode {
+    #[default]
+    Normal,
+    Maximized,
+    Fullscreen,
+}
+
+impl WindowMode {
+    fn read(win: &Window) -> Self {
+        if win.fullscreen().is_some() {
+            Self::Fullscreen
+        } else if win.is_maximized() {
+            Self::Maximized
+        } else {
+            Self::Normal
+        }
+    }
+
+    fn radius(self) -> f32 {
+        match self {
+            Self::Normal => R_LG,
+            Self::Maximized | Self::Fullscreen => 0.,
+        }
+    }
+
+    fn toggle(win: &Window) {
+        match Self::read(win) {
+            Self::Normal => win.set_maximized(true),
+            Self::Maximized => win.set_maximized(false),
+            Self::Fullscreen => win.set_fullscreen(None),
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Input {
     pub hover: Action,
@@ -237,7 +272,7 @@ pub struct Input {
     pub focus: Action,
     pub shortcut: bool,
     pub shift: bool,
-    maximized: bool,
+    mode: WindowMode,
     resize_bounds: Option<(f32, f32)>,
     resize: Option<ResizeDirection>,
     output_mode: Option<OutputMode>,
@@ -734,7 +769,7 @@ impl Input {
                 f.rect(area, R_SM, fill, None)
             }
             if *action == Action::Maximize
-                && self.maximized
+                && self.mode != WindowMode::Normal
                 && f.status_icon("collapse", left + 4., 10., 20., WINDOW_INK)
             {
                 continue;
@@ -1018,6 +1053,11 @@ impl<C: Client> App<C> {
             .renderer
             .frame_with(pixmap, scale, self.theme)
             .ok_or("Cannot allocate frame")?;
+        // Keep the fallback canvas, both layers of glass and Wayland's
+        // blur region on the same outline through each configure.
+        self.input.mode = WindowMode::read(win);
+        let window_radius = self.input.mode.radius();
+        f.window_radius = window_radius;
         // An unblurred desktop under small text makes the content unreadable.
         #[cfg(target_os = "linux")]
         if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
@@ -1026,7 +1066,7 @@ impl<C: Client> App<C> {
             f.pixels.data_mut().fill(0);
             f.rect(
                 Area(0., 0., w.get() as f32 / scale, h.get() as f32 / scale),
-                R_LG,
+                window_radius,
                 SURFACE_CANVAS,
                 None,
             );
@@ -1034,14 +1074,11 @@ impl<C: Client> App<C> {
         #[cfg(not(target_os = "linux"))]
         f.pixels.fill(self.theme.color(SURFACE_CANVAS));
         self.input.ime.requested = None;
-        self.input.maximized = win.is_maximized();
-        self.input.resize_bounds = (!self.input.maximized
-            && win.fullscreen().is_none()
-            && win.is_resizable())
-        .then_some((
-            w.get() as f32 / surface_scale,
-            h.get() as f32 / surface_scale,
-        ));
+        self.input.resize_bounds = (self.input.mode == WindowMode::Normal && win.is_resizable())
+            .then_some((
+                w.get() as f32 / surface_scale,
+                h.get() as f32 / surface_scale,
+            ));
         self.input.output_mode = if self.client.wants_output_mode() {
             OutputMode::read(win)
         } else {
@@ -1098,7 +1135,7 @@ impl<C: Client> App<C> {
             return Ok(());
         };
         #[cfg(target_os = "linux")]
-        surface.present(&pixels, surface_scale, self.fit)?;
+        surface.present(&pixels, surface_scale, window_radius * self.fit)?;
         #[cfg(not(target_os = "linux"))]
         {
             if self.surface_size != (w.get(), h.get()) {
@@ -1296,10 +1333,10 @@ impl<C: Client> ApplicationHandler for App<C> {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 i.ime.cancel_draft(&win);
                 self.scroll = PageScroll::default();
-                // Maximize and restore also move the surface origin. The
+                // A change of mode can also move the surface origin. The
                 // previous local coordinates can now point at a different
                 // button even when the pointer is outside the window.
-                if i.maximized != win.is_maximized() {
+                if i.mode != WindowMode::read(&win) {
                     self.cursor = (-1., -1.);
                 }
                 // Ignore pointer presses between configure and repaint. The
@@ -1402,7 +1439,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                     if self.modified {
                         let _ = win.drag_window();
                     } else if self.title_gesture.press(gesture::Click(self.cursor, stamp)) {
-                        win.set_maximized(!win.is_maximized());
+                        WindowMode::toggle(&win);
                     }
                     return;
                 }
@@ -1431,7 +1468,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                             changed = true;
                         }
                         Action::Maximize => {
-                            win.set_maximized(!win.is_maximized());
+                            WindowMode::toggle(&win);
                             changed = true;
                         }
                         Action::Control(id) => {
@@ -1663,11 +1700,48 @@ mod tests {
     }
 
     #[test]
+    fn both_glass_layers_reach_the_corners_only_in_expanded_windows() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            for detail in [None, Some(0.), Some(120.)] {
+                for dark in [false, true] {
+                    let theme = Theme {
+                        dark,
+                        ..Theme::default()
+                    };
+                    let mut draw = |mode: WindowMode| {
+                        let mut frame = renderer
+                            .frame((400. * scale) as u32, (300. * scale) as u32, scale, theme)
+                            .unwrap();
+                        frame.window_radius = mode.radius();
+                        frame.window_glass(400., 300., detail);
+                        frame.pixels
+                    };
+                    let normal = draw(WindowMode::Normal);
+                    let large = draw(WindowMode::Maximized);
+                    let full = draw(WindowMode::Fullscreen);
+                    assert_eq!(large.data(), full.data());
+                    assert_eq!(normal.data(), draw(WindowMode::Normal).data());
+                    for x in [0, large.width() - 1] {
+                        let side = large.pixel(x, 100).unwrap();
+                        assert_ne!(side.alpha(), 0);
+                        assert_eq!(normal.pixel(x, 100), Some(side));
+                        for y in [0, large.height() - 1] {
+                            assert_eq!(normal.pixel(x, y).unwrap().alpha(), 0);
+                            assert_eq!(large.pixel(x, y), Some(side));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn maximize_artwork_tracks_the_configured_state_when_bundled() {
         let mut renderer = Renderer::new().unwrap();
         for scale in [1., 2.] {
             for dark in [false, true] {
-                let mut draw = |maximized| {
+                let mut draw = |mode| {
                     let mut frame = renderer
                         .frame(
                             (360. * scale) as u32,
@@ -1680,15 +1754,16 @@ mod tests {
                         )
                         .unwrap();
                     let mut input = Input {
-                        maximized,
+                        mode,
                         ..Input::default()
                     };
                     input.chrome(&mut frame, 360.);
                     frame.pixels.data().to_vec()
                 };
-                let normal = draw(false);
-                let large = draw(true);
-                assert_eq!(draw(false), normal);
+                let normal = draw(WindowMode::Normal);
+                let large = draw(WindowMode::Maximized);
+                assert_eq!(draw(WindowMode::Fullscreen), large);
+                assert_eq!(draw(WindowMode::Normal), normal);
                 assert_eq!(large != normal, renderer.icons.contains_key("collapse"));
             }
         }
