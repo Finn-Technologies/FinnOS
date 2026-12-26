@@ -3,7 +3,7 @@
 use super::import::{name, Review};
 use crate::{
     form::{Form, CANCEL, REFRESH},
-    i18n::{self, Language},
+    i18n::{self, path_lines, Language},
     search::Search,
 };
 use finn_native::{
@@ -19,31 +19,6 @@ const CLEAR: usize = PATH + 1;
 const REVIEW: usize = CLEAR + 1;
 const CONFIRM: usize = REVIEW + 1;
 const EDIT: usize = CONFIRM + 1;
-
-// Preserve both the directory and the basename on the review screen.
-// The shared text field limits the path to 128 bytes.
-fn path_lines<'a>(f: &Frame, text: &'a str, width: f32) -> Vec<&'a str> {
-    let mut rest = text;
-    let mut lines = Vec::new();
-    while !rest.is_empty() {
-        let stops: Vec<_> = finn_native::grapheme::boundaries(rest).skip(1).collect();
-        let count = stops.partition_point(|&n| f.measure(&rest[..n], LABEL) <= width);
-        let mut end = stops[count.saturating_sub(1)];
-        if end != rest.len() {
-            if let Some(&at) = stops[count * 3 / 4..count]
-                .iter()
-                .rev()
-                .find(|&&at| rest[..at].ends_with(['/', ' ']))
-            {
-                end = at;
-            }
-        }
-        let (line, tail) = rest.split_at(end);
-        lines.push(line);
-        rest = tail;
-    }
-    lines
-}
 
 #[derive(Default)]
 pub struct Editor {

@@ -261,6 +261,27 @@ impl Location {
         Ok(file)
     }
 
+    pub(super) fn library() -> io::Result<Self> {
+        let home = home_dir()?;
+        let mut root = Self::new(Place::Library);
+        root.start(&home, &Place::Library.resolve(&home)?)?;
+        Ok(root)
+    }
+
+    pub(super) fn private_library(&self, uid: u32) -> bool {
+        self.place == Place::Library
+            && self.at_root()
+            && !self.trail.is_empty()
+            && self.trail.iter().all(|folder| {
+                folder.path.symlink_metadata().is_ok_and(|m| {
+                    m.is_dir()
+                        && (m.dev(), m.ino()) == folder.identity
+                        && m.uid() == uid
+                        && m.mode() & 0o022 == 0
+                })
+            })
+    }
+
     fn reopen(&self) -> io::Result<File> {
         let (home, rest) = self.trail.split_first().ok_or_else(unavailable)?;
         let mut file = File::from(open(&home.path, DIR_FLAGS, Mode::empty())?);
@@ -290,10 +311,7 @@ impl Location {
 
     pub(super) fn list(&mut self) -> io::Result<(Vec<Folder>, Vec<Picture>)> {
         let file = if self.trail.is_empty() {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute() && p.parent().is_some())
-                .ok_or_else(unavailable)?;
+            let home = home_dir()?;
             let path = self.place.resolve(&home)?;
             self.start(&home, &path)?
         } else {
@@ -325,6 +343,13 @@ impl Location {
         let items = Picture::in_folder(path)?;
         Ok((folders, items))
     }
+}
+
+fn home_dir() -> io::Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.parent().is_some())
+        .ok_or_else(unavailable)
 }
 
 #[cfg(test)]

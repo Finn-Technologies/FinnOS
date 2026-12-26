@@ -211,6 +211,8 @@ enum Operation {
     OpenSettings,
     SaveAppearance,
     #[cfg(feature = "sdk-preferences")]
+    TrashPhoto,
+    #[cfg(feature = "sdk-preferences")]
     SaveSecurity,
     #[cfg(feature = "sdk-preferences")]
     SaveMode,
@@ -849,6 +851,8 @@ impl Client for Settings {
             Some(self.labels.text(match self.operation {
                 Operation::SaveAppearance => "Saving appearance…",
                 #[cfg(feature = "sdk-preferences")]
+                Operation::TrashPhoto => return None,
+                #[cfg(feature = "sdk-preferences")]
                 Operation::SaveSecurity => return None, // shown in the editor
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveMode => return None,
@@ -1097,14 +1101,28 @@ impl Client for Settings {
             if let Some(editor) = &mut self.wallpaper {
                 self.error = None;
                 if matches!(id, wallpaper::CANCEL | navigation::BACK) {
-                    if editor.dismiss_picker() {
+                    if let Some(tile) = editor.dismiss_review() {
+                        i.focus = Action::Control(tile);
+                    } else if editor.dismiss_picker() {
                         i.focus = Action::Control(wallpaper::ADD);
                     } else {
                         self.wallpaper = None;
                         i.focus = Action::Control(wallpaper::OPEN);
                     }
+                } else if id == wallpaper::CONFIRM {
+                    if let Some(request) = editor.removal() {
+                        let (tx, rx) = mpsc::channel();
+                        self.operation = Operation::TrashPhoto;
+                        self.pending = Some(rx);
+                        i.focus = Action::None;
+                        std::thread::spawn(move || {
+                            let _ = tx.send(request.submit());
+                        });
+                    }
                 } else if let Some(change) = editor.activate(id) {
                     self.save_appearance(move || change.save());
+                } else if editor.reviewing() {
+                    i.focus = Action::Control(wallpaper::CANCEL);
                 } else if editor.pending() {
                     i.focus = Action::None;
                 }
@@ -1277,6 +1295,12 @@ impl Client for Settings {
             self.wallpaper = None;
         }
         #[cfg(feature = "sdk-preferences")]
+        if self.operation == Operation::TrashPhoto {
+            if let Some(editor) = &mut self.wallpaper {
+                editor.removed(self.error.take());
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::SaveSecurity {
             if let (Some(editor), Some(error)) = (&mut self.security, self.error.take()) {
                 editor.save_failed(error);
@@ -1432,8 +1456,13 @@ impl Client for Settings {
             && self.pending.is_none()
             && i.focus != Action::Control(SEARCH)
         {
-            if self.wallpaper.is_some() {
+            if let Some(editor) = &self.wallpaper {
                 match key {
+                    Key::Named(NamedKey::Delete) => {
+                        if let Some(id) = editor.delete_target(i.focus) {
+                            return self.activate(id, i);
+                        }
+                    }
                     Key::Named(NamedKey::Escape) => return self.activate(wallpaper::CANCEL, i),
                     Key::Named(NamedKey::F5) => return self.activate(wallpaper::REFRESH, i),
                     Key::Named(NamedKey::Backspace) => return self.activate(wallpaper::UP, i),

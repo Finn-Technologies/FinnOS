@@ -181,6 +181,57 @@ impl Wallpaper {
         }
     }
 
+    /// Serialize library operations with the native preference writer.
+    /// Only run the action against the reviewed settings, without creating
+    /// or rewriting a preferences file. Other clients need not take our lock.
+    pub fn with_unused_picture(
+        &self,
+        picture: &Picture,
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.guard_unused(&location()?, system(), picture, action)
+    }
+
+    fn guard_unused(
+        &self,
+        path: &Path,
+        fallback: &Path,
+        picture: &Picture,
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("Invalid preference path"))?;
+        fs::create_dir_all(dir)?;
+        let lock = fs::File::open(dir)?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let text = super::effective(read(path)?, Some(fallback))?;
+        if Self::parse(&text) != *self || self.uses(picture) {
+            return Err(io::Error::other(
+                "Wallpaper changed. Refresh and try again.",
+            ));
+        }
+        if !picture.unchanged() {
+            return Err(io::Error::other("Picture changed. Refresh and try again."));
+        }
+        action()
+    }
+
+    /// Check both effective paths and aliases on a background thread.
+    /// Unknown metadata does not establish that an active file is safe to move.
+    pub fn uses(&self, picture: &Picture) -> bool {
+        [Target::Desktop, Target::Lock].into_iter().any(|target| {
+            let path = self.path(target);
+            path == picture.path()
+                || match path.metadata() {
+                    Ok(meta) => {
+                        (meta.dev(), meta.ino()) == (picture.identity.0, picture.identity.1)
+                    }
+                    Err(error) => error.kind() != io::ErrorKind::NotFound,
+                }
+        })
+    }
+
     pub fn save(&self, target: Target, picture: Option<&Picture>, dim: bool) -> io::Result<()> {
         self.write_to(&location()?, system(), target, picture, dim)
     }
@@ -259,6 +310,47 @@ impl Wallpaper {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn library_operation_guards_the_active_pair_and_never_edits_preferences() {
+        let root = std::env::temp_dir().join(format!("wallpaper-guard-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("settings");
+        let fallback = root.join("system");
+        let source = root.join("image.png");
+        fs::write(&source, b"untouched").unwrap();
+        let photo = Picture::inspect(source.clone(), false).unwrap();
+        let alias = root.join("active");
+        symlink(&source, &alias).unwrap();
+        let unused = Wallpaper::parse("");
+        for key in ["wallpaper", "lock_wallpaper"] {
+            for target in [&alias, &source] {
+                let active = format!("{key}={}\n", target.display());
+                fs::write(&fallback, &active).unwrap();
+                let loaded = Wallpaper::parse(&active);
+                assert!(loaded.uses(&photo));
+                for state in [&unused, &loaded] {
+                    assert!(state
+                        .guard_unused(&path, &fallback, &photo, || panic!("in use"))
+                        .is_err());
+                }
+            }
+        }
+        assert!(!path.exists());
+        fs::write(&path, "custom=kept\n").unwrap();
+        unused
+            .guard_unused(&path, &fallback, &photo, || {
+                assert!(fs::File::open(&root).unwrap().try_lock().is_err());
+                Ok(())
+            })
+            .unwrap();
+        fs::write(&source, b"replaced").unwrap();
+        assert!(unused
+            .guard_unused(&path, &fallback, &photo, || panic!("stale"))
+            .is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "custom=kept\n");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn active_pictures_survive_scan_limits_without_importing_siblings_or_links() {

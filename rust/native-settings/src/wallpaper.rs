@@ -1,6 +1,7 @@
 //! Choose an installed wallpaper or import a local static photo.
 mod places;
 mod preview;
+mod trash;
 use crate::{
     i18n::{self, Language},
     Action, Area, Frame, Input,
@@ -17,6 +18,7 @@ use std::{
     io,
     sync::mpsc::{self, Receiver, TryRecvError},
 };
+pub use trash::CONFIRM;
 
 pub const OPEN: usize = 140;
 pub const CANCEL: usize = 141;
@@ -106,6 +108,7 @@ struct Gallery {
     target: Target,
     items: Vec<Picture>,
     previews: Vec<Option<Thumbnail>>,
+    trash: Option<trash::Controls>,
     offset: usize,
     selected: Option<usize>,
     message: Option<&'static str>,
@@ -124,6 +127,7 @@ impl Gallery {
             offset: 0,
             target,
             previews: vec![],
+            trash: None,
             selected: None,
             message: None,
         };
@@ -140,6 +144,7 @@ impl Gallery {
             folders: Vec::new(),
             items: Vec::new(),
             previews: Vec::new(),
+            trash: None,
             selected: None,
             offset,
             message: None,
@@ -159,6 +164,7 @@ impl Gallery {
 
     fn load_previews(&mut self) {
         self.previews.clear();
+        self.trash = None;
         self.selected = None;
         if let (0, Some(place)) = (self.len(), &mut self.place) {
             match place.list() {
@@ -191,6 +197,7 @@ impl Gallery {
                 }
             }
         }
+        self.trash = trash::Controls::load(self);
     }
 
     fn reusing(&self) -> bool {
@@ -267,6 +274,7 @@ pub struct Editor {
     loading: Option<Receiver<io::Result<Gallery>>>,
     gallery: Option<Gallery>,
     library: Option<Gallery>,
+    review: Option<trash::Review>,
     focus_after_load: Option<usize>,
     failed: bool,
 }
@@ -290,6 +298,10 @@ impl Editor {
     }
 
     fn load(&mut self, current: Option<Gallery>) {
+        self.load_with_selection(current, None);
+    }
+
+    fn load_with_selection(&mut self, current: Option<Gallery>, selection: Option<usize>) {
         let (tx, rx) = mpsc::channel();
         self.loading = Some(rx);
         self.failed = false;
@@ -303,6 +315,11 @@ impl Editor {
                 .map_or_else(|| Gallery::load(initial), Ok)
                 .map(|mut gallery| {
                     gallery.load_previews();
+                    gallery.selected = selection.filter(|i| {
+                        i.checked_sub(gallery.offset)
+                            .and_then(|slot| gallery.previews.get(slot))
+                            .is_some_and(Option::is_some)
+                    });
                     gallery
                 });
             let _ = tx.send(result);
@@ -311,6 +328,64 @@ impl Editor {
 
     pub fn pending(&self) -> bool {
         self.loading.is_some()
+    }
+
+    pub fn delete_target(&self, focus: Action) -> Option<usize> {
+        let Action::Control(id) = focus else {
+            return None;
+        };
+        let slot = id.checked_sub(FIRST_IMAGE)?;
+        if self.review.is_some() || !self.gallery.as_ref()?.trash.as_ref()?.enabled(slot) {
+            return None;
+        }
+        Some(trash::FIRST + slot)
+    }
+
+    pub fn reviewing(&self) -> bool {
+        self.review.is_some()
+    }
+
+    pub fn dismiss_review(&mut self) -> Option<usize> {
+        self.review.take().map(|review| FIRST_IMAGE + review.slot)
+    }
+
+    pub fn removal(&mut self) -> Option<trash::Request> {
+        let g = self.gallery.as_ref()?;
+        let review = self
+            .review
+            .as_mut()
+            .filter(|r| r.ready && r.error.is_none())?;
+        review.ready = false;
+        g.trash.as_ref()?.request(g, review.slot)
+    }
+
+    pub fn removed(&mut self, error: Option<String>) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        if let Some(error) = error {
+            review.error = Some(error);
+            // A stale or unverifiable entry must be listed again before
+            // it can produce another request, even after leaving review.
+            if let Some(g) = &mut self.gallery {
+                g.trash = None;
+            }
+            return;
+        }
+        let Some(mut g) = self.gallery.take() else {
+            return;
+        };
+        let removed = g.offset + review.slot;
+        g.items.remove(removed);
+        g.offset = g.offset.min(g.len().saturating_sub(1) / PAGE * PAGE);
+        // Keep the draft (including dimming) when a different copy moves.
+        let selection = g
+            .selected
+            .filter(|&i| i != removed)
+            .map(|i| i - usize::from(i > removed));
+        self.review = None;
+        self.focus_after_load = Some(FIRST_IMAGE);
+        self.load_with_selection(Some(g), selection);
     }
 
     pub fn dismiss_picker(&mut self) -> bool {
@@ -338,7 +413,7 @@ impl Editor {
     }
 
     pub fn activate(&mut self, id: usize) -> Option<Change> {
-        if self.pending() {
+        if self.pending() || self.review.is_some() {
             return None;
         }
         if id == REFRESH {
@@ -355,6 +430,16 @@ impl Editor {
             return None;
         }
         let gallery = self.gallery.as_mut()?;
+        if let Some(slot) = id.checked_sub(trash::FIRST) {
+            if gallery.trash.as_ref().is_some_and(|t| t.enabled(slot)) {
+                self.review = Some(trash::Review {
+                    slot,
+                    error: None,
+                    ready: false,
+                });
+            }
+            return None;
+        }
         if let Some(current) = &gallery.place {
             let destination =
                 if let Some(place) = id.checked_sub(FIRST_PLACE).and_then(|i| PLACES.get(i)) {
@@ -439,6 +524,10 @@ impl Editor {
         self.restore_focus(input);
         let x = left + SP_3;
         let w = width - SP_6;
+        if let (Some(review), Some(g)) = (&mut self.review, &self.gallery) {
+            review.paint(g, f, input, Area(x, 61., w, 387.), busy, labels);
+            return;
+        }
         let half = (w - SP_2) * 0.5;
         let picking = self.library.is_some();
         let can_add = !picking && !busy && self.gallery.is_some();
@@ -653,6 +742,9 @@ impl Editor {
                     f.theme.focus(),
                     None,
                 );
+            }
+            if enabled && g.trash.as_ref().is_some_and(|t| t.enabled(index)) {
+                trash::badge(f, input, a, index);
             }
         }
         if g.len() > 0 && (!picking || g.len() > PAGE) {

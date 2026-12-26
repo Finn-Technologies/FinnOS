@@ -1675,7 +1675,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation and library reuse, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, library reuse and inactive photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles, device connection requests and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, active photo removal, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -1955,7 +1955,7 @@ presentation latency and sustained frame rate still need measurement.
   centered crop. Previews outside the size or time limits and missing tools
   leave the affected images unselectable. Opening the gallery never
   imports or removes a picture. Use full Appearance for other formats
-  and file management. The pinned SDK build retains that handoff.
+  and additional photo management. The pinned SDK build retains that handoff.
   In 1× light and 2× dark virtual reviews, x86_64 and emulated AArch64
   saved matching preferences. Both builds of the C++ parser read all
   three cases. At 360×480 the gallery comparisons found three pixels
@@ -1983,7 +1983,7 @@ presentation latency and sustained frame rate still need measurement.
   excluded. It never runs the directory configuration as a script.
   The same file count, byte, dimension and preview limits apply as in
   the library. Full Settings retains the general file browser, other
-  formats and removal.
+  formats and removal of active copies.
 
   Import checks the selected file and preferences again before copying.
   It stages a private file in the library and uses a hard link to make
@@ -2050,6 +2050,59 @@ presentation latency and sustained frame rate still need measurement.
   pairs matched. The existing C++ settings reader and serializer on
   both targets round-tripped all 34 saved preference samples from
   these reviews, including the extracted bundle.
+- [x] To move an inactive library photo to Trash, hover or focus its
+  tile in the main gallery and choose ×. Delete on a focused photo
+  opens the same review. Check the preview and complete filename.
+  Cancel has initial focus. Escape or Back also returns to the gallery.
+  Only the separate Move to Trash button submits a request. The visible
+  photo must fit the review, including the entire filename. A draft
+  selection of another image and pending dimming changes are retained.
+  They still need a separate Save.
+
+  Choose a replacement first for a desktop or lock image. The native
+  client protects both active paths, including aliases. The action needs
+  a regular user, an available `gio trash` command and a decoded,
+  singly linked file directly in My Wallpapers. The user must own the
+  file and the directories from Home down to the library, without
+  group or other write access. The system collection, external photos
+  and picker entries have no removal action.
+
+  On confirmation the native preference directory lock covers a fresh
+  read of both active paths, identity checks and the local GIO request.
+  Settings checks that the entry disappeared and the open file still
+  has a link. It never falls back to deletion or empties the Trash.
+  GIO uses a path, so those checks cannot exclude a simultaneous change
+  by another process running as the user. Other settings clients may
+  ignore the advisory lock. After an uncertain result, check Trash,
+  cancel the review and refresh before deciding whether to retry.
+
+  The original Qt 6.8.2 gallery ran offscreen at 800×1130 on Linux
+  x86_64 and emulated ARM64. Moving the pointer over the imported
+  photo revealed an 18×18 close button. Downloads and Pictures kept
+  their previews without that action. The native gallery uses the
+  same disc size and adds keyboard access and confirmation.
+
+  Run `python3 tests/check-native-wayland.py BIN_DIR build/trash --photo-trash`
+  as a regular user with GIO, dwebp and Pillow WebP support. The test
+  supplies its own home, data folder and local Trash. It checks absent
+  tools, shared write access, hard links, cancellation, active photos,
+  a changed preference, file replacement, a redirected parent, a
+  refusal and a success exit without a move. The final request uses
+  real GIO and verifies the moved bytes and recovery metadata. Check
+  the installed desktop's Trash provider and recovery UI separately.
+
+  In isolated Sway sessions at 360×480, x86_64 and emulated ARM64
+  used GIO 2.84.4 to move the imported copy, with matching recovery
+  paths in German and Turkish. In 12 compact capture pairs only the
+  image previews varied, by up to two RGB levels. In the larger
+  virtual review, an early comparison caught hover and focus changes
+  in progress and a selection from before Refresh. The test now checks
+  the tile highlight, focus rings and Save state before comparing.
+  All 86 final Trash frame pairs matched at 1× light and 2× dark.
+  Both C++ readers and serializers checked 21 saved settings files
+  from the Trash, gallery and photo folder regressions.
+  The extracted x86_64 package reproduced the German Trash and Turkish
+  folder reviews, including the saved preferences.
 - [x] Review a mixed folder with
   `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
   This requires Pillow with PNG, JPEG and WebP support and both `cwebp`

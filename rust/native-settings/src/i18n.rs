@@ -244,6 +244,33 @@ pub fn wrapped(
     }
 }
 
+/// Preserve all components of a reviewed path, splitting only between
+/// graphemes. Prefer a nearby slash or space to a mid-word break.
+#[cfg(feature = "sdk-preferences")]
+pub fn path_lines<'a>(f: &finn_native::Frame, text: &'a str, width: f32) -> Vec<&'a str> {
+    use finn_native::tokens::LABEL;
+    let mut rest = text;
+    let mut lines = Vec::new();
+    while !rest.is_empty() {
+        let stops: Vec<_> = finn_native::grapheme::boundaries(rest).skip(1).collect();
+        let count = stops.partition_point(|&n| f.measure(&rest[..n], LABEL) <= width);
+        let mut end = stops[count.saturating_sub(1)];
+        if end != rest.len() {
+            if let Some(&at) = stops[count * 3 / 4..count]
+                .iter()
+                .rev()
+                .find(|&&at| rest[..at].ends_with(['/', ' ']))
+            {
+                end = at;
+            }
+        }
+        let (line, tail) = rest.split_at(end);
+        lines.push(line);
+        rest = tail;
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

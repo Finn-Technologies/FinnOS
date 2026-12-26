@@ -2065,7 +2065,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         def folder(data, x):
             with Image.open(io.BytesIO(data)) as frame:
                 crop = frame.crop((x - 14, 355, x + 14, 385)).convert("RGB")
-                return sum(b > r + 58 and b > g + 20 for r, g, b in crop.getdata()) > 24
+                pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
+                return sum(b > r + 58 and b > g + 20 for r, g, b in pixels) > 24
 
         def mixed(data):
             return folder(data, 587) and folder(data, 765) and tile(data, red, 940)
@@ -2234,6 +2235,258 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
     if bitmaps:
         print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
+
+
+def wallpaper_trash(client, desktop, env, root, dark, pause, changed):
+    """Exercise only files created here, including a real move to a private Trash."""
+    import shutil
+    from urllib.parse import unquote
+    from PIL import Image
+
+    gio = shutil.which("gio", path=env["PATH"])
+    if not os.geteuid() or not gio or not shutil.which("dwebp", path=env["PATH"]):
+        raise RuntimeError("Trash review requires a regular user, gio and dwebp")
+    data = root / ".local/share"
+    folder = data / "finn/wallpapers"
+    for item in (root / ".local", data, folder.parent, folder):
+        item.mkdir(mode=0o700)
+    tools = root / "tools"
+    tools.mkdir(mode=0o700)
+    source = root / "Pictures"
+    source.mkdir()
+    original = source / "A Göl.webp"
+    candidate = folder / original.name
+    current = folder / "B Desktop.webp"
+    locked = folder / "C Lock.webp"
+    prefs = root / ".config/finn/settings"
+    initial = (f"dark={int(dark)}\ncustom=retained\nwallpaper={current}\n"
+               f"lock_wallpaper={locked}\ndim_wallpaper_in_dark_mode=1\n")
+    prefs.write_text(initial)
+    red, sea, blue = (226, 75, 55), (20, 188, 168), (42, 80, 225)
+    for path, color in ((original, red), (current, sea), (locked, blue)):
+        Image.new("RGB", (301, 201), color).save(path, "WEBP", lossless=True)
+        os.utime(path, (100, 100))
+    shutil.copy2(original, candidate)
+    saved = {p: p.read_bytes() for p in (original, current, locked)}
+    mode = root / "mode"
+    trace = root / "actions"
+    trace.write_text("")
+    mode.write_text("missing")
+    env = dict(env, XDG_DATA_HOME=str(data), GIO_USE_VFS="local",
+               PATH=str(tools) + os.pathsep + env["PATH"], FINN_REVIEW_GIO=str(Path(gio).resolve()),
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path={root}/absent",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/no-system")
+    # The test wrapper only permits a single original path under this
+    # temporary home, with no flags that could empty or force a move.
+    tool = tools / "gio"
+    tool.write_text("""#!/bin/sh
+set -eu
+mode=$(cat "$HOME/mode")
+if test "$*" = "help trash"; then
+    test "$mode" != missing || exit 127
+    exec "$FINN_REVIEW_GIO" help trash
+fi
+echo "$mode" >> "$HOME/actions"
+test "$#" = 3 && test "$1" = trash && test "$2" = -- || exit 2
+test "$XDG_DATA_HOME" = "$HOME/.local/share" || exit 2
+test "$3" = "$XDG_DATA_HOME/finn/wallpapers/A Göl.webp" || exit 2
+test -f "$3" && test ! -L "$3" || exit 2
+case "$mode" in
+    denied) exit 1 ;;
+    unconfirmed) exit 0 ;;
+    confirmed) exec "$FINN_REVIEW_GIO" "$@" ;;
+    *) exit 2 ;;
+esac
+""")
+    tool.chmod(0o700)
+    calls = []
+
+    def verify(content=initial):
+        for path, expected in saved.items():
+            if path.read_bytes() != expected:
+                raise RuntimeError("Changed an original or an active wallpaper")
+        if prefs.read_text() != content or trace.read_text().splitlines() != calls:
+            raise RuntimeError("Unexpected settings change or Trash request")
+
+    def color(frame, x, expected, y=360):
+        with Image.open(io.BytesIO(frame)) as image:
+            pixel = image.convert("RGB").getpixel((x, y))
+            return all(abs(a - b) <= 12 for a, b in zip(pixel, expected))
+
+    def gallery(frame):
+        return color(frame, 585, red) and color(frame, 765, sea) and color(frame, 944, blue)
+
+    def reviewing(frame):
+        return color(frame, 765, red) and color(frame, 765, red, 417)
+
+    def ring(frame, rect):
+        # The isolated profile uses the default blue accent. A matching
+        # thumbnail alone can also describe the frame before a refresh.
+        with Image.open(io.BytesIO(frame)) as image:
+            crop = image.crop(rect).convert("RGB")
+            pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
+            return sum(b - r > 55 and b - g > 18 for r, g, b in pixels) >= crop.width
+
+    def cancel_focus(frame):
+        return ring(frame, (510, 576, 750, 581))
+
+    def ready(frame):
+        return reviewing(frame) and cancel_focus(frame)
+
+    def warning(frame):
+        with Image.open(io.BytesIO(frame)) as image:
+            crop = image.crop((502, 523, 1010, 570)).convert("RGB")
+            pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
+            return reviewing(frame) and any(r - max(g, b) > 60 for r, g, b in pixels)
+
+    def park():
+        return dict(action="pointer", x=625, y=245)
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    with process([client, "--page=appearance"], env) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        pause(0.5)
+        desktop.act(click(934, 596))
+        first = desktop.still("missing", gallery)
+        remove = changed(first, (647, 330, 659, 342), 40)
+        hovered = changed(first, (518, 423, 537, 426), 10)
+        enabled = changed(first, (795, 585, 1002, 605), 36)
+        refresh_ring = (930, 226, 1010, 230)
+
+        def selected(frame):
+            return gallery(frame) and enabled(frame) and not ring(frame, refresh_ring)
+
+        def refresh(name):
+            desktop.act(key("F5"), park())
+            desktop.still(name + "-gallery", lambda d: gallery(d) and not remove(d)
+                          and not enabled(d) and ring(d, refresh_ring))
+
+        def choose(name):
+            desktop.act(dict(action="pointer", x=585, y=360))
+            # The badge can already be visible from keyboard focus.
+            # Check the tile highlight separately from its close button.
+            desktop.still(name + "-hover", lambda d: gallery(d) and remove(d) and hovered(d))
+            desktop.act(click(653, 336), park())
+            desktop.still(name + "-review", ready)
+
+        def blocked(name, content=initial):
+            desktop.act(click(915, 596), park())
+            desktop.still(name + "-blocked", warning)
+            # An ambiguous result must not be submitted a second time.
+            desktop.act(click(915, 596), park())
+            pause(0.3)
+            verify(content)
+            desktop.act(key("Escape"))
+            desktop.still(name + "-return", lambda d: gallery(d) and not remove(d)
+                          and not cancel_focus(d))
+
+        desktop.act(click(585, 360), key("Delete"), park())
+        pause(0.4)
+        desktop.still("no-provider", lambda d: selected(d) and not remove(d))
+        verify()
+        mode.write_text("review")
+        candidate.chmod(0o660)
+        refresh("shared-write")
+        desktop.act(click(585, 360), key("Delete"), park())
+        pause(0.4)
+        desktop.still("unsafe-permissions", lambda d: selected(d) and not remove(d))
+        verify()
+        candidate.chmod(0o600)
+        alias = root / "another-name"
+        os.link(candidate, alias)
+        refresh("linked")
+        desktop.act(click(585, 360), key("Delete"), park())
+        pause(0.4)
+        desktop.still("more-than-one-name", lambda d: selected(d) and not remove(d))
+        verify()
+        alias.unlink()
+        refresh("installed")
+        for name, x in (("desktop", 765), ("lock", 944)):
+            desktop.act(click(x, 360), key("Delete"), park())
+            pause(0.3)
+            desktop.still("protected-" + name, selected if name == "lock" else
+                          lambda d: gallery(d) and not enabled(d) and not ring(d, refresh_ring))
+            verify()
+
+        choose("cancel")
+        desktop.act(key("Enter"))
+        desktop.still("cancelled", lambda d: gallery(d) and remove(d) and not cancel_focus(d))
+        verify()
+        desktop.act(key("Delete"))
+        desktop.still("keyboard", ready)
+        desktop.act(key("Escape"))
+        desktop.still("escaped", lambda d: gallery(d) and remove(d) and not cancel_focus(d))
+        verify()
+
+        choose("active")
+        new_active = initial.replace(str(locked), str(candidate))
+        prefs.write_text(new_active)
+        blocked("active", new_active)
+        prefs.write_text(initial)
+        refresh("before-replace")
+        choose("replace")
+        old = folder / ".moved"
+        candidate.rename(old)
+        shutil.copy2(original, candidate)
+        blocked("replaced")
+        if old.read_bytes() != saved[original]:
+            raise RuntimeError("Selected file was changed after replacement")
+
+        refresh("before-link")
+        choose("link")
+        private = folder.with_name("original")
+        folder.rename(private)
+        folder.symlink_to(private, target_is_directory=True)
+        blocked("redirected")
+        folder.unlink()
+        private.rename(folder)
+        refresh("recovered")
+
+        for failure in ("denied", "unconfirmed"):
+            mode.write_text(failure)
+            choose(failure)
+            calls.append(failure)
+            blocked(failure)
+            if candidate.read_bytes() != saved[original]:
+                raise RuntimeError("Failed Trash request lost the photo")
+            refresh(failure)
+
+        mode.write_text("confirmed")
+        # Draft a switch to the lock photo and change the dimming toggle.
+        # Trash must leave both choices in the gallery and keep preferences
+        # intact until the separate Save below.
+        desktop.act(click(944, 360), click(993, 506), park())
+        desktop.still("before-move", lambda d: gallery(d) and enabled(d))
+        choose("confirm")
+        calls.append("confirmed")
+        desktop.act(click(915, 596), park())
+        desktop.still("moved", lambda d: color(d, 585, sea) and color(d, 765, blue) and enabled(d))
+        verify()
+        trash = data / "Trash"
+        copy = trash / "files" / candidate.name
+        info = trash / "info" / (candidate.name + ".trashinfo")
+        if (candidate.exists() or copy.is_symlink() or copy.read_bytes() != saved[original]
+                or old.read_bytes() != saved[original] or set(folder.iterdir()) != {old, current, locked}):
+            raise RuntimeError("The selected library copy did not reach Trash intact")
+        fields = dict(v.split("=", 1) for v in info.read_text().splitlines() if "=" in v)
+        if unquote(fields["Path"]) != str(candidate) or not fields["DeletionDate"]:
+            raise RuntimeError("Wrong recovery metadata in private Trash")
+        (desktop.destination / "requests.txt").write_text(trace.read_text())
+        (desktop.destination / "recovery.txt").write_text(unquote(fields["Path"]).replace(str(root), "HOME"))
+        desktop.act(click(915, 596))
+        expected = dict(line.split("=", 1) for line in initial.splitlines())
+        expected.update(wallpaper=str(locked), dim_wallpaper_in_dark_mode="0")
+        wait_until(lambda: dict(line.split("=", 1) for line in prefs.read_text().splitlines()) == expected,
+                   "The draft was lost or the wrong image was selected after moving a photo")
+        (desktop.destination / "saved.txt").write_text(prefs.read_text().replace(str(folder), "GALLERY"))
+        wait_until(lambda: not color(desktop.screenshot(), 585, sea), "Save did not finish")
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings exited abnormally after Trash review")
+        wait_until(lambda: not desktop.windows(), "Trash review window leaked")
+    print("Verified inactive-only Trash, cancellation, replacement, denial, readback and recovery metadata")
 
 
 def network_panels(client, desktop, env, root, helper, pause, changed, imports=False):
@@ -4078,7 +4331,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
-           imports=None, folders=False):
+           imports=None, folders=False, trash=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -4149,6 +4402,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed)
         if scaling:
             return scale_editor(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
+        if trash:
+            return wallpaper_trash(bin_dir / "finn-settings-native", desktop, env,
+                                   root, dark, pause, changed)
         if photos or formats or bitmaps or folders:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
                                     root, dark, pause, changed, formats, bitmaps, folders)
@@ -4312,6 +4568,8 @@ if __name__ == "__main__":
                         help="check private WebP imports from temporary XDG photo folders")
     parser.add_argument("--photo-folders", action="store_true",
                         help="check photo folder navigation, boundaries, import and library reuse")
+    parser.add_argument("--photo-trash", action="store_true",
+                        help="check reversible library removal with a real, isolated GIO Trash")
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
@@ -4357,7 +4615,7 @@ if __name__ == "__main__":
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
-                     args.vpn_import, args.photo_folders))) > 1:
+                     args.vpn_import, args.photo_folders, args.photo_trash))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -4377,4 +4635,4 @@ if __name__ == "__main__":
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
-                   args.avatar_fixture, args.vpn_import, args.photo_folders)
+                   args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash)

@@ -284,6 +284,12 @@ Use `python3 check-native-wayland.py bin folders --photo-folders` with
 the same tools for subfolders, Home folder, My Wallpapers, Up, Backspace,
 returning to the same page, rejecting a redirected parent and reusing
 an imported photo without making another copy.
+Run `python3 check-native-wayland.py bin trash --photo-trash` with
+`gio`, dwebp and Pillow WebP support. The test sends one disposable
+library copy to a private Trash under a temporary home. It checks
+the actual file contents and recovery metadata as well as protected
+photos, cancellation, replacements, permission failure and ambiguous
+success. No installed wallpaper changes are required.
 Run `python3 check-native-wayland.py bin formats --photo-formats` with
 cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and
