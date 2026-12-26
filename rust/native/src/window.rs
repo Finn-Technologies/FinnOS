@@ -2,6 +2,7 @@
 mod edit;
 mod gesture;
 mod ime;
+mod shortcut;
 pub use edit::EditLabels;
 mod text;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
@@ -21,6 +22,7 @@ use winit::{
     dpi::LogicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::ModifiersState,
     window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
@@ -941,7 +943,7 @@ struct App<C> {
     cursor: (f32, f32),
     title_gesture: gesture::Title,
     scroll: PageScroll,
-    modified: bool,
+    modifiers: ModifiersState,
     theme: Theme,
     scheduler: FrameScheduler,
     error: Option<Box<dyn Error>>,
@@ -968,7 +970,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         cursor: (-1., -1.),
         title_gesture: gesture::Title::default(),
         scroll: PageScroll::default(),
-        modified: false,
+        modifiers: ModifiersState::empty(),
         theme,
         scheduler: FrameScheduler::new(now),
         error: None,
@@ -1244,7 +1246,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             },
         ))
     }
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, mut event: WindowEvent) {
         let Some(win) = self.window.clone() else {
             return;
         };
@@ -1295,9 +1297,15 @@ impl<C: Client> ApplicationHandler for App<C> {
                 | WindowEvent::ScaleFactorChanged { .. }
                 | WindowEvent::Resized(_)
         ) || matches!(event, WindowEvent::MouseInput { button, .. }
-            if button != MouseButton::Left || self.input.hover != Action::Drag || self.modified)
+            if button != MouseButton::Left || self.input.hover != Action::Drag || !self.modifiers.is_empty())
         {
             self.title_gesture = gesture::Title::Idle;
+        }
+        // The menu and the focused field must agree on the same shortcut.
+        if let WindowEvent::KeyboardInput { event, .. } = &mut event {
+            if event.state.is_pressed() {
+                shortcut::resolve(&mut event.logical_key, event.physical_key, self.modifiers);
+            }
         }
         let menu_redraw = match self.edit_event(&event, &win) {
             edit::Route::Consumed => return,
@@ -1378,7 +1386,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.inactive = true;
                 self.scroll = PageScroll::default();
                 i.fields.cancel();
-                self.modified = false;
+                self.modifiers = ModifiersState::empty();
                 i.shift = false;
                 i.shortcut = false;
                 i.pressed = Action::None;
@@ -1401,7 +1409,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme) || cancelled
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if self.modified || i.pressed != Action::None || cursor.0 < 0. || cursor.1 < 54. {
+                if !self.modifiers.is_empty()
+                    || i.pressed != Action::None
+                    || cursor.0 < 0.
+                    || cursor.1 < 54.
+                {
                     self.scroll = PageScroll::default();
                     return;
                 }
@@ -1436,7 +1448,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
                 let sliding = i.slide(cursor.0);
                 if i.pressed == Action::Drag {
-                    if self.modified {
+                    if !self.modifiers.is_empty() {
                         let _ = win.drag_window();
                     } else if self.title_gesture.press(gesture::Click(self.cursor, stamp)) {
                         WindowMode::toggle(&win);
@@ -1485,7 +1497,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
             WindowEvent::ModifiersChanged(s) => {
                 self.scroll = PageScroll::default();
-                self.modified = !s.state().is_empty();
+                self.modifiers = s.state();
                 i.shift = s.state().shift_key();
                 i.shortcut = s.state().control_key() || s.state().super_key();
                 return;

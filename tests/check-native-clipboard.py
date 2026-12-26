@@ -682,8 +682,63 @@ touch prompts-done
     print("Verified Terminal context menu, foreground F10, keyboard activation and renamed directory")
 
 
+# Chords are expressed in the compositor's current XKB layout. The four
+# letters are the keys for Find, Select All, Copy and Undo respectively.
+SHORTCUT_LAYOUTS = {
+    "us": ("facz", "sound"),
+    "de": ("facz", "größe"),
+    "fr": ("facz", "été"),
+    "ru": ("афся", "звук"),
+    "gr": ("φαψζ", "ηχο"),
+    "il": ("כשבז", "שלום"),
+}
+
+
+def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, wait, pause, log):
+    keys, query = SHORTCUT_LAYOUTS[layout]
+    find, select, copy, undo = keys
+
+    def key(chord):
+        return dict(action="key", chord=chord)
+
+    def shortcut(letter):
+        return key("Ctrl+" + letter)
+
+    def check(expected, *actions):
+        # Check each new offer even if undo restores a previous value.
+        before = count_in(log, ".set_selection(")
+        desktop.act(*actions, shortcut(copy))
+        wait(lambda: count_in(log, ".set_selection(") > before,
+             f"{layout} failed to offer {expected!r}")
+        focus(reader_id, READER_TITLE)
+        wait(lambda: reader.status()["offer"] != 0, f"{layout} reader missing offer")
+        payload = reader.read(UTF8_MIME)
+        if payload != expected.encode("utf-8"):
+            raise RuntimeError(f"{layout} expected {expected!r}, got {payload!r}")
+        focus(wid, "Settings")
+
+    with log.open("w") as stream, process(
+        [settings], dict(env, WAYLAND_DEBUG="client"), stderr=stream
+    ):
+        wait(lambda: any(w["app"] == "finn-settings-native" and w["focused"]
+                         for w in desktop.windows()), f"{layout} Settings missing focus")
+        wid = next(w["id"] for w in desktop.windows() if w["app"] == "finn-settings-native")
+        pause(0.8)
+        check(query, shortcut(find), dict(action="type", text=query), shortcut(select))
+        # On AZERTY, Ctrl+Q occupies the US Select All position. It
+        # must leave the cursor at the end for the following insertion.
+        extra = [shortcut("q")] if layout == "fr" else []
+        check(query + "1", key("End"), *extra, dict(action="type", text="1"), shortcut(select))
+        check(query, shortcut(undo), shortcut(select))
+        check(query + "1", key("Ctrl+Shift+" + undo), shortcut(select))
+        # Check the menu accelerator independently from the redo key.
+        check(query + "1", key("Shift+F10"))
+    print(f"Verified {layout} Calculator Copy and Settings typing, Find, Select All, "
+          "undo, redo and edit menu Copy")
+
+
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
-                     settings_paste=False, terminal_controls=None):
+                     settings_paste=False, terminal_controls=None, shortcut_layout=None):
     os.chmod(root, 0o700)
     marker = root / "login-user"
     marker.write_text(f"review\n{os.getuid()}\n")
@@ -718,6 +773,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         "--light",
     ]
 
+    if shortcut_layout:
+        server_cmd += ["--layout", shortcut_layout]
     comp_log = root / "compositor.log"
     calc_log = root / "calculator.log"
     reader_err = root / "reader.err"
@@ -729,6 +786,7 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         for label, log in (
             ("reader.err", reader_err),
             ("calculator.log", calc_log),
+            ("settings.log", root / "settings.log"),
             ("terminal.err", term_err),
             ("terminal.out", term_out),
             ("compositor.log", comp_log),
@@ -797,11 +855,15 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
 
         # Stage 1: Calculator Ctrl+C transfer to an independent real Wayland client.
         set_sel = count_in(calc_log, ".set_selection(")
-        desktop.act(
-            dict(action="type", text="2+3*4"),
-            dict(action="key", chord="Enter"),
-            dict(action="key", chord="Ctrl+C"),
-        )
+        if shortcut_layout:
+            copy = SHORTCUT_LAYOUTS[shortcut_layout][0][2]
+            desktop.act(dict(action="type", text="14"), dict(action="key", chord="Ctrl+" + copy))
+        else:
+            desktop.act(
+                dict(action="type", text="2+3*4"),
+                dict(action="key", chord="Enter"),
+                dict(action="key", chord="Ctrl+C"),
+            )
         wait_checked(
             lambda: count_in(calc_log, ".set_selection(") > set_sel,
             "Calculator Ctrl+C did not call wl_data_device.set_selection",
@@ -839,6 +901,11 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             lambda: count_in(calc_log, ".send(") > calc_sends,
             "Calculator did not serve wl_data_source.send for Ctrl+C transfer",
         )
+        if shortcut_layout:
+            verify_shortcuts(shortcut_layout, bin_dir / "finn-settings-native", env, desktop,
+                             reader, reader_id, focus_window, wait_checked, pause, root / "settings.log")
+            reader.quit()
+            return
         unsupported = reader.read("image/png")
         if unsupported != b"":
             raise RuntimeError(
@@ -1423,6 +1490,11 @@ def parse_args(argv=None):
         help="optional directory containing libvte-2.91.so.0 for GTK VTE paste",
     )
     parser.add_argument(
+        "--shortcut-layout",
+        choices=SHORTCUT_LAYOUTS,
+        help="run only native Calculator and Settings shortcuts with this XKB layout",
+    )
+    parser.add_argument(
         "--settings-paste",
         action="store_true",
         help="test the integrated Settings paste receiver and cancellation",
@@ -1462,6 +1534,9 @@ def parse_args(argv=None):
         help="minimum seconds before input on slow emulators",
     )
     args = parser.parse_args(argv)
+    if args.shortcut_layout and (args.terminal_bin or args.terminal_primary or args.terminal_controls
+                                 or args.require_terminal or args.settings_paste or args.vte_lib_dir):
+        parser.error("--shortcut-layout runs independently of paste and terminal tests")
     if args.no_terminal and args.require_terminal:
         parser.error("Cannot pass both --no-terminal and --require-terminal")
     if args.terminal_controls and args.no_terminal:
@@ -1507,7 +1582,7 @@ def main(argv=None):
             raise SystemExit(f"Missing required binary ({label}): {required}")
 
     terminal_bin = None
-    if not args.no_terminal:
+    if not args.no_terminal and not args.shortcut_layout:
         candidate = (
             args.terminal_bin.resolve()
             if args.terminal_bin is not None
@@ -1531,6 +1606,7 @@ def main(argv=None):
             args.settle,
             args.settings_paste,
             args.terminal_controls,
+            args.shortcut_layout,
         )
 
 

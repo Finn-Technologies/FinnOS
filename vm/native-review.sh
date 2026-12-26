@@ -130,6 +130,14 @@ with a C compiler and an independent Wayland reader, run
 The Settings check includes UTF-8 replacement, size limits, cancellation
 and recovery from a stalled selection owner. The optional GTK
 terminal stage requires a separate desktop preview and VTE runtime.
+
+Use `python3 check-native-clipboard.py bin --shortcut-layout ru` for a
+Russian XKB seat. Repeat with `us`, `de`, `fr`, `gr` and `il`. This checks
+Calculator Copy and the Settings search shortcuts, including the text
+returned by the edit menu. On a physical keyboard switch layouts with
+the field focused. Check Ctrl+F, Ctrl+A, Ctrl+C and Ctrl+Z, then type
+without modifiers and check that the text follows the new layout.
+
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.
 This saves PTY sizes and private display captures in a new directory.

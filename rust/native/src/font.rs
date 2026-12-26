@@ -93,7 +93,7 @@ macro_rules! noto {
     }};
 }
 
-fn buffer(text: &str) -> UnicodeBuffer {
+pub(crate) fn buffer(text: &str) -> UnicodeBuffer {
     let mut buf = UnicodeBuffer::new();
     buf.push_str(text);
     buf.guess_segment_properties();

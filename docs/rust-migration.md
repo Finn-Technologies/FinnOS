@@ -2159,6 +2159,18 @@ devices with the installed compositor.
 
 ### Keyboard and history
 
+- [x] Native letter shortcuts follow the active Latin keyboard layout.
+  A single non-Latin letter with Ctrl or Super uses the corresponding
+  US letter position for shortcuts. The fallback leaves ordinary
+  typing, Alt combinations, punctuation, dead keys and composed text
+  intact. The same rule applies to the Settings edit menu.
+  On a Russian-only XKB seat, Linux Qt 6.8.2 Settings and both earlier
+  native clients produced no clipboard offer for the physical Copy
+  shortcut. Native Settings and Calculator now support it without a
+  layout switch. Run `python3 tests/check-native-clipboard.py BIN --shortcut-layout ru`
+  and repeat with `gr`, `il`, `fr`, `de` and `us`. Compare physical
+  keyboards and switching between layout groups on an installed seat.
+
 - [x] In the integrated SDK a held Enter, Escape, F5, dedicated history
   key or character shortcut runs once per press. Holding Space activates
   a control once and still repeats in registered text fields. Navigation,
