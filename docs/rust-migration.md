@@ -726,11 +726,35 @@ agreed on 22 files from these runs, including just before and at the
 timeout. Check live inactivity, lock, unlock, suspend and resume on an
 installed session. No headless test here locks a real session.
 
-Power (`--page=power`) reads each reported battery through the system
-library. Missing data never implies AC power or a full battery. Refresh
-with F5 or the button. Capacity, charge state, energy, power and cycle
-count depend on the device. The review host has no power supply class.
-Battery changes, adapter events and sleep require hardware.
+Power (`--page=power`) uses the two summary cards from the Qt Settings
+Power page. They stack on small screens. A single system battery shows
+its level and status. A discharging pack at or below 15% uses the
+warning color. Several packs show a count and their individual readings.
+The system library supplies capacity, state, watts, energy and cycles
+where available. Empty slots are skipped. Batteries identified as
+peripherals appear separately and never set the system charge level.
+
+The adapter list reads the Linux power supply class. AC Power is shown
+as plugged in only for an online mains input. Recognized USB and wireless
+inputs are listed separately. Offline, missing and ambiguous readings
+never imply a connection. The Linux review host has no supply data.
+The Qt 6.8.2 reference showed AC power there. The native page reports
+an unknown source and missing battery information.
+
+Use Page Up and Page Down for two readings at a time. Refresh with F5
+or the button to reload both cards and return to the first pair. List
+pages restore focus to Refresh after a slow read unless another control
+has taken focus. The button cannot be activated while the read is pending.
+The broker test checks both cards, refresh, history and direct navigation.
+To review fixture captures, set `FINN_TEST_POWER_CAPTURES` to a new
+directory and run
+`cargo test --locked --manifest-path rust/Cargo.toml -p finn-settings-native --features sdk-preferences power::`.
+The test uses temporary supply files. The low, charging and two
+paging states matched across x86_64 and emulated AArch64 in all eight
+German 1× and Turkish 2× frames. On Sway with no supplies, ten German
+light and Turkish dark captures also matched, including Refresh focus
+after a click, F5 and a change from 360×480 to 800×500. Verify charging,
+unplugging, real adapter names, battery swaps and suspend on hardware.
 
 ### Language & Keyboard
 

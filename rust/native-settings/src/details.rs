@@ -20,6 +20,56 @@ const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
+pub struct Stat {
+    pub label: &'static str,
+    pub value: Cell,
+    pub alert: bool,
+}
+
+pub type Summary = [Stat; 2];
+
+// Allow two full device rows below the cards even when stacked on a phone.
+fn paint_summary(f: &mut Frame, summary: &Summary, x: f32, w: f32, labels: Language) -> f32 {
+    let single = w < 440.;
+    let col = if single { w } else { (w - SP_3) / 2. };
+    let height = if single { 52. } else { 72. };
+    for (n, stat) in summary.iter().enumerate() {
+        let x = if single {
+            x
+        } else {
+            x + n as f32 * (col + SP_3)
+        };
+        let y = if single {
+            64. + n as f32 * (height + 6.)
+        } else {
+            64.
+        };
+        f.card(Area(x, y, col, height), false);
+        let center = y + height * 0.5;
+        f.label(
+            labels.text(stat.label),
+            x + SP_3,
+            center - 11.,
+            LABEL,
+            col - 2. * SP_3,
+            WINDOW_CAPTION,
+        );
+        f.label(
+            &stat.value.render(labels),
+            x + SP_3,
+            center + 10.,
+            BODY,
+            col - 2. * SP_3,
+            if stat.alert { DANGER } else { WINDOW_INK },
+        );
+    }
+    if single {
+        180.
+    } else {
+        148.
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Row<T = Cell> {
     pub title: T,
@@ -58,6 +108,7 @@ pub type Links = Result<Vec<(Row, Query)>, &'static str>;
 #[derive(Clone)]
 pub enum Reader {
     Rows(fn() -> Snapshot),
+    Summary(fn() -> (Summary, Vec<Row>)),
     Radio(Kind),
     #[cfg(feature = "sdk-preferences")]
     Links(fn() -> Links),
@@ -67,6 +118,7 @@ pub enum Reader {
 
 enum ResultSet {
     Rows(Reading),
+    Summary(Summary, Vec<Row>),
     #[cfg(feature = "sdk-preferences")]
     Links(Links),
 }
@@ -81,12 +133,14 @@ pub struct Source {
 pub struct List {
     source: Source,
     data: Option<Snapshot>,
+    summary: Option<Summary>,
     pending: Option<Receiver<ResultSet>>,
     #[cfg(feature = "sdk-preferences")]
     items: Vec<Query>,
     power: Option<Power>,
     warning: Option<&'static str>,
     restore_switch: bool,
+    restore_refresh: bool,
     offset: usize,
 }
 
@@ -113,12 +167,14 @@ impl List {
         Self {
             source,
             data: None,
+            summary: None,
             pending: None,
             #[cfg(feature = "sdk-preferences")]
             items: Vec::new(),
             power: None,
             warning: None,
             restore_switch: false,
+            restore_refresh: false,
             offset: 0,
         }
     }
@@ -142,9 +198,11 @@ impl List {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.data = None;
+        self.summary = None;
         self.power = None;
         self.warning = None;
         self.restore_switch = request.is_some();
+        self.restore_refresh = false;
         self.offset = 0;
         #[cfg(feature = "sdk-preferences")]
         self.items.clear();
@@ -158,6 +216,10 @@ impl List {
             };
             let result = match read {
                 Reader::Rows(rows) => snapshot(rows()),
+                Reader::Summary(read) => {
+                    let (summary, rows) = read();
+                    ResultSet::Summary(summary, rows)
+                }
                 Reader::Radio(kind) => ResultSet::Rows(kind.read(request)),
                 #[cfg(feature = "sdk-preferences")]
                 Reader::Links(list) => ResultSet::Links(list()),
@@ -173,6 +235,10 @@ impl List {
             return false;
         };
         self.data = Some(match rx.try_recv() {
+            Ok(ResultSet::Summary(summary, rows)) => {
+                self.summary = Some(summary);
+                Ok(rows)
+            }
             #[cfg(feature = "sdk-preferences")]
             Ok(ResultSet::Links(entries)) => entries.map(|entries| {
                 let (rows, items) = entries.into_iter().unzip();
@@ -193,15 +259,23 @@ impl List {
         true
     }
 
+    fn page_size(&self) -> usize {
+        if self.summary.is_some() {
+            2
+        } else {
+            PAGE
+        }
+    }
+
     fn has_next(&self) -> bool {
-        matches!(&self.data, Some(Ok(rows)) if self.offset + PAGE < rows.len())
+        matches!(&self.data, Some(Ok(rows)) if self.offset + self.page_size() < rows.len())
     }
 
     pub fn activate(&mut self, id: usize) {
         match id {
             REFRESH => self.refresh(),
-            PREVIOUS => self.offset = self.offset.saturating_sub(PAGE),
-            NEXT if self.has_next() => self.offset += PAGE,
+            PREVIOUS => self.offset = self.offset.saturating_sub(self.page_size()),
+            NEXT if self.has_next() => self.offset += self.page_size(),
             TURN_ON | TURN_OFF if self.offset == 0 => {
                 if let Some(power) = &self.power {
                     if power.on == (id == TURN_OFF) {
@@ -262,15 +336,24 @@ impl List {
     ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
+        let top = self
+            .summary
+            .as_ref()
+            .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
             None => self.source.loading,
             Some(Err(message)) => message,
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
             Some(Ok(rows)) => {
-                for (n, row) in rows.iter().skip(self.offset).take(PAGE).enumerate() {
+                for (n, row) in rows
+                    .iter()
+                    .skip(self.offset)
+                    .take(self.page_size())
+                    .enumerate()
+                {
                     let row = &row.visible(labels);
-                    let y = 64. + 60. * n as f32;
+                    let y = top + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
                     #[cfg(feature = "sdk-preferences")]
@@ -336,13 +419,23 @@ impl List {
             }
         };
         if !message.is_empty() {
-            f.card(Area(x, 64., w, 54.), false);
+            f.card(Area(x, top, w, 54.), false);
             let (first, second) = crate::i18n::lines(f, labels.text(message), BODY, w - 20.);
-            let y = if second.is_some() { 81. } else { 91. };
+            let y = top + if second.is_some() { 17. } else { 27. };
             f.label(first, x + 10., y, BODY, w - 20., WINDOW_HINT);
             if let Some(second) = second {
                 f.label(second, x + 10., y + 20., BODY, w - 20., WINDOW_HINT);
             }
+        }
+        // Refresh has no hit target while the worker is reading. The SDK
+        // clears focus on a missing target after paint. Restore it once
+        // the button returns, unless focus moved elsewhere in the meantime.
+        if busy || !matches!(i.focus, Action::None | Action::Control(REFRESH)) {
+            self.restore_refresh = false;
+        } else if self.pending.is_some() {
+            self.restore_refresh |= i.focus == Action::Control(REFRESH);
+        } else if std::mem::take(&mut self.restore_refresh) {
+            i.focus = Action::Control(REFRESH);
         }
         if self.pending.is_none() {
             self.restore_switch = false;
@@ -385,6 +478,44 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[test]
+    fn refresh_keeps_focus_across_slow_reads_without_stealing_it() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut list = List::new(crate::power::SOURCE);
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, input: &mut Input| {
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, input, 0., 360., false, Language::English);
+            input.hit(290., 327.)
+        };
+        let refresh = Action::Control(REFRESH);
+        for moved in [false, true] {
+            let (_tx, rx) = mpsc::channel();
+            list.pending = Some(rx);
+            input.focus = refresh;
+            assert_eq!(paint(&mut list, &mut input), Action::None);
+            input.focus = Action::None;
+            assert_eq!(paint(&mut list, &mut input), Action::None);
+            if moved {
+                input.focus = Action::Control(MORE);
+            }
+            list.pending = None;
+            assert_eq!(paint(&mut list, &mut input), refresh);
+            assert_eq!(
+                input.focus,
+                if moved {
+                    Action::Control(MORE)
+                } else {
+                    refresh
+                }
+            );
+            input.focus = Action::None;
+            paint(&mut list, &mut input);
+            assert_eq!(input.focus, Action::None);
+        }
+    }
 
     #[test]
     fn radio_commands_are_confined_to_the_first_visible_known_controller() {

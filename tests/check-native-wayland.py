@@ -658,17 +658,35 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     desktop.act(key("Ctrl+["))
                     wait_until(lambda: not left_general(desktop.screenshot()), "Missing General")
             desktop.act(click(650, 465))
-            pause(1.3)
+            wait_until(list_actions, "Power did not finish loading")
             # Keep the hovered Power row out of the General comparison.
             differs = changed(general, (502, 292, 1028, 410), 1)
-            power = desktop.capture("route-power", differs)
+
+            def has_summary(data):
+                if not (differs(data) and left_general(data)):
+                    return False
+                with Image.open(io.BytesIO(data)) as image:
+                    frame = image.convert("L")
+                # Require a label and value on each of the two Power cards.
+                for x in (510, 779):
+                    for y in (245, 266):
+                        low, high = frame.crop((x, y, x + 200, y + 19)).getextrema()
+                        if high - low < 50:
+                            return False
+                return True
+
+            power = desktop.still("route-power", has_summary)
+            # Battery percentages may change between visits. Compare labels.
+            left_power = changed(power, (502, 244, 1028, 264), 1)
+            desktop.form_action(key("F5"))
+            wait_until(list_actions, "Power did not refresh")
+            desktop.still("route-power-refresh", lambda data: has_summary(data) and not left_power(data))
             # Delegated launches must never become entries in native history.
             desktop.act(dict(action="pointer", x=320, y=436), key("Ctrl+["))
             desktop.capture("route-back", lambda frame: not differs(frame))
             desktop.act(key("Ctrl+]"))
             pause(1.3)
-            left_power = changed(power, (502, 230, 1028, 290), 1)
-            desktop.capture("route-forward", lambda frame: differs(frame) and not left_power(frame))
+            desktop.capture("route-forward", lambda frame: has_summary(frame) and not left_power(frame))
             if "compat" in native:
                 # Go back to General, expose the last sidebar row and
                 # select Power directly. The resulting full-settings call
@@ -678,7 +696,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 desktop.still("route-sidebar-end", lambda data: moved(data) and not differs(data))
                 desktop.form_action(click(320, 559))
                 pause(1.3)
-                desktop.still("route-sidebar-power", lambda data: differs(data) and not left_power(data))
+                desktop.still("route-sidebar-power", lambda data: has_summary(data) and not left_power(data))
             desktop.act(click(720, 539))
             received("power")
             desktop.act(click(1020, 186))

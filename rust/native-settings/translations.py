@@ -87,6 +87,12 @@ Change
 Installed
 Ready
 Connected
+Offline
+AC Power
+Power source
+Plugged in
+Battery level
+Status
 Unknown
 Charging
 Discharging
@@ -323,10 +329,16 @@ NATIVE = {
     "%1 of %2 Wh": ("%1 von %2 Wh", "%1 / %2 Wh"),
     "1 cycle": ("1 Zyklus", "1 döngü"),
     "Battery status unavailable": ("Akkustatus nicht verfügbar", "Pil durumu bilinmiyor"),
-    "No battery information reported": ("Keine Akkudaten gemeldet", "Pil bilgisi bildirilmedi"),
     "Not charging": ("Lädt nicht", "Şarj olmuyor"),
     "Open full power settings": ("Alle Energieeinstellungen öffnen", "Tüm güç ayarlarını aç"),
-    "Reading battery information…": ("Akkudaten werden gelesen…", "Pil bilgileri okunuyor…"),
+    "Reading power information…": ("Energiedaten werden gelesen…", "Güç bilgileri okunuyor…"),
+    "Batteries": ("Akkus", "Piller"),
+    "Device battery": ("Geräteakku", "Cihaz pili"),
+    "USB power": ("USB-Stromversorgung", "USB gücü"),
+    "USB-C power": ("USB-C-Stromversorgung", "USB-C gücü"),
+    "USB Power Delivery": ("USB Power Delivery", "USB Power Delivery"),
+    "Wireless charging": ("Kabelloses Laden", "Kablosuz şarj"),
+    "Multiple sources": ("Mehrere Stromquellen", "Birden çok kaynak"),
     "Admin group": ("Administratorgruppe", "Yönetici grubu"),
     "Local": ("Lokal", "Yerel"),
     "Managed": ("Verwaltet", "Yönetilen"),

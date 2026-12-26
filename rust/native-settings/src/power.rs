@@ -1,31 +1,131 @@
-//! Per-battery readings. A missing battery is not evidence of an AC connection.
-use crate::details::{Cell, Row, Source};
+//! A missing battery is not evidence of an AC connection.
+use crate::details::{Cell, Reader, Row, Source, Stat, Summary};
 use finn_system::telemetry::{self, BatteryInfo};
+use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
-    read: crate::details::Reader::Rows(|| {
-        Ok(telemetry::read_batteries()
-            .into_iter()
-            .map(battery)
-            .collect())
-    }),
-    loading: "Reading battery information…",
-    empty: "No battery information reported",
+    read: Reader::Summary(|| read_from(Path::new("/sys/class/power_supply"))),
+    loading: "Reading power information…",
+    // The two summary cards already report both missing readings.
+    empty: "",
     more: "Open full power settings",
 };
 
+fn field(dir: &Path, key: &str) -> Option<String> {
+    fs::read_to_string(dir.join(key))
+        .ok()
+        .map(|s| s.trim().to_owned())
+}
+
+fn adapter(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "Mains" => "AC Power",
+        "USB" | "USB_DCP" | "USB_CDP" | "USB_ACA" => "USB power",
+        "USB_C" => "USB-C power",
+        "USB_PD" | "USB_PD_DRP" => "USB Power Delivery",
+        "Wireless" => "Wireless charging",
+        _ => return None,
+    })
+}
+
+fn read_from(root: &Path) -> (Summary, Vec<Row>) {
+    let (mut packs, mut devices) = (Vec::new(), Vec::new());
+    for b in telemetry::read_batteries_from(root) {
+        let dir = root.join(&b.name);
+        if field(&dir, "present").as_deref() == Some("0") {
+            continue;
+        }
+        if field(&dir, "scope").as_deref() == Some("Device") {
+            let mut row = battery(b);
+            row.title = Cell::Joined("  ·  ", vec!["Device battery".into(), row.title]);
+            devices.push(row);
+        } else {
+            packs.push(b);
+        }
+    }
+    let mut sources = Vec::new();
+    let mut adapters = Vec::new();
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        let Some(kind) = field(&dir, "type").as_deref().and_then(adapter) else {
+            continue;
+        };
+        if field(&dir, "scope").as_deref() == Some("Device")
+            || field(&dir, "present").as_deref() == Some("0")
+        {
+            continue;
+        }
+        let state = match field(&dir, "online").as_deref() {
+            Some("1") => {
+                if !sources.contains(&kind) {
+                    sources.push(kind);
+                }
+                if kind == "AC Power" {
+                    "Plugged in"
+                } else {
+                    "Connected"
+                }
+            }
+            Some("0") => "Offline",
+            _ => "Unknown",
+        };
+        adapters.push((entry.file_name(), kind, state));
+    }
+    adapters.sort_by(|a, b| a.0.cmp(&b.0));
+    let stat = |label, value| Stat {
+        label,
+        value,
+        alert: false,
+    };
+    let summary = if let [b] = packs.as_slice() {
+        let mut level = stat(
+            "Battery level",
+            capacity(b).unwrap_or_else(|| "Unknown".into()),
+        );
+        level.alert = b.status == "Discharging" && matches!(b.capacity_percent, Some(0..=15));
+        [level, stat("Status", status(&b.status))]
+    } else {
+        let source = match sources.as_slice() {
+            [] => "Unknown",
+            [one] => one,
+            _ => "Multiple sources",
+        };
+        let count = if packs.is_empty() {
+            stat("Battery", "Not reported".into())
+        } else {
+            stat("Batteries", packs.len().to_string().into())
+        };
+        [stat("Power source", source.into()), count]
+    };
+    let mut rows: Vec<_> = packs.into_iter().map(battery).collect();
+    rows.extend(adapters.into_iter().map(|(name, kind, state)| Row {
+        title: kind.into(),
+        state: state.into(),
+        detail: name.to_string_lossy().into_owned().into(),
+    }));
+    rows.extend(devices);
+    (summary, rows)
+}
+
+fn capacity(b: &BatteryInfo) -> Option<Cell> {
+    b.capacity_percent
+        .filter(|p| *p <= 100)
+        .map(|p| Cell::Percent(u32::from(p)))
+}
+
+fn status(value: &str) -> Cell {
+    match value {
+        "Charging" => "Charging".into(),
+        "Discharging" => "Discharging".into(),
+        "Full" => "Full".into(),
+        "Not charging" => "Not charging".into(),
+        "Unknown" | "" => "Unknown".into(),
+        _ => value.to_owned().into(),
+    }
+}
+
 fn battery(b: BatteryInfo) -> Row {
     let mut details = Vec::new();
-    if !b.status.is_empty() {
-        details.push(match b.status.as_str() {
-            "Charging" => "Charging".into(),
-            "Discharging" => "Discharging".into(),
-            "Full" => "Full".into(),
-            "Not charging" => "Not charging".into(),
-            "Unknown" => "Unknown".into(),
-            _ => b.status.into(),
-        });
-    }
     if let Some(power) = b.power_now_uw {
         details.push(Cell::Measures("%1 W", vec![power as f64 / 1e6]));
     }
@@ -44,24 +144,247 @@ fn battery(b: BatteryInfo) -> Row {
             Cell::Format("%1 cycles", cycles.to_string())
         });
     }
-    Row {
-        title: b.name.into(),
-        state: b
-            .capacity_percent
-            .filter(|p| *p <= 100)
-            .map(|p| Cell::Percent(u32::from(p)))
-            .unwrap_or_else(|| "".into()),
-        detail: if details.is_empty() {
-            "Battery status unavailable".into()
+    let state = capacity(&b).unwrap_or_else(|| "".into());
+    let mut title = b.name.into();
+    // Leave room on the second line for the energy and cycle counters.
+    if !b.status.is_empty() {
+        let status = status(&b.status);
+        if details.is_empty() {
+            details.push(status);
         } else {
-            Cell::Joined("  ·  ", details)
-        },
+            title = Cell::Joined("  ·  ", vec![title, status]);
+        }
+    }
+    if details.is_empty() {
+        details.push("Battery status unavailable".into());
+    }
+    Row {
+        state,
+        title,
+        detail: Cell::Joined("  ·  ", details),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Language;
+    use finn_native::{
+        window::{Action, Client, Input, NamedKey},
+        Renderer, Theme,
+    };
+
+    fn supply(root: &Path, name: &str, kind: &str, fields: &[(&str, &str)]) {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("type"), format!("{kind}\n")).unwrap();
+        for (key, value) in fields {
+            fs::write(dir.join(key), format!("{value}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn adapter_summary_requires_known_online_system_inputs() {
+        let root = std::env::temp_dir().join(format!("settings-adapters-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let (summary, rows) = read_from(&root);
+        assert!(rows.is_empty());
+        assert_eq!(summary[0].value, "Unknown".into());
+        assert_eq!(summary[1].value, "Not reported".into());
+        supply(&root, "AC0", "Mains", &[]);
+        supply(&root, "AC1", "Mains", &[("present", "0"), ("online", "1")]);
+        supply(
+            &root,
+            "BAT0",
+            "Battery",
+            &[("capacity", "100"), ("present", "0")],
+        );
+        supply(
+            &root,
+            "hid",
+            "Battery",
+            &[("scope", "Device"), ("capacity", "80")],
+        );
+        supply(
+            &root,
+            "inductive",
+            "Wireless",
+            &[("scope", "Device"), ("online", "1")],
+        );
+        supply(&root, "test", "Other", &[("online", "1")]);
+        for (input, expected, state) in [
+            ("", "Unknown", "Unknown"),
+            ("0", "Unknown", "Offline"),
+            ("yes", "Unknown", "Unknown"),
+            ("1", "AC Power", "Plugged in"),
+        ] {
+            if !input.is_empty() {
+                fs::write(root.join("AC0/online"), input).unwrap();
+            }
+            let (summary, rows) = read_from(&root);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(summary[0].value, expected.into());
+            assert_eq!(summary[1].value, "Not reported".into());
+            assert_eq!(rows[0].english().state, state);
+            assert_eq!(
+                rows[1].visible(Language::German).title,
+                "Geräteakku  ·  hid"
+            );
+        }
+        supply(&root, "C0", "USB_PD", &[("online", "1")]);
+        assert_eq!(read_from(&root).0[0].value, "Multiple sources".into());
+        fs::write(root.join("AC0/online"), "0").unwrap();
+        assert_eq!(read_from(&root).0[0].value, "USB Power Delivery".into());
+        supply(&root, "BAT1", "Battery", &[("capacity", "10")]);
+        supply(&root, "BAT2", "Battery", &[("capacity", "90")]);
+        let (summary, rows) = read_from(&root);
+        assert_eq!(summary[1].label, "Batteries");
+        assert_eq!(summary[1].value.render(Language::English), "2");
+        assert_eq!(rows[0].english().state, "10%");
+        assert_eq!(rows[1].english().state, "90%");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn summary_highlights_only_reported_low_discharging_levels() {
+        let root = std::env::temp_dir().join(format!("settings-levels-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        supply(&root, "BAT0", "Battery", &[]);
+        for (level, state, value, alert) in [
+            ("", "", "Unknown", false),
+            ("101", "Discharging", "Unknown", false),
+            ("16", "Discharging", "16%", false),
+            ("15", "Discharging", "15%", true),
+            ("0", "Discharging", "0%", true),
+            ("0", "Charging", "0%", false),
+        ] {
+            fs::write(root.join("BAT0/status"), state).unwrap();
+            fs::write(root.join("BAT0/capacity"), level).unwrap();
+            let ([level, status], _) = read_from(&root);
+            assert_eq!(level.value.render(Language::English), value);
+            assert_eq!(level.alert, alert);
+            assert_eq!(
+                status.value.render(Language::English),
+                if state.is_empty() { "Unknown" } else { state }
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn panel_root() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("settings-power-panel-{}", std::process::id()))
+    }
+
+    #[test]
+    fn panel_pages_and_refresh_replace_summary_and_rows_together() {
+        let root = panel_root();
+        fs::create_dir(&root).unwrap();
+        supply(
+            &root,
+            "BAT0",
+            "Battery",
+            &[
+                ("status", "Discharging"),
+                ("capacity", "14"),
+                ("power_now", "6800000"),
+                ("energy_now", "6160000"),
+                ("energy_full", "44000000"),
+                ("cycle_count", "128"),
+            ],
+        );
+        supply(&root, "AC0", "Mains", &[("online", "0")]);
+        supply(&root, "C0", "USB_C", &[("online", "0")]);
+        let mut app = crate::Settings::new();
+        app.lists[crate::POWER] = Some(crate::details::List::new(Source {
+            read: Reader::Summary(|| read_from(&panel_root())),
+            ..SOURCE
+        }));
+        app.open(crate::POWER);
+        let mut renderer = Renderer::new().unwrap();
+        let captures = std::env::var_os("FINN_TEST_POWER_CAPTURES").map(std::path::PathBuf::from);
+        if let Some(path) = &captures {
+            fs::create_dir(path).unwrap();
+        }
+        let mut first = Vec::new();
+        for stage in ["low", "next", "previous", "charging"] {
+            let list = app.list().unwrap();
+            match stage {
+                "next" => list.key(NamedKey::PageDown),
+                "previous" => list.key(NamedKey::PageUp),
+                _ => {
+                    if stage == "charging" {
+                        fs::write(root.join("BAT0/status"), "Charging").unwrap();
+                        fs::write(root.join("AC0/online"), "1").unwrap();
+                        list.key(NamedKey::PageDown);
+                        list.key(NamedKey::F5);
+                    }
+                    let start = std::time::Instant::now();
+                    while !list.poll() {
+                        assert!(start.elapsed().as_secs() < 10);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            }
+            for (width, left, scale, dark, lang) in [
+                (360, 0., 1, false, Language::German),
+                (800, 250., 2, true, Language::Turkish),
+            ] {
+                // The capture run exercises every 2× frame. One large
+                // frame suffices for the routine layout and target checks.
+                if scale == 2 && captures.is_none() && stage != "low" {
+                    continue;
+                }
+                app.labels = lang;
+                let mut i = Input::default();
+                let mut f = renderer
+                    .frame(
+                        width * scale,
+                        480 * scale,
+                        scale as f32,
+                        Theme {
+                            dark,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                app.paint(&mut f, &mut i, width as f32, 480.);
+                let col = (width as f32 - left) / 3.;
+                assert_eq!(
+                    i.hit(left + col * 0.5, 327.) != Action::None,
+                    stage == "next"
+                );
+                assert_eq!(
+                    i.hit(left + col * 1.5, 327.) != Action::None,
+                    stage != "next"
+                );
+                assert_eq!(
+                    i.hit(left + col * 2.5, 327.),
+                    Action::Control(crate::details::REFRESH)
+                );
+                assert_eq!(i.hit(left + 40., 90.), Action::None);
+                if width == 360 {
+                    let pixels = f.pixels.data();
+                    let cards = 64 * 360 * 4..174 * 360 * 4;
+                    let rows = 180 * 360 * 4..294 * 360 * 4;
+                    if stage == "low" {
+                        first = pixels.to_vec();
+                    }
+                    assert_eq!(first[cards.clone()] == pixels[cards], stage != "charging");
+                    assert_eq!(
+                        first[rows.clone()] == pixels[rows],
+                        matches!(stage, "low" | "previous")
+                    );
+                }
+                if let Some(path) = &captures {
+                    f.pixels
+                        .save_png(path.join(format!("{stage}-{width}.png")))
+                        .unwrap();
+                }
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn power_capacity_energy_and_cycles_are_independent() {
         let mut data = BatteryInfo {
@@ -80,17 +403,26 @@ mod tests {
         data.cycle_count = Some(1);
         let row = battery(data.clone());
         assert!(row.english().state.is_empty());
+        assert_eq!(row.english().title, "BAT0  ·  Charging");
         assert_eq!(
             row.english().detail,
-            "Charging  ·  6.8 W  ·  21.5 of 44.0 Wh  ·  1 cycle"
+            "6.8 W  ·  21.5 of 44.0 Wh  ·  1 cycle"
+        );
+        assert_eq!(
+            row.visible(crate::i18n::Language::German).title,
+            "BAT0  ·  Wird geladen"
+        );
+        assert_eq!(
+            row.visible(crate::i18n::Language::Turkish).title,
+            "BAT0  ·  Şarj oluyor"
         );
         assert_eq!(
             row.visible(crate::i18n::Language::German).detail,
-            "Wird geladen  ·  6,8 W  ·  21,5 von 44,0 Wh  ·  1 Zyklus"
+            "6,8 W  ·  21,5 von 44,0 Wh  ·  1 Zyklus"
         );
         assert_eq!(
             row.visible(crate::i18n::Language::Turkish).detail,
-            "Şarj oluyor  ·  6,8 W  ·  21,5 / 44,0 Wh  ·  1 döngü"
+            "6,8 W  ·  21,5 / 44,0 Wh  ·  1 döngü"
         );
         data.energy_full_uwh = Some(0);
         assert!(!battery(data).english().detail.contains("Wh"));
