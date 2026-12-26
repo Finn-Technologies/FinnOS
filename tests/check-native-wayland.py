@@ -1131,14 +1131,15 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             general = desktop.still("route-general", changed(bluetooth, heading, 1))
             left_general = changed(general, heading, 1)
 
-            def list_actions():
+            def list_actions(shift=0):
                 # Check just the controls, without retaining any local user data.
                 data = desktop.screenshot()
                 if not left_general(data):
                     return False
                 with Image.open(io.BytesIO(data)) as image:
                     frame = image.convert("L")
-                for rect in ((899, 483, 980, 504), (680, 528, 850, 550)):
+                for rect in ((899, 483 + shift, 980, 504 + shift),
+                             (680, 528 + shift, 850, 550 + shift)):
                     low, high = frame.crop(rect).getextrema()
                     if high - low < 85:
                         return False
@@ -1152,13 +1153,17 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 else:
                     desktop.act(click(650, y))
                     if page in ("users", "language", "compat", "deepsystem") and page in native:
-                        wait_until(list_actions, f"{page} did not finish loading")
+                        # The integrated Users page reserves one extra header
+                        # for Accounts and its filter. The pinned SDK still
+                        # uses the short list and delegates Compatibility.
+                        shift = 44 if page == "users" and "compat" in native else 0
+                        wait_until(lambda: list_actions(shift), f"{page} did not finish loading")
                         desktop.act(key("F5"))
                         pause(0.4)
-                        wait_until(list_actions, f"{page} did not refresh")
+                        wait_until(lambda: list_actions(shift), f"{page} did not refresh")
                         if page == "deepsystem":
                             desktop.capture("route-assistant", left_general)
-                        desktop.act(click(720, 539))
+                        desktop.act(click(720, 539 + shift))
                 received(page)
                 pause(1.3)
                 if page in ("mouse", "users", "language", "compat", "deepsystem") and page in native:

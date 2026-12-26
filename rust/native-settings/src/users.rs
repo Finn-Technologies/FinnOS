@@ -1,6 +1,8 @@
 //! Public account information only. Management stays in the installed app.
 #[cfg(feature = "sdk-preferences")]
 pub mod avatar;
+#[cfg(feature = "sdk-preferences")]
+pub mod directory;
 use crate::details::{Cell, Row, Source, Visible};
 use finn_native::{tokens::*, Area, Frame};
 use finn_system::accounts::{
@@ -10,7 +12,7 @@ use finn_system::accounts::{
 use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
-    read: crate::details::Reader::Rows(|| {
+    read: crate::details::Reader::Accounts(|| {
         let passwd = fs::read_to_string(DEFAULT_PASSWD_PATH)
             .map_err(|_| "Could not read the account list")?;
         let groups = fs::read_to_string(DEFAULT_GROUP_PATH).ok();

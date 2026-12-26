@@ -162,6 +162,9 @@ Sound
 Language & Keyboard
 Mouse & Touchpad
 Users
+Accounts
+Filter accounts
+No other accounts yet
 FinnIntelligence
 Power
 Compatibility

@@ -444,30 +444,7 @@ impl Frame<'_> {
             _ => None,
         };
         if let Some(token) = mask {
-            let scale = self.scale * factor;
-            let mut glyph = Pixmap::new(
-                (size.width() * scale).ceil() as u32,
-                (size.height() * scale).ceil() as u32,
-            )
-            .unwrap();
-            resvg::render(
-                tree,
-                Transform::from_scale(scale, scale),
-                &mut glyph.as_mut(),
-            );
-            let ink = self.theme.color(token).to_color_u8();
-            for px in glyph.pixels_mut() {
-                *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), px.alpha())
-                    .premultiply();
-            }
-            self.pixels.draw_pixmap(
-                (x * self.scale).round() as i32,
-                (y * self.scale).round() as i32,
-                glyph.as_ref(),
-                &PixmapPaint::default(),
-                Transform::identity(),
-                None,
-            );
+            self.monochrome_icon(name, x, y, size.width() * factor, token);
             return;
         }
         let flip = name == "Volume3";
@@ -476,6 +453,41 @@ impl Frame<'_> {
             .post_translate(x, if flip { y + h } else { y })
             .post_scale(self.scale, self.scale);
         resvg::render(tree, t, &mut self.pixels.as_mut());
+    }
+    /// Tint the original SVG alpha mask at a logical width, preserving its
+    /// proportions. The destination bounds also limit temporary storage.
+    pub fn monochrome_icon(&mut self, name: &str, x: f32, y: f32, width: f32, token: Pair) {
+        let Some(tree) = self.renderer.icons.get(name) else {
+            return;
+        };
+        let size = tree.size();
+        let scale = self.scale * (width / size.width());
+        let w = (size.width() * scale).ceil() as u32;
+        let h = (size.height() * scale).ceil() as u32;
+        if w > self.pixels.width() || h > self.pixels.height() || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let Some(mut glyph) = Pixmap::new(w, h) else {
+            return;
+        };
+        resvg::render(
+            tree,
+            Transform::from_scale(scale, scale),
+            &mut glyph.as_mut(),
+        );
+        let ink = self.theme.color(token).to_color_u8();
+        for px in glyph.pixels_mut() {
+            let alpha = ((u16::from(ink.alpha()) * u16::from(px.alpha()) + 127) / 255) as u8;
+            *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), alpha).premultiply();
+        }
+        self.pixels.draw_pixmap(
+            (x * self.scale).round() as i32,
+            (y * self.scale).round() as i32,
+            glyph.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
     pub fn measure(&self, text: &str, size: f32) -> f32 {
         font::shape(&self.renderer.face, text).width(size)
@@ -572,6 +584,34 @@ pub mod window;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tinted_symbols_follow_the_requested_width_scale_and_opacity() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.5, 2.] {
+            let mut frame = renderer.frame(64, 64, scale, Theme::default()).unwrap();
+            let ink = Pair(0x80FF0000, 0x8000FF00);
+            for width in [0., -5., f32::NAN, f32::MAX] {
+                frame.monochrome_icon("Search2", 4., 4., width, ink);
+            }
+            frame.monochrome_icon("Unknown", 4., 4., 15., ink);
+            assert!(frame.pixels.data().iter().all(|&v| v == 0));
+            frame.monochrome_icon("Search2", 4., 4., 15., ink);
+            let mut covered = 0;
+            for (n, pixel) in frame.pixels.pixels().iter().enumerate() {
+                if pixel.alpha() == 0 {
+                    continue;
+                }
+                covered += 1;
+                let bounds = (4. * scale) as usize..(19. * scale).ceil() as usize;
+                assert!(bounds.contains(&(n % 64)) && bounds.contains(&(n / 64)));
+                assert!(pixel.alpha() <= 128);
+                assert_eq!(pixel.red(), pixel.alpha());
+                assert_eq!((pixel.green(), pixel.blue()), (0, 0));
+            }
+            assert!(covered > 20);
+        }
+    }
+
     #[test]
     fn gradients_respect_the_start_position_radius_and_scale() {
         let mut renderer = Renderer::new().unwrap();

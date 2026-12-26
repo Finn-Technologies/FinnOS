@@ -120,6 +120,7 @@ pub type Links = Result<Vec<(Row, Query)>, &'static str>;
 #[derive(Clone)]
 pub enum Reader {
     Rows(fn() -> Snapshot),
+    Accounts(fn() -> Snapshot),
     Summary(fn() -> (Summary, Vec<Row>)),
     Radio(Kind),
     #[cfg(feature = "sdk-preferences")]
@@ -143,6 +144,8 @@ pub struct Source {
 }
 
 pub struct List {
+    #[cfg(feature = "sdk-preferences")]
+    directory: Option<Box<crate::users::directory::Directory>>,
     source: Source,
     data: Option<Snapshot>,
     summary: Option<Summary>,
@@ -234,6 +237,8 @@ impl List {
 
     pub fn new(source: Source) -> Self {
         Self {
+            #[cfg(feature = "sdk-preferences")]
+            directory: matches!(source.read, Reader::Accounts(_)).then(Box::default),
             source,
             data: None,
             summary: None,
@@ -310,7 +315,7 @@ impl List {
                 })
             };
             let result = match read {
-                Reader::Rows(rows) => snapshot(rows()),
+                Reader::Rows(rows) | Reader::Accounts(rows) => snapshot(rows()),
                 Reader::Summary(read) => {
                     let (summary, rows) = read();
                     ResultSet::Summary(summary, rows)
@@ -350,6 +355,15 @@ impl List {
             Err(TryRecvError::Empty) => return false,
             Err(_) => Err("Could not finish reading this list"),
         });
+        #[cfg(feature = "sdk-preferences")]
+        if let Some(directory) = &mut self.directory {
+            directory.refresh(
+                self.data
+                    .as_ref()
+                    .and_then(|r| r.as_deref().ok())
+                    .unwrap_or_default(),
+            );
+        }
         if let (Some(address), Some(Ok(rows))) = (&self.restore_device, &self.data) {
             // A changed connection or adapter may move to another page.
             if let Some(index) = rows.iter().position(|row| {
@@ -373,7 +387,18 @@ impl List {
 
     fn account_palette(&self) -> bool {
         cfg!(feature = "sdk-preferences")
+            && matches!(self.source.read, Reader::Accounts(_))
             && matches!(&self.data, Some(Ok(rows)) if rows.first().is_some_and(|row| row.state == Cell::CurrentUser))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn edit_accounts(&mut self, edit: impl FnOnce(&mut crate::search::Search)) -> bool {
+        let (Some(directory), Some(Ok(rows)), None) =
+            (&mut self.directory, &self.data, &self.pending)
+        else {
+            return false;
+        };
+        directory.edit(rows, &mut self.offset, edit)
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -405,7 +430,13 @@ impl List {
     }
 
     fn has_next(&self) -> bool {
-        matches!(&self.data, Some(Ok(rows)) if self.offset + self.page_size() < rows.len())
+        let Some(Ok(rows)) = &self.data else {
+            return false;
+        };
+        let count = rows.len();
+        #[cfg(feature = "sdk-preferences")]
+        let count = self.directory.as_ref().map_or(count, |d| d.count(rows));
+        self.offset + self.page_size() < count
     }
 
     fn device_action<'a>(&self, row: &'a Row) -> Option<(&'a str, usize, &'static str)> {
@@ -545,6 +576,20 @@ impl List {
             None => self.source.loading,
             Some(Err(message)) => message,
             Some(Ok(rows)) if rows.is_empty() => self.source.empty,
+            #[cfg(feature = "sdk-preferences")]
+            Some(Ok(rows)) if self.directory.is_some() => {
+                if let Some(directory) = &self.directory {
+                    directory.paint(
+                        f,
+                        i,
+                        (rows, self.offset..self.offset + self.page_size()),
+                        Area(x, top, w, 278.),
+                        busy,
+                        labels,
+                    );
+                }
+                ""
+            }
             Some(Ok(rows)) => {
                 for (n, row) in rows
                     .iter()
@@ -552,15 +597,7 @@ impl List {
                     .take(self.page_size())
                     .enumerate()
                 {
-                    #[cfg(feature = "sdk-preferences")]
-                    if self.avatar_visible() && n == 0 {
-                        f.card(Area(x, top, w, 114.), false);
-                        draw(f, &row.visible(labels), Area(x, top, w, 54.));
-                        crate::users::avatar::paint(f, i, Area(x, top + 54., w, 60.), busy, labels);
-                        continue;
-                    }
-                    let slot = n + usize::from(self.offset == 0 && self.account_palette());
-                    let y = top + 60. * slot as f32;
+                    let y = top + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
                     #[cfg(feature = "sdk-preferences")]
@@ -733,6 +770,14 @@ impl List {
         if let Some(warning) = self.warning {
             f.label(labels.text(warning), x + 4., 414., LABEL, w - 8., DANGER);
         }
+        // Leave room for the account count and optional filter above the list.
+        let actions = if cfg!(feature = "sdk-preferences")
+            && matches!(self.source.read, Reader::Accounts(_))
+        {
+            354.
+        } else {
+            310.
+        };
         let cell = (w - 12.) / 3.;
         for (index, (id, label, enabled)) in [
             (PREVIOUS, "Previous", self.offset > 0),
@@ -745,7 +790,7 @@ impl List {
             if enabled && !busy {
                 i.button(
                     f,
-                    Area(x + index as f32 * (cell + 6.), 310., cell, 34.),
+                    Area(x + index as f32 * (cell + 6.), actions, cell, 34.),
                     id,
                     labels.text(label),
                     false,
@@ -763,7 +808,7 @@ impl List {
             if extra.is_some() && f.measure(more, BODY) > width - SP_6 {
                 more = labels.text("Open Settings");
             }
-            i.button(f, Area(x, 355., width, 36.), MORE, more, false);
+            i.button(f, Area(x, actions + 45., width, 36.), MORE, more, false);
             if let Some((id, label)) = extra {
                 let area = Area(x + width + SP_2, 355., 136., 36.);
                 let enabled = id != BLUETOOTH_SCAN || scan;
@@ -841,7 +886,7 @@ mod tests {
                     assert_eq!(next.hit(x, center), Action::None);
                     assert_eq!(pending.hit(x, center), Action::None);
                 }
-                assert_eq!(active.hit(width - 50., 326.), Action::Control(REFRESH));
+                assert_eq!(active.hit(width - 50., 370.), Action::Control(REFRESH));
                 list.activate(NEXT);
                 assert_eq!(list.offset, 6);
                 list.key(NamedKey::PageUp);

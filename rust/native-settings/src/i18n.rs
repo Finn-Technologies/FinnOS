@@ -156,7 +156,7 @@ impl Language {
             ],
             "about" => &["Storage", "Memory", "About this device"],
             "power" => &["Battery"],
-            "users" => &["Avatar color"],
+            "users" => &["Avatar color", "Accounts", "Filter accounts"],
             #[cfg(feature = "sdk-preferences")]
             "network" => &[
                 "Network Details",

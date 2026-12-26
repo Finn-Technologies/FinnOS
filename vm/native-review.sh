@@ -238,6 +238,12 @@ helpers. Captures named `fixture-*` are not measurements of real devices.
 This build enables the integrated SDK preferences. The routing check also
 exercises Mouse & Touchpad saves and retries after a conflicting edit.
 It checks the Users controls without saving the account list.
+On a separate test installation with six or more visible accounts,
+open General → Users. Filter by part of a name or username. Check that
+the signed-in card remains on page one, the count excludes it and the
+other rows follow the filter. Check Page Down and Page Up, clearing,
+Escape and F5. With five or fewer accounts the field and its query
+should disappear. Keep real account lists out of test captures.
 Compatibility uses a separate private socket to check session flags,
 paging and executable discovery when the broker lacks that command.
 The FinnIntelligence check returns to General after the full-page handoff.

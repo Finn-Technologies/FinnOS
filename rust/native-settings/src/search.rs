@@ -10,6 +10,13 @@ use std::ops::Range;
 pub const CLEAR: usize = super::MENU + 1;
 pub(crate) const LIMIT: usize = 128;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Decoration {
+    Text,
+    Search,
+    Filter,
+}
+
 #[cfg(feature = "sdk-preferences")]
 pub fn edits_text(key: &Key) -> bool {
     matches!(
@@ -297,29 +304,87 @@ impl Search {
         f: &mut Frame,
         i: &mut Input,
         field: Area,
-        (id, clear_id): (usize, usize),
+        ids: (usize, usize),
         hint: &str,
         find: bool,
+    ) {
+        self.draw_field(
+            f,
+            i,
+            field,
+            ids,
+            hint,
+            if find {
+                Decoration::Search
+            } else {
+                Decoration::Text
+            },
+        );
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn filter(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        field: Area,
+        ids: (usize, usize),
+        hint: &str,
+    ) {
+        self.draw_field(f, i, field, ids, hint, Decoration::Filter);
+    }
+
+    fn draw_field(
+        &self,
+        f: &mut Frame,
+        i: &mut Input,
+        field: Area,
+        (id, clear_id): (usize, usize),
+        hint: &str,
+        decoration: Decoration,
     ) {
         let Area(left, top, width, height) = field;
         let center = top + height * 0.5;
         let focused = i.focus == Action::Control(id);
+        // Match the compact FinnSearchField with glassStyle disabled.
+        let inline = decoration == Decoration::Filter;
+        let size = if inline { LABEL_SM } else { LABEL };
         f.rect(
             field,
-            R_PILL,
-            WINDOW_GLAZE,
+            if inline { R_MD } else { R_PILL },
+            if inline { SURFACE_INPUT } else { WINDOW_GLAZE },
             Some(if focused {
                 f.theme.focus()
+            } else if inline {
+                if i.hover == Action::Control(id) {
+                    HAIR
+                } else {
+                    HAIR_SOFT
+                }
             } else {
                 WINDOW_DIVIDER
             }),
         );
         #[cfg(not(feature = "sdk-preferences"))]
         i.register(field, Action::Control(id));
-        if find {
-            f.icon("Search2", left + 5., center - 10.);
-        }
-        let x = left + if find { 35. } else { SP_3 };
+        let x = match decoration {
+            Decoration::Text => left + SP_3,
+            Decoration::Search => {
+                f.icon("Search2", left + 5., center - 10.);
+                left + 35.
+            }
+            Decoration::Filter => {
+                #[cfg(feature = "sdk-preferences")]
+                f.monochrome_icon(
+                    "Search2",
+                    left + 10.,
+                    center - 7.5,
+                    15.,
+                    if focused { INK } else { MUTE },
+                );
+                left + 32.
+            }
+        };
         #[cfg(feature = "sdk-preferences")]
         let draft = i.preedit(id).and_then(|value| self.preview(value));
         #[cfg(feature = "sdk-preferences")]
@@ -330,10 +395,17 @@ impl Search {
             #[cfg(feature = "sdk-preferences")]
             {
                 display.scroll.set(0.);
-                i.register_editor(field, id, TextLine::new(f, x, LABEL, "", 0..0), false);
+                i.register_editor(field, id, TextLine::new(f, x, size, "", 0..0), false);
                 i.text_cursor(id, Area(x - 2., center - 9., 1., 18.));
             }
-            f.label(hint, x, center, LABEL, left + width - x - 8., WINDOW_HINT);
+            f.label(
+                hint,
+                x,
+                center,
+                size,
+                left + width - x - 8.,
+                if inline { MUTE } else { WINDOW_HINT },
+            );
         } else {
             let clear = Area(field.0 + width - 28., center - 12., 24., 24.);
             let available = (clear.0 - x - SP_1).max(0.);
@@ -341,7 +413,7 @@ impl Search {
             let visible = display.visible(f, available);
             #[cfg(feature = "sdk-preferences")]
             let (line, caret, selection, show_caret) = {
-                let mut line = TextLine::new(f, x, LABEL, &display.text, 0..display.text.len());
+                let mut line = TextLine::new(f, x, size, &display.text, 0..display.text.len());
                 display
                     .scroll
                     .set(line.follow(display.caret, available, display.scroll.get()));
@@ -391,7 +463,13 @@ impl Search {
             }
             #[cfg(feature = "sdk-preferences")]
             {
-                line.paint(f, &display.text, center, LABEL, WINDOW_INK);
+                line.paint(
+                    f,
+                    &display.text,
+                    center,
+                    size,
+                    if inline { INK } else { WINDOW_INK },
+                );
                 i.register_editor(field, id, line, !self.range().is_empty());
             }
             #[cfg(not(feature = "sdk-preferences"))]
@@ -412,7 +490,12 @@ impl Search {
                     i.highlight(action).unwrap_or(WINDOW_SELECTION),
                     (i.focus == action).then_some(f.theme.focus()),
                 );
-                f.icon("X", clear.0 + 2., clear.1 + 2.);
+                if inline {
+                    #[cfg(feature = "sdk-preferences")]
+                    f.monochrome_icon("X", clear.0 + 6.5, center - 5.5, 11., MUTE);
+                } else {
+                    f.icon("X", clear.0 + 2., clear.1 + 2.);
+                }
             }
             if focused && show_caret && display.range().is_empty() {
                 f.rect(Area(caret, center - 9., 1., 18.), 0., f.theme.focus(), None);

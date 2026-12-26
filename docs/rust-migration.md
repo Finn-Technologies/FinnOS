@@ -1747,6 +1747,36 @@ from their displayed names.
 The review client never reads password state or other users' home
 directories. Account changes and effective permissions stay in full Settings.
 
+The integrated Users page groups the other accounts and reports their
+total independently of the current filter. With more than five visible
+accounts including the signed-in user, **Filter accounts** searches the
+display name and login. It trims the query and ignores case. Labels such
+as Local and Primary do not participate. Editing the filter returns to
+page one and preserves the signed-in card. Clear or press Escape in the
+field to reset it. Page Up and Page Down navigate the results. F5 applies
+the query to the new list. If the field disappears the query clears too.
+The pinned SDK retains the original paged list.
+
+For the reference, Qt 6.8.2 loaded the existing AccountsPage on Linux
+with a synthetic controller. Both x86_64 and emulated ARM64 returned the
+expected names for accented text, a login, a shared surname, a Japanese
+character and a missing name. The same eight sample identities went
+through the Rust account parser in separate test builds, substituting
+only the data reader. On private Sway seats the visible result rows
+matched the corresponding unfiltered rows after typing, pasting and
+paging. Refresh exercised lists of one, five, six and eight accounts.
+All 35 English, German and Turkish captures matched between targets,
+including the localized edit menu and the single-account empty state.
+The release builds also passed the broker and avatar checks below.
+
+The account filter uses FinnSearchField's compact size, input surface
+and tinted icons. Comparing aligned interiors of the unfocused light
+fields to Qt at 1×, at 360 and 550 logical pixels of content width, the
+mean absolute difference per RGB channel fell from 17–26 to 5–9 levels.
+The sampled input background matched on both targets. These comparisons
+cover the field only. The native page uses initials for the other users
+and retains its paged layout and handoff to full Settings.
+
 With the integrated SDK the signed-in account shows **Avatar color**.
 Click a swatch to save immediately. Left, Right, Home and End preview
 the name without saving. Space or Enter applies the focused choice.

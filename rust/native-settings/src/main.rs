@@ -364,7 +364,7 @@ impl Settings {
                 #[cfg(not(feature = "sdk-preferences"))]
                 "general" => "hostname device",
                 "power" => "battery charging energy",
-                "users" => "accounts profile avatar avatarcolor avatarcolour",
+                "users" => "accounts profile avatar avatarcolor avatarcolour filteraccounts username",
                 "deepsystem" => "assistant profile models ondevice providers api apiproviders",
                 "compat" => "runtime windows linux android wine flatpak macos darwin openharmony appimage xwayland",
                 "language" => "layout region locale variant",
@@ -383,6 +383,13 @@ impl Settings {
             return Some(&mut panel.list);
         }
         self.lists[self.page].as_mut()
+    }
+    #[cfg(feature = "sdk-preferences")]
+    fn edit_accounts(&mut self, edit: impl FnOnce(&mut search::Search)) -> bool {
+        self.page == USERS
+            && !self.menu
+            && self.pending.is_none()
+            && self.list().is_some_and(|list| list.edit_accounts(edit))
     }
     fn open(&mut self, page: usize) {
         self.appearance_focus = None;
@@ -620,6 +627,8 @@ impl Client for Settings {
     fn select_text(&mut self, control: usize, selection: window::TextSelection) {
         if control == SEARCH {
             self.search.select(selection);
+        } else if control == users::directory::FILTER {
+            self.edit_accounts(|field| field.select(selection));
         } else if let Some(editor) = &mut self.form {
             self.menu = false;
             editor.select_text(control, selection);
@@ -644,6 +653,8 @@ impl Client for Settings {
     fn paste(&mut self, control: usize, text: &str) {
         if control == SEARCH {
             self.search.paste(text);
+        } else if control == users::directory::FILTER {
+            self.edit_accounts(|field| field.paste(text));
         } else if let Some(editor) = self
             .form
             .as_mut()
@@ -1194,6 +1205,10 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == USERS && self.pending.is_none() && !self.menu {
+            if id == users::directory::CLEAR && self.edit_accounts(search::Search::clear) {
+                i.focus = Action::Control(users::directory::FILTER);
+                return;
+            }
             if let Some(avatar) = users::avatar::choice(id) {
                 if self.list().is_some_and(|list| list.avatar_visible()) {
                     self.appearance_focus = (i.focus == Action::Control(id)).then_some(id);
@@ -1397,6 +1412,10 @@ impl Client for Settings {
             && !(i.shortcut && matches!(key,Key::Character(s) if s.eq_ignore_ascii_case("f")))
         {
             if let Action::Control(id) = i.focus {
+                if id == users::directory::FILTER && self.edit_accounts(|field| field.edit(key, i))
+                {
+                    return;
+                }
                 if let Some(field) = self.network.as_mut().and_then(|panel| panel.field(id)) {
                     field.edit(key, i);
                     return;
@@ -1526,6 +1545,11 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if self.page == USERS && !self.menu && self.pending.is_none() && !i.shortcut {
             if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+                if id == users::directory::FILTER && *k == NamedKey::Escape {
+                    self.edit_accounts(search::Search::clear);
+                    i.focus = Action::None;
+                    return;
+                }
                 if users::avatar::navigate(*k, i) {
                     return;
                 }
