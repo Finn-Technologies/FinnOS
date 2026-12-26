@@ -1,10 +1,11 @@
 //! NetworkManager adapters and cached observations. Only an explicit Scan
 //! asks a specific adapter to refresh. Never request credentials.
 use crate::{
-    details::{Cell, Reader, Row, Snapshot, Source},
+    details::{Cell, Reader, Row, Snapshot, Source, Visible},
     probe,
     radio::{Kind, Power, Reading, Scan},
 };
+use finn_native::{tokens::*, Area, Frame};
 use std::{collections::BTreeMap, process::Command, time::Duration};
 
 pub const SOURCE: Source = Source {
@@ -49,10 +50,16 @@ fn adapters(text: &str) -> Snapshot {
     Ok(rows)
 }
 
-fn networks(text: &str) -> Snapshot {
+struct Networks {
+    rows: Vec<Row>,
+    current: Option<String>,
+}
+
+fn networks(text: &str) -> Result<Networks, &'static str> {
     // Several access points can advertise one name. Prefer the active one
     // over stronger neighbours but keep different security modes separate.
     let mut seen = BTreeMap::new();
+    let mut in_use = 0;
     for line in text.lines().filter(|s| !s.is_empty()) {
         let [marker, name, strength, security] = fields(line)?;
         let active = match marker.as_str() {
@@ -65,6 +72,9 @@ fn networks(text: &str) -> Snapshot {
             .ok()
             .filter(|s| *s <= 100)
             .ok_or(INVALID)?;
+        // Count before collapsing repeaters or dropping hidden names.
+        // An additional, unnamed connection still makes the summary ambiguous.
+        in_use += usize::from(active);
         if !name.is_empty() {
             let value = seen.entry((name, security)).or_insert((active, signal));
             *value = (*value).max((active, signal));
@@ -72,27 +82,72 @@ fn networks(text: &str) -> Snapshot {
     }
     let mut items: Vec<_> = seen.into_iter().collect();
     items.sort_by_key(|(_, state)| std::cmp::Reverse(*state));
-    Ok(items
+    let current = match items.first() {
+        Some(((ssid, _), (true, _))) if in_use == 1 => Some(ssid.clone()),
+        _ => None,
+    };
+    let rows = items
         .into_iter()
         .map(|((title, security), (active, signal))| {
             let status = if active { "Connected" } else { "Cached" };
             Row {
                 title: title.into(),
-                state: Cell::Format("%1% signal", signal.to_string()),
+                state: status.into(),
                 detail: Cell::Joined(
                     "  ·  ",
                     vec![
-                        status.into(),
                         if security.is_empty() || security == "--" {
                             "No security reported".into()
                         } else {
                             security.into()
                         },
+                        Cell::Format("%1% signal", signal.to_string()),
                     ],
                 ),
             }
         })
-        .collect())
+        .collect();
+    Ok(Networks { rows, current })
+}
+
+fn append_networks(rows: &mut Vec<Row>, networks: Networks) {
+    // The profile name on the adapter need not match its broadcast SSID.
+    // Only replace the radio subtitle when both reads agree on a single link.
+    if rows
+        .first()
+        .is_some_and(|row| row.title == Cell::Label("Wi-Fi"))
+        && rows
+            .iter()
+            .filter(|row| row.state == Cell::Label("connected"))
+            .count()
+            == 1
+    {
+        if let Some(ssid) = networks.current {
+            rows[0].detail = ssid.into();
+        }
+    }
+    rows.extend(networks.rows);
+}
+
+pub fn paint_connected(f: &mut Frame, row: &Visible, Area(x, y, w, h): Area) {
+    // Match the account page's read-only badge. It has no input target.
+    let text = f.measure(&row.state, LABEL).ceil().min(w * 0.42);
+    let width = w - text - 48.;
+    // A long security description can use the full second line on phones.
+    let compact = f.measure(&row.detail, LABEL).ceil() > width;
+    let center = y + if compact { 15. } else { h * 0.5 };
+    let badge = Area(x + w - text - 28., center - 11., text + 16., 22.);
+    f.label(&row.title, x + 10., y + 15., BODY, width, WINDOW_INK);
+    f.label(
+        &row.detail,
+        x + 10.,
+        y + 38.,
+        LABEL,
+        if compact { w - 20. } else { width },
+        WINDOW_HINT,
+    );
+    f.rect(badge, R_PILL, WINDOW_SELECTION, None);
+    f.label(&row.state, badge.0 + 8., center, LABEL, text, WINDOW_INK);
 }
 
 fn nm(args: &[&str]) -> Result<String, &'static str> {
@@ -231,7 +286,7 @@ pub fn snapshot() -> Scan {
         ])
         .and_then(|s| networks(&s));
         match list {
-            Ok(items) if !items.is_empty() => rows.extend(items),
+            Ok(items) if !items.rows.is_empty() => append_networks(&mut rows, items),
             result => rows.push(Row {
                 title: "Cached networks".into(),
                 state: "".into(),
@@ -272,10 +327,10 @@ mod tests {
         assert_eq!(turkish.detail, "Profil  Settings %1");
         assert_eq!(status(&rows, "enabled:enabled").1, Some(before));
         let networks = networks("*:Display:42:Unknown").unwrap();
-        let network = networks[0].visible(Language::Turkish);
+        let network = networks.rows[0].visible(Language::Turkish);
         assert_eq!(network.title, "Display");
-        assert_eq!(network.state, "Sinyal %42");
-        assert_eq!(network.detail, "Bağlı  ·  Unknown");
+        assert_eq!(network.state, "Bağlı");
+        assert_eq!(network.detail, "Unknown  ·  Sinyal %42");
     }
 
     #[test]
@@ -317,7 +372,7 @@ mod tests {
         assert!(scan_target(&rows[0], None).is_none());
         let off = status(&rows, "enabled:disabled").1.unwrap();
         assert!(scan_target(&rows[0], Some(&off)).is_none());
-        let cached = networks("*:wlan0:95:WPA2").unwrap();
+        let cached = networks("*:wlan0:95:WPA2").unwrap().rows;
         assert!(scan_target(&cached[0], Some(&power)).is_none());
         rows.extend(cached);
         let scan = Ok((rows, Some(power.clone())));
@@ -343,14 +398,71 @@ mod tests {
     }
 
     #[test]
+    fn summary_uses_the_single_active_ssid_verbatim_and_preserves_the_profile() {
+        let mut rows = adapters("w0:wifi:connected:Home\nw1:wifi:disconnected:").unwrap();
+        rows.insert(
+            0,
+            Row {
+                title: "Wi-Fi".into(),
+                state: "On".into(),
+                detail: "NetworkManager radio".into(),
+            },
+        );
+        append_networks(
+            &mut rows,
+            networks(":Guest:91:WPA3\n*:Display:41:WPA2").unwrap(),
+        );
+        let tr = crate::i18n::Language::Turkish;
+        assert_eq!(rows[0].visible(tr).detail, "Display");
+        assert_eq!(rows[1].visible(tr).detail, "Profil  Home");
+        assert_eq!(rows[3].visible(tr).state, "Bağlı");
+        assert_eq!(rows[3].visible(tr).detail, "WPA2  ·  Sinyal %41");
+        assert_eq!(rows[4].english().state, "Cached");
+    }
+
+    #[test]
+    fn summary_never_guesses_a_network_when_connections_are_ambiguous() {
+        for text in [
+            ":Visible:84:WPA2",
+            "*::54:WPA2\n:Visible:90:WPA2",
+            "*:Visible:41:WPA2\n*::81:WPA2",
+            "*:Visible:41:WPA2\n*:Visible:82:WPA2",
+            "*:One:41:WPA2\n*:Two:84:WPA3",
+        ] {
+            assert_eq!(networks(text).unwrap().current, None);
+        }
+        for status in [
+            "w0:wifi:disconnected:",
+            "w0:wifi:connected:X\nw1:wifi:connected:Y",
+        ] {
+            let mut rows = adapters(status).unwrap();
+            rows.insert(
+                0,
+                Row {
+                    title: "Wi-Fi".into(),
+                    state: "On".into(),
+                    detail: "NetworkManager radio".into(),
+                },
+            );
+            append_networks(&mut rows, networks("*:One:41:WPA2").unwrap());
+            assert_eq!(rows[0].english().detail, "NetworkManager radio");
+        }
+    }
+
+    #[test]
     fn active_access_point_wins_and_security_is_not_inferred() {
-        let rows =
-            networks(":Lab:91:WPA2\n*:Lab:45:WPA2\n:Lab:87:\n::75:WPA3\n:A\\:B:94:WPA3").unwrap();
+        let rows = networks(":Lab:91:WPA2\n*:Lab:45:WPA2\n:Lab:87:\n::75:WPA3\n:A\\:B:94:WPA3")
+            .unwrap()
+            .rows;
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].english().state, "45% signal");
-        assert_eq!(rows[0].english().detail, "Connected  ·  WPA2");
+        assert_eq!(rows[0].english().state, "Connected");
+        assert_eq!(rows[0].english().detail, "WPA2  ·  45% signal");
         assert_eq!(rows[1].english().title, "A:B");
-        assert_eq!(rows[2].english().detail, "Cached  ·  No security reported");
+        assert_eq!(rows[2].english().state, "Cached");
+        assert_eq!(
+            rows[2].english().detail,
+            "No security reported  ·  87% signal"
+        );
         for text in [
             ":A:101:",
             "?:name:0:",

@@ -347,6 +347,10 @@ elif command == radio:
            "unknown": "missing:enabled"}.get(mode, "enabled:enabled"))
 elif command == cached:
     print(":wlan1:82:WPA2")
+    if mode in ("active", "ambiguous"):
+        print("*:Café:41:")
+    if mode == "ambiguous":
+        print("*::72:WPA3")
     if (root / "seen").exists():
         print(":Museum:91:WPA3")
 elif command in (request + "wlan0", request + "wlan1"):
@@ -366,19 +370,29 @@ else:
     first, second = click(960, 317), click(960, 377)
     read = [status, radio]
     snapshot = read + [cached]
+    previous_radio = None
 
     def key(name):
         return dict(action="key", chord=name)
 
     def step(name, scenario, actions, queries, warning=False, networks=True):
+        nonlocal previous_radio
         mode.write_text(scenario)
         expected.extend(queries)
         desktop.form_action(*actions)
+
+        def radio_row(frame):
+            return frame.crop((512, 236, 1024, 280)).tobytes()
 
         def visible(data):
             if len(log.read_text().splitlines()) < len(expected):
                 return False
             with Image.open(io.BytesIO(data)) as frame:
+                # A completed query may precede presentation. Blocked, Off
+                # and Unknown have identical adapter rows and no networks.
+                if (name in ("blocked", "off", "unknown", "unmanaged")
+                        and radio_row(frame) == previous_radio):
+                    return False
                 image = frame.convert("L")
 
                 def ink(x, y):
@@ -388,10 +402,15 @@ else:
                 notice = frame.crop((505, 564, 866, 596)).convert("RGB")
                 red = any(r - max(g, b) > 60 for _, (r, g, b) in
                           notice.getcolors(notice.width * notice.height))
-                return (red == warning and ink(889, 479) and ink(513, 354)
+                # The short, literal SSID replaces the longer radio description
+                # only when one named network and one device are active.
+                summary = ink(574, 257) != (scenario == "active")
+                return (summary and red == warning and ink(889, 479) and ink(513, 354)
                         and ink(513, 414) == networks)
 
-        desktop.still("scan-" + name, visible)
+        presented = desktop.still("scan-" + name, visible)
+        with Image.open(io.BytesIO(presented)) as frame:
+            previous_radio = radio_row(frame)
         if log.read_text().splitlines() != expected or prefs.read_bytes() != keep:
             raise RuntimeError(f"Unexpected Wi-Fi commands or preferences on {name}")
 
@@ -411,6 +430,10 @@ else:
             step(state + "-blocked", state, [second], [], networks=enabled)
         step("restored", "normal", [key("F5")], snapshot)
         step("first", "normal", [first], read + [request + "wlan0"] + snapshot)
+        step("active", "active", [key("F5")], snapshot)
+        step("badge", "active", [click(973, 437)], [])
+        step("ambiguous", "ambiguous", [key("F5")], snapshot)
+        step("no-active", "normal", [key("F5")], snapshot)
         if settings.poll() is not None:
             raise RuntimeError("Settings exited during Wi-Fi review")
         (desktop.destination / "scan-commands.txt").write_bytes(log.read_bytes())

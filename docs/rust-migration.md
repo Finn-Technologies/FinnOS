@@ -582,6 +582,21 @@ devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Use full Settings for
 Bluetooth discovery and pairing and Wi-Fi connection changes.
 
+The Wi-Fi switch shows the network name when exactly one adapter is
+connected and the cache marks just one named access point in use.
+Otherwise it keeps the NetworkManager description. A second active
+entry, even a hidden name or another access point with the same name,
+makes the summary ambiguous. The adapter still shows its connection
+profile. Network names and profile names can differ. Read the
+**Connected** badge, security report and signal together. A stronger
+cached network does not displace an active one.
+
+The Linux Qt 6.8.2 Settings reference at 800 × 500 showed the profile
+beside the switch and a separate connected marker in the network list.
+Checked with a private command fixture on x86_64 and emulated ARM64.
+The native page keeps per-device information and puts the active name
+at the top. The badge has no click action.
+
 Choose **Scan** next to a connected or disconnected Wi-Fi adapter
 to request discovery on that interface. The radio must be enabled
 and unblocked. Settings checks the adapter names, power and selected
@@ -599,6 +614,7 @@ queries may go undetected.
 Run `python3 tests/check-native-wayland.py BIN_DIR build/wifi-scan --wifi-scan`
 in a fresh directory. Repeat with `--dark --scale 2`. The private command
 fixture covers two adapters, keyboard activation, a matching SSID,
+the active badge, a second hidden connection, a refreshed cache,
 revocation, late removal, blocked power and unmanaged devices. With
 `nmcli` 1.52.1 on both architectures and a simulated service on a private
 bus, `wifi list --rescan yes` returned cached rows and exit status zero

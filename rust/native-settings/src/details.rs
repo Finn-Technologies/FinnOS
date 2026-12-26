@@ -500,6 +500,12 @@ impl List {
                     let y = top + 60. * n as f32;
                     let area = Area(x, y, w, 54.);
                     f.card(area, false);
+                    if matches!(self.source.read, Reader::Radio(Kind::Wifi))
+                        && row.state == Cell::Label("Connected")
+                    {
+                        crate::wifi::paint_connected(f, &row.visible(labels), area);
+                        continue;
+                    }
                     if !busy {
                         #[cfg(feature = "sdk-preferences")]
                         if let Cell::Editable(_, id) = row.title {
@@ -760,8 +766,8 @@ mod tests {
         let mut rows = (0..4)
             .map(|_| Row {
                 title: String::from("wlan0").into(),
-                state: Cell::Format("%1% signal", "80".into()),
-                detail: "Cached".into(),
+                state: "Cached".into(),
+                detail: Cell::Format("%1% signal", "80".into()),
             })
             .collect::<Vec<_>>();
         rows[0] = Row {

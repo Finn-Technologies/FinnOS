@@ -282,7 +282,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Natural scrolling", "Natürliches Scrollen", "Doğal kaydırma"),
     ("Network", "Netzwerk", "Ağ"),
     ("Network Details", "Netzwerk-Details", "Ağ ayrıntıları"),
-    ("NetworkManager radio", "NetworkManager-Funkmodul", "NetworkManager kablosuz bağlantısı"),
+    ("NetworkManager radio", "NetworkManager-Funkmodul", "NetworkManager Wi-Fi"),
     ("NetworkManager unavailable", "NetworkManager nicht verfügbar", "NetworkManager kullanılamıyor"),
     ("Never", "Nie", "Asla"),
     ("Next", "Weiter", "Sonraki"),

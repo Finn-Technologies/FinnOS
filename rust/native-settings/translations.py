@@ -426,7 +426,7 @@ NATIVE = {
     "Cached": ("Im Cache", "Önbellekte"),
     "Cached networks": ("Netzwerke im Cache", "Önbellekteki ağlar"),
     "Invalid Wi-Fi response": ("Ungültige WLAN-Antwort", "Geçersiz Wi-Fi yanıtı"),
-    "NetworkManager radio": ("NetworkManager-Funkmodul", "NetworkManager kablosuz bağlantısı"),
+    "NetworkManager radio": ("NetworkManager-Funkmodul", "NetworkManager Wi-Fi"),
     "NetworkManager unavailable": ("NetworkManager nicht verfügbar", "NetworkManager kullanılamıyor"),
     "No Wi-Fi adapter reported": ("Kein WLAN-Adapter gemeldet", "Wi-Fi bağdaştırıcısı bildirilmedi"),
     "No named networks reported": ("Keine benannten Netzwerke gemeldet", "Adı olan bir ağ bildirilmedi"),
