@@ -969,14 +969,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 respond(b"OK arch=x86_64|flatpak=1|wine=1|prefix_ready=0|finn_win=1|"
                         b"android=0|appimage_fuse=1|xwayland=0\n")
                 desktop.expect(x=240, y=166, width=800, height=500, focused=True)
-                desktop.capture("fixture-compat", device_page(4, following=True))
+                # Row ink can already be visible during the compositor's
+                # opening transition, before the window reaches full size.
+                desktop.still("fixture-compat", device_page(4, following=True))
                 desktop.act(key("PageDown"))
-                desktop.capture("fixture-compat-next", device_page(3, previous=True))
+                desktop.still("fixture-compat-next", device_page(3, previous=True))
                 desktop.act(key("F5"))
                 respond(b"ERR unknown command\n")
-                desktop.capture("fixture-compat-path", device_page(4, following=True))
+                desktop.still("fixture-compat-path", device_page(4, following=True))
                 desktop.act(key("PageDown"))
-                desktop.capture("fixture-compat-path-next", device_page(1, previous=True))
+                desktop.still("fixture-compat-path-next", device_page(1, previous=True))
                 desktop.act(click(1020, 186))
                 if settings.wait(timeout=30) or marker.exists():
                     raise RuntimeError("Runtime inspection failed or executed a candidate")
@@ -1022,14 +1024,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 raise RuntimeError("Uninstalled app received a launch request")
             marker.write_text("settings\n")
             desktop.act(key("Ctrl+F"), dict(action="type", text="missing"))
-            desktop.capture("route-empty", changed(about, (252, 320, 480, 640), 3))
+            # An intermediate query can already have no matches. Retain
+            # the completed text too, before clicking the clear button.
+            desktop.still("route-empty", changed(about, (252, 320, 480, 640), 3))
             desktop.act(click(462, 245))
             pause(0.4)
             desktop.act(dict(action="type", text="wifx"), key("Shift+Left"),
                         dict(action="type", text="i"), key("Down"), key("Enter"))
             pause(1.3)
             has_message = changed(about, footer, 0.5)
-            desktop.capture("route-retry", lambda data: not has_message(data))
+            desktop.still("route-retry", lambda data: not has_message(data))
             desktop.act(click(720, 539))
             received("wifi")
             pause(1.3)
@@ -1050,7 +1054,8 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             # About is several pages back. A slow client can still be
             # presenting Bluetooth here, which also differs from About.
             heading = (502, 196, 672, 223)
-            general = desktop.capture("route-general", changed(bluetooth, heading, 1))
+            # Keep the final hover state as the reference for history.
+            general = desktop.still("route-general", changed(bluetooth, heading, 1))
             left_general = changed(general, heading, 1)
 
             def list_actions():
@@ -1112,7 +1117,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             desktop.still("route-power-refresh", lambda data: has_summary(data) and not left_power(data))
             # Delegated launches must never become entries in native history.
             desktop.act(dict(action="pointer", x=320, y=436), key("Ctrl+["))
-            desktop.capture("route-back", lambda frame: not differs(frame))
+            desktop.still("route-back", lambda frame: not differs(frame))
             desktop.act(key("Ctrl+]"))
             pause(1.3)
             desktop.capture("route-forward", lambda frame: has_summary(frame) and not left_power(frame))

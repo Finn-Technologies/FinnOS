@@ -1349,6 +1349,13 @@ the individual panes, errors and number formatting before cutover.
 
 ### Compatibility
 
+The private broker review waits for a stationary Compatibility window
+before retaining each page. Row text is visible during the opening
+transition. General and its Back reference wait for hover motion
+to finish. The empty search and retry checks allow the complete query
+to appear. Compare like-for-like states across architectures. The About
+page reports live CPU, storage and memory data that can differ by host.
+
 General → Compatibility (`--page=compat`) uses the integrated SDK's
 read-only `COMPAT.STATUS` request. The installed session reports the
 Windows engine, runner and prefix separately. It also reports Flatpak,
