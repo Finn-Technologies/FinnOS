@@ -22,6 +22,7 @@ Enter valid DNS servers.
 Enter valid search domains.
 Set DNS to Automatic before disabling IPv4.
 Saved networks
+Scan
 Saved network
 No saved networks
 Connects automatically
@@ -413,6 +414,8 @@ NATIVE = {
     "Reading users…": ("Konten werden gelesen…", "Kullanıcılar okunuyor…"),
     "Change unconfirmed. Refresh to check.": ("Änderung unbestätigt. Bitte aktualisieren.", "Değişiklik doğrulanmadı. Tekrar yenileyin."),
     "Could not change radio power": ("Funkstatus konnte nicht geändert werden", "Kablosuz durum değiştirilemedi"),
+    "Scanning for Wi-Fi networks…": ("WLANs werden gesucht…", "Wi-Fi ağları aranıyor…"),
+    "Wi-Fi scan request failed.": ("WLAN-Suche fehlgeschlagen.", "Wi-Fi tarama isteği başarısız oldu."),
     "Radio changed. Review the latest status.": ("Funkstatus geändert. Bitte erneut prüfen.", "Kablosuz durum değişti. Tekrar kontrol edin."),
     "Checking radio power…": ("Funkstatus wird geprüft…", "Kablosuz durum denetleniyor…"),
     "Could not finish reading this list": ("Liste nicht vollständig gelesen", "Liste okunamadı"),

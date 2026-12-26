@@ -1,10 +1,11 @@
-//! NetworkManager adapters and cached observations. Never prompt or request a scan.
+//! NetworkManager adapters and cached observations. Only an explicit Scan
+//! asks a specific adapter to refresh. Never request credentials.
 use crate::{
     details::{Cell, Reader, Row, Snapshot, Source},
     probe,
-    radio::{Kind, Power, Scan},
+    radio::{Kind, Power, Reading, Scan},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, process::Command, time::Duration};
 
 pub const SOURCE: Source = Source {
     read: Reader::Radio(Kind::Wifi),
@@ -159,6 +160,59 @@ pub fn current() -> Option<Power> {
     radio().ok()?.1
 }
 
+pub fn scan_target<'a>(row: &'a Row, power: Option<&Power>) -> Option<&'a str> {
+    let (Cell::Literal(name), Cell::Label("connected" | "disconnected")) = (&row.title, &row.state)
+    else {
+        return None;
+    };
+    // Only use the interface column from a managed adapter row. A cached
+    // SSID or profile can have the same spelling as an interface.
+    let power = power?;
+    (power.on
+        && power.adapters.contains(name)
+        && (1..=15).contains(&name.len())
+        && !name.starts_with('-')
+        && !matches!(name.as_str(), "." | "..")
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)))
+    .then_some(name)
+}
+
+fn available(scan: &Scan, expected: &Power, device: &str) -> bool {
+    scan.as_ref().is_ok_and(|(rows, power)| {
+        power.as_ref() == Some(expected)
+            && rows
+                .iter()
+                .any(|row| scan_target(row, power.as_ref()) == Some(device))
+    })
+}
+
+pub fn request_scan(expected: Power, device: &str) -> Reading {
+    const CHANGED: &str = "Radio changed. Review the latest status.";
+    let result = if !available(&radio(), &expected, device) {
+        Err(CHANGED)
+    } else {
+        // 'wifi list --rescan yes' can return cached results and exit 0
+        // even when the service rejects RequestScan. Ask separately.
+        probe::bytes(
+            Command::new("nmcli").args(["--wait", "8", "dev", "wifi", "rescan", "ifname", device]),
+            Duration::from_secs(10),
+        )
+        .map_err(|_| "Wi-Fi scan request failed.")
+    };
+    if result.is_ok() {
+        // Acceptance doesn't mean discovery is complete. Give the cache
+        // time to update, then read once. Refresh can show later results.
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    let scan = snapshot();
+    let warning = result
+        .err()
+        .or_else(|| (!available(&scan, &expected, device)).then_some(CHANGED));
+    Reading { scan, warning }
+}
+
 pub fn snapshot() -> Scan {
     let (mut rows, power) = radio()?;
     if rows
@@ -250,6 +304,42 @@ mod tests {
         assert!(status(&[], "enabled:enabled").1.is_none());
         rows[1].title = Cell::Literal("wlan1".into());
         assert!(status(&rows, "enabled:enabled").1.is_none());
+    }
+
+    #[test]
+    fn only_managed_adapter_rows_on_a_known_enabled_radio_can_scan() {
+        let mut rows = adapters("wlan0:wifi:connected:Work\nwl-1:wifi:disconnected:\nwlan2:wifi:unavailable:\nwlan3:wifi:unmanaged:").unwrap();
+        let power = status(&rows, "enabled:enabled").1.unwrap();
+        assert_eq!(scan_target(&rows[0], Some(&power)), Some("wlan0"));
+        assert_eq!(scan_target(&rows[1], Some(&power)), Some("wl-1"));
+        assert!(scan_target(&rows[2], Some(&power)).is_none());
+        assert!(scan_target(&rows[3], Some(&power)).is_none());
+        assert!(scan_target(&rows[0], None).is_none());
+        let off = status(&rows, "enabled:disabled").1.unwrap();
+        assert!(scan_target(&rows[0], Some(&off)).is_none());
+        let cached = networks("*:wlan0:95:WPA2").unwrap();
+        assert!(scan_target(&cached[0], Some(&power)).is_none());
+        rows.extend(cached);
+        let scan = Ok((rows, Some(power.clone())));
+        assert!(available(&scan, &power, "wl-1"));
+        assert!(!available(&scan, &power, "wlan2"));
+        assert!(!available(&scan, &off, "wlan0"));
+        let mut changed = power.clone();
+        changed.adapters.pop();
+        assert!(!available(&scan, &changed, "wlan0"));
+        assert!(!available(&Err(INVALID), &power, "wlan0"));
+    }
+
+    #[test]
+    fn ambiguous_or_nonliteral_adapter_names_cannot_be_scan_arguments() {
+        for name in ["--all", "a b", "eth/0", ".", "..", "*", "long-device-name"] {
+            let rows = adapters(&format!("{name}:wifi:connected:Work")).unwrap();
+            let power = status(&rows, "enabled:enabled").1;
+            assert!(scan_target(&rows[0], power.as_ref()).is_none());
+        }
+        let rows = adapters("wlan0:wifi:connected:Work\nwlan0:wifi:disconnected:").unwrap();
+        let power = status(&rows, "enabled:enabled").1;
+        assert!(scan_target(&rows[0], power.as_ref()).is_none());
     }
 
     #[test]

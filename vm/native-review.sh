@@ -201,6 +201,11 @@ This mode uses disposable command helpers and test adapters. It checks
 which device gets a request when several have the same name. Interactive
 controls operate real radios and may disconnect a network or input device.
 
+Run `python3 check-native-wayland.py bin wifi-scan --wifi-scan`
+to check explicit discovery on two simulated adapters. Scan requests
+discovery on the chosen interface only. Refresh and F5 read cached
+results. Use a physical adapter to check real coverage and timing.
+
 Exercise the output picker, mute, volume slider and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.

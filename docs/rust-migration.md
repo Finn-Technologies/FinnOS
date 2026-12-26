@@ -575,12 +575,36 @@ installed app on each architecture and check global shortcuts separately.
 ### Wi-Fi and Bluetooth
 
 Wi-Fi uses `nmcli` to list adapters and profiles in use, the radio state
-and cached networks. It passes `--rescan no`, never asks for credentials
-and keeps distinct security modes separate. Bluetooth reads the default
+and cached networks. List reads pass `--rescan no`, never ask for credentials
+and keep distinct security modes separate. Bluetooth reads the default
 controller with `bluetoothctl` and separately requests paired and connected
 devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Use full Settings for
-Bluetooth discovery and pairing, Wi-Fi scans and connection changes.
+Bluetooth discovery and pairing and Wi-Fi connection changes.
+
+Choose **Scan** next to a connected or disconnected Wi-Fi adapter
+to request discovery on that interface. The radio must be enabled
+and unblocked. Settings checks the adapter names, power and selected
+interface again before running `nmcli --wait 8 dev wifi rescan ifname DEVICE`
+as the signed-in user. The name comes from device status. A profile
+or cached network with the same name cannot request a scan.
+
+Acceptance does not establish scan completion. Settings waits 1.5 seconds
+and reads the cache once. Use Refresh or F5 for later results. Neither
+requests another scan. If the service refuses the request, the adapter
+list changes or the selected device becomes unavailable, check the warning
+and refresh. Replacing a device with the same name between separate
+queries may go undetected.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/wifi-scan --wifi-scan`
+in a fresh directory. Repeat with `--dark --scale 2`. The private command
+fixture covers two adapters, keyboard activation, a matching SSID,
+revocation, late removal, blocked power and unmanaged devices. With
+`nmcli` 1.52.1 on both architectures and a simulated service on a private
+bus, `wifi list --rescan yes` returned cached rows and exit status zero
+even after a rejected request. The separate `wifi rescan` command
+reported the failure. Check actual discovery and completion timing on
+radio hardware.
 
 On Bluetooth, choose Connect or Disconnect on a paired device. A
 connected device absent from the paired list stays read-only. The
@@ -1470,7 +1494,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

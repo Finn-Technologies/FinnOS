@@ -21,6 +21,8 @@ const PAGE: usize = 4;
 const CONNECT: usize = 300;
 const DISCONNECT: usize = CONNECT + PAGE;
 const END_DEVICE: usize = DISCONNECT + PAGE;
+const SCAN: usize = 370;
+const END_SCAN: usize = SCAN + PAGE;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
 pub struct Stat {
@@ -102,7 +104,7 @@ pub fn is_connection_target(id: usize) -> bool {
 }
 
 pub fn is_radio_target(id: usize) -> bool {
-    matches!(id, TURN_ON | TURN_OFF) || is_connection_target(id)
+    matches!(id, TURN_ON | TURN_OFF) || is_connection_target(id) || (SCAN..END_SCAN).contains(&id)
 }
 
 #[cfg(feature = "sdk-preferences")]
@@ -273,6 +275,7 @@ impl List {
         self.restore_switch = matches!(request, Some(Request::Power(_)));
         self.restore_device = match &request {
             Some(Request::Device(_, peer)) => Some(peer.address.clone()),
+            Some(Request::WifiScan(_, name)) => Some(name.clone()),
             _ => None,
         };
         self.restore_refresh = false;
@@ -329,11 +332,10 @@ impl List {
             Err(_) => Err("Could not finish reading this list"),
         });
         if let (Some(address), Some(Ok(rows))) = (&self.restore_device, &self.data) {
-            // A changed connection may move to another page.
+            // A changed connection or adapter may move to another page.
             if let Some(index) = rows.iter().position(|row| {
-                row.detail
-                    .connection(self.power.as_ref())
-                    .is_some_and(|(key, _)| key == address)
+                self.device_action(row)
+                    .is_some_and(|(key, _, _)| key == address)
             }) {
                 self.offset = index / PAGE * PAGE;
             }
@@ -367,6 +369,20 @@ impl List {
         matches!(&self.data, Some(Ok(rows)) if self.offset + self.page_size() < rows.len())
     }
 
+    fn device_action<'a>(&self, row: &'a Row) -> Option<(&'a str, usize, &'static str)> {
+        let power = self.power.as_ref();
+        if matches!(self.source.read, Reader::Radio(Kind::Wifi)) {
+            let device = crate::wifi::scan_target(row, power)?;
+            return Some((device, SCAN, "Scan"));
+        }
+        let (key, connected) = row.detail.connection(power)?;
+        Some(if connected {
+            (key, DISCONNECT, "Disconnect")
+        } else {
+            (key, CONNECT, "Connect")
+        })
+    }
+
     pub fn activate(&mut self, id: usize) {
         match id {
             REFRESH => self.refresh(),
@@ -377,6 +393,17 @@ impl List {
                     if power.on == (id == TURN_OFF) {
                         self.start(Some(Request::Power(power.clone())));
                     }
+                }
+            }
+            _ if (SCAN..END_SCAN).contains(&id) => {
+                let Some(Ok(rows)) = &self.data else { return };
+                let Some(row) = rows.get(self.offset + (id - SCAN)) else {
+                    return;
+                };
+                if let (Some((device, SCAN, _)), Some(power)) =
+                    (self.device_action(row), &self.power)
+                {
+                    self.start(Some(Request::WifiScan(power.clone(), device.to_owned())));
                 }
             }
             _ if (CONNECT..END_DEVICE).contains(&id) => {
@@ -451,6 +478,11 @@ impl List {
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
             None if self.restore_device.is_some()
+                && matches!(self.source.read, Reader::Radio(Kind::Wifi)) =>
+            {
+                "Scanning for Wi-Fi networks…"
+            }
+            None if self.restore_device.is_some()
                 && matches!(self.source.read, Reader::Radio(_)) =>
             {
                 "Checking Bluetooth connection…"
@@ -495,12 +527,7 @@ impl List {
                             );
                             continue;
                         }
-                        if let Some((key, connected)) = row.detail.connection(self.power.as_ref()) {
-                            let (start, caption) = if connected {
-                                (DISCONNECT, "Disconnect")
-                            } else {
-                                (CONNECT, "Connect")
-                            };
+                        if let Some((key, start, caption)) = self.device_action(row) {
                             let id = start + n;
                             if self.restore_device.as_deref() == Some(key)
                                 && i.focus == Action::None
@@ -723,6 +750,61 @@ mod tests {
             paint(&mut list, &mut input);
             assert_eq!(input.focus, Action::None);
         }
+    }
+
+    #[test]
+    fn scan_follows_the_adapter_when_it_moves_and_never_targets_a_cached_name() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut list = List::new(crate::wifi::SOURCE);
+        let mut rows = (0..4)
+            .map(|_| Row {
+                title: String::from("wlan0").into(),
+                state: Cell::Format("%1% signal", "80".into()),
+                detail: "Cached".into(),
+            })
+            .collect::<Vec<_>>();
+        rows[0] = Row {
+            title: "Wi-Fi".into(),
+            state: "On".into(),
+            detail: "NetworkManager radio".into(),
+        };
+        rows.push(Row {
+            title: String::from("wlan0").into(),
+            state: "connected".into(),
+            detail: "Wi-Fi adapter".into(),
+        });
+        let power = Power {
+            adapters: vec!["wlan0".into()],
+            on: true,
+        };
+        let (tx, rx) = mpsc::channel();
+        list.pending = Some(rx);
+        list.restore_device = Some("wlan0".into());
+        list.activate(SCAN);
+        assert!(!list.poll());
+        tx.send(ResultSet::Rows(Reading {
+            scan: Ok((rows, Some(power))),
+            warning: None,
+        }))
+        .ok()
+        .unwrap();
+        assert!(list.poll());
+        assert_eq!(list.offset, 4);
+        let mut paint = |list: &mut List, busy, y| {
+            let mut i = Input::default();
+            list.paint(&mut frame, &mut i, 0., 360., busy, Language::Turkish);
+            (i.focus, i.hit(290., y))
+        };
+        assert_eq!(
+            paint(&mut list, false, 91.),
+            (Action::Control(SCAN), Action::Control(SCAN))
+        );
+        assert_eq!(paint(&mut list, true, 91.).1, Action::None);
+        list.key(NamedKey::PageUp);
+        assert_eq!(paint(&mut list, false, 151.).1, Action::None);
+        list.activate(SCAN + 1);
+        assert!(list.pending.is_none());
     }
 
     #[test]

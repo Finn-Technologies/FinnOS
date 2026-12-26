@@ -314,6 +314,108 @@ elif command == "bluetoothctl show":
     return dict(env, PATH=path), verify
 
 
+def wifi_scan(client, desktop, env, root):
+    """Keep all radio queries, including scan requests, inside one fixture."""
+    from PIL import Image
+
+    directory = root / "scan"
+    directory.mkdir()
+    mode, log = directory / "mode", directory / "calls"
+    log.touch()
+    mode.write_text("normal")
+    status = "-t -f DEVICE,TYPE,STATE,CONNECTION dev status"
+    radio = "-t -f WIFI-HW,WIFI general"
+    cached = "-t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no"
+    request = "--wait 8 dev wifi rescan ifname "
+    helper = directory / "nmcli"
+    helper.write_text(f"#!{sys.executable}\n" +
+                      f"status, radio, cached, request = {status!r}, {radio!r}, {cached!r}, {request!r}\n" + r"""
+from pathlib import Path
+import sys
+root = Path(__file__).parent
+mode = (root / "mode").read_text()
+command = " ".join(sys.argv[1:])
+with (root / "calls").open("a") as log:
+    print(command, file=log)
+if command == status:
+    print("wlan0:wifi:connected:Lab")
+    name = "wlan9" if mode == "replaced" else "wlan1"
+    state = "unmanaged" if mode == "unmanaged" else "disconnected"
+    print(f"{name}:wifi:{state}:")
+elif command == radio:
+    print({"blocked": "disabled:enabled", "off": "enabled:disabled",
+           "unknown": "missing:enabled"}.get(mode, "enabled:enabled"))
+elif command == cached:
+    print(":wlan1:82:WPA2")
+    if (root / "seen").exists():
+        print(":Museum:91:WPA3")
+elif command in (request + "wlan0", request + "wlan1"):
+    if mode == "deny":
+        sys.exit(1)
+    if mode == "remove":
+        (root / "mode").write_text("replaced")
+    (root / "seen").touch()
+else:
+    sys.exit(2)
+""")
+    helper.chmod(0o700)
+    prefs = root / ".config/finn/settings"
+    keep = prefs.read_bytes()
+    private = dict(env, PATH=str(directory), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
+    expected = []
+    first, second = click(960, 317), click(960, 377)
+    read = [status, radio]
+    snapshot = read + [cached]
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def step(name, scenario, actions, queries, warning=False, networks=True):
+        mode.write_text(scenario)
+        expected.extend(queries)
+        desktop.form_action(*actions)
+
+        def visible(data):
+            if len(log.read_text().splitlines()) < len(expected):
+                return False
+            with Image.open(io.BytesIO(data)) as frame:
+                image = frame.convert("L")
+
+                def ink(x, y):
+                    low, high = image.crop((x, y, x + 100, y + 22)).getextrema()
+                    return high - low > 85
+
+                notice = frame.crop((505, 564, 866, 596)).convert("RGB")
+                red = any(r - max(g, b) > 60 for _, (r, g, b) in
+                          notice.getcolors(notice.width * notice.height))
+                return (red == warning and ink(889, 479) and ink(513, 354)
+                        and ink(513, 414) == networks)
+
+        desktop.still("scan-" + name, visible)
+        if log.read_text().splitlines() != expected or prefs.read_bytes() != keep:
+            raise RuntimeError(f"Unexpected Wi-Fi commands or preferences on {name}")
+
+    with process([client, "--page=wifi"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        step("initial", "normal", [], snapshot)
+        step("cached-name", "normal", [click(960, 437)], [])
+        step("second", "normal", [second], read + [request + "wlan1"] + snapshot)
+        step("denied", "deny", [key("Space")], read + [request + "wlan1"] + snapshot, True)
+        step("refresh", "normal", [key("F5")], snapshot)
+        step("replaced", "replaced", [second], read + snapshot, True)
+        step("reset", "normal", [key("F5")], snapshot)
+        step("removed", "remove", [second], read + [request + "wlan1"] + snapshot, True)
+        for state in ["blocked", "off", "unknown", "unmanaged"]:
+            enabled = state == "unmanaged"
+            step(state, state, [key("F5")], snapshot if enabled else read, networks=enabled)
+            step(state + "-blocked", state, [second], [], networks=enabled)
+        step("restored", "normal", [key("F5")], snapshot)
+        step("first", "normal", [first], read + [request + "wlan0"] + snapshot)
+        if settings.poll() is not None:
+            raise RuntimeError("Settings exited during Wi-Fi review")
+        (desktop.destination / "scan-commands.txt").write_bytes(log.read_bytes())
+
+
 def radio_power(client, desktop, env, root, pause):
     """Power changes run only against the two private helpers on the test PATH."""
     from PIL import Image
@@ -3342,7 +3444,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False, hostname=False, keyboard=False):
+           addresses=False, hostname=False, keyboard=False, scan=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3400,6 +3502,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return display_modes(bin_dir / "finn-settings-native", desktop, env, root, dark, pause, changed)
         if brightness or keyboard:
             return brightness_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause, keyboard)
+        if scan:
+            return wifi_scan(bin_dir / "finn-settings-native", desktop, env, root)
         if radios:
             return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
@@ -3583,6 +3687,8 @@ if __name__ == "__main__":
                         help="check static hostname requests using a private busctl fixture")
     parser.add_argument("--keyboard-brightness", action="store_true",
                         help="check keyboard lighting with a private LED inventory")
+    parser.add_argument("--wifi-scan", action="store_true",
+                        help="test explicit Wi-Fi requests against a private command fixture")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3603,7 +3709,7 @@ if __name__ == "__main__":
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
-                     args.keyboard_brightness))) > 1:
+                     args.keyboard_brightness, args.wifi_scan))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3622,4 +3728,4 @@ if __name__ == "__main__":
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
                    args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
-                   args.hostname_editor, args.keyboard_brightness)
+                   args.hostname_editor, args.keyboard_brightness, args.wifi_scan)
