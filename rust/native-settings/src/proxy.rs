@@ -2,20 +2,19 @@
 //! a new session. The running desktop's network is never reconfigured.
 mod config;
 use crate::{
+    form::{Form, CANCEL, REFRESH},
     i18n::{self, Language},
-    search::{edits_text, Search},
+    search::Search,
 };
 use config::{Config, Snapshot};
 use finn_native::{
     tokens::*,
-    window::{Action, Input, Key, NamedKey, TextSelection},
+    window::{Action, Input},
     Area, Frame,
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub const OPEN: usize = 240;
-pub const CANCEL: usize = OPEN + 1;
-pub const REFRESH: usize = OPEN + 2;
 const OFF: usize = OPEN + 3;
 const MANUAL: usize = OPEN + 4;
 const APPLY: usize = OPEN + 5;
@@ -44,11 +43,25 @@ impl Editor {
         }
     }
 
-    pub fn pending(&self) -> bool {
+    fn draft(&self) -> Result<Option<Config>, &'static str> {
+        let Some(old) = &self.original else {
+            return Ok(None);
+        };
+        let next = if self.manual {
+            Config::manual(self.fields.each_ref().map(Search::text))?
+        } else {
+            Config::Off
+        };
+        Ok((old.config != next).then_some(next))
+    }
+}
+
+impl Form for Editor {
+    fn pending(&self) -> bool {
         self.loading.is_some()
     }
 
-    pub fn poll(&mut self) -> bool {
+    fn poll(&mut self) -> bool {
         let Some(rx) = &self.loading else {
             return false;
         };
@@ -73,7 +86,7 @@ impl Editor {
         true
     }
 
-    pub fn finished(&mut self, error: Option<String>) {
+    fn finished(&mut self, error: Option<String>) {
         // A timeout does not tell us whether the write completed. On any
         // error wait for Refresh before allowing another edit.
         if error.is_some() {
@@ -87,18 +100,6 @@ impl Editor {
         }
     }
 
-    fn draft(&self) -> Result<Option<Config>, &'static str> {
-        let Some(old) = &self.original else {
-            return Ok(None);
-        };
-        let next = if self.manual {
-            Config::manual(self.fields.each_ref().map(Search::text))?
-        } else {
-            Config::Off
-        };
-        Ok((old.config != next).then_some(next))
-    }
-
     fn field(&mut self, id: usize) -> Option<&mut Search> {
         if !self.manual || self.original.is_none() {
             return None;
@@ -106,41 +107,11 @@ impl Editor {
         self.fields.get_mut(id.checked_sub(HTTP)?)
     }
 
-    pub fn select_text(&mut self, id: usize, selection: TextSelection) {
-        if let Some(field) = self.field(id) {
-            field.select(selection);
-        }
+    fn edited(&mut self) {
+        self.confirmed = false;
     }
 
-    pub fn paste(&mut self, id: usize, text: &str) {
-        if let Some(field) = self.field(id) {
-            field.paste(text);
-            self.confirmed = false;
-        }
-    }
-
-    pub fn key(&mut self, key: &Key, i: &mut Input) -> Option<usize> {
-        match key {
-            Key::Named(NamedKey::Escape) => return Some(CANCEL),
-            Key::Named(NamedKey::F5) => return Some(REFRESH),
-            _ => {}
-        }
-        if let Action::Control(id) = i.focus {
-            if edits_text(key) {
-                if let Some(field) = self.field(id) {
-                    field.edit(key, i);
-                    self.confirmed = false;
-                    return None;
-                }
-            }
-            if matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space)) {
-                return Some(id);
-            }
-        }
-        None
-    }
-
-    pub fn activate(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
+    fn activate(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
         if self.pending() {
             return None;
         }
@@ -181,7 +152,7 @@ impl Editor {
         None
     }
 
-    pub fn paint(
+    fn paint(
         &self,
         f: &mut Frame,
         i: &mut Input,
@@ -326,6 +297,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use finn_native::window::{Key, NamedKey};
     use finn_native::{Renderer, Theme};
 
     const URL: &str = "http://gateway.invalid:8080";

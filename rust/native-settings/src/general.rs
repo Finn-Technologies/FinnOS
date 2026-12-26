@@ -44,7 +44,20 @@ pub fn paint(
         WINDOW_CAPTION,
     );
     let name = name.unwrap_or_else(|| language.text("Unavailable"));
-    f.label(name, x + SP_3, 101., BODY, w - SP_6, WINDOW_INK);
+    let available = w - SP_6;
+    #[cfg(feature = "sdk-preferences")]
+    let available = {
+        i.button_enabled(
+            f,
+            Area(x + w - 110., 74., 100., 34.),
+            crate::hostname::OPEN,
+            language.text("Details"),
+            false,
+            !busy,
+        );
+        available - 106.
+    };
+    f.label(name, x + SP_3, 101., BODY, available, WINDOW_INK);
 
     let items = &PAGES[ABOUT + 1..];
     let mut y = 128.;

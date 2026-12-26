@@ -2350,6 +2350,141 @@ esac
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
+def hostname_editor(client, desktop, env, root):
+    """Use a private busctl fixture. Never forward a request to the system."""
+    from PIL import Image
+
+    folder = root / "hostname-bin"
+    folder.mkdir()
+    fixture = folder / "busctl"
+    fixture.write_text(r'''#!/bin/sh
+set -eu
+cd "$HOME"
+service=org.freedesktop.hostname1
+object=/org/freedesktop/hostname1
+write() { printf '%s\n' "$1" >>hostname-commands; }
+test "$DBUS_SYSTEM_BUS_ADDRESS" = "unix:path=$HOME/absent" && test "$LC_ALL" = C || exit 1
+if test "$1 $2 $3 $4" != "--system --no-pager --allow-interactive-authorization=no --timeout=5s" ||
+   test "$6 $7 $8" != "$service $object $service"; then
+    write unexpected
+    exit 1
+fi
+read -r mode <hostname-mode
+if test "$#" = 9 && test "$5 $9" = "get-property StaticHostname"; then
+    write read
+    case "$mode" in
+        missing) exit 1 ;;
+        malformed) printf 's "a"\ns "b"\n'; exit ;;
+    esac
+    read -r value <hostname-saved
+    printf 's "%s"\n' "$value"
+elif test "$#" = 12 && test "$5 $9" = "call SetStaticHostname" &&
+     test "${10} ${11} ${12}" = "sb review-11 false"; then
+    write set
+    case "$mode" in
+        denied) exit 1 ;;
+        unchanged) exit 0 ;;
+        ok|partial) printf '%s\n' "${11}" >hostname-saved ;;
+        *) write unexpected; exit 1 ;;
+    esac
+    test "$mode" = ok
+else
+    write unexpected
+    exit 1
+fi
+''')
+    fixture.chmod(0o700)
+    absent = f"unix:path={root}/absent"
+    private = dict(env, PATH=str(folder) + os.pathsep + env["PATH"],
+                   DBUS_SYSTEM_BUS_ADDRESS=absent, DBUS_SESSION_BUS_ADDRESS=absent)
+    log, mode, saved = (root / f"hostname-{name}" for name in ("commands", "mode", "saved"))
+    log.touch()
+    mode.write_text("ok\n")
+    saved.write_text("review-10\n")
+    prefs = root / ".config/finn/settings"
+    keep = prefs.read_bytes()
+    expected = []
+    details, apply = click(970, 257), click(890, 578)
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def replace(value):
+        return click(642, 402), key("Ctrl+A"), dict(action="type", text=value)
+
+    def step(label, *actions, calls="", field=True, enabled=False, error=False, general=False,
+             restored=None):
+        expected.extend(calls.split())
+        desktop.form_action(*actions)
+
+        def visible(data):
+            if len(log.read_text().splitlines()) < len(expected):
+                return False
+            with Image.open(io.BytesIO(data)) as frame:
+                rgb = frame.convert("RGB")
+
+                def ink(box):
+                    lo, hi = rgb.crop(box).convert("L").getextrema()
+                    return hi - lo > 85
+
+                # At 2× the command can finish before the first editor
+                # frame. The General list has a chevron at the same x
+                # position as Clear, but text below the field as well.
+                overview = ink((514, 418, 690, 436))
+                if overview or general:
+                    # Back sits over another button on General. Wait
+                    # for its hover to clear and focus to return, just
+                    # as it did when leaving with Escape.
+                    return overview == general and (restored is None or restored == data)
+                r, g, b = rgb.getpixel((818, 573))
+                feedback = rgb.crop((505, 446, 1025, 497))
+                warning = any(r - max(g, b) > 65 for _, (r, g, b) in
+                              feedback.getcolors(feedback.width * feedback.height))
+                lo, hi = feedback.convert("L").getextrema()
+                return (hi - lo > 40 and ink((512, 354, 790, 380))
+                        and ink((982, 390, 1011, 414)) == field
+                        and warning == error and (b - max(r, g) > 65) == enabled)
+        frame = desktop.still(label, visible)
+        if log.read_text().splitlines() != expected or prefs.read_bytes() != keep:
+            raise RuntimeError(f"Unexpected request or preferences change on {label}")
+        return frame
+
+    with process([client, "--page=general"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        step("general", general=True)
+        step("hostname", details, calls="read")
+        step("invalid", *replace("oops."), error=True)
+        step("blocked", apply, error=True)
+        step("valid", *replace("review-11"), enabled=True)
+        cancelled = step("cancel", key("Escape"), general=True)
+        step("reopen", key("Enter"), calls="read")
+        step("new", *replace("review-11"), enabled=True)
+        saved.write_text("review-12\n")
+        step("stale", apply, calls="read", field=False, error=True)
+        for case in ["missing", "malformed"]:
+            # First observe a valid field so the previous error cannot
+            # be mistaken for the response to this refresh.
+            mode.write_text("ok\n")
+            step(case + "-recover", key("F5"), calls="read")
+            mode.write_text(case + "\n")
+            step(case, key("F5"), calls="read", field=False, error=True)
+            step(case + "-blocked", *replace("review-11"), apply, field=False, error=True)
+        for case in ["denied", "unchanged", "partial", "ok"]:
+            mode.write_text(case + "\n")
+            saved.write_text("review-10\n" if case != "ok" else "\n")
+            step(case + "-open", key("F5"), calls="read", field=case != "ok")
+            step(case + "-ready", *replace("review-11"), enabled=True)
+            step(case, apply, calls="read set read", field=case == "ok", error=case != "ok")
+            value = "review-11" if case in ("ok", "partial") else "review-10"
+            if saved.read_text().strip() != value:
+                raise RuntimeError(f"Wrong fixture state after {case}")
+        step("unchanged-blocked", apply)
+        step("back", click(600, 578), general=True, restored=cancelled)
+        if settings.poll() is not None:
+            raise RuntimeError("Settings exited during hostname review")
+        (desktop.destination / "hostname-commands.txt").write_bytes(log.read_bytes())
+
+
 def proxy_editor(client, desktop, env, root, helper, pause, changed):
     """Exercise a local user helper without configuring the running session."""
     from PIL import Image
@@ -3161,7 +3296,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            schedule=False, editor=False, language=False, wallpapers=None, scaling=False, contrast=False,
            radios=False, brightness=False, translations=False, photos=False, formats=False,
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
-           addresses=False):
+           addresses=False, hostname=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -3203,6 +3338,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
+        if hostname:
+            return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
         if network or addresses:
             return network_panels(bin_dir / "finn-settings-native", desktop, env, root,
                                   network, pause, changed)
@@ -3396,6 +3533,8 @@ if __name__ == "__main__":
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
     parser.add_argument("--address-editor", action="store_true",
                         help="check IPv4 and DNS profile editing on synthetic connections")
+    parser.add_argument("--hostname-editor", action="store_true",
+                        help="check static hostname requests using a private busctl fixture")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
     parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
@@ -3415,7 +3554,7 @@ if __name__ == "__main__":
                      args.session_broker, args.radio_fixture, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
-                     args.accent_fixture, args.display_modes, args.address_editor))) > 1:
+                     args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor))) > 1:
         parser.error("Run each review mode separately")
     with tempfile.TemporaryDirectory() as runtime:
         if args.qt_compositor:
@@ -3433,4 +3572,5 @@ if __name__ == "__main__":
                    args.wallpaper_editor, args.scale_editor, args.contrast_fixture, args.radio_fixture,
                    args.brightness_fixture, args.translation_fixture, args.wallpaper_import,
                    args.photo_formats, args.security_editor, args.bitmap_formats, args.proxy_editor,
-                   args.network_panels, args.accent_fixture, args.display_modes, args.address_editor)
+                   args.network_panels, args.accent_fixture, args.display_modes, args.address_editor,
+                   args.hostname_editor)

@@ -13,7 +13,11 @@ mod display;
 #[cfg(feature = "sdk-preferences")]
 use display::modes;
 mod facts;
+#[cfg(feature = "sdk-preferences")]
+mod form;
 mod general;
+#[cfg(feature = "sdk-preferences")]
+mod hostname;
 mod i18n;
 #[cfg(feature = "sdk-preferences")]
 mod language;
@@ -211,7 +215,7 @@ enum Operation {
     #[cfg(feature = "sdk-preferences")]
     SaveMode,
     #[cfg(feature = "sdk-preferences")]
-    SaveProxy,
+    SaveForm,
     #[cfg(feature = "sdk-preferences")]
     SaveProfile,
     #[cfg(feature = "sdk-preferences")]
@@ -247,7 +251,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     security: Option<security::Editor>,
     #[cfg(feature = "sdk-preferences")]
-    proxy: Option<proxy::Editor>,
+    form: Option<Box<dyn form::Form>>,
     #[cfg(feature = "sdk-preferences")]
     network: Option<network::Panel>,
     lists: [Option<details::List>; PAGES.len()],
@@ -289,7 +293,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             security: None,
             #[cfg(feature = "sdk-preferences")]
-            proxy: None,
+            form: None,
             #[cfg(feature = "sdk-preferences")]
             network: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
@@ -381,7 +385,7 @@ impl Settings {
             self.schedules = None;
             self.wallpaper = None;
             self.security = None;
-            self.proxy = None;
+            self.form = None;
             self.network = None;
             self.scale.visible = false;
             self.brightness.visible = false;
@@ -580,7 +584,7 @@ impl Client for Settings {
             || self.brightness.pending()
             || self.modes.pending()
             || self.language.pending()
-            || self.proxy.as_ref().is_some_and(proxy::Editor::pending)
+            || self.form.as_ref().is_some_and(|form| form.pending())
             || self.network.as_ref().is_some_and(|p| p.list.pending())
             || self.mouse.pending()
             || self
@@ -610,7 +614,7 @@ impl Client for Settings {
     fn select_text(&mut self, control: usize, selection: window::TextSelection) {
         if control == SEARCH {
             self.search.select(selection);
-        } else if let Some(editor) = &mut self.proxy {
+        } else if let Some(editor) = &mut self.form {
             self.menu = false;
             editor.select_text(control, selection);
         } else if let Some(field) = self
@@ -635,7 +639,7 @@ impl Client for Settings {
         if control == SEARCH {
             self.search.paste(text);
         } else if let Some(editor) = self
-            .proxy
+            .form
             .as_mut()
             .filter(|_| !self.menu && self.pending.is_none())
         {
@@ -719,7 +723,7 @@ impl Client for Settings {
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
             let editing = self.schedules.is_some()
-                || self.proxy.is_some()
+                || self.form.is_some()
                 || self.network.is_some()
                 || self.security.is_some()
                 || self.wallpaper.is_some()
@@ -771,7 +775,7 @@ impl Client for Settings {
                 }
             } else if matches!(page, NETWORK | WIFI) && editing {
                 #[cfg(feature = "sdk-preferences")]
-                if let Some(editor) = &self.proxy {
+                if let Some(editor) = &self.form {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
                 } else if let Some(panel) = &mut self.network {
                     panel.paint(f, i, sidebar, w - sidebar, busy, labels);
@@ -803,7 +807,9 @@ impl Client for Settings {
                     );
                 }
                 #[cfg(feature = "sdk-preferences")]
-                if let Some(editor) = &self.security {
+                if let Some(editor) = &self.form {
+                    editor.paint(f, i, sidebar, w - sidebar, busy, labels);
+                } else if let Some(editor) = &self.security {
                     editor.paint(f, i, sidebar, w - sidebar, busy, labels);
                 }
             } else if self.page == APPEARANCE {
@@ -844,7 +850,7 @@ impl Client for Settings {
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveMode => return None,
                 #[cfg(feature = "sdk-preferences")]
-                Operation::SaveProxy => return None,
+                Operation::SaveForm => return None,
                 #[cfg(feature = "sdk-preferences")]
                 Operation::SaveProfile => return None,
                 #[cfg(feature = "sdk-preferences")]
@@ -875,7 +881,7 @@ impl Client for Settings {
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
         #[cfg(feature = "sdk-preferences")]
-        if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.proxy.is_none() {
+        if matches!(self.page, NETWORK | WIFI) && self.pending.is_none() && self.form.is_none() {
             if let Some(panel) = &mut self.network {
                 if panel.entry == network::VPN && details::is_connection_target(id) {
                     if let Some(result) = panel.request_vpn(id) {
@@ -929,24 +935,36 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if self.page == NETWORK
-            && self.pending.is_none()
+        if self.pending.is_none()
             && id > MENU
             && id != search::CLEAR
-            && (id == proxy::OPEN || self.proxy.is_some())
+            && (self.form.is_some()
+                || (self.page == NETWORK && id == proxy::OPEN && self.network.is_none())
+                || (self.page == GENERAL && id == hostname::OPEN && self.security.is_none()))
         {
             self.menu = false;
             self.error = None;
-            if matches!(id, navigation::BACK | proxy::CANCEL) {
-                self.proxy = None;
-                i.focus = Action::Control(proxy::OPEN);
-            } else if let Some(editor) = &mut self.proxy {
+            if matches!(id, navigation::BACK | form::CANCEL) {
+                self.form = None;
+                if self.page == GENERAL {
+                    self.hostname = general::hostname();
+                }
+                i.focus = Action::Control(if self.page == GENERAL {
+                    hostname::OPEN
+                } else {
+                    proxy::OPEN
+                });
+            } else if let Some(editor) = &mut self.form {
                 if let Some(result) = editor.activate(id, i) {
-                    self.operation = Operation::SaveProxy;
+                    self.operation = Operation::SaveForm;
                     self.pending = Some(result);
                 }
             } else {
-                self.proxy = Some(proxy::Editor::open());
+                self.form = Some(if id == hostname::OPEN {
+                    Box::new(hostname::Editor::open())
+                } else {
+                    Box::new(proxy::Editor::open())
+                });
                 i.focus = Action::None;
             }
             return;
@@ -1193,7 +1211,7 @@ impl Client for Settings {
             device_changed |= self.brightness.poll() && self.page == DISPLAY;
             device_changed |= self.modes.poll() && self.page == DISPLAY;
             device_changed |= self.language.poll() && self.page == LANGUAGE;
-            if let Some(editor) = &mut self.proxy {
+            if let Some(editor) = &mut self.form {
                 device_changed |= editor.poll();
             }
             if let Some(panel) = &mut self.network {
@@ -1240,8 +1258,8 @@ impl Client for Settings {
             self.modes.finished(self.error.take());
         }
         #[cfg(feature = "sdk-preferences")]
-        if self.operation == Operation::SaveProxy {
-            if let Some(editor) = &mut self.proxy {
+        if self.operation == Operation::SaveForm {
+            if let Some(editor) = &mut self.form {
                 editor.finished(self.error.take());
             }
         }
@@ -1315,7 +1333,7 @@ impl Client for Settings {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if let Some(editor) = &mut self.proxy {
+        if let Some(editor) = &mut self.form {
             if !self.menu
                 && self.pending.is_none()
                 && i.focus != Action::Control(SEARCH)

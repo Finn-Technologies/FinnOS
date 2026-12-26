@@ -1055,9 +1055,29 @@ SDK export. The mouse outline follows the shell glyph.
 General groups Language & Keyboard, Mouse & Touchpad, Users,
 FinnIntelligence, Power, Compatibility and Software Update. Enter at
 least two characters to include these links in filtered results.
-The hostname is read-only. The existing Settings
-app still handles account changes, software updates and other
-unported controls.
+The existing Settings app still handles account changes, software
+updates and other unported controls.
+
+With the integrated SDK, open General → Hostname → Details. The current
+name comes from the kernel. The saved name comes from the system
+hostname service and can be empty or different. Use a single label of
+1–63 ASCII letters, digits and interior hyphens. Apply checks the saved
+name again, then asks `org.freedesktop.hostname1` to set only the static
+hostname. Settings runs `busctl` as the signed-in user, disables
+interactive authorization and checks the result with a fresh read.
+There is no atomic compare-and-set. A detected conflict, failed request
+or unconfirmed result requires Refresh (F5). Back and Escape discard
+unsaved changes. Use full Settings when administrator approval is needed.
+The standalone build pinned to SDK `ccb9753` shows the current name only.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/hostname --hostname-editor`
+in a new directory and repeat with `--dark --scale 2`. A private command
+fixture checks the arguments, validation, cancel, an unavailable service,
+malformed results, a competing change, denial, partial success and
+readback, including a previously unset name. The compact host checks use
+the real `busctl` against a simulated service on a private bus. They
+cannot establish installed authorization policy or effects on a running
+network. In a live session, Apply can rename the machine.
 
 With the integrated SDK, open General → Security. Auto-lock after
 inactivity offers Never, 2, 5 and 15 minutes. Settings displays other
@@ -1420,7 +1440,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, hostname edits, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, live output mode, reported mode requests, desktop scale and backlights, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, paired Bluetooth connections, saved Wi-Fi profiles and policy editing, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, VPN activation and import, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, file management and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |

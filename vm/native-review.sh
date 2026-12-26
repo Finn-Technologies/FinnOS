@@ -152,6 +152,13 @@ Save on invalid inputs and no Edit buttons for unsupported combinations.
 Changing to automatic clears the corresponding manual values. Live
 saves affect the stored profile, with no automatic reconnection.
 
+Run `python3 check-native-wayland.py bin host --hostname-editor`
+to check General → Hostname → Details with a private command fixture.
+Look for a disabled Apply on invalid names, a warning on conflicting
+or unconfirmed writes and separate current and saved names. In a
+live session Apply can change the static hostname. Use full Settings
+for administrator approval.
+
 Run `python3 check-native-wayland.py bin proxy --proxy-editor /path/to/FinnOS/tools/finn-proxy`
 with the trusted FinnOS user helper. The check uses a temporary home,
 a separate proxy directory and synthetic interface data. It exercises

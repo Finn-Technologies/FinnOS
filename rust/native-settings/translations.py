@@ -157,6 +157,8 @@ Compatibility
 Software Update
 Search anything
 Hostname
+Could not change the hostname.
+Hostname changed. Sign in again to see it everywhere.
 Memory
 Unavailable
 %1 available
@@ -180,6 +182,15 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Current hostname": ("Aktueller Hostname", "Geçerli makine adı"),
+    "Static hostname": ("Statischer Hostname", "Sabit makine adı"),
+    "Not set": ("Nicht festgelegt", "Ayarlanmadı"),
+    "The hostname service is unavailable.": ("Der Hostname-Dienst ist nicht verfügbar.", "Makine adı hizmeti kullanılamıyor."),
+    "Use 1–63 letters or digits with hyphens only between them.": ("1–63 Buchstaben oder Ziffern mit Bindestrichen dazwischen.", "Aralarında tire olabilen 1–63 harf veya rakam girin."),
+    "The saved hostname changed. Refresh to check.": ("Gespeicherter Hostname geändert. Zum Prüfen aktualisieren.", "Kayıtlı makine adı değişti. Kontrol etmek için yenileyin."),
+    "Use full Settings for this hostname.": ("Diesen Namen in den vollständigen Einstellungen ändern.", "Bu makine adı için tam Ayarlar’ı kullanın."),
+    "Sets the saved name for this computer.": ("Legt den gespeicherten Namen für diesen Computer fest.", "Bu bilgisayarın kayıtlı adını belirler."),
+    "Use full Settings if administrator approval is needed.": ("Bei erforderlicher Adminfreigabe die vollständigen Einstellungen öffnen.", "Yönetici onayı gerekiyorsa tam Ayarlar’ı kullanın."),
     "Blue": ("Blau", "Mavi"),
     "Purple": ("Lila", "Mor"),
     "Pink": ("Pink", "Pembe"),
