@@ -157,6 +157,8 @@ os.write(1, f'\x1b]2;Pane {number}\aPane {number}'.encode())
 with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
     while data := os.read(0, 1024):
         out.write(data)
+        if b"!" in data:
+            os.write(1, f'\x1b]2;Sync {number}\a'.encode())
 """)
     x, y = rect["x"], rect["y"]
 
@@ -206,6 +208,38 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
         if data != expected:
             raise RuntimeError(f"{path} received {data!r}, expected {expected!r}")
     print("Verified tab drag, focus, cycling, wraparound and close on three PTYs")
+
+    def edit(expected, name):
+        run(*cursor, "set", str(x + 53), str(y + 80))
+        for _ in range(2):
+            run(*cursor, "press", "button1")
+            run(*cursor, "release", "button1")
+            time.sleep(.05)
+        run(*cursor, "set", "1", "1")
+        time.sleep(max(settle, .5))
+        capture(name)
+        # The name field selects its contents when opened. Read that
+        # selection on the private seat without disturbing focus.
+        selected = run("wl-paste", "-n", "-p")
+        if selected != expected:
+            raise RuntimeError(f"{name} selected {selected!r}, expected {expected!r}")
+
+    # Start on the neighboring tab so the first click switches pages.
+    # Deferred focus from that switch must not steal the text field.
+    edit(b"Pane 3", "title-original")
+    run("wtype", "Build 3", "-k", "Return")
+    time.sleep(max(settle, .5))
+    run("wtype", "!")
+    time.sleep(max(settle, .5))
+    edit(b"Build 3", "title-pinned")
+    run("wtype", "-k", "BackSpace", "-k", "Return")
+    time.sleep(max(settle, .5))
+    edit(b"Sync 3", "title-automatic")
+    run("wtype", "-k", "Escape", "z")
+    time.sleep(max(settle, .5))
+    if (root / "tab-3").read_bytes() != b"ac!z":
+        raise RuntimeError("Title editing affected foreground input")
+    print("Verified double-click rename and restoring the latest shell title after a drag")
 
 
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
@@ -549,6 +583,34 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
         capture("find-" + name)
         shortcut("Escape")
         check_copy(expected)
+    # Copy/Cut in either entry must not publish a GTK persistence
+    # request on a Wayland source that has already been used.
+    shortcut("Ctrl+Shift+F")
+    desktop.act(dict(action="type", text="sample"), dict(action="key", chord="Ctrl+A"))
+    check_copy(b"sample", "Ctrl+X")
+    desktop.act(dict(action="type", text="query"), dict(action="key", chord="Ctrl+A"))
+    check_copy(b"query", "Ctrl+C")
+    shortcut("Escape")
+
+    def edit_title():
+        shortcut("Shift+F10")
+        desktop.act(*(dict(action="key", chord=key) for key in ("End", "Up", "Up", "Enter")))
+        pause(0.5)
+
+    edit_title()
+    desktop.act(dict(action="type", text="Build 12"))
+    capture("title-editor")
+    shortcut("Enter")
+    capture("title-saved")
+    edit_title()
+    check_copy(b"Build 12", "Ctrl+C")
+    desktop.act(dict(action="key", chord="Ctrl+A"), dict(action="type", text="discard"))
+    shortcut("Escape")
+    edit_title()
+    check_copy(b"Build 12", "Ctrl+X")
+    shortcut("Enter")
+    capture("title-reset")
+    print("Verified Terminal entry Copy and Cut, title save, cancel and reset")
     shortcut("Ctrl+F")
     wait_checked(lambda: (root / "find-done").exists(), "Ctrl+F did not reach the foreground")
     if (root / "find-key").read_bytes() != b"\x06" or size("after-search") != normal:
@@ -1252,24 +1314,27 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             )
 
             if terminal_controls:
-                def check_copy(expected):
+                def check_copy(expected, chord="Ctrl+Shift+C"):
                     prior = count_in(term_err, ".set_selection(")
-                    desktop.act(dict(action="key", chord="Ctrl+Shift+C"))
+                    desktop.act(dict(action="key", chord=chord))
                     wait_checked(lambda: count_in(term_err, ".set_selection(") > prior,
-                                 "Terminal did not publish the selected search match")
+                                 f"Terminal did not offer text on {chord}")
                     # WAYLAND_DEBUG logs the request before GTK flushes it.
                     # Keep focus until the compositor sends the new offer
                     # back to its owner, or a slow client can lose the seat
                     # before its request is processed.
                     wait_checked(lambda: ".selection(wl_data_offer" in
                                  term_err.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
-                                 "Terminal did not receive the compositor's search match offer")
+                                 "Terminal did not receive the compositor's offer")
                     focus_window(reader_id, READER_TITLE)
                     wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
-                                 "Reader did not receive the search match offer")
-                    actual = reader.read(UTF8_MIME)
-                    if actual != expected:
-                        raise RuntimeError(f"Expected search match {expected!r}, got {actual!r}")
+                                 "Reader did not receive the Terminal offer")
+                    if count_in(term_err, ".set_selection(") != prior + 1:
+                        raise RuntimeError(f"Terminal offered the same selection twice on {chord}")
+                    for mime in (UTF8_MIME, "UTF8_STRING", "text/plain"):
+                        actual = reader.read(mime)
+                        if actual != expected:
+                            raise RuntimeError(f"{chord} {mime} expected {expected!r}, got {actual!r}")
                     focus_window(term_win["id"], "Terminal")
 
                 verify_terminal_controls(desktop, term_win, root, terminal_controls,

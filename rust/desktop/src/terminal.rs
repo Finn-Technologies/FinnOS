@@ -492,14 +492,10 @@ impl FindBar {
         panel.set_valign(gtk::Align::Start);
         finn_ui::style(&panel, "card");
         let row = Panel::new(Orientation::Horizontal, 3);
-        let field = gtk::Entry::new();
+        let field = terminal_entry("Search scrollback", 512);
         field.set_placeholder_text(Some("Search scrollback…"));
-        if let Some(obj) = field.accessible() {
-            obj.set_name("Search scrollback");
-        }
         field.set_width_chars(12);
         field.set_max_width_chars(18);
-        field.set_max_length(512);
         row.pack_start(&field, true, true, 0);
         let case = gtk::ToggleButton::with_label("Aa");
         let previous = Button::with_label("↑");
@@ -705,19 +701,51 @@ impl Api {
             return false;
         }
         let text: glib::GString = unsafe { from_glib_full(raw) };
-        // The GTK persistence hint appends SAVE_TARGETS to a source already
-        // in use. Offer the immutable text once, without requesting storage.
-        let targets = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
-            .map(|name| gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 0));
-        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_with_data(
-            &targets,
-            move |_, selection, _| {
-                // All three advertised targets carry UTF-8. GTK's
-                // set_text escapes non-ASCII in the plain text target.
-                selection.set(&selection.target(), 8, text.as_bytes());
-            },
-        )
+        offer_text(text)
     }
+}
+
+fn offer_text(text: glib::GString) -> bool {
+    // The GTK persistence hint appends SAVE_TARGETS to a source already
+    // in use. Offer the immutable text once, without requesting storage.
+    let targets = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+        .map(|name| gtk::TargetEntry::new(name, gtk::TargetFlags::empty(), 0));
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_with_data(
+        &targets,
+        move |_, selection, _| {
+            // All three advertised targets carry UTF-8. GTK's
+            // set_text escapes non-ASCII in the plain text target.
+            selection.set(&selection.target(), 8, text.as_bytes());
+        },
+    )
+}
+
+fn terminal_entry(label: &str, limit: i32) -> gtk::Entry {
+    let field = gtk::Entry::new();
+    if let Some(obj) = field.accessible() {
+        obj.set_name(label);
+    }
+    field.set_max_length(limit);
+    // Cover GTK's edit actions as well as the keyboard shortcuts.
+    // GtkEditable offsets count characters, not UTF-8 bytes.
+    let copy = |entry: &gtk::Entry| {
+        EntryExt::is_visible(entry)
+            && entry
+                .selection_bounds()
+                .and_then(|(start, end)| entry.chars(start, end))
+                .is_some_and(offer_text)
+    };
+    field.connect_copy_clipboard(move |entry| {
+        entry.stop_signal_emission_by_name("copy-clipboard");
+        copy(entry);
+    });
+    field.connect_cut_clipboard(move |entry| {
+        entry.stop_signal_emission_by_name("cut-clipboard");
+        if entry.is_editable() && copy(entry) {
+            entry.delete_selection();
+        }
+    });
+    field
 }
 
 // GObject keeps class callbacks registered even after the last terminal closes.
@@ -727,6 +755,7 @@ static VTE: OnceLock<Result<Api, libloading::Error>> = OnceLock::new();
 struct Session {
     widget: Widget,
     child: Rc<Child>,
+    title: Rc<TabTitle>,
 }
 
 #[derive(Default)]
@@ -847,7 +876,12 @@ unsafe extern "C" fn completed(
     }
 }
 
-fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, String> {
+fn start(
+    panel: &Panel,
+    status: &Label,
+    tabs: &Rc<Tabs>,
+    title: Rc<TabTitle>,
+) -> Result<Session, String> {
     let api = VTE
         .get_or_init(Api::load)
         .as_ref()
@@ -921,7 +955,15 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
     let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size);
     panel.add(&toolbar);
     panel.pack_start(&terminal, true, true, 0);
-    context_actions(&terminal, tabs, &copy, &paste, &select_all, &clear);
+    context_actions(
+        &terminal,
+        tabs,
+        &copy,
+        &paste,
+        &select_all,
+        &clear,
+        title.clone(),
+    );
     // Share sensitivity and behavior with the toolbar. Ctrl+C belongs to the job.
     terminal.connect_key_press_event({
         let paste = paste.clone();
@@ -998,6 +1040,7 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
     Ok(Session {
         widget: terminal,
         child,
+        title,
     })
 }
 
@@ -1368,6 +1411,7 @@ fn context_actions(
     paste: &Button,
     select_all: &Button,
     clear: &Button,
+    title: Rc<TabTitle>,
 ) {
     // A GtkPopover uses a Wayland subsurface. Keep the actions in
     // the existing window even on seats without wl_subcompositor.
@@ -1424,6 +1468,13 @@ fn context_actions(
     split.connect_clicked(move |_| {
         if let Some(tabs) = owner.upgrade() {
             tabs.toggle_split();
+        }
+    });
+    let (rename, _) = item("Rename Tab…", "");
+    let owner = Rc::downgrade(tabs);
+    rename.connect_clicked(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.edit_title(title.clone());
         }
     });
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
@@ -1568,6 +1619,7 @@ fn terminal_cycles_multiple_tabs_without_taking_shell_completion() {
 enum Confirmation {
     CloseAll,
     Paste(Paste),
+    Rename(Rc<TabTitle>),
 }
 
 struct Paste {
@@ -1779,6 +1831,7 @@ struct Tabs {
     pending: RefCell<Option<Confirmation>>,
     confirm: Panel,
     heading: Label,
+    name: gtk::Entry,
     accept: Button,
     message: Label,
     cancel: Button,
@@ -1786,19 +1839,75 @@ struct Tabs {
     held: Cell<Option<u16>>,
 }
 
-fn tab_title(title: Option<&str>, number: u64) -> String {
-    let title = title
-        .unwrap_or("")
+const TITLE_LIMIT: usize = 120;
+
+fn plain_title(title: &str) -> String {
+    title
         .chars()
         .filter(|c| {
-            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            !c.is_control() && !matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
-        .take(120)
-        .collect::<String>();
-    if title.trim().is_empty() {
+        .take(TITLE_LIMIT)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn tab_title(title: Option<&str>, number: u64) -> String {
+    let title = plain_title(title.unwrap_or_default());
+    if title.is_empty() {
         format!("Shell {number}")
     } else {
-        title.trim().to_owned()
+        title
+    }
+}
+
+// Keep following shell title notifications while a custom name is
+// visible. Clearing the name should restore the latest shell title.
+struct TabTitle {
+    label: Label,
+    latest: RefCell<String>,
+    custom: Cell<bool>,
+}
+
+impl TabTitle {
+    fn show(&self, text: &str) {
+        self.label.set_text(text);
+        self.label.set_tooltip_text(Some(text));
+    }
+
+    fn update(&self, text: String) {
+        if !self.custom.get() {
+            self.show(&text);
+        }
+        self.latest.replace(text);
+    }
+
+    fn rename(&self, text: &str) {
+        let name = plain_title(text);
+        self.custom.set(!name.is_empty());
+        if name.is_empty() {
+            self.show(&self.latest.borrow());
+        } else {
+            self.show(&name);
+        }
+    }
+
+    fn contains(&self, (x, y): (f64, f64)) -> bool {
+        let Some(top) = self.label.toplevel() else {
+            return false;
+        };
+        let Some(window) = top.window() else {
+            return false;
+        };
+        let (_, left, top_y) = window.origin();
+        let Some((x, y)) =
+            top.translate_coordinates(&self.label, x as i32 - left, y as i32 - top_y)
+        else {
+            return false;
+        };
+        (0..self.label.allocated_width()).contains(&x)
+            && (0..self.label.allocated_height()).contains(&y)
     }
 }
 
@@ -1897,7 +2006,12 @@ impl Tabs {
             row.add_widget(&title);
             row.add_widget(&add);
         }
-        let terminal = match start(&pane, &status, self) {
+        let name = Rc::new(TabTitle {
+            label: title.clone(),
+            latest: RefCell::new(title.text().to_string()),
+            custom: Cell::new(false),
+        });
+        let terminal = match start(&pane, &status, self, name.clone()) {
             Ok(session) => {
                 let terminal = &session.widget;
                 if let Some(Ok(api)) = VTE.get() {
@@ -1908,9 +2022,7 @@ impl Tabs {
                 if terminal.find_property("window-title").is_some() {
                     terminal.connect_notify_local(Some("window-title"), move |w, _| {
                         let text = w.property::<Option<String>>("window-title");
-                        let text = tab_title(text.as_deref(), id);
-                        title.set_text(&text);
-                        title.set_tooltip_text(Some(&text));
+                        name.update(tab_title(text.as_deref(), id));
                     });
                 }
                 let owner = Rc::downgrade(self);
@@ -2100,9 +2212,12 @@ impl Tabs {
     }
 
     fn focus(&self) {
+        // A double-click on another tab can open Rename before the
+        // switch-page idle callback runs. Let the sheet keep its focus.
         if self.confirm.is_visible() {
-            self.cancel.grab_focus();
-        } else if let Some(session) = self.current_session() {
+            return;
+        }
+        if let Some(session) = self.current_session() {
             if session.widget.is_mapped() {
                 session.widget.grab_focus();
             }
@@ -2115,12 +2230,32 @@ impl Tabs {
         next
     }
 
+    fn edit_title(&self, title: Rc<TabTitle>) {
+        if self.confirm.is_visible() {
+            return;
+        }
+        self.find.close(false);
+        self.name.set_text(&title.label.text());
+        self.ask(
+            Confirmation::Rename(title),
+            "Leave blank to use the shell title.",
+        );
+        self.name.grab_focus();
+        self.name.select_region(0, -1);
+    }
+
     fn ask(&self, action: Confirmation, message: &str) {
         self.new_paste_ticket();
+        let editing = matches!(action, Confirmation::Rename(_));
         let (heading, label, style) = match action {
             Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
             Confirmation::Paste(_) => ("Paste into Terminal?", "Paste", "suggested-action"),
+            Confirmation::Rename(_) => ("Rename Tab", "Save", "suggested-action"),
         };
+        self.name.set_visible(editing);
+        if !editing {
+            self.name.set_text("");
+        }
         self.heading.set_text(heading);
         self.message.set_text(message);
         self.accept.set_label(label);
@@ -2131,12 +2266,15 @@ impl Tabs {
         self.pending.replace(Some(action));
         self.pair.set_sensitive(false);
         self.confirm.show();
-        self.cancel.grab_focus();
+        if !editing {
+            self.cancel.grab_focus();
+        }
     }
 
     fn dismiss_confirmation(&self) {
         self.pending.take();
         self.confirm.hide();
+        self.name.set_text("");
         self.pair.set_sensitive(true);
         self.restore_focus();
     }
@@ -2144,6 +2282,10 @@ impl Tabs {
     fn accept_confirmation(&self) {
         let action = self.pending.take();
         match action {
+            Some(Confirmation::Rename(title)) => {
+                title.rename(&self.name.text());
+                self.dismiss_confirmation();
+            }
             Some(Confirmation::Paste(paste)) => {
                 self.dismiss_confirmation();
                 paste.deliver();
@@ -2204,20 +2346,33 @@ impl Tabs {
             return navigate_menu(self, &rows, key, mods);
         }
         if self.confirm.is_visible() {
-            // This is an in-window sheet. Keep focus on its two buttons
-            // and require explicit movement away from Cancel to accept.
+            // Keep focus in the sheet. Paste and Close always start on
+            // Cancel. Only the name field receives regular text input.
             match key {
                 k::Escape => {
                     self.held.set(Some(code));
                     self.dismiss_confirmation();
                 }
                 k::Tab | k::ISO_Left_Tab if mods.is_empty() || mods == Mod::SHIFT_MASK => {
-                    if self.cancel.has_focus() {
-                        self.accept.grab_focus();
+                    let buttons: [&Widget; 3] = [
+                        self.name.upcast_ref(),
+                        self.cancel.upcast_ref(),
+                        self.accept.upcast_ref(),
+                    ];
+                    let controls = if WidgetExt::is_visible(&self.name) {
+                        &buttons[..]
                     } else {
-                        self.cancel.grab_focus();
-                    }
+                        &buttons[1..]
+                    };
+                    let current = controls.iter().position(|w| w.has_focus()).unwrap_or(0);
+                    let step = if mods == Mod::SHIFT_MASK {
+                        controls.len() - 1
+                    } else {
+                        1
+                    };
+                    controls[(current + step) % controls.len()].grab_focus();
                 }
+                _ if self.name.has_focus() => return glib::Propagation::Proceed,
                 k::Return | k::KP_Enter | k::space if mods.is_empty() => {
                     self.held.set(Some(code));
                     if self.accept.has_focus() {
@@ -2328,6 +2483,26 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     let heading = Label::new(None);
     finn_ui::style(&heading, "heading");
     confirm.add(&heading);
+    let name = terminal_entry("Tab name", TITLE_LIMIT as i32);
+    name.set_placeholder_text(Some("Tab name"));
+    name.set_truncate_multiline(true);
+    name.set_width_chars(18);
+    // Handle Return by keysym even when the virtual keyboard changes
+    // its keymap. Let IME composition consume it first.
+    name.connect_key_press_event(|entry, event| {
+        use gtk::gdk::keys::constants as k;
+        let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+        if matches!(event.keyval(), k::Return | k::KP_Enter) && mods.is_empty() {
+            if !entry.im_context_filter_keypress(event) {
+                entry.emit_activate();
+            }
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    name.set_no_show_all(true);
+    confirm.add(&name);
     let message = Label::new(None);
     message.set_line_wrap(true);
     message.set_max_width_chars(30);
@@ -2363,6 +2538,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         pending: RefCell::new(None),
         confirm,
         heading,
+        name: name.clone(),
         accept: accept.clone(),
         message,
         cancel: cancel.clone(),
@@ -2398,6 +2574,14 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         }
     });
     let owner = Rc::downgrade(&tabs);
+    name.connect_activate(move |_| {
+        if let Some(tabs) = owner.upgrade() {
+            tabs.held
+                .set(gtk::current_event().and_then(|e| e.keycode()));
+            tabs.accept_confirmation();
+        }
+    });
+    let owner = Rc::downgrade(&tabs);
     cancel.connect_clicked(move |_| {
         if let Some(tabs) = owner.upgrade() {
             tabs.dismiss_confirmation();
@@ -2409,6 +2593,28 @@ fn sessions() -> (Panel, Rc<Tabs>) {
             tabs.accept_confirmation();
         }
     });
+    // Only the text label opens Rename. Leave the close buttons,
+    // scroll arrows, strip background and VTE selections alone.
+    for strip in [&book, &tabs.side] {
+        let owner = Rc::downgrade(&tabs);
+        strip.connect_button_press_event(move |strip, event| {
+            if event.button() == 1 && event.event_type() == gtk::gdk::EventType::DoubleButtonPress {
+                if let Some(tabs) = owner.upgrade() {
+                    let session = if strip == &tabs.side {
+                        tabs.side_terminal.borrow().clone()
+                    } else {
+                        tabs.current_session()
+                    };
+                    if let Some(s) = session.filter(|s| s.title.contains(event.root())) {
+                        tabs.side_active.set(strip == &tabs.side);
+                        tabs.edit_title(s.title);
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
+            glib::Propagation::Proceed
+        });
+    }
     // Clicking or dragging the current label can leave GTK focused on
     // the notebook without emitting switch-page. Once GTK has finished
     // the gesture, return typing to that shell. Keep keyboard focus
@@ -2492,6 +2698,8 @@ fn tab_titles_are_plain_bounded_text_with_a_local_fallback() {
     assert_eq!(tab_title(None, 3), "Shell 3");
     assert_eq!(tab_title(Some(" \t "), 4), "Shell 4");
     assert_eq!(tab_title(Some("Şehir\u{202e}\n"), 2), "Şehir");
+    assert_eq!(plain_title("  <Build>\u{2028}\u{2066}  "), "<Build>");
+    assert!(plain_title("\u{2029}\r\n ").is_empty());
     assert_eq!(tab_title(Some(&"α".repeat(300)), 1).chars().count(), 120);
 }
 

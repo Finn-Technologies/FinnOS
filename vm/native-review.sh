@@ -169,6 +169,8 @@ the same shell returns after hiding the split and cancelling window close.
 The menu regression needs VTE 0.76 or newer. It tests Shift+F10 and
 Escape with a raw foreground reader, verifies plain F10, then uses a
 secondary click and keyboard navigation to start another shell.
+It also opens Rename Tab from the menu, cancels an edit and checks
+Copy and Cut in the name and search fields in all three text formats.
 The test also checks the active shell directory across tabs, splits
 and a rename. With VTE 0.80 or newer, set `FINN_TEST_VTE_PROGRESS=1`
 for the same command to verify OSC 9;4 tab progress, reduced motion,
@@ -188,7 +190,8 @@ python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --
 Set `FINN_TEST_VTE_TABS=1` for the same command with Python 3.8+
 on the shell path. The test also drags the active tab to the front,
 cycles with Ctrl+Tab and Ctrl+Shift+Tab and checks the three readers
-after closing the last tab in the reordered strip.
+after closing the last tab in the reordered strip. It then double-clicks
+an inactive tab, saves a name and restores the latest shell title.
 
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,

@@ -269,6 +269,31 @@ multi-output moves, touch input and hardware presentation separately.
   during Ctrl+Tab and Ctrl+Shift+Tab. At 360×480 on both targets,
   cycling through five tabs in each direction reached the expected
   shells. Ctrl+Tab from the stacked split returned to the first tab.
+- [x] Double-click a GTK Terminal tab label or choose Rename Tab from
+  the pane's menu (Shift+F10). Enter or Save sets a local name for
+  that session, including a hidden split. Save an empty name to follow
+  the latest shell title again. Escape or Cancel discards changes.
+  F2 remains available to foreground programs. Both kinds of title
+  are limited to 120 characters and displayed as plain text.
+
+  The tab drag test now double-clicks an inactive tab, reads its
+  selected name on the private seat, saves a new one and changes the
+  shell title with OSC 2. It checks that clearing the name restores
+  the new title and editing sends no input to the job. In an earlier
+  emulated AArch64 run, deferred focus after switching pages moved to
+  Cancel and Enter lost the name. The sheet now keeps focus. Separate
+  800×500 Sway runs on x86_64 and emulated AArch64 retained three
+  distinct names when hiding and showing the split. At 360×480 both
+  accepted a name with Turkish text and emoji and passed F2 to the job.
+  All 19 input files matched across these checks and the drag and
+  middle-click tests. Of 47 paired captures, 36 matched exactly and
+  11 differed only in the blinking cursor cell.
+
+  Copy and Cut in the name and search fields share VTE's single
+  clipboard offer. GTK 3's default entry action could reuse a Wayland
+  source for clipboard persistence and disconnect the preview on the
+  Rust review compositor. `--terminal-controls` checks the number of
+  offers and reads each advertised text format in a separate process.
 - [x] A new GTK Terminal tab or split starts in the active local shell's
   directory. The preview retains a handle to that VTE child in Linux
   procfs, follows renames and passes the path directly to VTE. It checks
