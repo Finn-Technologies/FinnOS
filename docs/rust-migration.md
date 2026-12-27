@@ -1776,6 +1776,16 @@ helper is absent or the inventory is invalid, the kernel snapshot and
 full Settings link remain available. The list accepts up to 32 unique
 backlights and shows four per page.
 
+In the integrated client, slide two fingers over a longer list to scroll
+it. Page Up, Page Down and the paging buttons still move in groups of
+four. Brightness and Keyboard brightness accept input only on fully
+visible rows. Scroll a clipped row into view before using its slider.
+The SDK keeps each slider's original track width and translates the
+pointer into the same coordinates as the track. After a change Settings
+restores focus by device name. The list stays in place if the selected
+row fits. If a newly attached device has moved that row to another
+page, Settings follows it there.
+
 Run `python3 tests/check-native-wayland.py rust/target/release build/backlights --brightness-fixture`
 with a fresh directory. Repeat with `--dark --scale 2`. Five simulated
 backlights exercise paging, absolute levels, conflicting edits, denial,
@@ -1784,9 +1794,26 @@ x86_64 and emulated AArch64 builds of brightnessctl 0.5.1 with the device
 directory redirected to temporary files. All nine keyboard and click
 captures and six drag captures matched across both architectures.
 Escape kept the previous level. Releasing a second drag saved the
-previewed 81% and left the keyboard LED alone. All four five-device
-reviews issued the same 28 commands. Neither test measures a physical
-panel or exercises live device permissions.
+previewed 81% and left the keyboard LED alone. Each original five-device
+review issued 28 commands. The expanded fixture adds six calls. When
+another device sorts ahead of the selected panel during readback, that
+panel moves to the next page. The test checks that the next Right key
+still adjusts the same device.
+
+In a separate 360×480 Sway check with seven simulated display lights,
+the list moved 24 pixels per touchpad step. A click on a visible track
+with its name clipped did nothing. Escape cancelled the drag on the
+second panel. Releasing a fresh drag saved the displayed 75% and Right
+stepped it to 80%. Scrolling down exposed the fifth panel, which took
+a 25% setting. The x86_64 and emulated AArch64 clients produced the
+same frames and calls. These tests do not measure a physical panel
+or exercise live device permissions.
+
+The same seven-device drag check passed for keyboard lighting in
+English, German and Turkish. The simulated lock and radio indicators
+kept their original values. Wait for all four tracks before recording
+the opening frame. One dark run initially captured the loading message
+on x86_64. The repeated run matched all 22 files across architectures.
 
 The integrated build adds **Size of text and apps** to Display. Like the
 existing app, the grid writes one of ten desktop scales, 75% through 300%
@@ -3034,9 +3061,9 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   sides of the click. Window geometry alone can match while the compact
   search panel still covers Mouse & Touchpad.
 - [x] The Settings sidebar, Wi-Fi, Bluetooth, Network and its subpages,
-  Display including mode choices, Power, Users, Sound output, Language
-  & Keyboard and Compatibility lists handle touchpad distances directly
-  in the integrated build. Other paged views use the
+  Display including mode choices, both brightness panels, Power, Users,
+  Sound output, Language & Keyboard and Compatibility lists handle
+  touchpad distances directly in the integrated build. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical
   wheel steps and accumulated touchpad movement. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption

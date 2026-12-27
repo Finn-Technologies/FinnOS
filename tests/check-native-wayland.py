@@ -5229,6 +5229,8 @@ elif len(args) == 5 and args[0] == selector and args[2:4] == ["--quiet", "set"]:
         sys.exit(1)
     if mode != "ignored":
         levels[name][0] = int(args[4])
+        if mode == "attach":
+            levels["panel-0"] = [60, 1200]
         state.write_text(json.dumps(levels))
 else:
     sys.exit(2)
@@ -5266,8 +5268,10 @@ else:
         if target:
             device, raw = target
             commands.append(f"--class={group} --device={device} --quiet set {raw}")
-            if operation == "normal":
+            if operation in ("normal", "attach"):
                 expected[device][0] = raw
+                if operation == "attach":
+                    expected["panel-0"] = [60, 1200]
                 reads = 2
         wait_until(lambda: log.read_text().count("--list") >= previous + reads,
                    f"Missing backlight query during {name}")
@@ -5336,6 +5340,10 @@ else:
         state.write_text(json.dumps(expected))
         step("unplugged", click(765, 525), 0)
         step("reconnected", key("F5"), 4)
+        # A newly attached device sorts first during the write. Follow the
+        # original panel to its new page for the next keyboard adjustment.
+        step("attached", click(765, 525), 1, ("panel-5", 600), "attach")
+        step("same-light", key("Right"), 1, ("panel-5", 660))
         step("return", key("Ctrl+["), -1, reads=0)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):

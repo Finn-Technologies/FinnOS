@@ -1470,6 +1470,7 @@ impl Client for Settings {
             || (!self.menu && self.page == SOUND && self.audio.scroll_by(at, distance))
             || (!self.menu && self.page == LANGUAGE && self.language.scroll_by(at, distance))
             || (!self.menu && self.page == DISPLAY && self.modes.scroll_by(at, distance))
+            || (!self.menu && self.page == DISPLAY && self.brightness.scroll_by(at, distance))
             || (!self.menu
                 && self.form.is_none()
                 && !self.network.as_ref().is_some_and(network::Panel::editing)

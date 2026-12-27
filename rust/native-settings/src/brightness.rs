@@ -1,6 +1,6 @@
 //! Adjust only named backlights. Keep the kernel inventory available even
 //! when the unprivileged brightness helper cannot report a usable level.
-use crate::{i18n::Language, probe};
+use crate::{choice_list::ChoiceList, i18n::Language, probe};
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
@@ -14,7 +14,6 @@ const REFRESH: usize = OPEN + 2;
 const PREV: usize = OPEN + 3;
 const NEXT: usize = OPEN + 4;
 const FIRST: usize = OPEN + 5;
-const PAGE: usize = 4;
 const LIMIT: usize = 32;
 const BAD: &str = "Invalid backlight response";
 const ABSENT: &str = "Brightness unavailable";
@@ -197,7 +196,7 @@ pub struct Panel {
     pending: Option<Receiver<Lights>>,
     error: Option<&'static str>,
     restore: Option<String>,
-    offset: usize,
+    rows: ChoiceList<FIRST, 60, 5>,
 }
 
 impl Panel {
@@ -228,13 +227,15 @@ impl Panel {
         if !self.pending() {
             self.lights.clear();
             self.restore = None;
-            self.offset = 0;
+            self.rows.reset();
             let kind = self.kind;
             self.start(move || read(kind));
         }
     }
 
     fn start(&mut self, action: impl FnOnce() -> Lights + Send + 'static) {
+        // A fast reply can arrive before the disabled frame was drawn.
+        self.rows.invalidate();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.error = None;
@@ -261,22 +262,28 @@ impl Panel {
                     .as_ref()
                     .and_then(|name| self.lights.iter().position(|l| l.name == *name))
                 {
-                    self.offset = n / PAGE * PAGE;
+                    if !self.rows.whole_rows().contains(&n) {
+                        self.rows.return_to(n);
+                    }
                 }
             }
             Err(error) => {
                 self.error = Some(error);
                 self.lights.clear();
                 self.restore = None;
-                self.offset = 0;
+                self.rows.reset();
             }
         }
         true
     }
 
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        self.visible && !self.pending() && self.rows.scroll_by(at, distance, self.lights.len())
+    }
+
     fn slider(&self, id: usize) -> Option<&Light> {
-        let n = id.checked_sub(FIRST)?;
-        if !self.visible || self.pending() || !(self.offset..self.offset + PAGE).contains(&n) {
+        let n = self.rows.index(id)?;
+        if !self.visible || self.pending() || !self.rows.fully_visible(n) {
             return None;
         }
         self.lights.get(n).filter(|light| light.adjustable())
@@ -310,8 +317,8 @@ impl Panel {
         } else {
             match id {
                 REFRESH => self.refresh(),
-                PREV => self.offset = self.offset.saturating_sub(PAGE),
-                NEXT if self.offset + PAGE < self.lights.len() => self.offset += PAGE,
+                PREV if self.rows.previous() => self.rows.page(false),
+                NEXT if self.rows.next(self.lights.len()) => self.rows.page(true),
                 _ => {
                     if let (Some(light), Some(pos)) = (self.slider(id), input.slider_fraction(id)) {
                         self.set(id, light.level(pos));
@@ -395,38 +402,49 @@ impl Panel {
                 WINDOW_CAPTION
             },
         );
-        for (n, light) in self.lights.iter().enumerate().skip(self.offset).take(PAGE) {
-            let y = 122. + (n - self.offset) as f32 * 65.;
-            let id = FIRST + n;
-            let enabled = active && light.adjustable();
-            if enabled && self.restore.as_ref() == Some(&light.name) && i.focus == Action::None {
-                i.focus = Action::Control(id);
-            }
-            f.card(Area(x, y, w, 60.), false);
-            f.label(&light.name, x + SP_3, y + 16., BODY, w - 94., WINDOW_INK);
-            let pos = i.slider(
-                f,
-                Area(x + SP_2, y + 26., w - 2. * SP_2, 32.),
-                id,
-                light.value as f32 / light.max as f32,
-                enabled,
-            );
-            let level = if enabled && i.slider_fraction(id).is_some() {
-                light.level(pos)
-            } else {
-                light.value
-            };
-            let label = labels.percent(light.percent(level));
-            let tw = f.measure(&label, LABEL);
-            f.label(
-                &label,
-                x + w - SP_3 - tw,
-                y + 16.,
-                LABEL,
-                tw.ceil(),
-                WINDOW_CAPTION,
-            );
-        }
+        // Never adjust hardware from a cropped row. In particular, the
+        // entire track can be visible after its device name scrolls away.
+        let full = self.rows.whole_rows();
+        self.rows.paint(
+            f,
+            i,
+            (x, 122., w),
+            self.lights.len(),
+            !active,
+            |f, i, area @ Area(x, y, w, _), n, control| {
+                let light = &self.lights[n];
+                let id = control.unwrap_or(FIRST);
+                let enabled = control.is_some() && full.contains(&n) && light.adjustable();
+                if enabled && self.restore.as_ref() == Some(&light.name) && i.focus == Action::None
+                {
+                    i.focus = Action::Control(id);
+                }
+                f.card(area, false);
+                f.label(&light.name, x + SP_3, y + 16., BODY, w - 94., WINDOW_INK);
+                let pos = i.slider(
+                    f,
+                    Area(x + SP_2, y + 26., w - 2. * SP_2, 32.),
+                    id,
+                    light.value as f32 / light.max as f32,
+                    enabled,
+                );
+                let level = if enabled && i.slider_fraction(id).is_some() {
+                    light.level(pos)
+                } else {
+                    light.value
+                };
+                let label = labels.percent(light.percent(level));
+                let tw = f.measure(&label, LABEL);
+                f.label(
+                    &label,
+                    x + w - SP_3 - tw,
+                    y + 16.,
+                    LABEL,
+                    tw.ceil(),
+                    WINDOW_CAPTION,
+                );
+            },
+        );
         if active {
             self.restore = None;
         }
@@ -438,12 +456,8 @@ impl Panel {
         };
         for (n, (id, title, enabled)) in [
             (CLOSE, "Done", !busy),
-            (PREV, "Previous", active && self.offset > 0),
-            (
-                NEXT,
-                "Next",
-                active && self.offset + PAGE < self.lights.len(),
-            ),
+            (PREV, "Previous", active && self.rows.previous()),
+            (NEXT, "Next", active && self.rows.next(self.lights.len())),
             (REFRESH, reload, active),
         ]
         .into_iter()
@@ -465,6 +479,7 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::choice_list::PAGE;
     use finn_native::{Renderer, Theme};
 
     #[test]
@@ -569,6 +584,110 @@ mod tests {
         }
     }
 
+    fn sample(kind: Kind) -> Panel {
+        Panel {
+            visible: true,
+            kind,
+            lights: (0..7)
+                .map(|n| Light {
+                    kind,
+                    name: format!("Device {n}"),
+                    value: n * 10,
+                    max: 100,
+                })
+                .collect(),
+            ..Panel::default()
+        }
+    }
+
+    fn draw(panel: &mut Panel, input: &mut Input, r: &mut Renderer, busy: bool) {
+        let mut f = r.frame(450, 600, 1.25, Theme::default()).unwrap();
+        input.chrome(&mut f, 360.);
+        panel.paint(&mut f, input, 0., 360., busy, Language::German);
+    }
+
+    #[test]
+    fn a_visible_track_without_its_device_label_cannot_adjust_a_light() {
+        let mut r = Renderer::new().unwrap();
+        for kind in [Kind::Display, Kind::Keyboard] {
+            let mut panel = sample(kind);
+            let mut i = Input::default();
+            let point = (95., 205.);
+            assert!(!panel.scroll_by(point, 24.));
+            draw(&mut panel, &mut i, &mut r, false);
+            i.focus = i.hit(180., 164.);
+            assert_eq!(i.focus, Action::Control(FIRST));
+            assert!(!panel.scroll_by((50., 120.), 24.));
+            assert!(!panel.scroll_by((50., 378.), 24.));
+            assert!(!panel.scroll_by(point, f32::NAN));
+            assert!(panel.scroll_by(point, 24.));
+            assert!(panel.slider(FIRST).is_none());
+            assert!(panel.slider(FIRST + 1).is_none());
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.focus, Action::None);
+            assert_eq!(i.hit(180., 140.), Action::None);
+            assert!(panel.slider(FIRST).is_none());
+            assert_eq!(i.hit(180., 205.), Action::Control(FIRST + 1));
+            assert_eq!(panel.slider(FIRST + 1).unwrap().name, "Device 1");
+            assert!(panel.scroll_by(point, 24.));
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.hit(180., 371.), Action::None);
+            assert!(panel.slider(FIRST + PAGE).is_none());
+            assert!(panel.scroll_by(point, 24.));
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.hit(180., 352.), Action::Control(FIRST + 3));
+            assert_eq!(panel.slider(FIRST + 3).unwrap().name, "Device 4");
+            i.focus = Action::Control(FIRST + 3);
+            panel.key(NamedKey::PageDown, &mut i);
+            assert!(panel.slider(FIRST).is_none());
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.focus, Action::None);
+            assert_eq!(panel.slider(FIRST).unwrap().name, "Device 4");
+            draw(&mut panel, &mut i, &mut r, true);
+            assert_eq!(i.hit(180., 164.), Action::None);
+            assert!(panel.slider(FIRST).is_none());
+            assert!(!panel.scroll_by(point, -24.));
+            assert!(!panel.pending());
+        }
+    }
+
+    #[test]
+    fn readback_follows_the_device_through_reordering_and_keeps_a_visible_row_in_place() {
+        let mut r = Renderer::new().unwrap();
+        let mut panel = sample(Kind::Display);
+        let mut i = Input::default();
+        draw(&mut panel, &mut i, &mut r, false);
+        assert!(panel.scroll_by((180., 205.), 24.));
+        draw(&mut panel, &mut i, &mut r, false);
+        for position in [1, 2, 5] {
+            let mut lights = panel.lights.clone();
+            let previous = lights.iter().position(|l| l.name == "Device 1").unwrap();
+            lights.swap(previous, position);
+            let name = lights[position].name.clone();
+            panel.restore = Some(name.clone());
+            i.focus = Action::Control(FIRST + previous);
+            panel.start(move || Ok(lights));
+            assert!(panel.slider(FIRST + 1).is_none());
+            // Simulate readback before the next paint.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !panel.poll() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            draw(&mut panel, &mut i, &mut r, false);
+            let Action::Control(id) = i.focus else {
+                panic!("lost the selected light")
+            };
+            assert_eq!(panel.slider(id).unwrap().name, name);
+            let y = if position < PAGE {
+                140. + position as f32 * 65.
+            } else {
+                229.
+            };
+            assert_eq!(i.hit(180., y), i.focus);
+        }
+    }
+
     #[test]
     fn offscreen_unavailable_and_pending_controls_cannot_be_activated() {
         let mut panel = Panel::default();
@@ -596,10 +715,13 @@ mod tests {
         assert!(panel.slider(FIRST + PAGE).is_none());
         panel.key(NamedKey::PageDown, &mut input);
         panel.key(NamedKey::PageDown, &mut input);
-        assert_eq!(panel.offset, PAGE);
+        assert_eq!(panel.rows.offset(), PAGE);
         assert!(panel.slider(FIRST).is_none());
-        assert!(panel.slider(FIRST + PAGE).is_some());
-        panel.set(FIRST + PAGE, 1);
+        input.chrome(&mut f, 360.);
+        panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
+        assert_eq!(panel.slider(FIRST).unwrap().name, "Device 4");
+        assert!(panel.slider(FIRST + PAGE).is_none());
+        panel.set(FIRST, 1);
         assert!(panel.pending.is_none());
         let (tx, rx) = mpsc::channel();
         panel.pending = Some(rx);

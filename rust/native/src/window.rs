@@ -358,9 +358,9 @@ impl Input {
         self.targets.push((area, action))
     }
 
-    /// Paint buttons and switches in local coordinates. Clip their hit
+    /// Paint buttons, switches and sliders in local coordinates. Clip their hit
     /// targets to the same viewport and omit fully hidden ones from Tab.
-    /// Text fields and sliders track extra geometry and must stay outside.
+    /// Text fields track extra geometry and must stay outside.
     pub fn button_viewport(
         &mut self,
         f: &mut Frame,
@@ -368,6 +368,7 @@ impl Input {
         paint: impl FnOnce(&mut Frame, &mut Self),
     ) -> bool {
         let first = self.targets.len();
+        let first_slider = self.sliders.len();
         if !f.viewport(area, |layer| paint(layer, self)) {
             return false;
         }
@@ -386,6 +387,20 @@ impl Input {
             }
         }
         self.targets.truncate(end);
+        // Only the hit area is cropped. A partially visible track still
+        // measures a drag against its full width in window coordinates.
+        let mut end = first_slider;
+        for index in first_slider..self.sliders.len() {
+            let (id, Area(x, y, w, h)) = self.sliders[index];
+            if self.targets[first..]
+                .iter()
+                .any(|(_, action)| *action == Action::Control(id))
+            {
+                self.sliders[end] = (id, Area(left + x, top + y, w, h));
+                end += 1;
+            }
+        }
+        self.sliders.truncate(end);
         true
     }
 
@@ -633,8 +648,8 @@ impl Input {
         self.last_step = self.has_active_transitions().then_some(now);
         visual_changed
     }
-    /// Call before painting buttons whose IDs now represent different items.
-    /// A pending fade belongs to the previous item just as a held click does.
+    /// Call before painting controls whose IDs now represent different items.
+    /// A pending fade or drag belongs to the previous item just as a held click does.
     pub fn forget_buttons(&mut self, replaced: impl Fn(usize) -> bool) {
         let stale = |action| matches!(action, Action::Control(id) if replaced(id));
         for action in [
@@ -648,6 +663,9 @@ impl Input {
             if stale(*action) {
                 *action = Action::None;
             }
+        }
+        if self.sliding.is_some_and(|(id, _)| replaced(id)) {
+            self.sliding = None;
         }
         self.motions.retain(|(action, _)| !stale(*action));
         if !self.has_active_transitions() {
@@ -1982,6 +2000,53 @@ mod tests {
                 assert_eq!(draw(WindowMode::Normal), normal);
                 assert_eq!(large != normal, renderer.icons.contains_key("collapse"));
             }
+        }
+    }
+
+    #[test]
+    fn slider_viewport_keeps_the_full_track_and_forgets_hidden_or_reused_drags() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [0.75, 1., 1.25, 2.] {
+            let mut f = renderer
+                .frame(
+                    (360. * scale) as u32,
+                    (240. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let mut i = Input::default();
+            i.slider(&mut f, Area(5., 15., 118., 32.), 1, 0.2, true);
+            let view = Area(55., 75., 160., 70.);
+            assert!(i.button_viewport(&mut f, view, |f, i| {
+                i.slider(f, Area(2., -32., 150., 32.), 2, 0., true);
+                i.slider(f, Area(-20., 6., 218., 32.), 3, 0.2, true);
+                i.slider(f, Area(5., 46., 118., 32.), 4, 0.3, true);
+            }));
+            assert_eq!(i.hit(54., 90.), Action::None);
+            assert_eq!(i.hit(55., 90.), Action::Control(3));
+            assert_eq!(i.hit(215., 90.), Action::None);
+            assert_eq!(i.hit(119., 145.), Action::None);
+            assert_eq!(i.sliders.len(), 3);
+            for (id, x, y) in [(1, 64., 31.), (3, 144., 90.), (4, 119., 135.)] {
+                i.pressed = i.hit(x, y);
+                assert!(i.slide(x));
+                assert_eq!(i.slider_fraction(id), Some(0.5));
+            }
+            i.forget_buttons(|id| id == 3);
+            assert_eq!(i.slider_fraction(4), Some(0.5));
+            i.forget_buttons(|id| id == 4);
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.slider_fraction(4), None);
+            i.pressed = i.hit(144., 90.);
+            assert!(i.slide(144.));
+            i.chrome(&mut f, 360.);
+            assert!(i.button_viewport(&mut f, view, |f, i| {
+                i.slider(f, Area(0., 70., 118., 32.), 3, 0.2, true);
+            }));
+            i.prune_missing_targets();
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.slider_fraction(3), None);
         }
     }
 

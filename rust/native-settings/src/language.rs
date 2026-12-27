@@ -185,8 +185,11 @@ impl Page {
     }
 
     pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
-        if self.pending() || self.keyboard.visible {
+        if self.pending() {
             return false;
+        }
+        if self.keyboard.visible {
+            return self.keyboard.scroll_by(at, distance);
         }
         let (Some(picker), Some(data)) = (&mut self.picker, &self.current) else {
             return false;

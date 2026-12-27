@@ -128,10 +128,17 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
 
     #[cfg(feature = "sdk-preferences")]
     pub fn fully_visible(&self, index: usize) -> bool {
-        self.drawn
-            && index
-                .checked_sub(self.offset)
-                .is_some_and(|slot| slot < PAGE && (slot != 0 || self.shift == 0.))
+        self.drawn && self.whole_rows().contains(&index)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn invalidate(&mut self) {
+        self.drawn = false;
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn whole_rows(&self) -> std::ops::Range<usize> {
+        self.offset + usize::from(self.shift > 0.)..self.offset + PAGE
     }
 
     // Both keyboard traversal and selection should leave the full label
