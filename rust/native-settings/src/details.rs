@@ -20,6 +20,8 @@ const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
 const STRIDE: f32 = 60.;
 const ROW_HEIGHT: f32 = 54.;
+const BUTTON_HEIGHT: f32 = 34.;
+const BUTTON_INSET: f32 = (ROW_HEIGHT - BUTTON_HEIGHT) * 0.5;
 // A continuous viewport can show parts of two edge rows at once.
 const SLOTS: usize = PAGE + 1;
 const CONNECT: usize = 300;
@@ -122,7 +124,7 @@ const FIRST_ITEM: usize = 270;
 // account. Other controls (including the filter and footer) have fixed IDs.
 fn row_slot(id: usize) -> bool {
     #[cfg(feature = "sdk-preferences")]
-    if (FIRST_ITEM..FIRST_ITEM + PAGE).contains(&id) || crate::users::directory::row_slot(id) {
+    if (FIRST_ITEM..FIRST_ITEM + SLOTS).contains(&id) || crate::users::directory::row_slot(id) {
         return true;
     }
     is_connection_target(id) || (SCAN..END_SCAN).contains(&id)
@@ -179,7 +181,7 @@ pub struct List {
     shift: f32,
     #[cfg(feature = "sdk-preferences")]
     scroll_bounds: Option<Area>,
-    painted_offset: Option<usize>,
+    painted_position: Option<(usize, f32)>,
 }
 
 impl List {
@@ -200,15 +202,18 @@ impl List {
 
     #[cfg(feature = "sdk-preferences")]
     pub fn item(&self, id: usize) -> Option<Query> {
-        // Only expose the four links currently displayed. Refresh drops
-        // both the rows and their queries before the worker is started.
-        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < PAGE)?;
+        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < SLOTS)?;
+        self.button_row(n)?;
         self.items.get(self.offset + n).cloned()
     }
 
     #[cfg(feature = "sdk-preferences")]
     pub fn interface(&self, id: usize) -> Option<&crate::network::Interface> {
-        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < PAGE)?;
+        let n = id.checked_sub(FIRST_ITEM).filter(|n| *n < SLOTS)?;
+        // A management switch uses the entire row, including the margins.
+        if !self.slot_visible(n, 0.) {
+            return None;
+        }
         let rows = self.data.as_ref()?.as_ref().ok()?;
         match &rows.get(self.offset + n)?.detail {
             Cell::Interface(device) => Some(device),
@@ -222,23 +227,24 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    fn edit_page(&self, id: usize) -> Option<usize> {
+    fn edit_row(&self, id: usize) -> Option<usize> {
         let rows = self.data.as_ref()?.as_ref().ok()?;
-        let n = rows
-            .iter()
-            .position(|row| matches!(row.title,Cell::Button(_,item,_) if item==id))?;
-        Some(n / self.page_size() * self.page_size())
+        rows.iter()
+            .position(|row| matches!(row.title,Cell::Button(_,item,_) if item==id))
     }
 
     #[cfg(feature = "sdk-preferences")]
     pub fn editable(&self, id: usize) -> bool {
-        self.edit_page(id) == Some(self.offset)
+        self.edit_row(id)
+            .and_then(|row| row.checked_sub(self.offset))
+            .is_some_and(|slot| self.slot_visible(slot, BUTTON_INSET))
     }
 
     #[cfg(feature = "sdk-preferences")]
     pub fn reveal_edit(&mut self, id: usize) -> bool {
-        if let Some(page) = self.edit_page(id) {
-            self.offset = page;
+        if let Some(row) = self.edit_row(id) {
+            self.offset = row / self.page_size() * self.page_size();
+            self.shift = 0.;
             return true;
         }
         false
@@ -276,13 +282,22 @@ impl List {
             shift: 0.,
             #[cfg(feature = "sdk-preferences")]
             scroll_bounds: None,
-            painted_offset: None,
+            painted_position: None,
         }
     }
 
     pub fn stale_action(&self, id: usize) -> bool {
-        self.painted_offset != Some(self.offset)
-            && (row_slot(id) || matches!(id, TURN_ON | TURN_OFF))
+        if self.painted_position == Some((self.offset, self.shift)) {
+            return false;
+        }
+        // Saved-profile and address buttons have stable IDs, but a press
+        // still belongs to its original position. A fresh read can request
+        // focus on a specific edit button before the first paint.
+        #[cfg(feature = "sdk-preferences")]
+        if self.painted_position.is_some() && self.edit_row(id).is_some() {
+            return true;
+        }
+        row_slot(id) || matches!(id, TURN_ON | TURN_OFF)
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -301,47 +316,52 @@ impl List {
         if next != current {
             self.offset = (next / STRIDE).floor() as usize;
             self.shift = next % STRIDE;
-            self.painted_offset = None;
         }
         true
     }
 
-    fn device_row(&self, slot: usize) -> Option<&Row> {
+    fn slot_visible(&self, slot: usize, inset: f32) -> bool {
         let top = slot as f32 * STRIDE - self.shift;
-        // Only the part of the 34px button inside the list can act.
-        if top + 44. <= 0. || top + 10. >= self.list_height() {
+        top + ROW_HEIGHT - inset > 0. && top + inset < self.list_height()
+    }
+
+    fn button_row(&self, slot: usize) -> Option<&Row> {
+        if !self.slot_visible(slot, BUTTON_INSET) {
             return None;
         }
         self.data.as_ref()?.as_ref().ok()?.get(self.offset + slot)
     }
 
     #[cfg(feature = "sdk-preferences")]
-    fn reveal_radio_focus(&mut self, input: &mut Input) {
+    fn reveal_row_focus(&mut self, input: &mut Input) {
         if self.shift == 0. || input.pressed != Action::None {
             return;
         }
         let Action::Control(id) = input.focus else {
             return;
         };
-        // Tab can reach a sliver of a button before the device name or
-        // address is visible. Show the full row before accepting Enter.
-        if matches!(id, TURN_ON | TURN_OFF | SCAN | CONNECT | DISCONNECT) {
-            self.shift = 0.;
-        } else if [SCAN, CONNECT, DISCONNECT]
+        // Tab can reach a sliver of a control before its label is visible.
+        // A slot follows the same entry up one row, fixed IDs stay put.
+        let edit = self
+            .edit_row(id)
+            .and_then(|index| index.checked_sub(self.offset));
+        let end = self.page_size();
+        let last = [FIRST_ITEM, SCAN, CONNECT, DISCONNECT]
             .iter()
-            .any(|base| id == base + PAGE)
-        {
-            // The last device moves up one slot, keeping its action.
+            .any(|base| id == base + end);
+        if last || edit == Some(end) {
             self.offset += 1;
-            self.shift = 0.;
-            input.forget_buttons(row_slot);
-            input.focus = Action::Control(id - 1);
-        } else {
+        } else if edit != Some(0)
+            && !matches!(
+                id,
+                FIRST_ITEM | TURN_ON | TURN_OFF | SCAN | CONNECT | DISCONNECT
+            )
+        {
             return;
         }
-        if matches!(input.hover, Action::Control(control) if is_radio_target(control)) {
-            input.hover = Action::None;
-        }
+        self.shift = 0.;
+        input.forget_buttons(|control| self.stale_action(control));
+        input.focus = Action::Control(if last { id - 1 } else { id });
     }
 
     pub fn key(&mut self, key: NamedKey) {
@@ -362,7 +382,7 @@ impl List {
         if !is_connection_target(id) {
             return None;
         }
-        let row = self.device_row((id - CONNECT) % SLOTS)?;
+        let row = self.button_row((id - CONNECT) % SLOTS)?;
         let (_, connected) = row.detail.connection(None)?;
         (connected == (id >= DISCONNECT)).then_some(&row.detail)
     }
@@ -379,7 +399,7 @@ impl List {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        self.painted_offset = None;
+        self.painted_position = None;
         self.data = None;
         self.summary = None;
         self.power = None;
@@ -496,7 +516,7 @@ impl List {
         // The text input protocol also queries this editor without
         // changing its filter. Only a new result set invalidates rows.
         if accepted && !directory.has_row_targets() {
-            self.painted_offset = None;
+            self.painted_position = None;
         }
         accepted
     }
@@ -558,7 +578,7 @@ impl List {
             self.offset -= self.offset % self.page_size();
             self.shift = 0.;
             self.scroll_bounds = None;
-            self.painted_offset = None;
+            self.painted_position = None;
         }
     }
 
@@ -636,7 +656,7 @@ impl List {
                 }
             }
             _ if (SCAN..END_SCAN).contains(&id) => {
-                let Some(row) = self.device_row(id - SCAN) else {
+                let Some(row) = self.button_row(id - SCAN) else {
                     return;
                 };
                 if let (Some((device, SCAN, _)), Some(power)) =
@@ -646,7 +666,7 @@ impl List {
                 }
             }
             _ if (CONNECT..END_DEVICE).contains(&id) => {
-                let row = self.device_row((id - CONNECT) % SLOTS);
+                let row = self.button_row((id - CONNECT) % SLOTS);
                 let Some(Cell::Bluetooth(peer)) = row.map(|row| &row.detail) else {
                     return;
                 };
@@ -711,7 +731,7 @@ impl List {
         // already refers to a different row. Clear old input before restoring
         // any focus by stable device identity below.
         #[cfg(feature = "sdk-preferences")]
-        if self.painted_offset != Some(self.offset) {
+        if self.painted_position != Some((self.offset, self.shift)) {
             i.forget_buttons(|id| self.stale_action(id));
         }
         #[cfg(not(feature = "sdk-preferences"))]
@@ -721,10 +741,11 @@ impl List {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if !busy && self.pending.is_none() && matches!(self.source.read, Reader::Radio(_)) {
-            self.reveal_radio_focus(i);
+        if !busy && self.pending.is_none() {
+            self.reveal_row_focus(i);
         }
-        self.painted_offset = (!busy && self.pending.is_none()).then_some(self.offset);
+        self.painted_position =
+            (!busy && self.pending.is_none()).then_some((self.offset, self.shift));
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         let top = self
@@ -735,16 +756,9 @@ impl List {
         let list_height = self.list_height();
         #[cfg(feature = "sdk-preferences")]
         {
-            // Network notices can have their own action. Keep those pages
-            // discrete until the action can follow a partially visible row.
-            let scrollable = match self.source.read {
-                Reader::Radio(_) | Reader::Rows(_) => true,
-                Reader::Summary(_) => self.summary.is_some(),
-                _ => false,
-            };
             self.scroll_bounds = (!busy
                 && self.pending.is_none()
-                && scrollable
+                && self.directory.is_none()
                 && matches!(&self.data, Some(Ok(rows)) if rows.len() > self.page_size()))
             .then_some(Area(left, top, width, list_height));
         }
@@ -828,7 +842,7 @@ impl List {
                                 draw(f, &cell, Area(x, y, width, 54.));
                                 i.button(
                                     f,
-                                    Area(x + w - 100., y + 10., 90., 34.),
+                                    Area(x + w - 100., y + BUTTON_INSET, 90., BUTTON_HEIGHT),
                                     id,
                                     labels.text(caption),
                                     false,
@@ -845,7 +859,7 @@ impl List {
                                 draw(f, &row.visible(labels), Area(x, y, w - 114., 54.));
                                 i.button(
                                     f,
-                                    Area(x + w - 114., y + 10., 104., 34.),
+                                    Area(x + w - 114., y + BUTTON_INSET, 104., BUTTON_HEIGHT),
                                     id,
                                     labels.text(caption),
                                     false,
@@ -868,7 +882,7 @@ impl List {
                             draw(f, row, Area(x, y, w - 98., 54.));
                             i.button(
                                 f,
-                                Area(x + w - 94., y + 10., 84., 34.),
+                                Area(x + w - 94., y + BUTTON_INSET, 84., BUTTON_HEIGHT),
                                 FIRST_ITEM + n,
                                 labels.text("Open"),
                                 false,
@@ -918,7 +932,7 @@ impl List {
                                     draw(f, row, Area(x, y, w - 100., 54.));
                                     i.button(
                                         f,
-                                        Area(x + w - 96., y + 10., 86., 34.),
+                                        Area(x + w - 96., y + BUTTON_INSET, 86., BUTTON_HEIGHT),
                                         id,
                                         labels.text(if power.on { "Turn off" } else { "Turn on" }),
                                         false,
@@ -1224,7 +1238,7 @@ mod tests {
 
     #[cfg(feature = "sdk-preferences")]
     #[test]
-    fn lost_output_resets_scroll_bounds_and_notices_keep_discrete_pages() {
+    fn lost_output_resets_scroll_bounds_and_full_lists_use_the_whole_viewport() {
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
         let mut paint = |list: &mut List| {
@@ -1252,9 +1266,10 @@ mod tests {
         }
         let mut network = sample_list(crate::network::SOURCE);
         paint(&mut network);
-        assert!(!network.scroll_by(at, 24.));
+        assert!(network.scroll_by(at, 24.));
+        assert_eq!((network.offset, network.shift), (0, 24.));
         network.key(NamedKey::PageDown);
-        assert_eq!(network.offset, 4);
+        assert_eq!((network.offset, network.shift), (4, 0.));
     }
 
     #[test]
@@ -1340,7 +1355,7 @@ mod tests {
             assert!(!list.scroll_by((290., 63.), 24.));
             assert!(!list.scroll_by((290., 298.), 24.));
             assert!(!list.scroll_by(at, f32::NAN));
-            assert!(list.device_row(PAGE).is_none());
+            assert!(list.button_row(PAGE).is_none());
             input.focus = Action::Control(SCAN);
             assert!(list.scroll_by(at, 24.));
             assert!(list.stale_action(SCAN));
@@ -1352,16 +1367,16 @@ mod tests {
             assert_eq!(input.hit(290., 289.), Action::None);
             assert_eq!(input.hit(290., 290.), Action::Control(SCAN + PAGE));
             assert_eq!(input.hit(290., 298.), Action::None);
-            assert_eq!(list.device_row(PAGE).unwrap().english().title, "wlan4");
+            assert_eq!(list.button_row(PAGE).unwrap().english().title, "wlan4");
             assert!(list.scroll_by(at, 20.));
-            assert!(list.device_row(0).is_none());
+            assert!(list.button_row(0).is_none());
             paint(&mut list, &mut input, false);
             assert_eq!(input.hit(290., 64.), Action::None);
             assert!(list.scroll_by(at, 21.));
             assert!(list.stale_action(SCAN + PAGE));
             paint(&mut list, &mut input, false);
-            assert_eq!(list.device_row(0).unwrap().english().title, "wlan1");
-            assert!(list.device_row(PAGE).is_none());
+            assert_eq!(list.button_row(0).unwrap().english().title, "wlan1");
+            assert!(list.button_row(PAGE).is_none());
             assert_eq!(input.hit(290., 72.), Action::Control(SCAN));
         }
     }
@@ -1388,7 +1403,7 @@ mod tests {
         assert_eq!(i.focus, Action::Control(SCAN + PAGE - 1));
         assert_eq!(i.hover, Action::None);
         assert_eq!(i.hit(290., 271.), i.focus);
-        assert_eq!(list.device_row(PAGE - 1).unwrap().english().title, "wlan4");
+        assert_eq!(list.button_row(PAGE - 1).unwrap().english().title, "wlan4");
         assert_eq!((list.offset, list.shift), (1, 0.));
         assert!(list.scroll_by((270., 100.), 16.));
         paint(&mut list, &mut i);
@@ -1397,7 +1412,7 @@ mod tests {
         assert_eq!(i.focus, Action::Control(SCAN));
         paint(&mut list, &mut i);
         assert_eq!((list.offset, list.shift), (1, 0.));
-        assert_eq!(list.device_row(0).unwrap().english().title, "wlan1");
+        assert_eq!(list.button_row(0).unwrap().english().title, "wlan1");
         assert_eq!(i.hit(290., 91.), i.focus);
     }
 
@@ -1722,6 +1737,133 @@ mod tests {
         list.refresh();
         assert!(list.item(FIRST_ITEM).is_none());
         assert_eq!(paint(&mut list, false), [Action::None; 2]);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn saved_link_follows_the_visible_button_through_scroll_tab_and_back() {
+        let mut list = sample_list(Source {
+            read: Reader::Links(|| Ok(vec![])),
+            loading: "",
+            empty: "",
+            more: "",
+        });
+        list.items = (0..7)
+            .map(|n| {
+                std::sync::Arc::new(move || {
+                    Ok(vec![Row {
+                        title: n.to_string().into(),
+                        state: "".into(),
+                        detail: "".into(),
+                    }])
+                }) as Query
+            })
+            .collect();
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let mut paint = |list: &mut List, i: &mut Input| {
+            i.chrome(&mut frame, 360.);
+            list.paint(&mut frame, i, 0., 360., false, Language::German);
+        };
+        let bottom = FIRST_ITEM + PAGE;
+        let selected = |list: &List, id| {
+            list.item(id)
+                .map(|read| read().unwrap()[0].english().title.to_string())
+        };
+        let at = (270., 150.);
+        paint(&mut list, &mut i);
+        assert!(list.scroll_by(at, 16.));
+        paint(&mut list, &mut i);
+        assert!(selected(&list, bottom).is_none());
+        assert_eq!(i.hit(300., 297.), Action::None);
+        assert!(list.scroll_by(at, 8.));
+        paint(&mut list, &mut i);
+        assert_eq!(i.hit(300., 297.), Action::Control(bottom));
+        assert_eq!(i.hit(300., 299.), Action::None);
+        assert_eq!(selected(&list, bottom).as_deref(), Some("4"));
+        i.pressed = Action::Control(bottom);
+        i.focus = i.pressed;
+        paint(&mut list, &mut i);
+        assert_eq!(list.shift, 24.);
+        assert!(list.scroll_by(at, 96.));
+        assert!(list.stale_action(bottom));
+        paint(&mut list, &mut i);
+        assert_eq!((i.pressed, i.focus), (Action::None, Action::None));
+        assert!(list.scroll_by(at, -36.));
+        paint(&mut list, &mut i);
+        i.focus = Action::Control(bottom - 1);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(bottom));
+        assert_eq!(selected(&list, bottom).as_deref(), Some("5"));
+        paint(&mut list, &mut i);
+        assert_eq!(i.focus, Action::Control(bottom - 1));
+        assert_eq!(i.hit(300., 271.), i.focus);
+        assert_eq!(selected(&list, bottom - 1).as_deref(), Some("5"));
+        assert!(list.scroll_by(at, 44.));
+        assert!(selected(&list, FIRST_ITEM).is_none());
+        assert!(list.slot_visible(0, 0.));
+        assert!(list.scroll_by(at, 10.));
+        assert!(!list.slot_visible(0, 0.));
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn fixed_edit_buttons_follow_their_rows_without_stealing_footer_focus() {
+        let mut list = sample_list(Source {
+            read: Reader::Item(std::sync::Arc::new(|| Ok(vec![]))),
+            loading: "",
+            empty: "",
+            more: "",
+        });
+        let edit = 341;
+        let rows = list.data.as_mut().unwrap().as_mut().unwrap();
+        rows[0].title = Cell::Button("Profile", crate::network::ADAPTERS, "Devices");
+        rows[4].title = Cell::Button("DNS", edit, "Edit");
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer
+            .frame(
+                720,
+                960,
+                2.,
+                Theme {
+                    dark: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut i = Input::default();
+        let mut paint = |list: &mut List, i: &mut Input| {
+            i.chrome(&mut frame, 360.);
+            list.paint(&mut frame, i, 0., 360., false, Language::Turkish);
+        };
+        paint(&mut list, &mut i);
+        let at = (300., 220.);
+        let first = crate::network::ADAPTERS;
+        i.pressed = Action::Control(first);
+        assert!(!list.editable(edit));
+        assert!(list.scroll_by(at, 44.));
+        assert!(list.stale_action(first));
+        assert!(list.stale_action(edit));
+        assert!(!list.editable(first));
+        assert!(list.editable(edit));
+        paint(&mut list, &mut i);
+        assert_eq!(i.pressed, Action::None);
+        assert_eq!(i.hit(292., 64.), Action::None);
+        assert_eq!(i.hit(292., 280.), Action::Control(edit));
+        i.focus = Action::Control(REFRESH);
+        paint(&mut list, &mut i);
+        assert_eq!(list.shift, 44.);
+        i.focus = Action::Control(edit);
+        paint(&mut list, &mut i);
+        assert_eq!((list.offset, list.shift), (1, 0.));
+        assert_eq!(i.focus, Action::Control(edit));
+        assert_eq!(i.hit(292., 271.), i.focus);
+        assert!(list.editable(edit));
+        assert!(list.scroll_by(at, 19.));
+        assert!(list.reveal_edit(edit));
+        assert_eq!((list.offset, list.shift), (4, 0.));
+        assert!(list.editable(edit));
     }
 
     #[cfg(feature = "sdk-preferences")]

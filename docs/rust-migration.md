@@ -1178,8 +1178,10 @@ available. With two summary cards, the list shows two rows. Without
 them, Display and Compatibility fit four. Updating the active mode
 keeps the scroll position. If the window loses its output, the new
 page still includes the old first row. The wheel and page keys keep
-their discrete steps. Network notices with actions and the secondary
-network pages still use those steps.
+their discrete steps. Network notices, saved Wi-Fi profiles, their
+details and devices, Network Details, Wi-Fi interfaces and VPN lists
+also support continuous movement. An open editor or review keeps the
+underlying list still.
 
 At 800×500 under Sway with nine fixture interfaces the previous
 Network page changed on a wheel step but stayed still on a 24-pixel
@@ -1319,6 +1321,37 @@ between x86_64 and emulated AArch64. Physical Macs, live firmware,
 driver loading and installed network setup still need testing.
 
 #### Network Details
+
+To check scrolling on the private seat, run the Calculator seat test
+with integrated Settings as its third argument. It supplies nine saved
+Wi-Fi profiles. A single finger step must move the list by 24 pixels
+and reversing it must restore the original rows. After a page change
+and wheel return, Escape must restore the previous Wi-Fi page. Check
+`saved-calls.txt` for one listing and no profile request. The test
+waits for all four profile titles. On emulated AArch64 the cursor
+previously changed while the old four adapter names were still visible.
+
+Under Sway at 800×500, the Linux Qt 6.8.2 Saved networks list moved
+about 24 pixels after four 24-pixel finger events. The earlier native
+build stayed still. Integrated Settings now uses the same distances
+as its other lists, moving 24 pixels after one event and 96 after
+four. At 800×500 and 360×480, the English saved list and Turkish dark
+VPN list stopped at the last full page. Page Down and wheel scrolling
+agreed. F5 reread each list once. All 44 frame and command or preference
+pairs matched on x86_64 and emulated AArch64. Comparing the translated
+rows with their original positions showed a one-level dark border
+difference and, in some 96-pixel moves, a single text pixel differing
+by up to 11 levels near the clipped edge.
+
+An Open or Edit button acts only within its visible portion. A Wi-Fi
+management switch has the whole visible row as its target. Tab reveals
+the full row before keyboard activation. Holding the fifth Open button
+across Page Down and releasing issued no request. A fresh click on the
+partly visible button queried the fifth profile by UUID. Back revealed
+that same profile. In the German interface fixture, Escape then Space
+reopened the review for the same fifth adapter without changing it.
+These checks used private command fixtures. Physical input, devices
+and live network changes remain untested here.
 
 With `sdk-preferences`, **Network → Details** reads the first active
 Ethernet or Wi-Fi profile. The interface overview remains available when
@@ -2874,8 +2907,9 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   the search field to clear. It then checks the switch thumb on both
   sides of the click. Window geometry alone can match while the compact
   search panel still covers Mouse & Touchpad.
-- [x] The Settings sidebar and the main Wi-Fi and Bluetooth lists
-  handle touchpad distances directly. Other paged views use the
+- [x] The Settings sidebar, Wi-Fi, Bluetooth, Network and its subpages,
+  Display, Power and Compatibility lists handle touchpad distances
+  directly in the integrated build. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical
   wheel steps and accumulated touchpad movement. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption

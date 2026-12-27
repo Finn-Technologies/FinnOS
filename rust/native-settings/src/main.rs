@@ -1463,7 +1463,7 @@ impl Client for Settings {
         self.sidebar.scroll_by(at, distance, &mut i.focus)
             || (!self.menu
                 && self.form.is_none()
-                && self.network.is_none()
+                && !self.network.as_ref().is_some_and(network::Panel::editing)
                 && !self.scale.visible
                 && !self.modes.visible
                 && !self.brightness.visible

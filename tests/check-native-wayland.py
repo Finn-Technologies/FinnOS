@@ -270,6 +270,9 @@ def radio_fixtures(root, env, power=False, many=False):
             f"wlan{i}:wifi:disconnected:" for i in range(7))
         cases["ip -brief address show"] = "\n".join(
             f"fixture{i} UP 192.0.2.{i}/24" for i in range(1, 10))
+        cases["nmcli -t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show"] = "\n".join(
+            f"Example {i}:00000000-0000-4000-8000-00000000000{i}:802-11-wireless:yes:no"
+            for i in range(1, 10))
     directory = root / "fixtures"
     directory.mkdir()
     mutations = """

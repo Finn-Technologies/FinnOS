@@ -547,6 +547,61 @@ PY
     echo 'Verified that a pending Scan press does not follow a page change'
 
     if grep -qx mouse <<<"$pages"; then
+        # A logged query can precede both the loading card and the list.
+        # Check the expected row labels before sampling motion.
+        wait_fixture_rows() {
+            python3 -B - "$dest" "$runtime/fixtures/calls" "$1" <<'PY'
+import io
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image
+
+dest, calls = map(Path, sys.argv[1:3])
+pane = sys.argv[3]
+if pane == "saved":
+    command = "nmcli -t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show"
+    # The previous list has four short wlanN names. Look for the end
+    # of each longer Example N title, independent of the cursor shape.
+    points = [(55, 8 + n * 60) for n in range(4)]
+    area = "502,230 526x236"
+    output = dest / "saved-first.png"
+else:
+    command = "ip -brief address show"
+    points = [(11, 38), (279, 38), (10, 114), (10, 174)]
+    area = "502,230 526x198"
+    output = dest / "network-loaded.png"
+until = time.monotonic() + 12
+while time.monotonic() < until:
+    if command in calls.read_text().splitlines():
+        data = subprocess.check_output(["grim", "-g", area, "-"], timeout=5)
+        with Image.open(io.BytesIO(data)) as image:
+            light = image.convert("L")
+            if all(light.crop((x, y, x + 32, y + 16)).getextrema()[0] < 160
+                   for x, y in points):
+                output.write_bytes(data)
+                break
+    time.sleep(.1)
+else:
+    raise SystemExit(f"No complete {pane} rows")
+PY
+        }
+        swaymsg -q seat seat0 cursor set 790 584
+        swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1'
+        swaymsg -q seat seat0 cursor set 700 459
+        wait_fixture_rows saved
+        check_finger_step saved
+        wtype -k Page_Down
+        wait_region saved-second saved-first different
+        echo up >&"${POINTER[1]}"
+        wait_region saved-up saved-first same
+        wtype -k Escape
+        wait_region saved-back wifi-second same
+        grep ' connection show' "$runtime/fixtures/calls" >"$dest/saved-calls.txt"
+        [[ $(cat "$dest/saved-calls.txt") == "nmcli -t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show" ]]
+        echo 'Verified scrolling saved Wi-Fi profiles and returning to the previous scan page'
+
         # Scroll inside the sidebar margin so hover feedback cannot look
         # like a new row. A wheel at the top must not turn the Wi-Fi page.
         swaymsg -q seat seat0 cursor set 484 400
@@ -582,29 +637,7 @@ PY
         swaymsg -q seat seat0 cursor set 320 380
         swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1'
         swaymsg -q seat seat0 cursor set 700 422
-        python3 -B - "$dest" "$runtime/fixtures/calls" <<'PY'
-import io
-from pathlib import Path
-import subprocess
-import sys
-import time
-from PIL import Image
-
-dest, calls = map(Path, sys.argv[1:])
-until = time.monotonic() + 12
-while time.monotonic() < until:
-    if "ip -brief address show" in calls.read_text().splitlines():
-        data = subprocess.check_output(["grim", "-g", "502,230 526x198", "-"], timeout=5)
-        with Image.open(io.BytesIO(data)) as image:
-            light = image.convert("L")
-            if all(light.crop((x, y, x + 32, y + 16)).getextrema()[0] < 160
-                   for x, y in [(11, 38), (279, 38), (10, 114), (10, 174)]):
-                (dest / "network-loaded.png").write_bytes(data)
-                break
-    time.sleep(.1)
-else:
-    raise SystemExit("No Network summary with both fixture addresses")
-PY
+        wait_fixture_rows network
         grim -g "502,230 526x72" "$dest/network-summary.png"
         region="502,314 526x114"
         grim -g "$region" "$dest/network-first.png"
