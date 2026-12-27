@@ -2104,6 +2104,23 @@ Down, then release over Italian. The earlier client selected Italian
 and enabled Save. On both architectures the updated client left Save
 hidden until a fresh click. Escape preserved both preference files.
 
+The language, layout and variant pickers use the same scroll behavior
+as the Sound output list. Touchpad distance moves the rows inside the
+card while the filter and actions stay in place. Page Up and Page Down
+still move between groups of four. Tab, Shift+Tab and a click on the
+visible part of a choice reveal its entire label. A draft remains
+available while its row is visible. Scrolling it out of view clears
+the draft, including when focus moves to the opposite edge.
+
+In headless Sway the 360×480 review clients moved 24, 48 and 96
+logical pixels in response to one, two and four finger-axis frames.
+The first four-frame gesture used to lose movement or jump an entire
+page if it followed the opening click immediately. With the pane bounds
+available from that click, five consecutive fast openings per
+architecture matched the 96-pixel layout reference. Tests also covered
+filtering while scrolled, restoring the first page, revealing an edge
+with Tab in either direction, and leaving without saving.
+
 The language list intersects the installed app's catalog with `locale -a`.
 Saving updates the user's LANG and LC_ALL together and keeps unrelated
 entries. A new keyboard layout starts with its standard variant. Settings
@@ -2425,6 +2442,14 @@ devices with the installed compositor.
   Initially only Enter selected it. After adding Space, both keys
   produced identical frames and commands on both targets, including
   after the list shrank to one device.
+
+  The first touchpad movement can arrive before the output list or
+  keyboard picker has drawn its first frame. Both now use the parent
+  pane's bounds for that gesture. Only drawn rows accept clicks.
+  With the simulated outputs in Sway, six of ten rapid openings
+  diverged from a 96-pixel reference before this change. All five
+  reruns on x86_64 and five on emulated AArch64 matched it. The helper
+  recorded only the initial status and volume queries.
 
   A standalone test captured 100% just after the simulated volume
   dropped to 95%. Mute hides the slider gain, and the standalone build

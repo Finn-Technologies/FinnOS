@@ -3,6 +3,7 @@
 mod catalog;
 use super::search::{edits_text, Search};
 use crate::brightness;
+use crate::choice_list::{ChoiceList, PAGE};
 use crate::i18n::{normalized, Language};
 pub(crate) use catalog::keyboard_summary;
 use catalog::{Choice, Field, Snapshot};
@@ -26,15 +27,14 @@ const PREVIOUS: usize = 120;
 const NEXT: usize = 121;
 const SAVE: usize = 122;
 const FIRST: usize = 123;
-const COUNT: usize = 4;
+const LIST_TOP: f32 = 132.;
 
 struct Picker {
     labels: Language,
     field: Field,
     query: Search,
-    offset: usize,
+    rows: ChoiceList<FIRST, 40>,
     selected: Option<Choice>,
-    drawn: bool,
 }
 
 impl Picker {
@@ -61,32 +61,25 @@ impl Picker {
         if old.is_some_and(|code| self.field.matches(code, choice.code)) {
             return None;
         }
-        self.options(snapshot)
-            .into_iter()
-            .skip(self.offset)
-            .take(COUNT)
-            .find(|c| *c == choice)
+        let index = self
+            .options(snapshot)
+            .iter()
+            .position(|&item| item == choice)?;
+        self.rows.contains(index).then_some(choice)
     }
 
     fn reset_rows(&mut self) {
-        self.offset = 0;
+        self.rows.reset();
         self.selected = None;
-        self.drawn = false;
     }
 
     fn step(&mut self, forward: bool, snapshot: &Snapshot) {
-        if forward {
-            if self.offset + COUNT >= self.options(snapshot).len() {
-                return;
-            }
-            self.offset += COUNT;
-        } else if self.offset > 0 {
-            self.offset = self.offset.saturating_sub(COUNT);
-        } else {
-            return;
+        if (forward && self.rows.next(self.options(snapshot).len()))
+            || (!forward && self.rows.previous())
+        {
+            self.rows.page(forward);
+            self.selected = None;
         }
-        self.selected = None;
-        self.drawn = false;
     }
 }
 
@@ -94,6 +87,7 @@ pub struct Page {
     labels: Language,
     current: Option<Snapshot>,
     picker: Option<Picker>,
+    pane: Option<(f32, f32)>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
     sample: Search,
     error: Option<String>,
@@ -106,6 +100,7 @@ impl Default for Page {
             labels: Language::default(),
             current: None,
             picker: None,
+            pane: None,
             pending: None,
             sample: Search::default(),
             error: None,
@@ -149,6 +144,7 @@ impl Page {
     pub fn leave(&mut self) {
         self.sample.clear();
         self.picker = None;
+        self.pane = None;
         self.keyboard.visible = false;
     }
 
@@ -185,6 +181,23 @@ impl Page {
             }
         }
         self.pending = None;
+        true
+    }
+
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        if self.pending() || self.keyboard.visible {
+            return false;
+        }
+        let (Some(picker), Some(data)) = (&mut self.picker, &self.current) else {
+            return false;
+        };
+        let count = picker.options(data).len();
+        if !picker.rows.scroll_by(at, distance, count) {
+            return false;
+        }
+        if picker.choice(data).is_none() {
+            picker.selected = None;
+        }
         true
     }
 
@@ -230,10 +243,18 @@ impl Page {
                 // Enter in the field may immediately follow the last
                 // typed character. Row clicks require the new results
                 // to have replaced the old hit targets first.
-                FILTER | FIRST.. if id == FILTER || picker.drawn => {
-                    let index = if id == FILTER { 0 } else { id - FIRST };
-                    if index < COUNT {
-                        picker.selected = picker.options(data).get(picker.offset + index).copied();
+                FILTER | FIRST.. => {
+                    let index = if id == FILTER {
+                        let start = picker.rows.offset();
+                        Some(start + usize::from(!picker.rows.contains(start)))
+                    } else {
+                        picker.rows.index(id)
+                    };
+                    if let Some(index) = index {
+                        picker.selected = picker.options(data).get(index).copied();
+                        if picker.selected.is_some() {
+                            picker.rows.reveal(index);
+                        }
                         if picker.choice(data).is_some() {
                             input.focus = Action::Control(SAVE);
                         }
@@ -250,13 +271,16 @@ impl Page {
             if data.options(field).is_ok() {
                 self.sample.clear();
                 self.error = None;
+                let mut rows = ChoiceList::default();
+                if let Some((x, width)) = self.pane {
+                    rows.set_bounds(x, LIST_TOP, width);
+                }
                 self.picker = Some(Picker {
                     labels: self.labels,
                     field,
                     query: Search::default(),
-                    offset: 0,
+                    rows,
                     selected: None,
-                    drawn: false,
                 });
                 input.focus = Action::Control(FILTER);
             }
@@ -329,7 +353,7 @@ impl Page {
                 }
                 Key::Named(NamedKey::Space) if !input.shortcut => {
                     if let Action::Control(id) = input.focus {
-                        if (FIRST..FIRST + COUNT).contains(&id) {
+                        if (FIRST..=FIRST + PAGE).contains(&id) {
                             self.activate(id, input);
                             return true;
                         }
@@ -356,6 +380,7 @@ impl Page {
         let x = left + SP_3;
         let w = width - SP_6;
         let blocked = busy || self.pending();
+        self.pane = (!blocked).then_some((x, w));
         if let Some(data) = self.current.as_ref() {
             if let Some(picker) = self.picker.as_mut() {
                 picker.paint(data, f, input, Area(x, 64., w, 327.), blocked);
@@ -494,17 +519,23 @@ fn row(f: &mut Frame, input: &mut Input, area: Area, id: Option<usize>, selected
     }
 }
 
-impl Picker {
-    fn paint_choice(
+struct RowLabels<'a> {
+    labels: Language,
+    field: Field,
+    old: Option<&'a str>,
+    selected: Option<Choice>,
+}
+
+impl RowLabels<'_> {
+    fn paint(
         &self,
         f: &mut Frame,
         input: &mut Input,
         Area(x, y, width, height): Area,
         item: Choice,
-        old: Option<&str>,
         id: Option<usize>,
     ) {
-        let saved = old.is_some_and(|s| self.field.matches(s, item.code));
+        let saved = self.old.is_some_and(|s| self.field.matches(s, item.code));
         let selected = !saved && self.selected == Some(item);
         let target = Area(x + 1., y + 1., width - 2., height - 2.);
         let action = id.map(Action::Control);
@@ -579,7 +610,9 @@ impl Picker {
             f.label(item.hint, left, center + 8., LABEL, available, MUTE);
         }
     }
+}
 
+impl Picker {
     fn paint(
         &mut self,
         data: &Snapshot,
@@ -618,34 +651,35 @@ impl Picker {
                 WINDOW_CAPTION,
             );
         }
-        if !self.drawn || blocked {
+        if !self.rows.drawn() || blocked {
             // Enter can focus Save before the first filtered frame. Keep
             // that new focus, never the press on a previous selection.
             let focus_save =
                 !blocked && input.focus == Action::Control(SAVE) && self.choice(data).is_some();
-            input.forget_buttons(|id| (FIRST..FIRST + COUNT).contains(&id) || id == SAVE);
+            input.forget_buttons(|id| id == SAVE);
             if focus_save {
                 input.focus = Action::Control(SAVE);
             }
         }
-        self.drawn = !blocked;
-        let count = options.len().saturating_sub(self.offset).min(COUNT);
-        if count > 0 {
-            f.card(Area(x, y + 68., w, 40. * count as f32), false);
-        }
-        for (n, &choice) in options.iter().skip(self.offset).take(COUNT).enumerate() {
-            let top = y + 68. + 40. * n as f32;
-            if n > 0 {
-                f.rect(Area(x, top - 1., w, 1.), 0., HAIR, None);
-            }
-            self.paint_choice(
-                f,
-                input,
-                Area(x, top, w, 40.),
-                choice,
-                old,
-                (!blocked).then_some(FIRST + n),
-            );
+        let labels = RowLabels {
+            labels: self.labels,
+            field: self.field,
+            old,
+            selected: self.selected,
+        };
+        self.rows.paint(
+            f,
+            input,
+            (x, LIST_TOP, w),
+            options.len(),
+            blocked,
+            |f, i, area, n, id| labels.paint(f, i, area, options[n], id),
+        );
+        // Tab may have revealed one edge and hidden the selected row at
+        // the other. Returning to it must not rearm the old Save button.
+        if self.selected.is_some() && self.choice(data).is_none() {
+            self.selected = None;
+            input.forget_buttons(|id| id == SAVE);
         }
         let hint = match self.field {
             Field::Language => "Applies to apps that follow your language.",
@@ -657,7 +691,7 @@ impl Picker {
             return;
         }
         let cell = (w - 8.) / 2.;
-        if self.offset > 0 {
+        if self.rows.previous() {
             input.button(
                 f,
                 Area(x, 314., cell, 32.),
@@ -666,7 +700,7 @@ impl Picker {
                 false,
             );
         }
-        if self.offset + COUNT < options.len() {
+        if self.rows.next(options.len()) {
             input.button(
                 f,
                 Area(x + cell + 8., 314., cell, 32.),
@@ -782,9 +816,9 @@ mod tests {
         assert_eq!(i.hit(80., 150.), Action::Control(OPEN + 1));
         page.activate(OPEN + 1, &mut i);
         assert!(page.key(&Key::Named(NamedKey::PageDown), &mut i));
-        assert_eq!(page.picker.as_ref().unwrap().offset, COUNT);
+        assert_eq!(page.picker.as_ref().unwrap().rows.offset(), PAGE);
         assert!(page.key(&Key::Character("turk".into()), &mut i));
-        assert_eq!(page.picker.as_ref().unwrap().offset, 0);
+        assert_eq!(page.picker.as_ref().unwrap().rows.offset(), 0);
         assert_eq!(paint(&mut page, 360, false).hit(289., 372.), Action::None);
         page.activate(FILTER, &mut i);
         assert_eq!(i.focus, Action::Control(SAVE));
@@ -957,6 +991,135 @@ mod tests {
     }
 
     #[test]
+    fn gestures_clip_choices_and_keep_only_visible_drafts() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut i = Input::default();
+        let mut renderer = Renderer::new().unwrap();
+        let mut repaint = |page: &mut Page, i: &mut Input, busy| {
+            let mut f = renderer.frame(450, 600, 1.25, Theme::default()).unwrap();
+            i.chrome(&mut f, 360.);
+            page.paint(&mut f, i, 0., 360., busy);
+        };
+        let at = (110., 180.);
+        let edge = FIRST + PAGE;
+        let selected = |page: &Page| page.picker.as_ref().unwrap().selected.map(|c| c.code);
+        page.activate(OPEN + 1, &mut i);
+        assert!(!page.scroll_by(at, 24.));
+        repaint(&mut page, &mut i, false);
+        assert!(!page.scroll_by((100., 105.), 24.));
+        assert!(!page.scroll_by((100., 293.), 24.));
+        assert!(!page.scroll_by(at, f32::INFINITY));
+        assert!(page.scroll_by(at, 1.));
+        page.activate(FIRST + 1, &mut i);
+        assert_eq!(selected(&page), None);
+        repaint(&mut page, &mut i, false);
+        page.activate(edge, &mut i);
+        assert_eq!(selected(&page), None);
+        i.pressed = Action::Control(FIRST + 1);
+        assert!(page.scroll_by(at, 23.));
+        repaint(&mut page, &mut i, false);
+        assert_eq!(i.pressed, Action::None);
+        assert_eq!(i.hit(100., 131.), Action::None);
+        assert_eq!(i.hit(100., 141.), Action::Control(FIRST));
+        assert_eq!(i.hit(100., 280.), Action::Control(edge));
+        assert_eq!(i.hit(100., 292.), Action::None);
+        i.focus = Action::Control(edge - 1);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(edge));
+        repaint(&mut page, &mut i, false);
+        assert_eq!(i.focus, Action::Control(edge - 1));
+        assert!(page.key(&Key::Named(NamedKey::Space), &mut i));
+        assert_eq!(selected(&page), Some("es"));
+        assert!(page.scroll_by(at, 48.));
+        repaint(&mut page, &mut i, false);
+        assert_eq!(i.hit(240., 372.), Action::Control(SAVE));
+        assert_eq!(selected(&page), Some("es"));
+        i.pressed = Action::Control(SAVE);
+        assert!(page.scroll_by(at, 144.));
+        page.activate(SAVE, &mut i);
+        assert!(!page.pending());
+        assert_eq!(selected(&page), None);
+        assert!(page.scroll_by(at, -192.));
+        repaint(&mut page, &mut i, false);
+        assert_eq!(i.pressed, Action::None);
+        assert_eq!(i.hit(240., 372.), Action::None);
+        assert!(page.scroll_by(at, 24.));
+        repaint(&mut page, &mut i, false);
+        let Action::Control(id) = i.hit(100., 280.) else {
+            panic!("missing edge")
+        };
+        page.activate(id, &mut i);
+        repaint(&mut page, &mut i, false);
+        assert_eq!(selected(&page), Some("it"));
+        assert_eq!(i.focus, Action::Control(SAVE));
+        assert_eq!(i.hit(100., 260.), Action::Control(edge - 1));
+        assert_eq!(i.hit(100., 280.), Action::Control(edge - 1));
+        repaint(&mut page, &mut i, true);
+        assert!(!page.scroll_by(at, 24.));
+        assert_eq!(i.hit(100., 192.), Action::None);
+        page.activate(CANCEL, &mut i);
+        assert!(!page.scroll_by(at, 24.));
+    }
+
+    #[test]
+    fn opening_and_filtering_accept_pixels_before_the_first_results_frame() {
+        let mut p = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut i = paint(&mut p, 360, false);
+        p.activate(OPEN + 1, &mut i);
+        let at = (110., 183.);
+        for n in 0..2 {
+            if n == 1 {
+                p.paste(FILTER, "QWERTY");
+            }
+            assert!(!p.scroll_by((110., 105.), 24.));
+            for _ in 0..4 {
+                assert!(p.scroll_by(at, 24.));
+            }
+            p.activate(FIRST, &mut i);
+            assert!(p.picker.as_ref().unwrap().selected.is_none());
+            let input = paint(&mut p, 360, false);
+            assert_eq!(input.hit(110., 149.), Action::Control(FIRST));
+            assert_eq!(input.hit(110., 161.), Action::Control(FIRST + 1));
+            assert_eq!(p.picker.as_ref().unwrap().rows.index(FIRST), Some(2));
+        }
+    }
+
+    #[test]
+    fn a_new_filter_starts_at_the_first_result_after_scrolling() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut i = Input::default();
+        let at = (100., 168.);
+        page.activate(OPEN + 1, &mut i);
+        page.paste(FILTER, "qwerty");
+        paint(&mut page, 360, false);
+        assert!(page.scroll_by(at, 39.));
+        // The top item's inset target is completely outside the viewport.
+        page.activate(FILTER, &mut i);
+        assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "gb");
+        assert!(page.scroll_by(at, 1000.));
+        page.activate(CLEAR_FILTER, &mut i);
+        page.paste(FILTER, "qwertz");
+        assert!(!page.scroll_by(at, 24.));
+        let input = paint(&mut page, 360, false);
+        assert_eq!(input.hit(100., 150.), Action::Control(FIRST));
+        assert_eq!(input.hit(100., 190.), Action::Control(FIRST + 1));
+        assert_eq!(input.hit(100., 230.), Action::None);
+        assert!(!page.scroll_by(at, 24.));
+        page.activate(FIRST + 1, &mut i);
+        assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "ch");
+        assert!(!page.pending());
+    }
+
+    #[test]
     fn paste_is_confined_to_the_active_language_field() {
         let mut page = Page {
             current: Some(catalog::fixture(true)),
@@ -971,7 +1134,7 @@ mod tests {
         page.paste(FILTER, "germ");
         assert!(page.sample.text().is_empty());
         let picker = page.picker.as_ref().unwrap();
-        assert_eq!(picker.offset, 0);
+        assert_eq!(picker.rows.offset(), 0);
         assert_eq!(
             picker
                 .options(page.current.as_ref().unwrap())

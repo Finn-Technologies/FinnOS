@@ -24,7 +24,6 @@ const NEXT: usize = 58;
 #[cfg(feature = "sdk-preferences")]
 const LEVEL: usize = 59;
 const FIRST_OUTPUT: usize = 100;
-const PAGE: usize = 4;
 type Output = Result<(f32, bool), &'static str>;
 
 fn parse(text: &str) -> Output {
@@ -236,7 +235,7 @@ impl Sound {
         match id {
             SELECT | BACK => {
                 self.choosing = id == SELECT;
-                self.picker = picker::Picker::default();
+                self.picker.reset();
             }
             PREVIOUS | NEXT => self.picker.page(id == NEXT),
             REFRESH => {
@@ -317,7 +316,8 @@ impl Sound {
             );
             return;
         }
-        self.picker.paint(f, i, &self.devices, (x, w), busy, labels);
+        self.picker
+            .paint_outputs(f, i, &self.devices, (x, w), busy, labels);
         if busy {
             return;
         }
@@ -430,6 +430,10 @@ impl Sound {
         if self.choosing {
             self.chooser(f, i, x, w, broker_busy, labels);
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if !broker_busy && self.pending.is_none() {
+            self.picker.set_bounds(x, picker::TOP, w);
         }
         let row_height = 32.;
         f.card(Area(x, 64., w, row_height * 5.), false);

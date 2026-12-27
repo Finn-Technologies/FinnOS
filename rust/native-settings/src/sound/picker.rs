@@ -1,106 +1,21 @@
-//! Output rows use a bounded set of controls. A slot only identifies
-//! a device while the corresponding snapshot and position are on screen.
-use super::{Language, Sink, FIRST_OUTPUT, PAGE};
+//! Output actions are valid only for a visible, noncurrent device.
+use super::{Language, Sink, FIRST_OUTPUT};
+use crate::choice_list::ChoiceList;
 use finn_native::{
     tokens::*,
     window::{Action, Input},
     Area, Frame,
 };
 
-const ROW: f32 = 44.;
-const HEIGHT: f32 = ROW * PAGE as f32;
-
-#[derive(Default)]
-pub(super) struct Picker {
-    offset: usize,
-    shift: f32,
-    drawn: bool,
-    #[cfg(feature = "sdk-preferences")]
-    bounds: Option<Area>,
-}
+pub(super) type Picker = ChoiceList<FIRST_OUTPUT, 44>;
+pub(super) const TOP: f32 = 100.;
 
 impl Picker {
-    pub fn previous(&self) -> bool {
-        self.offset > 0 || self.shift > 0.
+    pub(super) fn output<'a>(&self, id: usize, devices: &'a [Sink]) -> Option<&'a Sink> {
+        devices.get(self.index(id)?).filter(|s| !s.selected)
     }
 
-    pub fn next(&self, count: usize) -> bool {
-        self.offset + PAGE < count
-    }
-
-    pub fn page(&mut self, forward: bool) {
-        if forward {
-            self.offset += PAGE - self.offset % PAGE;
-        } else {
-            let previous = self.offset.saturating_sub(usize::from(self.shift == 0.));
-            self.offset = previous / PAGE * PAGE;
-        }
-        self.shift = 0.;
-        self.drawn = false;
-    }
-
-    #[cfg(feature = "sdk-preferences")]
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, count: usize) -> bool {
-        if count <= PAGE
-            || !distance.is_finite()
-            || !self.bounds.is_some_and(|a| a.contains(at.0, at.1))
-        {
-            return false;
-        }
-        let current = self.offset as f32 * ROW + self.shift;
-        // Explicit paging can show a short last page beyond the gesture limit.
-        let limit = (count - PAGE) as f32 * ROW;
-        let next = (current + distance).clamp(0., limit.max(current));
-        if next != current {
-            self.offset = (next / ROW).floor() as usize;
-            self.shift = next % ROW;
-            self.drawn = false;
-        }
-        true
-    }
-
-    pub fn output<'a>(&self, id: usize, devices: &'a [Sink]) -> Option<&'a Sink> {
-        let slot = id.checked_sub(FIRST_OUTPUT)?;
-        if !self.drawn || slot > PAGE {
-            return None;
-        }
-        let top = slot as f32 * ROW - self.shift;
-        if top + ROW - 1. <= 0. || top + 1. >= HEIGHT {
-            return None;
-        }
-        devices.get(self.offset + slot).filter(|s| !s.selected)
-    }
-
-    fn prepare(&mut self, i: &mut Input) {
-        let mut focus = None;
-        if self.drawn && self.shift > 0. && i.pressed == Action::None {
-            // Reveal the same device when Tab reaches a clipped edge.
-            if i.focus == Action::Control(FIRST_OUTPUT + PAGE) {
-                self.offset += 1;
-                focus = Some(FIRST_OUTPUT + PAGE - 1);
-            } else if i.focus == Action::Control(FIRST_OUTPUT) {
-                focus = Some(FIRST_OUTPUT);
-            }
-        }
-        if self.drawn && focus.is_none() {
-            return;
-        }
-        let row = |id: usize| (FIRST_OUTPUT..=FIRST_OUTPUT + PAGE).contains(&id);
-        #[cfg(feature = "sdk-preferences")]
-        i.forget_buttons(row);
-        #[cfg(not(feature = "sdk-preferences"))]
-        for action in [&mut i.pressed, &mut i.hover, &mut i.focus] {
-            if matches!(*action, Action::Control(id) if row(id)) {
-                *action = Action::None;
-            }
-        }
-        if let Some(id) = focus {
-            self.shift = 0.;
-            i.focus = Action::Control(id);
-        }
-    }
-
-    pub fn paint(
+    pub(super) fn paint_outputs(
         &mut self,
         f: &mut Frame,
         i: &mut Input,
@@ -109,50 +24,17 @@ impl Picker {
         busy: bool,
         labels: Language,
     ) {
-        self.prepare(i);
-        self.drawn = false;
-        #[cfg(feature = "sdk-preferences")]
-        {
-            self.bounds = None;
-        }
-        let height =
-            (devices.len().saturating_sub(self.offset) as f32 * ROW - self.shift).min(HEIGHT);
-        if height <= 0. {
-            return;
-        }
-        let card = Area(x, 100., width, height);
-        f.card(card, false);
-        let draw = |f: &mut Frame, i: &mut Input, x: f32, y: f32| {
-            for (slot, sink) in devices
-                .iter()
-                .skip(self.offset)
-                .take(PAGE + usize::from(self.shift > 0.))
-                .enumerate()
-            {
-                let top = y + slot as f32 * ROW - self.shift;
-                let area = Area(x, top, width, ROW);
-                let control = (!busy && !sink.selected).then_some(FIRST_OUTPUT + slot);
-                row(f, i, area, sink, control, labels);
-                if self.offset + slot + 1 < devices.len() && top + ROW < y + height {
-                    f.rect(Area(x, top + ROW - 1., width, 1.), 0., HAIR, None);
-                }
-            }
-        };
-        #[cfg(feature = "sdk-preferences")]
-        if self.shift > 0. {
-            if !i.button_viewport(f, card, |f, i| draw(f, i, 0., 0.)) {
-                return;
-            }
-        } else {
-            draw(f, i, x, card.1);
-        }
-        #[cfg(not(feature = "sdk-preferences"))]
-        draw(f, i, x, card.1);
-        self.drawn = !busy;
-        #[cfg(feature = "sdk-preferences")]
-        {
-            self.bounds = (!busy).then_some(Area(x, card.1, width, HEIGHT));
-        }
+        self.paint(
+            f,
+            i,
+            (x, TOP, width),
+            devices.len(),
+            busy,
+            |f, i, area, n, id| {
+                let sink = &devices[n];
+                row(f, i, area, sink, id.filter(|_| !sink.selected), labels);
+            },
+        );
     }
 }
 
@@ -196,6 +78,8 @@ fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "sdk-preferences")]
+    use crate::choice_list::PAGE;
     use crate::sound::{Reading, Sound, NEXT, PREVIOUS, REFRESH};
     use finn_native::{Renderer, Theme};
 
@@ -289,6 +173,25 @@ mod tests {
         paint(&mut s, &mut i, &mut r, false);
         assert_eq!(i.pressed, Action::None);
         assert_eq!(s.picker.output(slot, &s.devices).unwrap().id, 18);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn opening_gesture_uses_the_last_pane_without_enabling_unpainted_outputs() {
+        let mut s = chooser();
+        s.choosing = false;
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        paint(&mut s, &mut i, &mut r, false);
+        s.activate(crate::sound::SELECT);
+        assert!(s.scroll_by((100., 170.), 96.));
+        assert!(!s.enabled(FIRST_OUTPUT));
+        paint(&mut s, &mut i, &mut r, false);
+        assert_eq!(s.picker.output(FIRST_OUTPUT, &s.devices).unwrap().id, 13);
+        assert_eq!(
+            s.picker.output(FIRST_OUTPUT + PAGE, &s.devices).unwrap().id,
+            17
+        );
     }
 
     #[cfg(feature = "sdk-preferences")]
