@@ -1,12 +1,11 @@
 //! Keep device I/O off the Wayland thread and confirm every write with a fresh query.
 mod outputs;
+mod picker;
 mod speakers;
 use crate::i18n::{self, Language};
-#[cfg(feature = "sdk-preferences")]
-use finn_native::window::Action;
 use finn_native::{
     tokens::*,
-    window::{Input, NamedKey},
+    window::{Action, Input, NamedKey},
     Area, Frame,
 };
 use outputs::{Change, Reading, Sink};
@@ -79,7 +78,7 @@ pub struct Sound {
     pending: Option<Receiver<Reading>>,
     message: Option<&'static str>,
     choosing: bool,
-    offset: usize,
+    picker: picker::Picker,
     #[cfg(feature = "sdk-preferences")]
     restore: Option<Sink>,
 }
@@ -124,12 +123,9 @@ impl Sound {
         if self.choosing {
             return match id {
                 BACK => true,
-                PREVIOUS => self.offset > 0,
-                NEXT => self.offset + PAGE < self.devices.len(),
-                _ => id.checked_sub(FIRST_OUTPUT).is_some_and(|n| {
-                    (self.offset..self.offset + PAGE).contains(&n)
-                        && self.devices.get(n).is_some_and(|s| !s.selected)
-                }),
+                PREVIOUS => self.picker.previous(),
+                NEXT => self.picker.next(self.devices.len()),
+                _ => self.picker.output(id, &self.devices).is_some(),
             };
         }
         if id == SELECT {
@@ -187,17 +183,28 @@ impl Sound {
         true
     }
 
-    pub fn key(&mut self, key: NamedKey, _input: &Input) -> bool {
+    #[cfg(feature = "sdk-preferences")]
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        self.choosing
+            && self.pending.is_none()
+            && self.picker.scroll_by(at, distance, self.devices.len())
+    }
+
+    pub fn key(&mut self, key: NamedKey, input: &Input) -> bool {
         #[cfg(feature = "sdk-preferences")]
-        if _input.focus == Action::Control(LEVEL)
+        if input.focus == Action::Control(LEVEL)
             && self.enabled(LEVEL)
-            && _input.slider_fraction(LEVEL).is_none()
+            && input.slider_fraction(LEVEL).is_none()
             && self.adjust(key)
         {
             return true;
         }
         let action = match key {
             NamedKey::F5 => REFRESH,
+            NamedKey::Space if !input.shortcut => match input.focus {
+                Action::Control(id) if (id == SELECT || self.choosing) && self.enabled(id) => id,
+                _ => return false,
+            },
             NamedKey::Escape if self.choosing => BACK,
             NamedKey::PageUp if self.choosing => PREVIOUS,
             NamedKey::PageDown if self.choosing => NEXT,
@@ -229,14 +236,9 @@ impl Sound {
         match id {
             SELECT | BACK => {
                 self.choosing = id == SELECT;
-                self.offset = 0;
+                self.picker = picker::Picker::default();
             }
-            PREVIOUS => {
-                self.offset -= PAGE;
-            }
-            NEXT => {
-                self.offset += PAGE;
-            }
+            PREVIOUS | NEXT => self.picker.page(id == NEXT),
             REFRESH => {
                 self.speakers.refresh();
                 self.start(outputs::read);
@@ -254,8 +256,8 @@ impl Sound {
                 self.start(move || change.apply(sink, previous));
             }
             FIRST_OUTPUT.. => {
-                self.choosing = false;
-                if let Some(sink) = self.devices.get(id - FIRST_OUTPUT).cloned() {
+                if let Some(sink) = self.picker.output(id, &self.devices).cloned() {
+                    self.choosing = false;
                     self.start(move || outputs::select(sink));
                 }
             }
@@ -264,6 +266,7 @@ impl Sound {
     }
 
     fn start(&mut self, operation: impl FnOnce() -> Reading + Send + 'static) {
+        self.picker = picker::Picker::default();
         self.message = None;
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
@@ -288,13 +291,20 @@ impl Sound {
         self.output = Some(reading.volume);
         self.devices = reading.sinks;
         self.message = reading.message;
-        self.offset = 0;
         self.choosing &= !self.devices.is_empty();
         self.pending = None;
         true
     }
 
-    fn chooser(&self, f: &mut Frame, i: &mut Input, x: f32, w: f32, labels: Language) {
+    fn chooser(
+        &mut self,
+        f: &mut Frame,
+        i: &mut Input,
+        x: f32,
+        w: f32,
+        busy: bool,
+        labels: Language,
+    ) {
         f.label(labels.text("Output device"), x, 78., BODY, w, WINDOW_INK);
         if self.pending.is_some() {
             f.label(
@@ -307,29 +317,9 @@ impl Sound {
             );
             return;
         }
-        for (n, sink) in self.devices.iter().enumerate().skip(self.offset).take(PAGE) {
-            let area = Area(x, 100. + (n - self.offset) as f32 * 48., w, 40.);
-            if sink.selected {
-                f.card(area, false);
-                f.label(
-                    &sink.label,
-                    x + SP_3,
-                    area.1 + 20.,
-                    BODY,
-                    w - 104.,
-                    WINDOW_INK,
-                );
-                f.label(
-                    labels.text("Current"),
-                    x + w - 70.,
-                    area.1 + 20.,
-                    LABEL,
-                    64.,
-                    WINDOW_HINT,
-                );
-            } else {
-                i.button(f, area, FIRST_OUTPUT + n, &sink.label, false);
-            }
+        self.picker.paint(f, i, &self.devices, (x, w), busy, labels);
+        if busy {
+            return;
         }
         let cell = (w - 12.) / 3.;
         for (n, (id, label)) in [(PREVIOUS, "Previous"), (NEXT, "Next"), (REFRESH, "Refresh")]
@@ -438,7 +428,7 @@ impl Sound {
             broker_busy || broker_error || (!self.choosing && self.message.is_some()),
         );
         if self.choosing {
-            self.chooser(f, i, x, w, labels);
+            self.chooser(f, i, x, w, broker_busy, labels);
             return;
         }
         let row_height = 32.;
@@ -540,7 +530,7 @@ impl Sound {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use finn_native::{window::Action, Renderer, Theme};
+    use finn_native::{Renderer, Theme};
     #[test]
     #[cfg(feature = "sdk-preferences")]
     fn status_uses_the_rounded_level_and_never_reuses_a_pending_reading() {
@@ -612,6 +602,37 @@ mod tests {
     }
 
     #[test]
+    fn space_follows_picker_focus_and_respects_unavailable_controls() {
+        let mut s = Sound {
+            devices: (1..=5)
+                .map(|id| Sink {
+                    id,
+                    label: format!("Device {id}"),
+                    selected: id == 1,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut i = Input::default();
+        i.focus = Action::Control(SELECT);
+        i.shortcut = true;
+        assert!(!s.key(NamedKey::Space, &i));
+        assert!(!s.choosing);
+        i.shortcut = false;
+        assert!(s.key(NamedKey::Space, &i));
+        assert!(s.choosing);
+        i.focus = Action::Control(FIRST_OUTPUT + 1);
+        assert!(!s.key(NamedKey::Space, &i));
+        i.focus = Action::Control(NEXT);
+        assert!(s.key(NamedKey::Space, &i));
+        assert!(s.enabled(PREVIOUS));
+        assert!(!s.key(NamedKey::Space, &i));
+        i.focus = Action::Control(BACK);
+        assert!(s.key(NamedKey::Space, &i));
+        assert!(!s.choosing && s.pending.is_none());
+    }
+
+    #[test]
     fn chooser_pages_only_offer_visible_noncurrent_devices() {
         let mut s = Sound {
             output: Some(Ok((50., false))),
@@ -641,9 +662,7 @@ mod tests {
             assert_eq!(input.hit(left + 48., 273.), Action::Control(LEVEL));
             s.activate(SELECT);
             assert!(!s.enabled(LOWER));
-            assert!(!s.enabled(FIRST_OUTPUT));
-            assert!(s.enabled(FIRST_OUTPUT + 1));
-            assert!(!s.enabled(FIRST_OUTPUT + 4));
+            assert!(!s.enabled(FIRST_OUTPUT + 1));
             s.paint(
                 &mut f,
                 &mut input,
@@ -653,14 +672,28 @@ mod tests {
                 Language::English,
             );
             assert_eq!(input.hit(left + 60., 120.), Action::None);
+            assert!(!s.enabled(FIRST_OUTPUT));
+            assert!(s.enabled(FIRST_OUTPUT + 1));
+            assert!(!s.enabled(FIRST_OUTPUT + 4));
             assert_eq!(
                 input.hit(left + 60., 168.),
                 Action::Control(FIRST_OUTPUT + 1)
             );
             s.key(NamedKey::PageDown, &input);
-            assert!(s.enabled(FIRST_OUTPUT + 4) && !s.enabled(FIRST_OUTPUT + 1));
+            assert!(!s.enabled(FIRST_OUTPUT) && !s.enabled(FIRST_OUTPUT + 1));
+            let mut input = Input::default();
+            s.paint(
+                &mut f,
+                &mut input,
+                (left, width - left),
+                false,
+                false,
+                Language::English,
+            );
+            assert!(s.enabled(FIRST_OUTPUT) && !s.enabled(FIRST_OUTPUT + 1));
+            assert_eq!(s.picker.output(FIRST_OUTPUT, &s.devices).unwrap().id, 5);
             s.key(NamedKey::PageUp, &input);
-            assert_eq!(s.offset, 0);
+            assert!(!s.enabled(PREVIOUS) && !s.enabled(FIRST_OUTPUT));
             assert!(s.key(NamedKey::Escape, &input));
             assert!(!s.choosing);
             let mut busy = Input::default();

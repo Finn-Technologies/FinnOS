@@ -1298,7 +1298,12 @@ impl Client for Settings {
                 return;
             }
         }
-        if self.page == SOUND && id > MENU && id != sound::MORE && self.pending.is_none() {
+        if self.page == SOUND
+            && !self.menu
+            && id > MENU
+            && id != sound::MORE
+            && self.pending.is_none()
+        {
             self.audio.control(id, i);
             return;
         }
@@ -1461,6 +1466,7 @@ impl Client for Settings {
             return false;
         }
         self.sidebar.scroll_by(at, distance, &mut i.focus)
+            || (!self.menu && self.page == SOUND && self.audio.scroll_by(at, distance))
             || (!self.menu
                 && self.form.is_none()
                 && !self.network.as_ref().is_some_and(network::Panel::editing)

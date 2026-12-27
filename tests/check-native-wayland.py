@@ -1304,6 +1304,31 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         (desktop.destination / "launches.json").write_text(json.dumps(expected, indent=2))
 
 
+def sound_mute_caption(image):
+    return image.crop((782, 462, 884, 484)).convert("L")
+
+
+def sound_buttons_ready(image, target, unmuted):
+    """Check the real gain limits even when mute hides the slider level."""
+    from PIL import ImageChops, ImageStat
+
+    # Disabled buttons have a shaded fill. Sample away from the glyphs
+    # and edges, relative to Refresh in the same light or dark frame.
+    def fill(left):
+        return ImageStat.Stat(image.crop((left, 460, left + 9, 464)).convert("L")).mean[0]
+
+    reference = fill(905)
+    for left, disabled in ((522, target["volume"] == 0), (652, target["volume"] >= 100)):
+        if (abs(fill(left) - reference) > 15) != disabled:
+            return False
+    if unmuted is None:
+        return not target["muted"]
+    # Compare against the initial localized Mute caption. Allow JPEG
+    # noise while requiring a visible change to Unmute.
+    delta = ImageChops.difference(unmuted, sound_mute_caption(image))
+    return (sum(delta.histogram()[61:]) > 30) == target["muted"]
+
+
 def sound_fixture(client, desktop, env, root, pause):
     """Test routing and mutations with a private wpctl fixture, never the host service."""
     from PIL import Image
@@ -1372,6 +1397,7 @@ if mode == "denied" and args[0].startswith("set-"):
     change = (942, 425, 1008, 430)
     away = dict(action="pointer", x=140, y=120)
     previous = None
+    unmuted = None
 
     def feedback(image):
         # The J713 advisory can occupy this space, moving the audio
@@ -1383,7 +1409,7 @@ if mode == "denied" and args[0].startswith("set-"):
         return None
 
     def ready(name, before, can_change=True, reads=1, warning=False):
-        nonlocal previous
+        nonlocal previous, unmuted
         wait_until(lambda: count() >= before + reads, f"No fixture readback for {name}")
         pause(0.1)
         target = json.loads(state.read_text())
@@ -1394,7 +1420,8 @@ if mode == "denied" and args[0].startswith("set-"):
                 # A completed helper read can precede presentation. Reject
                 # pending output, the previous gain and stale feedback.
                 if (has_ink(image, change) != can_change
-                        or not has_ink(image, (515, 409, 610, 418))):
+                        or not has_ink(image, (515, 409, 610, 418))
+                        or not sound_buttons_ready(image, target, unmuted)):
                     return False
                 # Adjacent failure cases exercise different messages.
                 status = feedback(image)
@@ -1416,15 +1443,27 @@ if mode == "denied" and args[0].startswith("set-"):
             data = desktop.capture("fixture-" + alert + "-warning", visible)
         with Image.open(io.BytesIO(data)) as image:
             previous = feedback(image)
+            if unmuted is None:
+                unmuted = sound_mute_caption(image)
 
     def choose(name):
         desktop.act(click(972, 428), away)
-        # Only the noncurrent output has a centered button caption.
-        y = 334 if json.loads(state.read_text())["active"] == 11 else 286
+        # Both names start at the same inset. Only the default has an
+        # Active label on the right. Check that readback before clicking.
+        active = 288 if json.loads(state.read_text())["active"] == 11 else 332
 
         def visible(data):
             with Image.open(io.BytesIO(data)) as image:
-                return not has_ink(image, change) and has_ink(image, (740, y - 8, 792, y + 8))
+                if has_ink(image, change):
+                    return False
+                for y in (288, 332):
+                    if not has_ink(image, (534, y - 8, 644, y + 8)):
+                        return False
+                    # The active accent can be blue on a dark tile.
+                    label = image.crop((966, y - 9, 1018, y + 9)).convert("RGB")
+                    if (max(hi - lo for lo, hi in label.getextrema()) > 70) != (y == active):
+                        return False
+                return True
 
         desktop.still("fixture-" + name, visible)
 
@@ -1447,7 +1486,7 @@ if mode == "denied" and args[0].startswith("set-"):
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         ready("audio", 0)
         choose("outputs")
-        for name, x, y in (("headphones", 725, 334), ("limit", 700, 473),
+        for name, x, y in (("headphones", 725, 332), ("limit", 700, 473),
                            ("mute", 832, 473), ("lower", 570, 473)):
             before = count()
             desktop.act(click(x, y), away)
@@ -1480,7 +1519,7 @@ if mode == "denied" and args[0].startswith("set-"):
         data["names"]["11"] = "Replacement output"
         state.write_text(json.dumps(data))
         before = count()
-        desktop.act(click(725, 286), away)
+        desktop.act(click(725, 288), away)
         ready("stale-output", before, warning=True)
         del data["names"]["11"]
         state.write_text(json.dumps(data))

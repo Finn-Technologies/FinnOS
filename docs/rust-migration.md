@@ -2374,6 +2374,41 @@ devices with the installed compositor.
   default and its volume. An unrecognized status format leaves only
   the previous default-volume path. No source, video or placeholder
   output is offered in the picker.
+- [x] The output picker groups up to four rows in one card. Its 44-pixel
+  rows, device names, status dots and Active label follow the existing
+  Sound page. The integrated client scrolls the list by touchpad distance.
+  Tab and Shift+Tab reveal a partly visible choice. A change of page,
+  scroll position or device snapshot invalidates the previous row targets.
+  Enter or Space selects the focused device. The active device and busy
+  lists have no selectable rows.
+
+  On Linux, Qt 6.8.2 rendered the SettingsApp output delegate in
+  SettingsSection with four sample devices. In private Sway comparisons
+  with the pointer clear, the mean absolute difference per RGB channel
+  against that card at 1× fell from 9.92 to 1.33 at 336×176 and from
+  6.78 to 0.92 at 526×176. Both x86_64 and emulated ARM64 gave those
+  results. The native accent comes from the SDK and can differ from Qt.
+  These measurements exclude the surrounding page.
+
+  With nine simulated outputs, aligned row interiors moved by 24 and
+  96 pixels with at most one level of channel rounding. A press held
+  across Page Down or a device replacement and refresh made no request
+  to change the default. The only two switches in the pointer test were
+  to the fifth and ninth devices. The Wayland audio fixture checks the
+  names on both rows and the position of the Active label before acting.
+  On a Turkish dark seat, Shift+Tab revealed the fifth device in full.
+  Initially only Enter selected it. After adding Space, both keys
+  produced identical frames and commands on both targets, including
+  after the list shrank to one device.
+
+  A standalone test captured 100% just after the simulated volume
+  dropped to 95%. Mute hides the slider gain, and the standalone build
+  only has buttons. The fixture now checks both step buttons against
+  Refresh and compares the mute caption with the original localized
+  label. A replay of 212 output frames rejected just the stale frame.
+  The new standalone capture matched the 95% reference. All 198 fresh
+  output frames passed the same check across both integrated targets,
+  the x86_64 standalone tests and the extracted x86_64 package.
 - [x] On a device reporting the exact J713 compatible string, Sound and
   the output picker show the installed Settings warning when the speaker
   supervisor cannot be verified. Settings reads the system service's
@@ -2929,8 +2964,8 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   sides of the click. Window geometry alone can match while the compact
   search panel still covers Mouse & Touchpad.
 - [x] The Settings sidebar, Wi-Fi, Bluetooth, Network and its subpages,
-  Display, Power, Users and Compatibility lists handle touchpad distances
-  directly in the integrated build. Other paged views use the
+  Display, Power, Users, Sound output and Compatibility lists handle
+  touchpad distances directly in the integrated build. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical
   wheel steps and accumulated touchpad movement. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption
