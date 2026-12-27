@@ -723,6 +723,7 @@ impl Api {
 // GObject keeps class callbacks registered even after the last terminal closes.
 static VTE: OnceLock<Result<Api, libloading::Error>> = OnceLock::new();
 
+#[derive(Clone)]
 struct Session {
     widget: Widget,
     child: Rc<Child>,
@@ -1511,8 +1512,57 @@ fn context_actions(
 }
 
 struct Tab {
+    page: Widget,
     terminal: Option<Session>,
     close: Button,
+}
+
+fn tab_target(
+    key: gtk::gdk::keys::Key,
+    mods: gtk::gdk::ModifierType,
+    current: u32,
+    count: u32,
+) -> Option<u32> {
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    if count < 2 || current >= count {
+        return None;
+    }
+    let ctrl = Mod::CONTROL_MASK;
+    let previous = match key {
+        k::Page_Down | k::Tab if mods == ctrl => false,
+        k::Page_Up if mods == ctrl => true,
+        k::Tab | k::ISO_Left_Tab if mods == ctrl | Mod::SHIFT_MASK => true,
+        _ => return None,
+    };
+    Some(if previous {
+        current.checked_sub(1).unwrap_or(count - 1)
+    } else {
+        (current + 1) % count
+    })
+}
+
+#[test]
+fn terminal_cycles_multiple_tabs_without_taking_shell_completion() {
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    let ctrl = Mod::CONTROL_MASK;
+    let shift = Mod::SHIFT_MASK;
+    for (key, mods, start, next) in [
+        (k::Tab, ctrl, 0, 1),
+        (k::Tab, ctrl, 2, 0),
+        (k::ISO_Left_Tab, ctrl | shift, 0, 2),
+        (k::Tab, ctrl | shift, 2, 1),
+        (k::Page_Down, ctrl, 1, 2),
+        (k::Page_Up, ctrl, 0, 2),
+    ] {
+        assert_eq!(tab_target(key, mods, start, 3), Some(next));
+        assert_eq!(tab_target(key, mods, 0, 1), None);
+        assert_eq!(tab_target(key, mods | Mod::MOD1_MASK, start, 3), None);
+    }
+    for key in [k::Tab, k::ISO_Left_Tab, k::Page_Up, k::Page_Down] {
+        assert_eq!(tab_target(key, Mod::empty(), 0, 3), None);
+        assert_eq!(tab_target(key, shift, 0, 3), None);
+    }
+    assert_eq!(tab_target(k::Page_Down, ctrl | shift, 0, 3), None);
 }
 
 enum Confirmation {
@@ -1792,18 +1842,23 @@ impl Tabs {
         }
     }
 
+    // The notebook owns the visible order. A drag can move a page
+    // without changing its shell, close button or working directory.
+    fn current_session(&self) -> Option<Session> {
+        let page = self.book.nth_page(Some(self.book.current_page()?))?;
+        self.tabs
+            .borrow()
+            .iter()
+            .find(|tab| tab.page == page)?
+            .terminal
+            .clone()
+    }
+
     fn active_directory(&self) -> Option<CString> {
         if self.side.is_visible() && self.side_active.get() {
             return self.side_terminal.borrow().as_ref()?.child.directory();
         }
-        let index = self.book.current_page()? as usize;
-        self.tabs
-            .borrow()
-            .get(index)?
-            .terminal
-            .as_ref()?
-            .child
-            .directory()
+        self.current_session()?.child.directory()
     }
 
     fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Session>) {
@@ -1897,10 +1952,15 @@ impl Tabs {
             }
         });
 
-        self.tabs.borrow_mut().push(Tab { terminal, close });
+        self.tabs.borrow_mut().push(Tab {
+            page: pane.clone().upcast(),
+            terminal,
+            close,
+        });
         label.show_all();
         pane.show_all();
         let at = self.book.append_page(&pane, Some(&label));
+        self.book.set_tab_reorderable(&pane, true);
         self.update_close_buttons();
         self.book.set_current_page(Some(at));
         self.focus();
@@ -2031,8 +2091,8 @@ impl Tabs {
             if let Some(window) = self.book.toplevel().and_downcast::<gtk::Window>() {
                 window.close();
             }
-        } else if index < self.book.n_pages() {
-            self.tabs.borrow_mut().remove(index as usize);
+        } else if let Some(page) = self.book.nth_page(Some(index)) {
+            self.tabs.borrow_mut().retain(|tab| tab.page != page);
             self.book.remove_page(Some(index));
             self.update_close_buttons();
             self.focus();
@@ -2042,14 +2102,9 @@ impl Tabs {
     fn focus(&self) {
         if self.confirm.is_visible() {
             self.cancel.grab_focus();
-        } else if let Some(index) = self.book.current_page() {
-            let widget = self
-                .tabs
-                .borrow()
-                .get(index as usize)
-                .and_then(|tab| tab.terminal.as_ref().map(|s| s.widget.clone()));
-            if let Some(term) = widget.filter(WidgetExt::is_mapped) {
-                term.grab_focus();
+        } else if let Some(session) = self.current_session() {
+            if session.widget.is_mapped() {
+                session.widget.grab_focus();
             }
         }
     }
@@ -2206,15 +2261,15 @@ impl Tabs {
                     self.close_tab(index);
                 }
             }
-            k::Page_Up | k::Page_Down if mods == Mod::CONTROL_MASK && self.book.n_pages() > 1 => {
-                let count = self.book.n_pages();
-                let current = self.book.current_page().unwrap_or(0);
-                let next = if key == k::Page_Down {
-                    current + 1
-                } else {
-                    current + count - 1
+            k::Tab | k::ISO_Left_Tab | k::Page_Up | k::Page_Down => {
+                let Some(next) = self
+                    .book
+                    .current_page()
+                    .and_then(|current| tab_target(key, mods, current, self.book.n_pages()))
+                else {
+                    return glib::Propagation::Proceed;
                 };
-                self.book.set_current_page(Some(next % count));
+                self.book.set_current_page(Some(next));
                 self.focus();
             }
             _ => return glib::Propagation::Proceed,
@@ -2352,6 +2407,21 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     accept.connect_clicked(move |_| {
         if let Some(tabs) = owner.upgrade() {
             tabs.accept_confirmation();
+        }
+    });
+    // Clicking or dragging the current label can leave GTK focused on
+    // the notebook without emitting switch-page. Once GTK has finished
+    // the gesture, return typing to that shell. Keep keyboard focus
+    // traversal and clicks within the pane independent.
+    let owner = Rc::downgrade(&tabs);
+    book.connect_event_after(move |book, event| {
+        if event.event_type() == gtk::gdk::EventType::ButtonRelease
+            && event.button() == Some(1)
+            && book.has_focus()
+        {
+            if let Some(tabs) = owner.upgrade() {
+                tabs.focus();
+            }
         }
     });
     let owner = Rc::downgrade(&tabs);

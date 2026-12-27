@@ -242,6 +242,33 @@ multi-output moves, touch input and hardware presentation separately.
   Of 28 paired captures, 22 matched exactly and six differed at the
   blinking cursor. These checks use temporary shell homes and a host
   shell. They do not test an installed user profile or session restore.
+- [x] Drag a GTK Terminal tab along the strip to move it. Ctrl+Tab
+  and Ctrl+Shift+Tab follow the visible order, as in the separate Rust
+  Terminal. Ctrl+PageDown and Ctrl+PageUp remain available. With only
+  one tab, these keys still go through VTE. Plain Tab and Shift+Tab
+  retain their original behavior. Releasing a drag on the current tab
+  returns input to its shell. GTK can otherwise leave focus on the
+  label even when the page didn't change.
+
+  Run `FINN_TEST_VTE_TABS=1 python3 tests/check-native-clipboard.py BIN_DIR --terminal-bin DESKTOP --terminal-primary NEW_DIR`
+  under the same conditions as the middle-click test with Python 3.8
+  or later on the shell path. At 800×500, the private Sway test uses
+  relative pointer motion to move the third tab to the front. Three
+  foreground readers check typing after release, both directions of
+  cycling, wrapping and closing the last visible tab. On x86_64 and
+  emulated AArch64 with VTE 0.80, all three readers returned the
+  expected bytes. The three tab captures differed between targets
+  only in the 8×17 cursor cell. The software compositor test with
+  `--terminal-controls` also compares shell identifiers after cycling.
+
+  In a separate Sway check, a fourth tab inherited the reordered
+  shell's directory. Clicking its neighbor twice preserved input and
+  closing another tab left the focused shell intact. Raw PTYs on both
+  targets received Tab and Backtab for the single-tab chords. With
+  multiple tabs the previous preview sent those bytes to the shell
+  during Ctrl+Tab and Ctrl+Shift+Tab. At 360×480 on both targets,
+  cycling through five tabs in each direction reached the expected
+  shells. Ctrl+Tab from the stacked split returned to the first tab.
 - [x] A new GTK Terminal tab or split starts in the active local shell's
   directory. The preview retains a handle to that VTE child in Linux
   procfs, follows renames and passes the path directly to VTE. It checks

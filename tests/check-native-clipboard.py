@@ -146,6 +146,68 @@ class ClipboardReader:
             raise RuntimeError(f"clipboard-reader exited with {rc}\n{self.diag()}")
 
 
+def verify_tab_order(root, output, run, pointer, rect, settle, first):
+    """Drag the active tab, then verify actual foreground input in visible order."""
+    (root / "tab.py").write_text(r"""
+import os, sys, tty
+from pathlib import Path
+tty.setraw(0)
+number = sys.argv[1]
+os.write(1, f'\x1b]2;Pane {number}\aPane {number}'.encode())
+with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
+    while data := os.read(0, 1024):
+        out.write(data)
+""")
+    x, y = rect["x"], rect["y"]
+
+    def key(name, shift=False):
+        modifiers = ["-M", "shift"] if shift else []
+        run("wtype", "-M", "ctrl", *modifiers, "-k", name)
+        time.sleep(max(settle, .5))
+
+    def capture(name):
+        run("grim", "-g", f'{x},{y} {rect["width"]}x{rect["height"]}', output / f"{name}.png")
+
+    for index in (2, 3):
+        key("t", True)
+        run("wtype", f'exec python3 -B "$HOME/tab.py" {index}', "-k", "Return")
+        wait_until((root / f"tab-{index}").exists, f"Missing foreground reader {index}")
+    time.sleep(max(settle, .5))
+    capture("before-drag")
+    cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
+    run(*cursor, "set", str(x + 341), str(y + 80))
+    run(*cursor, "press", "button1")
+    # Warping the cursor alone doesn't deliver motion during a grab.
+    for _ in range(2):
+        if pointer.cmd("select") != "MOVED":
+            raise RuntimeError("Virtual pointer did not move during drag")
+        time.sleep(.25)
+    run(*cursor, "release", "button1")
+    run(*cursor, "set", "1", "1")
+    time.sleep(max(settle, .5))
+    capture("reordered")
+
+    # Visible order is now 3, 1, 2. Keep checking the original readers
+    # even after their positions change or a neighbor is closed.
+    run("wtype", "a")
+    key("Tab")
+    run("wtype", "b")
+    key("Tab", True)
+    run("wtype", "c")
+    key("Page_Up")
+    run("wtype", "d")
+    key("w", True)
+    run("wtype", "e")
+    time.sleep(max(settle, .5))
+    capture("after-close")
+    for path, expected in [("received", first + b"be"), ("tab-2", b"d"), ("tab-3", b"ac")]:
+        data = (root / path).read_bytes()
+        (output / f"order-{path}.bin").write_bytes(data)
+        if data != expected:
+            raise RuntimeError(f"{path} received {data!r}, expected {expected!r}")
+    print("Verified tab drag, focus, cycling, wraparound and close on three PTYs")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -199,7 +261,7 @@ with open("received", "wb", buffering=0) as out:
             env[var] = next(str(p) for p in root.glob(pattern) if p.is_socket())
         device = start(pointer, "--headless-pointer", stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, text=True)
-        ClipboardReader(device, lambda: "Private Sway pointer failed")
+        seat = ClipboardReader(device, lambda: "Private Sway pointer failed")
         start("wtype", "-s", "180000")
         term_env = dict(env, G_DEBUG="fatal-criticals")
         if vte_lib_dir:
@@ -291,7 +353,10 @@ with open("received", "wb", buffering=0) as out:
         middle()
         check("ignored", approved)
         middle(shift=True)
-        check("explicit", approved + b"\x1b[200~scroll-line\x1b[201~")
+        approved += b"\x1b[200~scroll-line\x1b[201~"
+        check("explicit", approved)
+        if os.getenv("FINN_TEST_VTE_TABS") == "1":
+            verify_tab_order(root, output, run, seat, rect, settle, approved)
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 
 
@@ -592,6 +657,12 @@ touch prompts-done
     shortcut("Ctrl+PageDown")
     if shell("next-tab") != second:
         raise RuntimeError("Switching to the next tab lost the second shell")
+    shortcut("Ctrl+Tab")
+    if shell("tab-forward") != original:
+        raise RuntimeError("Ctrl+Tab failed to return to the first shell")
+    shortcut("Ctrl+Shift+Tab")
+    if shell("tab-backward") != second:
+        raise RuntimeError("Ctrl+Shift+Tab failed to return to the last shell")
     close_sheet("confirm-close")
     # Closing a tab must be blocked until the user dismisses the sheet.
     shortcut("Ctrl+Shift+W")

@@ -185,6 +185,11 @@ override and scrollback. Each run requires a new evidence directory.
 python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-primary NEW_DIR
 ```
 
+Set `FINN_TEST_VTE_TABS=1` for the same command with Python 3.8+
+on the shell path. The test also drags the active tab to the front,
+cycles with Ctrl+Tab and Ctrl+Shift+Tab and checks the three readers
+after closing the last tab in the reordered strip.
+
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,
 forces client repaints, disconnects pairs of clients and checks that a fresh
