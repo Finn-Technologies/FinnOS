@@ -155,7 +155,10 @@ text and paste the cut selection in a separate scratch field.
 Add `--terminal-bin /path/to/finn-desktop-rs` to the layout command
 to exercise the GTK preview with VTE. This pastes distinct markers
 into the first tab, a new tab and its split, then reads the selections
-and a search match through the independent reader.
+and a search match through the independent reader. It also checks
+Ctrl+A, Ctrl+X, Ctrl+V and Ctrl+C inside the Search field. On hardware,
+repeat the edit after switching layouts in Rename Tab and confirm
+Ctrl+C still interrupts a foreground job after leaving the field.
 
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.

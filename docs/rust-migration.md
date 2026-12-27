@@ -410,9 +410,10 @@ multi-output moves, touch input and hardware presentation separately.
 - [x] GTK Terminal recognizes the physical Ctrl+Shift command keys on
   Linux when the active layout produces a non-Latin letter. This covers
   Copy, Paste, Select All, Clear, Search, New Tab, Split and Close.
-  Latin layouts keep their logical letters. The fallback excludes plain
-  Ctrl, Alt combinations, dead keys and punctuation. It leaves the GDK
-  event intact for VTE if no action handles the key.
+  Latin layouts keep their logical letters. For terminal commands the
+  fallback excludes plain Ctrl, Alt combinations, dead keys and
+  punctuation. It leaves the GDK event intact for VTE if no action
+  handles the key.
 
   Run `python3 tests/check-native-clipboard.py BIN_DIR --shortcut-layout ru --terminal-bin DESKTOP`
   with GTK 3 and VTE 0.80. Repeat with `gr`, `il`, `us`, `fr` and `de`.
@@ -427,6 +428,17 @@ multi-output moves, touch input and hardware presentation separately.
   closed the second tab. Restoring the split returned to its original
   reader. Only the intended input reached each reader. Check physical
   keyboards and live layout changes on installed systems.
+
+  In Search and Rename Tab, Ctrl+A, C, X and V use the same layout
+  rules to edit text. The input method gets the first chance to handle
+  these keys. In the terminal grid Ctrl+C still reaches the job.
+  Previously the Russian search field on both Linux targets produced
+  no clipboard offer for Select All and Copy. The same check failed on
+  a Greek x86_64 seat. The layout test now cuts a numeric search,
+  pastes a different value after a digit and reads the combined text.
+  On private Sway seats, changing virtual keymaps with wtype also
+  dropped Ctrl+C in Rename Tab. The updated preview returned the shell
+  title, saved name and restored title to wl-paste on both targets.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the

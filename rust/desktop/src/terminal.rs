@@ -745,6 +745,28 @@ fn terminal_entry(label: &str, limit: i32) -> gtk::Entry {
             entry.delete_selection();
         }
     });
+    // GTK's default bindings can miss a non-Latin shortcut or a
+    // virtual keyboard with a changing keymap. Emit the same entry
+    // actions as the menu. Never intercept Ctrl+C on the VTE itself.
+    field.connect_key_press_event(|entry, event| {
+        use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+        let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+        if mods != Mod::CONTROL_MASK {
+            return glib::Propagation::Proceed;
+        }
+        let key = command_letter(event.keyval(), event.hardware_keycode());
+        let action: fn(&gtk::Entry) = match key {
+            k::a | k::A => |e| e.select_region(0, -1),
+            k::c | k::C => EntryExt::emit_copy_clipboard,
+            k::x | k::X => EntryExt::emit_cut_clipboard,
+            k::v | k::V => EntryExt::emit_paste_clipboard,
+            _ => return glib::Propagation::Proceed,
+        };
+        if !entry.im_context_filter_keypress(event) {
+            action(entry);
+        }
+        glib::Propagation::Stop
+    });
     field
 }
 
@@ -1255,11 +1277,16 @@ fn terminal_key(
     code: u16,
     mods: gtk::gdk::ModifierType,
 ) -> gtk::gdk::keys::Key {
-    use glib::{Unichar, UnicodeScript as Script};
-    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    use gtk::gdk::ModifierType as Mod;
     if mods != (Mod::CONTROL_MASK | Mod::SHIFT_MASK) {
         return key;
     }
+    command_letter(key, code)
+}
+
+fn command_letter(key: gtk::gdk::keys::Key, code: u16) -> gtk::gdk::keys::Key {
+    use glib::{Unichar, UnicodeScript as Script};
+    use gtk::gdk::keys::constants as k;
     let Some(ch) = key.to_unicode() else {
         return key;
     };
@@ -1283,6 +1310,7 @@ fn terminal_key(
         40 => k::D,
         41 => k::F,
         45 => k::K,
+        53 => k::X,
         54 => k::C,
         55 => k::V,
         _ => key,
@@ -1300,6 +1328,7 @@ fn terminal_shortcuts_accept_non_latin_letters_at_command_positions() {
         ('В', 40, k::D),
         ('כ', 41, k::F),
         ('Л', 45, k::K),
+        ('ч', 53, k::X),
         ('С', 54, k::C),
         ('м', 55, k::V),
     ] {

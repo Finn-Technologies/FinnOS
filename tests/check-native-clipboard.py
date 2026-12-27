@@ -893,16 +893,19 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
 def verify_terminal_shortcuts(layout, terminal, env, desktop, reader, reader_id,
                               focus, wait, pause, root, log):
     find, select, copy, _ = SHORTCUT_LAYOUTS[layout][0]
-    paste, tab, split = {"ru": "мев", "gr": "ωτδ", "il": "האג"}.get(layout, "vtd")
+    paste, tab, split, cut = {"ru": "мевч", "gr": "ωτδχ", "il": "האגס"}.get(layout, "vtdx")
 
     def chord(letter):
         desktop.act(dict(action="key", chord="Ctrl+Shift+" + letter))
 
-    def read_selection():
+    def read_selection(transfer=None):
         before = count_in(log, ".set_selection(")
-        chord(copy)
+        desktop.act(dict(action="key", chord=transfer or "Ctrl+Shift+" + copy))
         wait(lambda: count_in(log, ".set_selection(") > before,
              f"{layout} Terminal did not offer the selection")
+        wait(lambda: ".selection(wl_data_offer" in
+             log.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
+             f"{layout} Terminal did not receive the offer")
         focus(reader_id, READER_TITLE)
         wait(lambda: reader.status()["offer"], f"{layout} missing Terminal offer")
         return reader.read(UTF8_MIME)
@@ -942,7 +945,28 @@ def verify_terminal_shortcuts(layout, terminal, env, desktop, reader, reader_id,
         pause(0.3)
         if read_selection() != b"369":
             raise RuntimeError(f"{layout} Terminal search did not select the numeric suffix")
-    print(f"Verified {layout} Terminal Paste, Select All, Copy, New Tab, Split and Search")
+
+        # In a text field the ordinary Ctrl chords edit the field.
+        # Type a new query after Escape cleared the previous one.
+        focus(wid, "Terminal")
+        chord(find)
+        pause(0.4)
+        desktop.act(dict(action="type", text="369"), dict(action="key", chord="Ctrl+" + select))
+        if read_selection("Ctrl+" + cut) != b"369":
+            raise RuntimeError(f"{layout} Terminal search Cut failed")
+
+        # Paste a fresh value from a different process. A character
+        # inserted first also checks that Cut removed the old query.
+        reader.claim("147")
+        before = reader.status()["sends"]
+        focus(wid, "Terminal")
+        desktop.act(dict(action="type", text="2"), dict(action="key", chord="Ctrl+" + paste))
+        wait(lambda: reader.status()["sends"] > before, f"{layout} search Paste failed")
+        pause(0.4)
+        desktop.act(dict(action="key", chord="Ctrl+" + select))
+        if read_selection("Ctrl+" + copy) != b"2147":
+            raise RuntimeError(f"{layout} Terminal search Copy failed")
+    print(f"Verified {layout} Terminal Paste, Select All, Copy, New Tab, Split, Search and entry editing")
 
 
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
