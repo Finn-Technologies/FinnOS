@@ -111,6 +111,12 @@ changes only the focused field and never applies a setting.
 The private compositor test with `--settings-paste` verifies that opening
 the menu does not request clipboard text. It covers owners that close
 after a single reply and owners that withdraw an incomplete reply.
+With wl-copy and Sway's primary selection protocol, add
+`FINN_TEST_PRIMARY=1` to the combined test. The search field must
+insert the primary selection at the middle click. Undo must restore
+the old selection. A click on the search icon must leave it alone.
+In interactive review use two distinct sample strings and confirm
+that Shift+Insert still pastes from the ordinary clipboard.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It also opens the menu during composition, attempts a late commit and

@@ -61,6 +61,43 @@ const COPY: usize = 1;
 const PASTE: usize = 2;
 
 impl Input {
+    pub(super) fn current_editor(
+        &self,
+        client: &mut impl Client,
+        action: Action,
+    ) -> Option<Editor> {
+        self.fields.editor(action)?.current(client)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn middle_click(
+        &mut self,
+        client: &mut impl Client,
+        state: ElementState,
+        cursor: (f32, f32),
+    ) -> Option<(usize, usize)> {
+        let pressed = self.middle.take();
+        if self.inactive
+            || self.pressed != Action::None
+            || self.sliding.is_some()
+            || self.fields.dragging.is_some()
+            || self.resize.is_some()
+        {
+            return None;
+        }
+        self.fields.cancel();
+        let field = self.current_editor(client, self.hit(cursor.0, cursor.1))?;
+        if self.preedit(field.id).is_some() {
+            return None;
+        }
+        let at = self.fields.insertion(field.id, cursor.0)?;
+        if state.is_pressed() {
+            self.middle = Some(field);
+            return None;
+        }
+        (pressed == Some(field)).then_some((field.id, at))
+    }
+
     /// Only editors that have opted into the edit menu claim these
     /// keys. Leave other clients and modified word deletion alone.
     pub(super) fn alternate(&self, key: &Key, mods: ModifiersState) -> Option<usize> {
@@ -85,11 +122,7 @@ impl Input {
     }
 
     pub(super) fn alternate_key(&mut self, client: &mut impl Client, index: usize) {
-        let Some(field) = self
-            .fields
-            .editor(self.visible_focus())
-            .and_then(|f| f.current(client))
-        else {
+        let Some(field) = self.current_editor(client, self.visible_focus()) else {
             return;
         };
         if index == PASTE || (field.state == EditState::Selected && self.can_copy()) {
@@ -380,11 +413,7 @@ impl<C: Client> App<C> {
             return Route::Forward;
         }
         let target = cursor.map_or(i.focus, |(x, y)| i.hit(x, y));
-        let Some(field) = i
-            .fields
-            .editor(target)
-            .and_then(|field| field.current(&mut self.client))
-        else {
+        let Some(field) = i.current_editor(&mut self.client, target) else {
             return Route::Forward;
         };
         let area = field.area;
@@ -746,6 +775,50 @@ mod tests {
         i.inactive = false;
         i.focus = Action::Control(70);
         assert_eq!(i.alternate(&delete, shift), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn middle_paste_requires_a_matching_release_on_the_same_live_editor() {
+        struct Field(Option<EditState>);
+        impl Client for Field {
+            fn paint(&mut self, _: &mut Frame, _: &mut Input, _: f32, _: f32) {}
+            fn activate(&mut self, _: usize, _: &mut Input) {}
+            fn key(&mut self, _: &Key, _: &mut Input) {}
+            fn edit_state(&mut self, _: usize, _: EditState) -> Option<EditState> {
+                self.0
+            }
+        }
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let first = field(true, true);
+        let mut client = Field(Some(first.state));
+        i.edit_labels(first.labels);
+        for (id, y) in [(first.id, 10.), (43, 50.)] {
+            let line = TextLine::new(&frame, 30., LABEL, "abc", 0..3);
+            i.register_editor(Area(10., y, 180., 30.), id, line, true);
+        }
+        let point = (30., 20.);
+        assert_eq!(i.middle_click(&mut client, Released, point), None);
+        for other in [(15., 20.), (35., 60.), (250., 20.)] {
+            assert_eq!(i.middle_click(&mut client, Pressed, point), None);
+            assert_eq!(i.middle_click(&mut client, Released, other), None);
+            assert_eq!(i.middle_click(&mut client, Released, point), None);
+        }
+        i.middle_click(&mut client, Pressed, point);
+        client.0 = None;
+        assert_eq!(i.middle_click(&mut client, Released, point), None);
+        client.0 = Some(first.state);
+        i.middle_click(&mut client, Pressed, point);
+        i.inactive = true;
+        assert_eq!(i.middle_click(&mut client, Released, point), None);
+        i.inactive = false;
+        i.middle_click(&mut client, Pressed, point);
+        assert_eq!(
+            i.middle_click(&mut client, Released, (120., 20.)),
+            Some((42, 3))
+        );
     }
 
     #[test]

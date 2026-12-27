@@ -36,10 +36,21 @@ pub trait Form {
         }
     }
 
+    #[cfg(test)]
     fn paste(&mut self, id: usize, text: &str) {
+        self.paste_into(id, &|field| field.paste(text));
+    }
+
+    fn paste_into(&mut self, id: usize, insert: &dyn Fn(&mut Search)) {
+        if self.pending() {
+            return;
+        }
         if let Some(field) = self.field(id) {
-            field.paste(text);
-            self.edited();
+            let before = field.text().to_owned();
+            insert(field);
+            if field.text() != before {
+                self.edited();
+            }
         }
     }
 

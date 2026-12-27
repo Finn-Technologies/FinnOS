@@ -2392,10 +2392,44 @@ devices with the installed compositor.
   back the exact UTF-8 after each transfer across six layouts.
   The Sway check holds Shift+Insert and Shift+Delete with text on
   both sides of the caret.
+- [x] On a single Wayland seat with the primary selection protocol,
+  middle-click inside a native Settings editor to insert the primary
+  text at the pointer. This preserves text outside the insertion point,
+  including a previously selected range. Undo restores that selection.
+  Selecting text alone makes no offer. Ctrl+V, Shift+Insert and the
+  edit menu still use the regular clipboard. There is no substitution
+  between the two sources.
+
+  The client opts in with `Client::primary_paste_limit` and handles
+  the completed UTF-8 reply in `Client::paste_at`. The SDK requests
+  bytes only after a matching press and release on an active editor.
+  Settings checks the clicked grapheme boundary and the 128-byte
+  field limit before inserting anything. The leading search icon and
+  Clear button never request primary text.
+
+  Run `FINN_TEST_PRIMARY=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  with Sway, wl-copy and wl-paste. This uses synthetic offers on the
+  private seat. A compositor without primary selection can still run
+  the regular clipboard check. Check protocol availability and physical
+  middle buttons on installed systems.
+
+  On x86_64 and emulated AArch64, Linux Qt 6.8.2 Settings and the
+  integrated client both inserted the primary value in the middle of
+  a word, with or without another selection. Each insertion requested
+  UTF-8 text once. The icon requested nothing. The previous native
+  client ignored the click. All 89 captures in the combined seat
+  check matched between targets, including the restored selection.
+
+  Separate Sway tests used a private wl-copy owner. Without an offer
+  or with only application/octet-stream there was no request. A single-use
+  offer completed. Line breaks and oversized input left the field intact.
+  Typing, focus loss, timeout and replacement of the primary owner
+  cancelled late replies. A change to the ordinary clipboard preserved
+  the pending primary request.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
-  The SDK requests bytes only on the shortcut or menu action, on a
-  single seat. It waits for a complete transfer without blocking the
+  The SDK requests clipboard bytes on a shortcut or menu action with
+  a single seat. It waits for a complete transfer without blocking the
   window. Settings leaves the text and selection intact on empty,
   malformed, multiline, control or oversized input. The two-second
   timeout, a replacement selection, further editing or loss of focus

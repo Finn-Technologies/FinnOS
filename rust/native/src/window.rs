@@ -5,6 +5,8 @@ mod ime;
 mod shortcut;
 pub use edit::{EditLabels, EditState};
 mod text;
+#[cfg(target_os = "linux")]
+use super::wayland::Source;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
 pub use ime::Preedit;
 use resvg::tiny_skia::{Paint, Pixmap, Stroke};
@@ -282,6 +284,8 @@ pub struct Input {
     pending_copy: Option<String>,
     #[cfg(target_os = "linux")]
     pending_paste: Option<(usize, usize)>,
+    #[cfg(target_os = "linux")]
+    middle: Option<edit::Editor>,
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
     buttons: Vec<Action>,
@@ -798,6 +802,14 @@ pub trait Client {
         false
     }
     fn paste(&mut self, _control: usize, _text: &str) {}
+    /// In clients accepting pastes, opt registered editors into middle
+    /// click on seats with primary selection. Return a byte limit.
+    fn primary_paste_limit(&self) -> Option<usize> {
+        None
+    }
+    /// Insert a complete primary selection at the clicked byte boundary.
+    /// The client must reject stale positions and invalid content.
+    fn paste_at(&mut self, _control: usize, _at: usize, _text: &str) {}
     /// Insert confirmed input method text at the current selection.
     fn commit_text(&mut self, _control: usize, _text: &str) {}
     fn select_text(&mut self, _control: usize, _selection: TextSelection) {}
@@ -1016,6 +1028,7 @@ impl<C: Client> App<C> {
                 win.clone(),
                 self.client.wants_clipboard(),
                 self.client.wants_paste(),
+                self.client.primary_paste_limit().is_some(),
             )?;
             self.input.clipboard_available = presenter.clipboard().is_some();
             self.surface = Some(presenter);
@@ -1177,9 +1190,20 @@ impl<C: Client> ApplicationHandler for App<C> {
         let paste_pending = if let Some(surface) = self.surface.as_mut() {
             let reply = surface.poll_paste(now);
             let pending = surface.paste_pending();
-            if let Some((control, text)) = reply {
-                if self.input.focus == Action::Control(control) {
-                    self.client.paste(control, &text);
+            if let Some((control, source, text)) = reply {
+                if self.input.visible_focus() == Action::Control(control) {
+                    match source {
+                        Source::Clipboard => self.client.paste(control, &text),
+                        Source::Primary(at) => {
+                            if self
+                                .input
+                                .current_editor(&mut self.client, self.input.focus)
+                                .is_some()
+                            {
+                                self.client.paste_at(control, at, &text);
+                            }
+                        }
+                    }
                     if let Some(win) = self.window.clone() {
                         self.request_redraw(&win);
                     }
@@ -1303,6 +1327,16 @@ impl<C: Client> ApplicationHandler for App<C> {
             if let Some(surface) = self.surface.as_mut() {
                 surface.cancel_paste();
             }
+            if !matches!(
+                event,
+                WindowEvent::MouseInput {
+                    button: MouseButton::Middle,
+                    state: ElementState::Released,
+                    ..
+                }
+            ) {
+                self.input.middle = None;
+            }
         }
         // Invalidate the sequence before the edit menu can consume an
         // intervening press. Title clicks must belong to the same surface.
@@ -1416,6 +1450,10 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.sync_transitions(now, theme) || i.fields.contains(i.focus)
             }
             WindowEvent::CursorLeft { .. } => {
+                #[cfg(target_os = "linux")]
+                {
+                    i.middle = None;
+                }
                 self.scroll = PageScroll::default();
                 i.fields.cancel();
                 win.set_cursor(CursorIcon::Default);
@@ -1443,6 +1481,30 @@ impl<C: Client> ApplicationHandler for App<C> {
                 };
                 i.ime.cancel_draft(&win);
                 self.client.scroll_page(cursor, key, i);
+                true
+            }
+            #[cfg(target_os = "linux")]
+            WindowEvent::MouseInput {
+                button: MouseButton::Middle,
+                state,
+                ..
+            } => {
+                self.scroll = PageScroll::default();
+                let Some(limit) = self.client.primary_paste_limit() else {
+                    return;
+                };
+                let Some((control, at)) = i.middle_click(&mut self.client, state, cursor) else {
+                    return;
+                };
+                if !self
+                    .surface
+                    .as_mut()
+                    .is_some_and(|s| s.request_paste(control, limit, Source::Primary(at)))
+                {
+                    return;
+                }
+                i.ime.cancel_draft(&win);
+                i.focus = Action::Control(control);
                 true
             }
             WindowEvent::MouseInput {
@@ -1576,7 +1638,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         #[cfg(target_os = "linux")]
         if let Some((control, limit)) = i.pending_paste.take() {
             if let Some(surface) = self.surface.as_mut() {
-                surface.request_paste(control, limit);
+                surface.request_paste(control, limit, Source::Clipboard);
             }
         }
         if let Some(width) = i

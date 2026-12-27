@@ -384,6 +384,25 @@ impl Settings {
             && self.pending.is_none()
             && self.list().is_some_and(|list| list.edit_accounts(edit))
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn paste_into(&mut self, control: usize, insert: impl Fn(&mut search::Search)) {
+        if control == SEARCH {
+            insert(&mut self.search);
+            return;
+        }
+        if self.menu || self.pending.is_some() {
+            return;
+        }
+        if control == users::directory::FILTER {
+            self.edit_accounts(insert);
+        } else if let Some(editor) = &mut self.form {
+            editor.paste_into(control, &insert);
+        } else if let Some(field) = self.network.as_mut().and_then(|panel| panel.field(control)) {
+            insert(field);
+        } else if self.page == LANGUAGE {
+            self.language.paste_into(control, insert);
+        }
+    }
     fn open(&mut self, page: usize) {
         self.appearance_focus = None;
         #[cfg(feature = "sdk-preferences")]
@@ -625,6 +644,14 @@ impl Client for Settings {
         true
     }
     #[cfg(feature = "sdk-preferences")]
+    fn primary_paste_limit(&self) -> Option<usize> {
+        Some(search::LIMIT)
+    }
+    #[cfg(feature = "sdk-preferences")]
+    fn paste_at(&mut self, control: usize, at: usize, text: &str) {
+        self.paste_into(control, |field| field.paste_at(at, text));
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn edit_state(&mut self, control: usize, _: window::EditState) -> Option<window::EditState> {
         if control == SEARCH {
             return Some(self.search.edit_state());
@@ -679,26 +706,7 @@ impl Client for Settings {
     }
     #[cfg(feature = "sdk-preferences")]
     fn paste(&mut self, control: usize, text: &str) {
-        if control == SEARCH {
-            self.search.paste(text);
-        } else if control == users::directory::FILTER {
-            self.edit_accounts(|field| field.paste(text));
-        } else if let Some(editor) = self
-            .form
-            .as_mut()
-            .filter(|_| !self.menu && self.pending.is_none())
-        {
-            editor.paste(control, text);
-        } else if let Some(field) = self
-            .network
-            .as_mut()
-            .filter(|_| !self.menu && self.pending.is_none())
-            .and_then(|panel| panel.field(control))
-        {
-            field.paste(text);
-        } else if self.page == LANGUAGE && !self.menu && self.pending.is_none() {
-            self.language.paste(control, text);
-        }
+        self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;

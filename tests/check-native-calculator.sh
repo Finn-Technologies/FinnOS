@@ -8,11 +8,13 @@ if [[ -n $settings ]]; then settings=$(realpath "$settings"); fi
 mkdir -p "$dest"
 for tool in sway swaymsg wtype wl-paste grim timeout; do command -v "$tool" >/dev/null; done
 runtime=$(mktemp -d)
+primary_owner=
 export XDG_RUNTIME_DIR="$runtime" HOME="$runtime" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export XDG_CONFIG_HOME="$runtime/.config" XDG_CACHE_HOME="$runtime/.cache"
 unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
 cleanup() {
     if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
+    if [[ -n ${primary_owner:-} ]]; then kill "$primary_owner" 2>/dev/null || true; fi
     if [[ -n ${pointer:-} ]]; then kill "$pointer" 2>/dev/null || true; fi
     if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || true; fi
     if [[ -n ${keyboard:-} ]]; then kill "$keyboard" 2>/dev/null || true; fi
@@ -52,6 +54,10 @@ fi
 if [[ ${FINN_TEST_OUTPUT:-0} == 1 && -z $settings ]]; then
     echo 'Output test needs the integrated Settings binary' >&2
     exit 1
+fi
+if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
+    [[ -n $settings ]] || { echo 'Primary selection test needs Settings' >&2; exit 1; }
+    command -v wl-copy >/dev/null
 fi
 # Only this isolated Calculator receives the synthetic expressions. Keep
 # its protocol trace so resize gestures can wait for the compositor grab.
@@ -716,6 +722,43 @@ PY
         expect_copy X
         echo 'Verified held Insert and Delete shortcuts and unselected forward deletion'
 
+        if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
+            # The regular clipboard still contains X. Supply a distinct
+            # primary value on this private seat and leave both offers live.
+            wl-copy -p -f 'MIDDLE' &
+            primary_owner=$!
+            for _ in {1..30}; do
+                if [[ $(timeout 1 wl-paste -np) == MIDDLE ]]; then break; fi
+                sleep .1
+            done
+            [[ $(timeout 1 wl-paste -np) == MIDDLE ]]
+            region="252,230 226x30"
+            wtype -M ctrl -k a -m ctrl -s 200 'test abc' -M shift -k Left -k Left -k Left -m shift
+            capture_change primary-selected line
+            middle_click() {
+                swaymsg -q seat seat0 cursor set "$1" 245
+                swaymsg -q seat seat0 cursor press button2
+                swaymsg -q seat seat0 cursor release button2
+                swaymsg -q seat seat0 cursor set 1 1
+            }
+            middle_click 267 # Search icon
+            sleep .5
+            wait_region primary-icon primary-selected same
+            middle_click 304 # Between the s and t, outside the selected abc
+            capture_change primary-inserted primary-selected surface
+            expect_offer X
+            [[ $(timeout 1 wl-paste -np) == MIDDLE ]]
+            wtype -M ctrl -k a -m ctrl
+            expect_copy 'tesMIDDLEt abc'
+            wtype -M ctrl -k z -m ctrl
+            expect_copy abc
+            wait_region primary-undo primary-selected same
+            kill "$primary_owner"
+            wait "$primary_owner" || true
+            primary_owner=
+            echo 'Verified primary insertion at the click, clipboard isolation and undo'
+        fi
+
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
             region="252,230 226x30"
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
@@ -824,8 +867,8 @@ PY
         sleep 1
         grim "$dest/fitted-calculator.png"
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
-    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ]]; then
-        echo 'The font and input checks require the integrated Settings review build' >&2
+    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 || ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
+        echo 'The font, input and primary checks require the integrated Settings review build' >&2
         exit 1
     fi
 fi

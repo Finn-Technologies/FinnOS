@@ -212,6 +212,15 @@ impl Search {
         }
     }
 
+    /// Middle click inserts where the user clicked, even when another
+    /// range is selected. Keep both ends intact until the edit succeeds.
+    #[cfg(feature = "sdk-preferences")]
+    pub fn paste_at(&mut self, at: usize, text: &str) {
+        if boundaries(&self.text).any(|n| n == at) {
+            self.change(at..at, text, Edit::Single);
+        }
+    }
+
     // Match FinnSearchField and SettingsTextField. The paragraph sets
     // the meaning of Left and Right even inside an embedded number.
     fn previous_arrow(&self, key: &NamedKey) -> bool {
@@ -589,6 +598,35 @@ mod tests {
         search.paste("東京");
         assert_eq!(search.text(), "a東京e");
         assert_eq!(search.range(), 7..7);
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn primary_paste_inserts_at_a_grapheme_and_undo_restores_the_selection() {
+        let mut field = Search::default();
+        field.paste("aé👩‍💻z");
+        field.select(TextSelection::Place(1));
+        field.select(TextSelection::Extend(3));
+        for (at, value) in [
+            (2, "split utf8"),
+            (7, "split cluster"),
+            (999, "stale"),
+            (0, "line\n"),
+            (0, ""),
+            (0, &"Z".repeat(LIMIT)),
+        ] {
+            field.paste_at(at, value);
+            assert_eq!(field.text(), "aé👩‍💻z");
+            assert_eq!(field.range(), 1..3);
+        }
+        field.paste_at(3, "猫");
+        assert_eq!(field.text(), "aé猫👩‍💻z");
+        assert_eq!(field.range(), 6..6);
+        field.recall(false);
+        assert_eq!(field.text(), "aé👩‍💻z");
+        assert_eq!(field.range(), 1..3);
+        field.recall(true);
+        assert_eq!(field.text(), "aé猫👩‍💻z");
     }
 
     #[test]

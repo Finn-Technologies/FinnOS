@@ -311,6 +311,14 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    #[cfg(target_os = "linux")]
+    pub(super) fn insertion(&self, id: usize, x: f32) -> Option<usize> {
+        let (_, _, line) = self.rows.iter().find(|(target, _, _)| *target == id)?;
+        // A leading decoration such as the search icon can focus the field
+        // but is not a paste target. Clear has its own hit region.
+        (x >= line.stops.first()?.1).then(|| line.hit(x, false))
+    }
+
     pub(super) fn editor(&self, action: Action) -> Option<super::edit::Editor> {
         let (id, area, line) = self
             .rows

@@ -2,6 +2,7 @@
 //! slots become writable again only after the compositor releases them.
 mod paste;
 mod seat;
+pub(crate) use paste::Source;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::shm::{
     slot::{Buffer, SlotPool},
@@ -120,6 +121,7 @@ impl Presenter {
         window: Rc<Window>,
         wants_clipboard: bool,
         wants_paste: bool,
+        wants_primary: bool,
     ) -> Result<Self> {
         let RawDisplayHandle::Wayland(display) = window.display_handle()?.as_raw() else {
             return Err("A Wayland display is required".into());
@@ -154,7 +156,7 @@ impl Presenter {
             events.paste = events
                 .seat
                 .as_ref()
-                .and_then(|s| paste::Receiver::bind(&globals, &qh, &s.seat));
+                .and_then(|s| paste::Receiver::bind(&globals, &qh, &s.seat, wants_primary));
         }
         let clipboard = if wants_clipboard
             && globals.contents().with_list(|list| {
@@ -202,15 +204,17 @@ impl Presenter {
                 .is_some_and(paste::Receiver::offers_text)
     }
 
-    pub(super) fn request_paste(&mut self, target: usize, limit: usize) {
+    pub(super) fn request_paste(&mut self, target: usize, limit: usize, source: Source) -> bool {
         if self.queue.dispatch_pending(&mut self.events).is_err() {
-            return;
+            return false;
         }
         if let Some(paste) = self.events.paste.as_mut() {
-            if paste.request(target, limit).is_some() {
+            if paste.request(target, limit, source).is_some() {
                 let _ = self.queue.flush();
+                return true;
             }
         }
+        false
     }
 
     pub(super) fn cancel_paste(&mut self) {
@@ -226,7 +230,10 @@ impl Presenter {
             .is_some_and(|p| p.transfer.is_some())
     }
 
-    pub(super) fn poll_paste(&mut self, now: std::time::Instant) -> Option<(usize, String)> {
+    pub(super) fn poll_paste(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<(usize, Source, String)> {
         self.events.paste.as_ref()?;
         if self.queue.dispatch_pending(&mut self.events).is_err() {
             self.cancel_paste();

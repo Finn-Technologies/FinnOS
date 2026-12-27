@@ -279,13 +279,18 @@ impl Page {
         }
     }
 
-    pub fn paste(&mut self, control: usize, text: &str) {
-        if self.pending() {
+    #[cfg(test)]
+    fn paste(&mut self, control: usize, text: &str) {
+        self.paste_into(control, |field| field.paste(text));
+    }
+
+    pub fn paste_into(&mut self, control: usize, insert: impl FnOnce(&mut Search)) {
+        if self.pending() || self.keyboard.visible {
             return;
         }
         match control {
-            TEST if !self.editing() => self.sample.paste(text),
-            FILTER => self.edit_filter(|query| query.paste(text)),
+            TEST if !self.editing() => insert(&mut self.sample),
+            FILTER => self.edit_filter(insert),
             _ => {}
         }
     }

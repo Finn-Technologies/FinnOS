@@ -19,6 +19,15 @@ use wayland_client::{
     },
     Connection, Dispatch, QueueHandle,
 };
+use wayland_protocols::wp::primary_selection::zv1::client::{
+    zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1 as PrimaryManager,
+    zwp_primary_selection_device_v1::{
+        self as primary_device, ZwpPrimarySelectionDeviceV1 as PrimaryDevice,
+    },
+    zwp_primary_selection_offer_v1::{
+        self as primary_offer, ZwpPrimarySelectionOfferV1 as PrimaryOffer,
+    },
+};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_REQUEST: usize = 64 * 1024;
@@ -32,6 +41,7 @@ enum ReadState {
 
 pub(super) struct Transfer {
     target: usize,
+    source: Source,
     limit: usize,
     expires: Instant,
     stream: UnixStream,
@@ -45,6 +55,7 @@ impl Transfer {
         Ok((
             Self {
                 target,
+                source: Source::Clipboard,
                 limit: limit.min(MAX_REQUEST),
                 expires: now + TIMEOUT,
                 stream,
@@ -85,11 +96,31 @@ impl Transfer {
     }
 }
 
+/// A clipboard paste replaces the selection. Only a middle click
+/// requests primary text and carries the clicked UTF-8 byte offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Clipboard,
+    Primary(usize),
+}
+
 // A single-use owner can finish writing and clear the selection before
 // our next frame. Preserve only an already complete reply on withdrawal.
 // A replacement offer always cancels, as does an incomplete transfer.
 // Delivery still checks the deadline, focus and field constraints.
-fn selection_changed(transfer: &mut Option<Transfer>, withdrawn: bool, now: Instant) {
+fn selection_changed(
+    transfer: &mut Option<Transfer>,
+    primary: bool,
+    withdrawn: bool,
+    now: Instant,
+) {
+    // The two owners can change independently.
+    if transfer
+        .as_ref()
+        .is_some_and(|t| matches!(t.source, Source::Primary(_)) != primary)
+    {
+        return;
+    }
     if withdrawn
         && transfer
             .as_mut()
@@ -111,21 +142,68 @@ fn rank(mime: &str) -> Option<usize> {
     .position(|s| mime.eq_ignore_ascii_case(s))
 }
 
+#[derive(PartialEq)]
+enum Id {
+    Clipboard(WlDataOffer),
+    Primary(PrimaryOffer),
+}
+
 struct Offer {
-    id: WlDataOffer,
+    id: Id,
     mime: Option<String>,
 }
 
 impl Drop for Offer {
     fn drop(&mut self) {
-        self.id.destroy();
+        match &self.id {
+            Id::Clipboard(id) => id.destroy(),
+            Id::Primary(id) => id.destroy(),
+        }
+    }
+}
+
+// The protocols can interleave. Each device announces its own MIME
+// types before assigning the offer to a selection (or a drag).
+#[derive(Default)]
+struct Offers {
+    announced: Option<Offer>,
+    selection: Option<Offer>,
+}
+
+impl Offers {
+    fn announce(&mut self, id: Id) {
+        self.announced = Some(Offer { id, mime: None });
+    }
+
+    fn mime(&mut self, id: Id, mime: String) {
+        let Some(priority) = rank(&mime) else { return };
+        let Some(offer) = &mut self.announced else {
+            return;
+        };
+        if offer.id == id
+            && offer
+                .mime
+                .as_deref()
+                .and_then(rank)
+                .is_none_or(|r| priority < r)
+        {
+            // Pass the exact spelling back, including charset case.
+            offer.mime = Some(mime);
+        }
+    }
+
+    fn take(&mut self, id: Option<Id>) -> Option<Offer> {
+        self.announced
+            .take()
+            .filter(|offer| Some(&offer.id) == id.as_ref())
     }
 }
 
 pub(super) struct Receiver {
     device: WlDataDevice,
-    announced: Option<Offer>,
-    selection: Option<Offer>,
+    primary_device: Option<PrimaryDevice>,
+    clipboard: Offers,
+    primary: Offers,
     drag: Option<Offer>,
     pub(super) transfer: Option<Transfer>,
 }
@@ -135,54 +213,80 @@ impl Receiver {
         globals: &GlobalList,
         qh: &QueueHandle<Events>,
         seat: &WlSeat,
+        wants_primary: bool,
     ) -> Option<Self> {
         let manager = globals
             .bind::<WlDataDeviceManager, _, _>(qh, 2..=3, ())
             .ok()?;
         let device = manager.get_data_device(seat, qh, ());
+        let primary_device = if wants_primary {
+            globals
+                .bind::<PrimaryManager, _, _>(qh, 1..=1, ())
+                .ok()
+                .map(|manager| {
+                    let device = manager.get_device(seat, qh, ());
+                    manager.destroy();
+                    device
+                })
+        } else {
+            None
+        };
         Some(Self {
             device,
-            announced: None,
-            selection: None,
+            primary_device,
+            clipboard: Offers::default(),
+            primary: Offers::default(),
             drag: None,
             transfer: None,
         })
     }
 
     pub(super) fn offers_text(&self) -> bool {
-        self.selection
+        self.clipboard
+            .selection
             .as_ref()
             .is_some_and(|offer| offer.mime.is_some())
     }
 
-    pub(super) fn request(&mut self, target: usize, limit: usize) -> Option<()> {
+    pub(super) fn request(&mut self, target: usize, limit: usize, source: Source) -> Option<()> {
         self.transfer = None;
-        let offer = self.selection.as_ref()?;
+        let offer = match source {
+            Source::Clipboard => self.clipboard.selection.as_ref()?,
+            Source::Primary(_) => self.primary.selection.as_ref()?,
+        };
         let mime = offer.mime.clone()?;
-        let (transfer, write) = Transfer::new(target, limit, Instant::now()).ok()?;
-        offer.id.receive(mime, write.as_fd());
+        let (mut transfer, write) = Transfer::new(target, limit, Instant::now()).ok()?;
+        transfer.source = source;
+        match &offer.id {
+            Id::Clipboard(id) => id.receive(mime, write.as_fd()),
+            Id::Primary(id) => id.receive(mime, write.as_fd()),
+        }
         self.transfer = Some(transfer);
         Some(())
     }
 
-    pub(super) fn poll(&mut self, now: Instant) -> Option<(usize, String)> {
+    pub(super) fn poll(&mut self, now: Instant) -> Option<(usize, Source, String)> {
         let transfer = self.transfer.as_mut()?;
         let Poll::Ready(text) = transfer.poll(now) else {
             return None;
         };
-        let target = transfer.target;
+        let (target, source) = (transfer.target, transfer.source);
         self.transfer = None;
-        text.map(|s| (target, s))
+        text.map(|s| (target, source, s))
     }
 }
 
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.device.release();
+        if let Some(device) = &self.primary_device {
+            device.destroy();
+        }
     }
 }
 
 delegate_noop!(Events: ignore WlDataDeviceManager);
+delegate_noop!(Events: ignore PrimaryManager);
 
 impl Dispatch<WlDataDevice, ()> for Events {
     event_created_child!(Events, WlDataDevice, [0 => (WlDataOffer, ())]);
@@ -201,23 +305,16 @@ impl Dispatch<WlDataDevice, ()> for Events {
             }
             return;
         };
+        let offers = &mut receiver.clipboard;
         match event {
-            Event::DataOffer { id } => receiver.announced = Some(Offer { id, mime: None }),
+            Event::DataOffer { id } => offers.announce(Id::Clipboard(id)),
             Event::Selection { id } => {
-                selection_changed(&mut receiver.transfer, id.is_none(), Instant::now());
-                receiver.selection = receiver
-                    .announced
-                    .take()
-                    .filter(|offer| Some(&offer.id) == id.as_ref());
+                selection_changed(&mut receiver.transfer, false, id.is_none(), Instant::now());
+                offers.selection = offers.take(id.map(Id::Clipboard));
             }
             // Drag offers cannot provide clipboard input. Retain until
             // the compositor finishes the drag interaction.
-            Event::Enter { id, .. } => {
-                receiver.drag = receiver
-                    .announced
-                    .take()
-                    .filter(|offer| Some(&offer.id) == id.as_ref())
-            }
+            Event::Enter { id, .. } => receiver.drag = offers.take(id.map(Id::Clipboard)),
             Event::Leave | Event::Drop => receiver.drag = None,
             _ => {}
         }
@@ -233,24 +330,58 @@ impl Dispatch<WlDataOffer, ()> for Events {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let wl_data_offer::Event::Offer { mime_type } = event else {
-            return;
-        };
-        let Some(priority) = rank(&mime_type) else {
-            return;
-        };
-        let Some(offer) = state.paste.as_mut().and_then(|p| p.announced.as_mut()) else {
-            return;
-        };
-        if offer.id == *id
-            && offer
-                .mime
-                .as_deref()
-                .and_then(rank)
-                .is_none_or(|r| priority < r)
+        if let (Some(receiver), wl_data_offer::Event::Offer { mime_type }) =
+            (&mut state.paste, event)
         {
-            // Pass back the exact offered spelling, including charset case.
-            offer.mime = Some(mime_type);
+            receiver
+                .clipboard
+                .mime(Id::Clipboard(id.clone()), mime_type);
+        }
+    }
+}
+
+impl Dispatch<PrimaryDevice, ()> for Events {
+    event_created_child!(Events, PrimaryDevice, [0 => (PrimaryOffer, ())]);
+    fn event(
+        state: &mut Self,
+        _: &PrimaryDevice,
+        event: primary_device::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use primary_device::Event;
+        let Some(receiver) = state.paste.as_mut() else {
+            if let Event::DataOffer { offer } = event {
+                offer.destroy();
+            }
+            return;
+        };
+        let offers = &mut receiver.primary;
+        match event {
+            Event::DataOffer { offer } => offers.announce(Id::Primary(offer)),
+            Event::Selection { id } => {
+                selection_changed(&mut receiver.transfer, true, id.is_none(), Instant::now());
+                offers.selection = offers.take(id.map(Id::Primary));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<PrimaryOffer, ()> for Events {
+    fn event(
+        state: &mut Self,
+        id: &PrimaryOffer,
+        event: primary_offer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let (Some(receiver), primary_offer::Event::Offer { mime_type }) =
+            (&mut state.paste, event)
+        {
+            receiver.primary.mime(Id::Primary(id.clone()), mime_type);
         }
     }
 }
@@ -272,7 +403,7 @@ mod tests {
             if eof {
                 writer.shutdown(std::net::Shutdown::Write).unwrap();
             }
-            selection_changed(&mut transfer, withdrawn, now);
+            selection_changed(&mut transfer, false, withdrawn, now);
             if eof && withdrawn {
                 let mut kept = transfer.unwrap();
                 assert_eq!(kept.target, 25);
@@ -284,6 +415,32 @@ mod tests {
     }
 
     #[test]
+    fn primary_and_clipboard_owners_change_independently() {
+        let now = Instant::now();
+        for source in [Source::Clipboard, Source::Primary(7)] {
+            let primary = matches!(source, Source::Primary(_));
+            let (mut incoming, mut writer) = Transfer::new(42, 16, now).unwrap();
+            incoming.source = source;
+            let mut transfer = Some(incoming);
+            writer.write_all(b"first").unwrap();
+            selection_changed(&mut transfer, !primary, true, now);
+            selection_changed(&mut transfer, !primary, false, now);
+            let t = transfer.as_mut().unwrap();
+            assert_eq!(t.source, source);
+            assert_eq!(t.poll(now), Poll::Pending);
+            writer.write_all(b" last").unwrap();
+            drop(writer);
+            selection_changed(&mut transfer, primary, true, now);
+            assert_eq!(
+                transfer.as_mut().unwrap().poll(now),
+                Poll::Ready(Some("first last".into()))
+            );
+            selection_changed(&mut transfer, primary, false, now);
+            assert!(transfer.is_none());
+        }
+    }
+
+    #[test]
     fn single_use_sources_are_subject_to_the_same_limits() {
         let now = Instant::now();
         for bytes in [b"".as_slice(), b"\xff", b"12345", b"late"] {
@@ -291,7 +448,7 @@ mod tests {
             writer.write_all(bytes).unwrap();
             drop(writer);
             let mut transfer = Some(incoming);
-            selection_changed(&mut transfer, true, now);
+            selection_changed(&mut transfer, false, true, now);
             if bytes == b"12345" {
                 assert!(transfer.is_none());
             } else {
