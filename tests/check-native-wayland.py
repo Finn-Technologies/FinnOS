@@ -1221,12 +1221,13 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 if not (differs(data) and left_general(data)):
                     return False
                 with Image.open(io.BytesIO(data)) as image:
-                    if "compat" in native:
-                        # The integrated sidebar has fourteen destinations.
-                        # Power fits in either of the bottom two rows, even
-                        # after a history visit. The old view selected General.
-                        if not has_power_badge(image, (256, 544, 284, 616)):
-                            return False
+                    # Power is revealed at the bottom, or one row above
+                    # Compatibility after End. Check a whole badge at either
+                    # center without counting the adjacent assistant icon.
+                    if "compat" in native and not any(
+                            has_power_badge(image, (256, y - 14, 284, y + 14))
+                            for y in (579, 620)):
+                        return False
                     frame = image.convert("L")
                 # Require a label and value on each of the two Power cards.
                 for x in (510, 779):
@@ -1254,8 +1255,13 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 # must carry the same key as the original General link.
                 desktop.form_action(key("Ctrl+["), key("Ctrl+f"), key("Down"), key("End"))
                 moved = changed(general, (254, 283, 292, 630), 8)
-                desktop.still("route-sidebar-end", lambda data: moved(data) and not differs(data))
-                desktop.form_action(click(320, 559))
+                def at_end(data):
+                    with Image.open(io.BytesIO(data)) as image:
+                        return (moved(data) and not differs(data)
+                                and has_power_badge(image, (256, 565, 284, 593)))
+
+                desktop.still("route-sidebar-end", at_end)
+                desktop.form_action(click(320, 579))
                 pause(1.3)
                 desktop.still("route-sidebar-power", lambda data: has_summary(data) and not left_power(data))
             desktop.act(click(720, 539))
@@ -1937,8 +1943,17 @@ def language_editor(client, desktop, env, root, dark, changed):
         return desktop.still(name + "-saved", lambda frame:
                              overview(frame) and ink(frame, (327, 200, 360, 218)))
 
-    with process([client, "--page=language"], env) as settings:
+    def general(data, *, long):
+        # The full US International caption takes the available width.
+        # The localized Turkish F label fits near the chevron.
+        return (not overview(data) and ink(data, (512, 303, 670, 325))
+                and ink(data, (931, 303, 990, 325))
+                and ink(data, (812, 303, 892, 325)) == long)
+
+    with process([client, "--page=general"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.still("keyboard-general", lambda data: general(data, long=True))
+        desktop.form_action(click(955, 313))
         desktop.still("language", overview)
         # The test field must never redirect typing to sidebar search.
         desktop.form_action(click(633, 437), dict(action="type", text="qwertz"))
@@ -1978,9 +1993,21 @@ def language_editor(client, desktop, env, root, dark, changed):
         choose("layout-again", 317, "turk")
         submit("layout-again", prefs, standard)
         choose("variant-retry", 377, "turk")
-        submit("variant", prefs, standard.replace("kb_variant=", "kb_variant=f"))
-        if locale.read_text() != expected_locale:
-            raise RuntimeError("Keyboard save changed language preferences")
+        saved = standard.replace("kb_variant=", "kb_variant=f")
+        submit("variant", prefs, saved)
+        desktop.form_action(click(890, 186))
+        before = desktop.still("keyboard-back", lambda data: general(data, long=False))
+        prefs.write_text(base)
+        desktop.act(key("F5"))
+        desktop.still("keyboard-reload", lambda data: general(data, long=True))
+        if prefs.read_text() != base:
+            raise RuntimeError("General changed the external keyboard preference")
+        prefs.write_text(saved)
+        desktop.act(key("F5"))
+        different = changed(before, (808, 300, 992, 326), 1)
+        desktop.still("keyboard-restored", lambda data: general(data, long=False) and not different(data))
+        if locale.read_text() != expected_locale or prefs.read_text() != saved:
+            raise RuntimeError("Unexpected language or keyboard preferences after returning")
         (desktop.destination / "saved-language.txt").write_text(
             locale.read_text() + prefs.read_text())
         desktop.act(click(1020, 186))

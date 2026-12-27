@@ -281,7 +281,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     network: Option<network::Panel>,
     lists: [Option<details::List>; PAGES.len()],
-    hostname: Option<String>,
+    general: general::Overview,
     search: search::Search,
     sidebar: sidebar::Sidebar,
     appearance_focus: Option<usize>,
@@ -323,7 +323,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             network: None,
             lists: std::array::from_fn(|n| source(n).map(details::List::new)),
-            hostname: None,
+            general: general::Overview::default(),
             search: search::Search::default(),
             sidebar: sidebar::Sidebar::default(),
             appearance_focus: None,
@@ -436,7 +436,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             INTELLIGENCE => self.assistant.refresh(),
             SOUND => self.audio.refresh(),
-            GENERAL => self.hostname = general::hostname(),
+            GENERAL => self.general = general::read(),
             ABOUT => self.facts = Facts::read(),
             _ => {}
         }
@@ -873,15 +873,7 @@ impl Client for Settings {
                 }
             } else if self.page == GENERAL {
                 if !editing {
-                    general::paint(
-                        f,
-                        i,
-                        sidebar,
-                        w - sidebar,
-                        busy,
-                        self.hostname.as_deref(),
-                        labels,
-                    );
+                    general::paint(f, i, sidebar, w - sidebar, busy, &self.general, labels);
                 }
                 #[cfg(feature = "sdk-preferences")]
                 if let Some(editor) = &self.form {
@@ -1075,7 +1067,7 @@ impl Client for Settings {
             if matches!(id, navigation::BACK | form::CANCEL) {
                 self.form = None;
                 if self.page == GENERAL {
-                    self.hostname = general::hostname();
+                    self.general = general::read();
                 }
                 i.focus = Action::Control(if self.page == GENERAL {
                     hostname::OPEN
@@ -1727,6 +1719,11 @@ impl Client for Settings {
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
                 if !self.menu && self.pending.is_none() =>
             {
+                #[cfg(feature = "sdk-preferences")]
+                if self.page == GENERAL && *k == NamedKey::F5 {
+                    self.general = general::read();
+                    return;
+                }
                 #[cfg(feature = "sdk-preferences")]
                 if self.page == NETWORK && self.network.is_none() && *k == NamedKey::F5 {
                     return self.activate(details::REFRESH, i);

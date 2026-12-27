@@ -69,6 +69,44 @@ const VARIANTS: &[Choice] = &[
     ("f", "Turkish F"),
 ];
 
+/// Describe the saved pair without probing the seat or starting XKB helpers.
+pub(crate) fn keyboard_summary(layout: Option<&str>, variant: &str, labels: Language) -> String {
+    let Some(layout) = layout else {
+        return labels.text("No preference set").into();
+    };
+    // A preference written by another client need not be a short XKB code.
+    let code = |s: &str| {
+        (1..=24).contains(&s.len())
+            && s.as_bytes()[0].is_ascii_alphanumeric()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    };
+    if !code(layout) || (!variant.is_empty() && !code(variant)) {
+        return labels.text("Unavailable").into();
+    }
+    let base = LAYOUTS
+        .iter()
+        .find(|(c, _)| c.eq_ignore_ascii_case(layout))
+        .map_or_else(
+            || layout.to_ascii_uppercase(),
+            |&(_, name)| labels.text(name).into(),
+        );
+    if variant.is_empty() {
+        return base;
+    }
+    if variant.eq_ignore_ascii_case("f") {
+        if layout.eq_ignore_ascii_case("tr") {
+            return labels.text("Turkish F").into();
+        }
+    } else if let Some(&(_, name)) = VARIANTS
+        .iter()
+        .find(|(c, _)| c.eq_ignore_ascii_case(variant))
+    {
+        return format!("{base} — {}", labels.text(name));
+    }
+    format!("{base} ({variant})")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Language,
@@ -309,6 +347,36 @@ mod tests {
             [("de_DE.UTF-8", "German"), ("tr_TR.UTF-8", "Turkish")]
         );
         assert!(installed_locales("C.UTF-8\nes_ES.iso88591").is_empty());
+    }
+
+    #[test]
+    fn keyboard_summary_describes_saved_codes_without_guessing_the_active_layout() {
+        use Language::{English, German, Turkish};
+        for (layout, variant, labels, expected) in [
+            (None, "intl", English, "No preference set"),
+            (Some("us"), "", German, "Englisch (USA)"),
+            (Some("US"), "DvOrAk", English, "English (US) — Dvorak"),
+            (Some("de"), "nodeadkeys", German, "Deutsch — Ohne Tottasten"),
+            (Some("tr"), "f", Turkish, "Türkçe F"),
+            (Some("tr"), "f", German, "Türkisch F"),
+            (Some("us"), "f", English, "English (US) (f)"),
+            (
+                Some("latam"),
+                "vendor-map_2",
+                English,
+                "LATAM (vendor-map_2)",
+            ),
+            (Some("us"), "hidden\u{202e}text", English, "Unavailable"),
+            (Some("de\ntr"), "", German, "Nicht verfügbar"),
+            (
+                Some("us"),
+                "very-very-long-variant-code",
+                English,
+                "Unavailable",
+            ),
+        ] {
+            assert_eq!(keyboard_summary(layout, variant, labels), expected);
+        }
     }
 
     #[test]

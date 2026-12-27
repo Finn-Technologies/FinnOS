@@ -401,8 +401,10 @@ Checking the Eye Care tint requires an installed compositor and display.
 Run `python3 check-native-wayland.py bin language --language-editor` to
 exercise language and keyboard preferences in a temporary home. The host
 needs the de_DE.UTF-8 locale, xkbcli and Turkish F layout data. The test
-switches Settings to German, checks translated and English lookups and
-reads back both files. Verify live keymap switching on a real desktop.
+opens Language & Keyboard from the saved layout on General, switches
+Settings to German and checks translated and English lookups. It reads
+back both files and checks the summary after Back and F5. Verify live
+keymap switching on a real desktop.
 
 Run `python3 check-native-wayland.py bin translations --translation-fixture`
 to switch a single Settings window between English, German and Turkish.

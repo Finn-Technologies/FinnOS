@@ -4,6 +4,7 @@ mod catalog;
 use super::search::{edits_text, Search};
 use crate::brightness;
 use crate::i18n::{normalized, Language};
+pub(crate) use catalog::keyboard_summary;
 use catalog::{Choice, Field, Snapshot};
 use finn_native::{
     tokens::*,

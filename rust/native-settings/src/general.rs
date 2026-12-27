@@ -16,6 +16,21 @@ pub fn target(id: usize) -> Option<usize> {
     (index < PAGES.len() - ABOUT - 1).then(|| ABOUT + 1 + index)
 }
 
+#[derive(Default)]
+pub struct Overview {
+    name: Option<String>,
+    #[cfg(feature = "sdk-preferences")]
+    keyboard: Option<finn_native::preferences::language::Keyboard>,
+}
+
+pub fn read() -> Overview {
+    Overview {
+        name: hostname(),
+        #[cfg(feature = "sdk-preferences")]
+        keyboard: finn_native::preferences::language::Keyboard::load().ok(),
+    }
+}
+
 pub fn hostname() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
@@ -29,7 +44,7 @@ pub fn paint(
     left: f32,
     width: f32,
     busy: bool,
-    name: Option<&str>,
+    overview: &Overview,
     language: crate::i18n::Language,
 ) {
     let x = left + SP_3;
@@ -43,7 +58,10 @@ pub fn paint(
         w - SP_6,
         WINDOW_CAPTION,
     );
-    let name = name.unwrap_or_else(|| language.text("Unavailable"));
+    let name = overview
+        .name
+        .as_deref()
+        .unwrap_or_else(|| language.text("Unavailable"));
     let available = w - SP_6;
     #[cfg(feature = "sdk-preferences")]
     let available = {
@@ -82,7 +100,29 @@ pub fn paint(
             }
         }
         let ink = if busy { WINDOW_CAPTION } else { WINDOW_INK };
-        f.label(language.text(title), x + SP_3, y + 19., BODY, w - 48., ink);
+        let title = language.text(title);
+        f.label(title, x + SP_3, y + 19., BODY, w - 48., ink);
+        #[cfg(feature = "sdk-preferences")]
+        if ABOUT + 1 + index == crate::LANGUAGE {
+            let caption = match &overview.keyboard {
+                Some(kb) => crate::language::keyboard_summary(kb.layout(), kb.variant(), language),
+                None => language.text("Unavailable").to_owned(),
+            };
+            // Keep the whole row clickable and give the title priority at small widths.
+            let right = x + w - 36.;
+            let room = right - (x + SP_6 + f.measure(title, BODY).ceil());
+            let width = f.measure(&caption, LABEL).ceil().min(190.).min(room);
+            if width >= 2. * LABEL {
+                f.label(
+                    &caption,
+                    right - width,
+                    y + 19.,
+                    LABEL,
+                    width,
+                    WINDOW_CAPTION,
+                );
+            }
+        }
         f.label("›", x + w - 23., y + 19., SECTION, 20., WINDOW_CAPTION);
         y += row_height;
     }
@@ -114,6 +154,56 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn saved_layout_caption_stays_between_the_title_and_chevron() {
+        use crate::i18n::Language::{English, German, Turkish};
+
+        let mut renderer = Renderer::new().unwrap();
+        for (labels, left, width, scale) in [
+            (English, 250., 550., 1.),
+            (German, 250., 370., 1.25),
+            (Turkish, 0., 360., 2.),
+            (English, 0., 360., 0.75),
+        ] {
+            let mut render = |keyboard| {
+                let mut frame = renderer
+                    .frame(
+                        ((left + width) * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                let mut input = Input::default();
+                let data = Overview {
+                    name: None,
+                    keyboard,
+                };
+                paint(&mut frame, &mut input, left, width, false, &data, labels);
+                let title = labels.text("Language & Keyboard");
+                let end = left + 2. * SP_3 + frame.measure(title, BODY);
+                let right = left + width - SP_3 - 36.;
+                for x in [end, right - 20., right + 16.] {
+                    assert_eq!(input.hit(x, 147.), Action::Control(FIRST_LINK));
+                }
+                (frame.pixels, end, right)
+            };
+            let (empty, end, right) = render(Some(Default::default()));
+            let (failed, ..) = render(None);
+            let mut changed = false;
+            for (at, (a, b)) in empty.pixels().iter().zip(failed.pixels()).enumerate() {
+                if a != b {
+                    let x = (at % empty.width() as usize) as f32 / scale;
+                    let y = (at / empty.width() as usize) as f32 / scale;
+                    assert!(x > end && x < right + 1. && (128.0..166.).contains(&y));
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        }
+    }
+
     #[test]
     fn compact_and_desktop_links_agree_and_disable_while_pending() {
         let mut renderer = Renderer::new().unwrap();
@@ -129,7 +219,11 @@ mod tests {
                     left,
                     width,
                     busy,
-                    Some(&"long-name-".repeat(15)),
+                    &Overview {
+                        name: Some("long-name-".repeat(15)),
+                        #[cfg(feature = "sdk-preferences")]
+                        keyboard: Some(Default::default()),
+                    },
                     crate::i18n::Language::English,
                 );
                 for (index, page) in (ABOUT + 1..PAGES.len()).enumerate() {

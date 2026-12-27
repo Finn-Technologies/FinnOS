@@ -1832,6 +1832,12 @@ Home and End, 800×760 and the 360×480 navigation panel. All 32 English
 light and Turkish dark frame pairs matched between x86_64 and emulated
 AArch64. The pinned build still uses General for its child pages.
 
+With continuous sidebar scrolling, the selected Power badge can occupy
+either of the bottom two rows. The old broker check cut through the
+last badge and timed out with the correct page visible. Check each
+badge separately. After End, wait for the full Power badge immediately
+above Compatibility and click the center of that row.
+
 On the open Sound or Power page, the integrated sidebar uses the
 current reading and FinnOS shell artwork. The sound glyph follows
 mute and rounded volume, with transitions at 1, 34 and 67 percent.
@@ -1959,6 +1965,28 @@ after a click, F5 and a change from 360×480 to 800×500. Verify charging,
 unplugging, real adapter names, battery swaps and suspend on hardware.
 
 ### Language & Keyboard
+
+In integrated Settings, General shows the saved keyboard layout beside
+Language & Keyboard. Click anywhere on the row to open the editor.
+Returning to General or pressing F5 rereads the preference. Changing
+the display language translates the saved names. A missing choice shows
+“No preference set”. The summary does not query the seat, compile keymaps
+or indicate that the compositor has applied a layout.
+
+At 800×500, Linux Qt 6.8.2 showed “English (US) — Dvorak” for the saved
+US layout and “German — No dead keys” for German. The earlier native
+row showed only the destination. For Turkish F, Qt displayed “Turkish
+(f)”. Native Settings uses the same translated name as its keyboard
+editor. The label yields space to the destination and chevron on narrow
+windows. The standalone build pinned to SDK `ccb9753` keeps the original row.
+
+Private Sway runs with English, German and Turkish preferences confirmed
+that only the caption changed in the 800×500 row. The 360×480 checks
+also kept long variants clear of the chevron. All 33 row and editor
+captures matched across x86_64 and emulated AArch64. The language
+fixture verifies that clicking the caption opens the editor, saving
+Turkish F updates General on Back and F5 reads a different saved
+layout without rewriting either preference file.
 
 Use General → Language & Keyboard or `--page=language` with the integrated
 SDK preferences. Choose a row, filter by the translated name, English
@@ -2769,7 +2797,7 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   from `wl-paste`. For the long Hebrew and numeric line the test checks
   both the complete copied text and a full-width selection before
   comparing End, Home and End again. Under emulation a fixed delay
-  previously captured the field when only 16 of 20 numbers were visible.
+  previously captured a field ending at 16 before it reached 20.
   Before switching to the small tiled output, the seat test waits for
   the search field to clear. It then checks the switch thumb on both
   sides of the click. Window geometry alone can match while the compact
