@@ -18,7 +18,11 @@ const FIRST: usize = 390;
 pub const CLOSE: usize = FIRST + 4;
 
 pub fn handles(id: usize) -> bool {
-    (FIRST..=CLOSE).contains(&id)
+    row_slot(id) || id == CLOSE
+}
+
+pub fn row_slot(id: usize) -> bool {
+    (FIRST..CLOSE).contains(&id)
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +101,10 @@ impl Directory {
     pub fn invalidate(&mut self) {
         self.visible = 0..0;
         self.selected = None;
+    }
+
+    pub fn has_row_targets(&self) -> bool {
+        !self.visible.is_empty()
     }
 
     pub fn detail_open(&self) -> bool {
@@ -504,7 +512,18 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
         };
         let mut i = paint(&mut list);
         assert!(list.avatar_visible());
+        assert!(list.edit_accounts(|field| {
+            let _ = field.text();
+        }));
+        assert!(!list.stale_action(FIRST));
+        assert!(list.edit_accounts(|field| field.paste("cloud")));
+        assert!(list.stale_action(FIRST));
+        assert!(!list.stale_action(FILTER));
+        assert!(list.edit_accounts(Search::clear));
+        paint(&mut list);
+        assert!(!list.stale_action(FIRST));
         list.key(NamedKey::PageDown);
+        assert!(list.stale_action(FIRST));
         assert!(!list.account_action(FIRST, &mut i));
         let mut i = paint(&mut list);
         assert_eq!(i.hit(144., 144.), Action::Control(FIRST));

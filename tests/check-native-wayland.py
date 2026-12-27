@@ -251,7 +251,7 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
         print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
 
 
-def radio_fixtures(root, env, power=False):
+def radio_fixtures(root, env, power=False, many=False):
     """Use named, disposable samples. No radio service or network access."""
     cases = {
         "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status": "wlan0:wifi:connected:Example",
@@ -265,6 +265,9 @@ def radio_fixtures(root, env, power=False):
         "bluetoothctl devices":
             "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
     }
+    if many:
+        cases["nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"] = "\n".join(
+            f"wlan{i}:wifi:disconnected:" for i in range(7))
     directory = root / "fixtures"
     directory.mkdir()
     mutations = """
@@ -524,7 +527,10 @@ mode = (root / "mode").read_text()
 command = " ".join(sys.argv[1:])
 with (root / "calls").open("a") as log:
     print(command, file=log)
-if command == status:
+if command == status and mode == "many":
+    for i in range(7):
+        print(f"wlan{i}:wifi:disconnected:")
+elif command == status:
     print("wlan0:wifi:connected:Lab")
     name = "wlan9" if mode == "replaced" else "wlan1"
     state = "unmanaged" if mode == "unmanaged" else "disconnected"
@@ -540,7 +546,7 @@ elif command == cached:
         print("*::72:WPA3")
     if (root / "seen").exists():
         print(":Museum:91:WPA3")
-elif command in (request + "wlan0", request + "wlan1"):
+elif command in (request + "wlan0", request + "wlan1", request + "wlan4"):
     if mode == "deny":
         sys.exit(1)
     if mode == "remove":
@@ -562,7 +568,7 @@ else:
     def key(name):
         return dict(action="key", chord=name)
 
-    def step(name, scenario, actions, queries, warning=False, networks=True):
+    def step(name, scenario, actions, queries, warning=False, networks=True, paged=False):
         nonlocal previous_radio
         mode.write_text(scenario)
         expected.extend(queries)
@@ -589,6 +595,11 @@ else:
                 notice = frame.crop((505, 564, 866, 596)).convert("RGB")
                 red = any(r - max(g, b) > 60 for _, (r, g, b) in
                           notice.getcolors(notice.width * notice.height))
+                if scenario == "many":
+                    # Both pages have a fourth Scan button. Only page two
+                    # has a Previous button in the first footer position.
+                    return (not red and ink(914, 426) and ink(914, 306)
+                            and ink(542, 479) == paged)
                 # The short, literal SSID replaces the longer radio description
                 # only when one named network and one device are active.
                 summary = ink(574, 257) != (scenario == "active")
@@ -621,6 +632,12 @@ else:
         step("badge", "active", [click(973, 437)], [])
         step("ambiguous", "ambiguous", [key("F5")], snapshot)
         step("no-active", "normal", [key("F5")], snapshot)
+        step("many", "many", [key("F5")], snapshot)
+        step("focus-first", "many", [first], read + [request + "wlan0"] + snapshot)
+        step("page-down", "many", [key("PageDown")], [], paged=True)
+        step("no-retarget", "many", [key("Enter")], [], paged=True)
+        step("focus-fifth", "many", [first], read + [request + "wlan4"] + snapshot, paged=True)
+        step("queued", "many", [key("PageUp"), key("Enter")], [])
         if settings.poll() is not None:
             raise RuntimeError("Settings exited during Wi-Fi review")
         (desktop.destination / "scan-commands.txt").write_bytes(log.read_bytes())

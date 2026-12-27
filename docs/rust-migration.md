@@ -849,8 +849,23 @@ Run `python3 tests/check-native-wayland.py BIN_DIR build/wifi-scan --wifi-scan`
 in a fresh directory. Repeat with `--dark --scale 2`. The private command
 fixture covers two adapters, keyboard activation, a matching SSID,
 the active badge, a second hidden connection, a refreshed cache,
-revocation, late removal, blocked power and unmanaged devices. With
-`nmcli` 1.52.1 on both architectures and a simulated service on a private
+revocation, late removal, blocked power and unmanaged devices.
+
+With seven simulated adapters, the same row holds Scan for `wlan0`
+on the first page and `wlan4` on the second. Previously, holding the
+button across Page Down and releasing it could scan the other adapter.
+Enter after a page change could do the same. Settings now rejects
+queued row actions until it paints the new page. It clears held presses
+and old keyboard focus on reused rows. After a requested change, the
+client can still restore focus by device identity. The same rule covers
+connection buttons, network links, interface switches and account rows.
+
+The scan fixture checks Enter after paging, Page Up and Enter sent
+together, and fresh clicks on both adapters. The Sway seat test holds
+Scan across Page Up and compares the restored page and command log.
+Neither exercise needs a real network.
+
+With `nmcli` 1.52.1 on both architectures and a simulated service on a private
 bus, `wifi list --rescan yes` returned cached rows and exit status zero
 even after a rejected request. The separate `wifi rescan` command
 reported the failure. Check actual discovery and completion timing on

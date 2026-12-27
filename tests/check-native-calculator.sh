@@ -349,7 +349,7 @@ PY
 import os, runpy, sys
 from pathlib import Path
 fixture = runpy.run_path(sys.argv[1])["radio_fixtures"]
-env, _ = fixture(Path(os.environ["HOME"]), os.environ)
+env, _ = fixture(Path(os.environ["HOME"]), os.environ, many=True)
 os.execve(sys.argv[2], [sys.argv[2], "--page=wifi"], env)
 PY
     client=$!
@@ -364,6 +364,7 @@ PY
     region="502,230 526x236"
     wtype -s 1400 -k Page_Up -s 350
     grim -g "$region" "$dest/wifi-first.png"
+    grim -g "502,230 526x54" "$dest/wifi-radio.png"
     wtype -k Page_Down
     wait_region wifi-second wifi-first different
     echo up >&"${POINTER[1]}"
@@ -371,6 +372,27 @@ PY
     echo down >&"${POINTER[1]}"
     wait_region wifi-down wifi-second same
     echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
+
+    # The second row changes from wlan4 to wlan0 under the held pointer.
+    # Wait for the radio header before releasing over the new Scan button.
+    swaymsg -q seat seat0 cursor set 960 317
+    swaymsg -q seat seat0 cursor press button1
+    wtype -k Page_Up
+    region="502,230 526x54"
+    wait_region wifi-held wifi-radio same
+    swaymsg -q seat seat0 cursor release button1
+    swaymsg -q seat seat0 cursor set 700 330
+    region="502,230 526x236"
+    wait_region wifi-released wifi-first same
+    wtype -k Page_Down
+    wait_region wifi-return wifi-second same
+    cp "$runtime/fixtures/calls" "$dest/wifi-calls.txt"
+    [[ $(grep -c ' dev status$' "$dest/wifi-calls.txt") == 1 ]]
+    if grep -q 'wifi rescan ifname' "$dest/wifi-calls.txt"; then
+        echo 'Scan fired after a page change' >&2
+        exit 1
+    fi
+    echo 'Verified that a pending Scan press does not follow a page change'
 
     # Read all pages before matching. An early grep exit can break the
     # producer's pipe and silently skip this block under pipefail.
@@ -693,7 +715,11 @@ PY
         expect_offer 'café 86Z'
         # Paste into a different value so a missing Cut or a stale offer
         # cannot satisfy the independent reader's final assertion.
-        wtype -s 350 X -s 650
+        wtype -s 350 X
+        # Cut briefly restores the unfiltered sidebar. Wait until the new
+        # query has cleared the rows behind the popup before taking its
+        # baseline. The clipboard offer alone cannot confirm presentation.
+        wait_region edit-query edit-cut-base same
         edit_popup edit-paste pointer
         edit_click 360 330
         wait_region edit-pasted edit-paste-base same

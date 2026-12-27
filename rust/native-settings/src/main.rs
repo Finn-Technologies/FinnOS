@@ -969,6 +969,11 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        // A second input event may be queued before a page change or a
+        // replacement snapshot has reached the screen.
+        if self.list().is_some_and(|list| list.stale_action(id)) {
+            return;
+        }
         #[cfg(feature = "sdk-preferences")]
         if id == network::COPY_REPORT {
             if self.page == NETWORK && !self.menu && self.pending.is_none() && self.form.is_none() {

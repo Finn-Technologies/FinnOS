@@ -113,6 +113,17 @@ pub fn is_radio_target(id: usize) -> bool {
 
 #[cfg(feature = "sdk-preferences")]
 const FIRST_ITEM: usize = 270;
+
+// These controls identify a slot on the current page, not a device or
+// account. Other controls (including the filter and footer) have fixed IDs.
+fn row_slot(id: usize) -> bool {
+    #[cfg(feature = "sdk-preferences")]
+    if (FIRST_ITEM..FIRST_ITEM + PAGE).contains(&id) || crate::users::directory::row_slot(id) {
+        return true;
+    }
+    is_connection_target(id) || (SCAN..END_SCAN).contains(&id)
+}
+
 #[cfg(feature = "sdk-preferences")]
 pub type Query = std::sync::Arc<dyn Fn() -> Snapshot + Send + Sync>;
 #[cfg(feature = "sdk-preferences")]
@@ -161,6 +172,7 @@ pub struct List {
     restore_device: Option<String>,
     restore_refresh: bool,
     offset: usize,
+    painted_offset: Option<usize>,
 }
 
 impl List {
@@ -254,8 +266,14 @@ impl List {
             restore_device: None,
             restore_refresh: false,
             offset: 0,
+            painted_offset: None,
         }
     }
+
+    pub fn stale_action(&self, id: usize) -> bool {
+        self.painted_offset != Some(self.offset) && row_slot(id)
+    }
+
     pub fn key(&mut self, key: NamedKey) {
         match key {
             NamedKey::PageUp => self.activate(PREVIOUS),
@@ -292,6 +310,7 @@ impl List {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.painted_offset = None;
         self.data = None;
         self.summary = None;
         self.power = None;
@@ -400,7 +419,13 @@ impl List {
         else {
             return false;
         };
-        directory.edit(rows, &mut self.offset, edit)
+        let accepted = directory.edit(rows, &mut self.offset, edit);
+        // The text input protocol also queries this editor without
+        // changing its filter. Only a new result set invalidates rows.
+        if accepted && !directory.has_row_targets() {
+            self.painted_offset = None;
+        }
+        accepted
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -592,6 +617,15 @@ impl List {
         labels: Language,
         draw: fn(&mut Frame, &Visible, Area),
     ) {
+        // A release can arrive after the redraw, when the same button ID
+        // already refers to a different row. Clear old input before restoring
+        // any focus by stable device identity below.
+        for action in [&mut i.pressed, &mut i.hover, &mut i.focus] {
+            if matches!(*action, Action::Control(id) if self.stale_action(id)) {
+                *action = Action::None;
+            }
+        }
+        self.painted_offset = (!busy && self.pending.is_none()).then_some(self.offset);
         let x = left + SP_3;
         let w = width - 2. * SP_3;
         let top = self
@@ -1016,6 +1050,83 @@ mod tests {
     }
 
     #[test]
+    fn paging_cancels_input_for_reused_rows_before_and_after_redraw() {
+        let mut list = List::new(crate::wifi::SOURCE);
+        let names: Vec<_> = (0..8).map(|n| format!("wlan{n}")).collect();
+        list.data = Some(Ok(names
+            .iter()
+            .map(|name| Row {
+                title: name.clone().into(),
+                state: "disconnected".into(),
+                detail: "Wi-Fi adapter".into(),
+            })
+            .collect()));
+        list.power = Some(Power {
+            adapters: names,
+            on: true,
+        });
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut paint = |list: &mut List, input: &mut Input| {
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, input, 0., 360., false, Language::English);
+            input.hit(290., 151.)
+        };
+        let mut input = Input::default();
+        let slot = SCAN + 1;
+        let action = Action::Control(slot);
+        assert_eq!(paint(&mut list, &mut input), action);
+        for key in [NamedKey::PageDown, NamedKey::PageUp] {
+            input.hover = action;
+            input.focus = action;
+            input.pressed = action;
+            list.key(key);
+            assert!(list.stale_action(slot));
+            assert!(list.stale_action(CONNECT));
+            assert!(list.stale_action(END_DEVICE - 1));
+            assert!(!list.stale_action(REFRESH));
+            assert_eq!(paint(&mut list, &mut input), action);
+            assert_eq!([input.hover, input.focus, input.pressed], [Action::None; 3]);
+            assert!(!list.stale_action(slot));
+        }
+        // A no-op at the top leaves both the mapping and focus alone.
+        input.focus = action;
+        list.key(NamedKey::PageUp);
+        paint(&mut list, &mut input);
+        assert_eq!(input.focus, action);
+        input.focus = Action::Control(NEXT);
+        list.key(NamedKey::PageDown);
+        paint(&mut list, &mut input);
+        assert_eq!(input.focus, Action::Control(NEXT));
+    }
+
+    #[test]
+    fn refresh_replaces_row_identity_even_on_the_same_page() {
+        let mut list = List::new(Source {
+            read: Reader::Rows(|| Ok(Vec::new())),
+            loading: "",
+            empty: "",
+            more: "",
+        });
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut input = Input::default();
+        list.paint(&mut frame, &mut input, 0., 360., false, Language::English);
+        input.pressed = Action::Control(CONNECT);
+        input.focus = Action::Control(REFRESH);
+        list.key(NamedKey::F5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !list.poll() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(list.stale_action(CONNECT));
+        list.paint(&mut frame, &mut input, 0., 360., false, Language::English);
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(input.focus, Action::Control(REFRESH));
+    }
+
+    #[test]
     fn scan_follows_the_adapter_when_it_moves_and_never_targets_a_cached_name() {
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
@@ -1188,10 +1299,12 @@ mod tests {
         assert!(list.item(FIRST_ITEM + 4).is_none());
         assert!(list.item(FIRST_ITEM - 1).is_none());
         list.key(NamedKey::PageDown);
+        assert!(list.stale_action(FIRST_ITEM));
         assert_eq!(
             paint(&mut list, false),
             [Action::Control(FIRST_ITEM), Action::None]
         );
+        assert!(!list.stale_action(FIRST_ITEM));
         assert!(list.item(FIRST_ITEM + 1).is_none());
         assert_eq!(list.item(FIRST_ITEM).unwrap()().unwrap(), [row(4)]);
         assert_eq!(paint(&mut list, true), [Action::None; 2]);

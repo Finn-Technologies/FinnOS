@@ -82,8 +82,10 @@ Use `resize.txt` to check the origin changes and sizes, and `client.log`
 for Wayland requests and callbacks in this private session.
 In `fullscreen.png` all four Calculator corners should be filled. The
 restore button must then exit fullscreen and return to the floating size.
-The optional Settings argument checks wheel navigation
-with a private Wi-Fi fixture, keeps the detail page fixed while scrolling
+The optional Settings argument checks wheel navigation with a private
+Wi-Fi fixture. Holding Scan, pressing Page Up and releasing must leave
+only the initial reads in `wifi-calls.txt`. The test keeps the detail
+page fixed while scrolling
 the sidebar and checks Home and End on a focused row. A 24-pixel touchpad
 step must move the sidebar content by exactly that distance. The opposite
 step should restore the original rows. The test also exercises pointer
@@ -347,8 +349,10 @@ Forget removes the saved profile. Rejoining may require credentials.
 Check the full name, SSID and UUID first. Use a disposable test profile.
 
 Run `python3 check-native-wayland.py bin wifi-scan --wifi-scan`
-to check explicit discovery on two simulated adapters. Scan requests
-discovery on the chosen interface only. Refresh and F5 read cached
+to check explicit discovery on simulated adapters. Scan requests
+discovery on the chosen interface only. With seven adapters, paging
+and pressing Enter must not reuse focus from the previous page.
+Refresh and F5 read cached
 results. Use a physical adapter to check real coverage and timing.
 
 Exercise the output picker, mute, volume slider and hotplug handling against
