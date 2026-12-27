@@ -84,9 +84,11 @@ In `fullscreen.png` all four Calculator corners should be filled. The
 restore button must then exit fullscreen and return to the floating size.
 The optional Settings argument checks wheel navigation with a private
 Wi-Fi fixture. Holding Scan, pressing Page Up and releasing must leave
-only the initial reads in `wifi-calls.txt`. The test keeps the detail
-page fixed while scrolling
-the sidebar and checks Home and End on a focused row. A 24-pixel touchpad
+only the initial reads in `wifi-calls.txt`. In the private photo picker,
+compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
+click in `gallery-selected.png` should enable Import.
+The test keeps the detail page fixed while scrolling the sidebar
+and checks Home and End on a focused row. A 24-pixel touchpad
 step must move the sidebar content by exactly that distance. The opposite
 step should restore the original rows. The test also exercises pointer
 speed preview, cancellation and release under a temporary home.

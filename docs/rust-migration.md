@@ -2970,6 +2970,21 @@ presentation latency and sustained frame rate still need measurement.
   or Back returns to the previous gallery draft without copying. F5 or
   Refresh discards both drafts and reloads the library and preferences.
 
+  A thumbnail press belongs to the visible photo or folder. In an
+  earlier private seat run, holding the middle thumbnail across Page
+  Down and releasing it selected the next page's middle photo. Holding
+  it in Pictures while pressing Escape could instead change the draft
+  in the library. Both happened on x86_64 and emulated AArch64.
+  Loading a new page or returning from the picker now cancels input
+  tied to the old thumbnails, their close buttons and the save action.
+  Focus still moves to the first available item after paging and to
+  Add on return from the picker.
+
+  In the Sway seat test, the six BMP samples live in a temporary
+  Pictures folder. Compare the Tab focus after normal paging with the
+  focus after paging while holding a thumbnail. The frames must match.
+  A fresh click must enable Import without changing preferences.
+
   Folder browsing lists one folder at a time, starting with Pictures.
   Pictures, Downloads and Desktop use the literal XDG user directory
   settings under Home, including localized paths. Missing entries use

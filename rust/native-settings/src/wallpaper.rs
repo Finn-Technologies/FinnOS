@@ -44,6 +44,14 @@ const TARGETS: [(Target, &str); 3] = [
     (Target::Both, "Both"),
 ];
 
+// The same slot opens a folder or selects a photo, and its close button
+// identifies a different file as soon as the visible gallery changes.
+fn gallery_action(id: usize) -> bool {
+    id == SAVE
+        || (FIRST_IMAGE..FIRST_IMAGE + PAGE).contains(&id)
+        || (trash::FIRST..CONFIRM).contains(&id)
+}
+
 fn open_picture(picture: &Picture, location: Option<&Location>) -> io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = match location {
@@ -304,6 +312,7 @@ pub struct Editor {
     review: Option<trash::Review>,
     options: Option<options::Options>,
     focus_after_load: Option<usize>,
+    tiles_presented: bool,
     failed: bool,
 }
 
@@ -331,6 +340,7 @@ impl Editor {
 
     fn load_with_selection(&mut self, current: Option<Gallery>, selection: Option<usize>) {
         let (tx, rx) = mpsc::channel();
+        self.tiles_presented = false;
         self.loading = Some(rx);
         self.failed = false;
         let initial = if self.lock_first {
@@ -363,7 +373,8 @@ impl Editor {
             return None;
         };
         let slot = id.checked_sub(FIRST_IMAGE)?;
-        if self.review.is_some()
+        if !self.tiles_presented
+            || self.review.is_some()
             || self.options.is_some()
             || !self.gallery.as_ref()?.trash.as_ref()?.enabled(slot)
         {
@@ -438,6 +449,7 @@ impl Editor {
         self.loading = None;
         self.failed = false;
         self.focus_after_load = None;
+        self.tiles_presented = false;
         self.gallery = Some(library);
         true
     }
@@ -459,7 +471,8 @@ impl Editor {
     }
 
     pub fn activate(&mut self, id: usize) -> Option<Change> {
-        if self.pending() || self.review.is_some() {
+        if self.pending() || self.review.is_some() || (!self.tiles_presented && gallery_action(id))
+        {
             return None;
         }
         if id == REFRESH {
@@ -544,6 +557,16 @@ impl Editor {
     }
 
     fn restore_focus(&mut self, input: &mut Input) {
+        // Navigation can replace a page while the pointer is down. Forget
+        // the old mapping even if loading finished between two frames.
+        if !self.tiles_presented {
+            for action in [&mut input.pressed, &mut input.hover, &mut input.focus] {
+                if matches!(*action, Action::Control(id) if gallery_action(id)) {
+                    *action = Action::None;
+                }
+            }
+            self.tiles_presented = self.gallery.is_some() && !self.pending();
+        }
         // An intermediate loading frame has no tile or place targets.
         // Give fast and slow reads the same focus, without stealing it
         // if the user has already navigated to Cancel or the sidebar.
@@ -959,6 +982,38 @@ fn source_badge(f: &mut Frame, labels: Language, tile: Area, place: Place) {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn only_input_tied_to_the_previous_gallery_is_cleared() {
+        let mut editor = Editor::default();
+        let mut input = Input::default();
+        for id in [
+            FIRST_IMAGE,
+            FIRST_IMAGE + PAGE - 1,
+            trash::FIRST,
+            CONFIRM - 1,
+            SAVE,
+        ] {
+            let old = Action::Control(id);
+            input.pressed = old;
+            input.hover = old;
+            input.focus = old;
+            editor.restore_focus(&mut input);
+            assert_eq!([input.pressed, input.hover, input.focus], [Action::None; 3]);
+        }
+        for id in [ADD, CANCEL, REFRESH, FIRST_PLACE, FIRST_TARGET, NEXT] {
+            let other = Action::Control(id);
+            input.focus = other;
+            input.pressed = other;
+            editor.restore_focus(&mut input);
+            assert_eq!((input.focus, input.pressed), (other, other));
+        }
+        // Pressing a visible thumbnail after navigation still works.
+        editor.tiles_presented = true;
+        input.pressed = Action::Control(FIRST_IMAGE);
+        editor.restore_focus(&mut input);
+        assert_eq!(input.pressed, Action::Control(FIRST_IMAGE));
+    }
 
     #[test]
     fn interrupted_load_cannot_expose_a_preview_or_save_target() {

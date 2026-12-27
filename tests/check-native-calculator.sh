@@ -292,6 +292,108 @@ echo 'Verified fullscreen corners and restoration from the window controls'
 if [[ -n $settings ]]; then
     kill "$client"
     wait "$client" || true
+    # Read all pages before matching. An early grep exit can break the
+    # producer's pipe and silently skip this block under pipefail.
+    pages=$("$settings" --list-native-pages)
+    if grep -qx mouse <<<"$pages"; then
+        # The private Pictures folder is independent of installed wallpapers.
+        # Use native BMP previews so no external decoder is needed.
+        gallery_home="$runtime/gallery"
+        python3 -B - "$gallery_home" <<'PY'
+from pathlib import Path
+import os
+import sys
+from PIL import Image
+
+home = Path(sys.argv[1])
+prefs = home / ".config" / "finn"
+prefs.mkdir(parents=True)
+(prefs / "settings").write_text("dark=0\nreduced_motion=1\ncustom=retained\n")
+(home / ".config/user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Pictures"\n')
+pictures = home / "Pictures"
+pictures.mkdir()
+for n, color in enumerate(("pink", "orange", "teal", "gold", "green", "slateblue")):
+    path = pictures / f"{n}.bmp"
+    Image.new("RGB", (140, 95), color).save(path)
+    os.utime(path, (100, 100))
+PY
+        cp "$gallery_home/.config/finn/settings" "$runtime/initial-gallery"
+        HOME="$gallery_home" XDG_CONFIG_HOME="$gallery_home/.config" \
+            "$settings" --page=appearance >"$dest/gallery.log" 2>&1 &
+        client=$!
+        wait_for_size 800
+        python3 -B - "$dest" <<'PY'
+import io
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image, ImageColor
+
+dest = Path(sys.argv[1])
+
+def cursor(*actions):
+    command = "; ".join("seat seat0 cursor " + action for action in actions)
+    subprocess.run(["swaymsg", "-q", command], check=True, timeout=5)
+
+def click(x, y):
+    cursor(f"set {x} {y}", "press button1", "release button1", "set 1 1")
+
+def key(name):
+    subprocess.run(["wtype", "-k", name], check=True, timeout=5)
+
+def frame(name, ready):
+    until = time.monotonic() + 12
+    while time.monotonic() < until:
+        data = subprocess.check_output(["grim", "-g", "240,166 800x500", "-"], timeout=5)
+        with Image.open(io.BytesIO(data)) as im:
+            image = im.convert("RGB")
+        if ready(image):
+            (dest / f"gallery-{name}.png").write_bytes(data)
+            return image
+        time.sleep(.12)
+    (dest / f"gallery-{name}-last.png").write_bytes(data)
+    raise RuntimeError(f"Missing photo picker state {name}")
+
+def preview(name, x=485):
+    return lambda image: image.getpixel((x, 194)) == ImageColor.getrgb(name)
+
+def ink(image, x, y):
+    low, high = image.crop((x, y, x + 85, y + 24)).convert("L").getextrema()
+    return high - low > 85
+
+frame("appearance", lambda image: ink(image, 648, 418) and image.getpixel((305, 120))[0] < 60)
+click(934, 596)
+frame("library", lambda image: ink(image, 588, 65) and image.getpixel((305, 120))[0] > 200)
+click(861, 244)
+frame("picker", preview("orange"))
+key("Page_Down")
+page = frame("page", preview("green"))
+key("Tab")
+clean = frame("focus", lambda image: image.crop((439, 168, 611, 266)).tobytes() !=
+              page.crop((439, 168, 611, 266)).tobytes())
+key("Page_Up")
+frame("return", preview("orange"))
+cursor("set 765 360", "press button1")
+key("Page_Down")
+# The cursor stays over the middle tile. Wait for hit testing to
+# restore its hover feedback before releasing the button.
+frame("held", lambda image: preview("slateblue", 703)(image) and
+      image.getpixel((540, 241)) != page.getpixel((540, 241)))
+cursor("release button1", "set 1 1")
+# A subsequent Tab confirms input was processed. Waiting for the bare
+# grid could match an older frame captured before the release arrived.
+key("Tab")
+frame("released", lambda image: image.tobytes() == clean.tobytes())
+click(765, 360)
+frame("selected", lambda image: preview("green")(image) and
+      image.crop((540, 416, 575, 440)).tobytes() != clean.crop((540, 416, 575, 440)).tobytes())
+PY
+        cmp "$gallery_home/.config/finn/settings" "$runtime/initial-gallery"
+        kill "$client"
+        wait "$client" || true
+        echo 'Verified that changing photo pages cancels a held thumbnail press'
+    fi
     if [[ ${FINN_TEST_OUTPUT:-0} == 1 ]]; then
         # Change only the private headless output. Do not resize, click or
         # refresh Settings between mode changes. A new refresh rate need
@@ -394,9 +496,6 @@ PY
     fi
     echo 'Verified that a pending Scan press does not follow a page change'
 
-    # Read all pages before matching. An early grep exit can break the
-    # producer's pipe and silently skip this block under pipefail.
-    pages=$("$settings" --list-native-pages)
     if grep -qx mouse <<<"$pages"; then
         # Scroll inside the sidebar margin so hover feedback cannot look
         # like a new row. A wheel at the top must not turn the Wi-Fi page.
@@ -517,15 +616,20 @@ PY
         # is still on screen. Wait for the field to settle before keeping
         # a frame, including on slower emulated clients.
         region="252,230 226x30"
-        selection_visible() {
-            # The caret can rest on screen for several samples before a
-            # Shift+Left arrives. Look for the translucent selection fill
-            # inside the field, excluding the blue border and icons.
-            python3 -B - "$1" <<'PY'
+        expected_frame() {
+            python3 -B - "$1" "$2" <<'PY'
 from PIL import Image
 import sys
 
 with Image.open(sys.argv[1]) as frame:
+    if sys.argv[2] == "switch-off":
+        # A busy switch dims before its thumb moves. The white thumb
+        # must be on the left, with the darker track to its right.
+        light = frame.convert("L")
+        x, y = light.width // 4, light.height // 2
+        sys.exit(light.getpixel((x, y)) - light.getpixel((3 * x, y)) < 80)
+    # A stationary caret can precede the selection for several samples.
+    # Exclude the blue border and icons when checking the selection fill.
     text = frame.crop((35, 6, 170, 24)).convert("RGB")
     colors = text.getcolors(text.width * text.height)
     selected = sum(n for n, (r, g, b) in colors
@@ -534,7 +638,7 @@ with Image.open(sys.argv[1]) as frame:
 PY
         }
         capture_change() {
-            local capture="$dest/$1.png" stable=0 kind=${3:-selection}
+            local capture="$dest/$1.png" baseline=${2:-} stable=0 kind=${3:-selection}
             local sample="$runtime/sample.png"
             grim -g "$region" "$capture"
             for _ in {1..35}; do
@@ -542,8 +646,8 @@ PY
                 grim -g "$region" "$sample"
                 if cmp -s "$capture" "$sample"; then
                     stable=$((stable + 1))
-                    if ((stable >= 3)) && ! cmp -s "$capture" "$dest/$2.png"; then
-                        if [[ $kind == surface ]] || selection_visible "$capture"; then
+                    if ((stable >= 3)) && { [[ -z $baseline ]] || ! cmp -s "$capture" "$dest/$baseline.png"; }; then
+                        if [[ $kind == surface ]] || expected_frame "$capture" "$kind"; then
                             return
                         fi
                         stable=0
@@ -556,7 +660,7 @@ PY
             echo "Region did not settle after $1" >&2
             exit 1
         }
-        grim -g "$region" "$dest/search-all.png"
+        capture_change search-all
         click_text() {
             swaymsg -q seat seat0 cursor press button1
             swaymsg -q seat seat0 cursor release button1
@@ -888,7 +992,7 @@ PY
         grep -qx 'custom=retained' "$prefs"
         # The file can be visible before Settings has presented the new
         # position. Wait for the track to change and Refresh to return.
-        capture_change fitted-switch-off fitted-switch-on surface
+        capture_change fitted-switch-off fitted-switch-on switch-off
         region="20,300 45x15"
         wait_region fitted-ready fitted-refresh same
         grim "$dest/fitted-mouse.png"
