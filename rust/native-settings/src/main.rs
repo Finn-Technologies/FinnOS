@@ -1469,7 +1469,7 @@ impl Client for Settings {
                 && !self.brightness.visible
                 && matches!(
                     self.page,
-                    WIFI | BLUETOOTH | NETWORK | DISPLAY | POWER | COMPAT
+                    WIFI | BLUETOOTH | NETWORK | DISPLAY | POWER | COMPAT | USERS
                 )
                 && self.list().is_some_and(|list| list.scroll_by(at, distance)))
     }

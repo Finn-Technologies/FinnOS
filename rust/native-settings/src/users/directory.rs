@@ -14,8 +14,10 @@ use std::ops::Range;
 
 pub const FILTER: usize = 388;
 pub const CLEAR: usize = 389;
-const FIRST: usize = 390;
-pub const CLOSE: usize = FIRST + 4;
+pub const FIRST: usize = 390;
+// A partially visible row at each edge can add one more control.
+const SLOTS: usize = 5;
+pub const CLOSE: usize = FIRST + SLOTS;
 
 pub fn handles(id: usize) -> bool {
     row_slot(id) || id == CLOSE
@@ -37,7 +39,9 @@ pub struct Directory {
     // Indices into one snapshot. Never filter localized badges or the
     // rendered summary, which can contain arbitrary user-supplied names.
     matches: Option<Vec<usize>>,
-    visible: Range<usize>,
+    visible: [Option<usize>; SLOTS],
+    viewport: Option<(Area, f32)>,
+    pinned: bool,
     selected: Option<Selected>,
 }
 
@@ -99,12 +103,22 @@ impl Directory {
     }
 
     pub fn invalidate(&mut self) {
-        self.visible = 0..0;
+        self.clear_targets();
+        self.viewport = None;
+        self.pinned = false;
         self.selected = None;
     }
 
-    pub fn has_row_targets(&self) -> bool {
-        !self.visible.is_empty()
+    pub fn clear_targets(&mut self) {
+        self.visible.fill(None);
+    }
+
+    pub fn viewport(&self) -> Option<(Area, f32)> {
+        self.viewport.filter(|_| !self.detail_open())
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
     pub fn detail_open(&self) -> bool {
@@ -122,7 +136,7 @@ impl Directory {
         if !handles(id) || self.detail_open() {
             return false;
         }
-        let Some(position) = self.visible.clone().nth(id - FIRST) else {
+        let Some(position) = self.visible[id - FIRST] else {
             return false;
         };
         let Some(row) = self.row(rows, position) else {
@@ -131,7 +145,7 @@ impl Directory {
         if row.state == Cell::CurrentUser || !matches!(row.detail, Cell::Account(_)) {
             return false;
         }
-        self.visible = 0..0;
+        self.clear_targets();
         self.selected = Some(Selected {
             position,
             control: id,
@@ -144,12 +158,12 @@ impl Directory {
         &mut self,
         f: &mut Frame,
         i: &mut Input,
-        (rows, mut page): (&[Row], Range<usize>),
+        (rows, mut page, shift): (&[Row], Range<usize>, f32),
         Area(x, top, w, h): Area,
         busy: bool,
         labels: Language,
     ) {
-        self.visible = 0..0;
+        self.clear_targets();
         if let Some(row) = self.selected.and_then(|s| self.row(rows, s.position)) {
             if let Cell::Account(identity) = &row.detail {
                 detail(f, i, Area(x, top, w, h), row, identity, busy, labels);
@@ -158,7 +172,11 @@ impl Directory {
         }
         let mut y = top;
         let current = rows.first().filter(|r| r.state == Cell::CurrentUser);
-        if let Some(signed) = current.filter(|_| page.start == 0) {
+        self.viewport = None;
+        // Continuous scrolling moves the other accounts within the card.
+        // Explicit paging still frees the whole pane on later pages.
+        self.pinned = current.is_some() && (page.start == 0 || self.pinned);
+        if let Some(signed) = current.filter(|_| self.pinned) {
             f.card(Area(x, y, w, 114.), false);
             super::paint(f, &signed.visible(labels), Area(x, y, w, 54.));
             super::avatar::paint(f, i, Area(x, y + 54., w, 60.), busy, labels);
@@ -222,44 +240,72 @@ impl Directory {
             );
             return;
         }
-        let height = ((top + h - y) / count as f32).floor().min(64.);
-        f.card(Area(x, y, w, height * count as f32), false);
+        let capacity = page.len();
+        // A short final page must keep the same stride when the user
+        // scrolls back. A single page can still use the taller rows.
+        let slots = if self.count(rows) > capacity + usize::from(self.pinned) {
+            capacity
+        } else {
+            count
+        };
+        let height = ((top + h - y) / slots as f32).floor().min(64.);
+        let extent = (capacity as f32 * height).min(top + h - y);
         if !busy {
-            self.visible = page.start..page.start + count;
+            self.viewport = Some((Area(x, y, w, extent), height));
         }
-        for (n, slot) in page.take(count).enumerate() {
-            let Some(row) = self.row(rows, slot) else {
-                continue;
-            };
-            let top = y + n as f32 * height;
-            if n > 0 {
-                f.rect(Area(x + SP_3, top, w - SP_6, 1.), 0., WINDOW_DIVIDER, None);
-            }
-            let action = Action::Control(FIRST + n);
-            let target = Area(x + 1., top + 1., w - 2., height - 2.);
-            let available = !busy && matches!(row.detail, Cell::Account(_));
-            if available {
-                i.register(target, action);
-                highlight(f, i, action, target);
-            }
-            super::paint(
-                f,
-                &row.visible(labels),
-                Area(x, top + (height - 54.) * 0.5, w - 24., 54.),
-            );
-            if available {
-                f.monochrome_icon(
-                    "ChevronRight",
-                    x + w - 28.,
-                    top + height * 0.5 - 8.,
-                    16.,
-                    if i.focus == action {
-                        f.theme.focus_ring()
-                    } else {
-                        MUTE
-                    },
+        let bottom = if shift > 0. {
+            extent
+        } else {
+            height * count as f32
+        };
+        let bounds = Area(x, y, w, bottom);
+        f.card(bounds, false);
+        let end = (page.end + usize::from(shift > 0.)).min(self.count(rows));
+        let mut draw = |f: &mut Frame, i: &mut Input, x: f32, y: f32| {
+            for (n, slot) in (page.start..end).enumerate() {
+                let Some(row) = self.row(rows, slot) else {
+                    continue;
+                };
+                let top = y + n as f32 * height - shift;
+                if n > 0 {
+                    f.rect(Area(x + SP_3, top, w - SP_6, 1.), 0., WINDOW_DIVIDER, None);
+                }
+                let action = Action::Control(FIRST + n);
+                let target = Area(x + 1., top + 1., w - 2., height - 2.);
+                let available = !busy && matches!(row.detail, Cell::Account(_));
+                if available {
+                    if n as f32 * height + 1. - shift < extent
+                        && (n + 1) as f32 * height - 1. > shift
+                    {
+                        self.visible[n] = Some(slot);
+                    }
+                    i.register(target, action);
+                    highlight(f, i, action, target);
+                }
+                super::paint(
+                    f,
+                    &row.visible(labels),
+                    Area(x, top + (height - 54.) * 0.5, w - 24., 54.),
                 );
+                if available {
+                    f.monochrome_icon(
+                        "ChevronRight",
+                        x + w - 28.,
+                        top + height * 0.5 - 8.,
+                        16.,
+                        if i.focus == action {
+                            f.theme.focus_ring()
+                        } else {
+                            MUTE
+                        },
+                    );
+                }
             }
+        };
+        if shift > 0. {
+            i.button_viewport(f, bounds, |layer, i| draw(layer, i, 0., 0.));
+        } else {
+            draw(f, i, x, y);
         }
     }
 }
@@ -433,7 +479,7 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
             directory.paint(
                 &mut f,
                 &mut i,
-                (&rows, 0..3),
+                (&rows, 0..3, 0.),
                 Area(12., 64., 336., 278.),
                 busy,
                 Language::English,
@@ -482,12 +528,14 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
         assert!(!directory.activate(FIRST, &rows[..1], &mut i));
     }
 
-    #[test]
-    fn account_page_changes_invalidate_targets_until_the_new_rows_are_painted() {
+    fn loaded(signed_in: bool) -> crate::details::List {
         use crate::details::{List, Reader, Source};
-        use finn_native::window::NamedKey;
         let mut list = List::new(Source {
-            read: Reader::Accounts(|| Ok(data(1010))),
+            read: if signed_in {
+                Reader::Accounts(|| Ok(data(1010)))
+            } else {
+                Reader::Accounts(|| Ok(data(9000)))
+            },
             ..crate::users::SOURCE
         });
         list.refresh();
@@ -496,6 +544,131 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
+        list
+    }
+
+    #[test]
+    fn scrolling_preserves_the_palette_and_selects_only_visible_accounts() {
+        use finn_native::window::NamedKey;
+        let mut list = loaded(true);
+        let mut renderer = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let mut paint = |list: &mut crate::details::List, i: &mut Input| {
+            let mut f = renderer.frame(450, 600, 1.25, Theme::default()).unwrap();
+            i.chrome(&mut f, 360.);
+            list.paint(&mut f, i, 0., 360., false, Language::English);
+            f.pixels
+        };
+        let at = (144., 250.);
+        let initial = paint(&mut list, &mut i);
+        assert!(!list.scroll_by((245., 210.), 24.));
+        assert!(!list.scroll_by((245., 343.), 24.));
+        assert!(list.scroll_by(at, 24.));
+        assert!(!list.account_action(FIRST, &mut i));
+        assert!(list.edit_accounts(|_| {}));
+        let moved = paint(&mut list, &mut i);
+        let top = (232. * 1.25) as usize * initial.width() as usize;
+        assert!(initial.pixels()[..top] == moved.pixels()[..top]);
+        assert!(initial.pixels() != moved.pixels());
+        assert_eq!(i.hit(240., 205.), Action::Control(FILTER));
+        assert_eq!(i.hit(140., 233.), Action::None);
+        assert_eq!(i.hit(140., 237.), Action::Control(FIRST));
+        assert_eq!(i.hit(140., 335.), Action::Control(FIRST + 2));
+        assert_eq!(i.hit(140., 343.), Action::None);
+        assert!(list.account_action(FIRST + 2, &mut i));
+        let detail = paint(&mut list, &mut i);
+        assert!(!list.scroll_by(at, 24.));
+        assert!(list.account_action(CLOSE, &mut i));
+        paint(&mut list, &mut i);
+        assert_eq!(i.focus, Action::Control(FIRST + 1));
+        assert_eq!(i.hit(140., 310.), i.focus);
+        assert!(list.avatar_visible());
+        assert!(list.account_action(FIRST + 1, &mut i));
+        assert!(paint(&mut list, &mut i).pixels() == detail.pixels());
+        assert!(list.account_action(CLOSE, &mut i));
+        paint(&mut list, &mut i);
+        assert!(list.scroll_by(at, 800.));
+        assert!(!list.account_action(FIRST + 1, &mut i));
+        paint(&mut list, &mut i);
+        assert!(list.avatar_visible());
+        assert_eq!(i.hit(170., 367.), Action::None);
+        list.key(NamedKey::PageUp);
+        paint(&mut list, &mut i);
+        assert!(!list.avatar_visible());
+        assert!(list.scroll_by((245., 142.), -800.));
+        assert!(!list.scroll_by((245., 142.), 24.));
+        paint(&mut list, &mut i);
+        assert!(list.avatar_visible());
+        assert!(list.scroll_by(at, 72.));
+        paint(&mut list, &mut i);
+        assert!(list.edit_accounts(|field| field.paste("Éva")));
+        assert!(!list.scroll_by(at, 24.));
+        paint(&mut list, &mut i);
+        assert_eq!(i.hit(144., 335.), Action::Control(FIRST + 1));
+        assert!(!list.scroll_by(at, 24.));
+        assert!(list.account_action(FIRST, &mut i));
+        assert!(paint(&mut list, &mut i).pixels() == detail.pixels());
+    }
+
+    #[test]
+    fn tab_reveals_a_fifth_row_and_a_held_press_does_not_follow_the_list() {
+        let mut list = loaded(false);
+        let mut renderer = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let mut paint = |list: &mut crate::details::List, i: &mut Input| {
+            let mut f = renderer
+                .frame(
+                    720,
+                    960,
+                    2.,
+                    Theme {
+                        dark: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            i.chrome(&mut f, 360.);
+            list.paint(&mut f, i, 0., 360., false, Language::Turkish);
+        };
+        let at = (140., 132.);
+        paint(&mut list, &mut i);
+        assert!(list.scroll_by(at, 1.));
+        paint(&mut list, &mut i);
+        assert!(!list.account_action(FIRST + 4, &mut i));
+        assert!(list.scroll_by(at, 23.));
+        paint(&mut list, &mut i);
+        assert_eq!(i.hit(140., 335.), Action::Control(FIRST + 4));
+        i.focus = Action::Control(FIRST + 3);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(FIRST + 4));
+        paint(&mut list, &mut i);
+        assert_eq!(i.focus, Action::Control(FIRST + 3));
+        assert_eq!(i.hit(140., 305.), i.focus);
+        i.pressed = i.focus;
+        assert!(list.scroll_by(at, 57.));
+        paint(&mut list, &mut i);
+        assert_eq!((i.focus, i.pressed), (Action::None, Action::None));
+        assert!(!list.account_action(FIRST, &mut i));
+
+        // Five matching names without a signed-in card. Page Down leaves
+        // a single row that moves exactly 24 px on the return gesture.
+        assert!(list.edit_accounts(|field| field.paste("e")));
+        paint(&mut list, &mut i);
+        list.key(finn_native::window::NamedKey::PageDown);
+        paint(&mut list, &mut i);
+        assert_eq!(i.hit(140., 164.), Action::Control(FIRST));
+        assert_eq!(i.hit(140., 166.), Action::None);
+        assert!(list.scroll_by(at, -24.));
+        paint(&mut list, &mut i);
+        assert_eq!(i.hit(140., 188.), Action::Control(FIRST + 1));
+        assert_eq!(i.hit(140., 190.), Action::None);
+    }
+
+    #[test]
+    fn account_page_changes_invalidate_targets_until_the_new_rows_are_painted() {
+        use crate::details::List;
+        use finn_native::window::NamedKey;
+        let mut list = loaded(true);
         let mut renderer = Renderer::new().unwrap();
         let mut paint = |list: &mut List| {
             let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
@@ -570,7 +743,7 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
                 directory.paint(
                     &mut f,
                     &mut i,
-                    (rows, first..first + 3),
+                    (rows, first..first + 3, 0.),
                     Area(12., 64., width - 24., 278.),
                     busy,
                     lang,

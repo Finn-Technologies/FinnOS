@@ -302,20 +302,41 @@ impl List {
 
     #[cfg(feature = "sdk-preferences")]
     pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
-        if !distance.is_finite() || !self.scroll_bounds.is_some_and(|a| a.contains(at.0, at.1)) {
-            return false;
-        }
         let Some(Ok(rows)) = &self.data else {
             return false;
         };
-        let current = self.offset as f32 * STRIDE + self.shift;
+        let (area, stride, count) = if let Some(directory) = &self.directory {
+            let Some((area, stride)) = directory.viewport() else {
+                return false;
+            };
+            (area, stride, directory.count(rows))
+        } else if let Some(area) = self.scroll_bounds {
+            (area, STRIDE, rows.len())
+        } else {
+            return false;
+        };
+        let size = self.page_size();
+        if count <= size || !distance.is_finite() || !area.contains(at.0, at.1) {
+            return false;
+        }
+        let current = self.offset as f32 * stride + self.shift;
         // Page Down can land on a short final page. Allow a continuous
         // return from there without jumping backward on downward input.
-        let limit = rows.len().saturating_sub(self.page_size()) as f32 * STRIDE;
+        let limit = (count - size) as f32 * stride;
         let next = (current + distance).clamp(0., limit.max(current));
         if next != current {
-            self.offset = (next / STRIDE).floor() as usize;
-            self.shift = next % STRIDE;
+            self.offset = (next / stride).floor() as usize;
+            self.shift = next % stride;
+            let first = self.offset == 0 && self.account_palette();
+            if let Some(directory) = &mut self.directory {
+                directory.clear_targets();
+                if first && !directory.pinned() {
+                    // Coming back from a full page also restores the avatar
+                    // and moves the filter. Wait for its new hit region.
+                    self.shift = 0.;
+                    directory.invalidate();
+                }
+            }
         }
         true
     }
@@ -345,16 +366,28 @@ impl List {
         let edit = self
             .edit_row(id)
             .and_then(|index| index.checked_sub(self.offset));
-        let end = self.page_size();
-        let last = [FIRST_ITEM, SCAN, CONNECT, DISCONNECT]
-            .iter()
-            .any(|base| id == base + end);
+        let end = self.page_size() - usize::from(self.pinned_account());
+        let last = [
+            FIRST_ITEM,
+            SCAN,
+            CONNECT,
+            DISCONNECT,
+            crate::users::directory::FIRST,
+        ]
+        .iter()
+        .any(|base| id == base + end);
         if last || edit == Some(end) {
             self.offset += 1;
         } else if edit != Some(0)
             && !matches!(
                 id,
-                FIRST_ITEM | TURN_ON | TURN_OFF | SCAN | CONNECT | DISCONNECT
+                FIRST_ITEM
+                    | TURN_ON
+                    | TURN_OFF
+                    | SCAN
+                    | CONNECT
+                    | DISCONNECT
+                    | crate::users::directory::FIRST
             )
         {
             return;
@@ -515,7 +548,8 @@ impl List {
         let accepted = directory.edit(rows, &mut self.offset, edit);
         // The text input protocol also queries this editor without
         // changing its filter. Only a new result set invalidates rows.
-        if accepted && !directory.has_row_targets() {
+        if accepted && directory.viewport().is_none() {
+            self.shift = 0.;
             self.painted_position = None;
         }
         accepted
@@ -540,8 +574,18 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    fn pinned_account(&self) -> bool {
+        self.directory
+            .as_ref()
+            .is_some_and(|directory| directory.pinned())
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn avatar_visible(&self) -> bool {
-        self.offset == 0 && !self.pending() && self.account_palette() && !self.account_detail()
+        (self.offset == 0 || self.pinned_account())
+            && !self.pending()
+            && self.account_palette()
+            && !self.account_detail()
     }
 
     fn list_height(&self) -> f32 {
@@ -624,9 +668,18 @@ impl List {
             if self.account_detail() {
                 return;
             }
-            if (id == PREVIOUS && self.offset > 0) || (id == NEXT && self.has_next()) {
+            if (id == PREVIOUS && (self.offset > 0 || self.shift > 0.))
+                || (id == NEXT && self.has_next())
+            {
                 if let Some(directory) = &mut self.directory {
+                    // The signed-in account occupies the leading slot only
+                    // when the palette is present. Page relative to the
+                    // first other account so a backwards jump skips none.
+                    if id == PREVIOUS && directory.pinned() {
+                        self.offset += 1;
+                    }
                     directory.invalidate();
+                    self.painted_position = None;
                 }
             }
         }
@@ -785,7 +838,7 @@ impl List {
                     directory.paint(
                         f,
                         i,
-                        (rows, self.offset..end),
+                        (rows, self.offset..end, self.shift),
                         Area(x, top, w, 278.),
                         busy,
                         labels,

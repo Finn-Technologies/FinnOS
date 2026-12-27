@@ -2250,6 +2250,14 @@ field to reset it. Page Up and Page Down navigate the results. F5 applies
 the query to the new list. If the field disappears the query clears too.
 The pinned SDK retains the original paged list.
 
+In the integrated client, scroll over the other accounts to move the
+rows by the touchpad distance. The filter stays in place, along with
+the signed-in card when present. Page Down can still free that space
+for a full page of results. Page Up restores it on the first page.
+Tab reveals a clipped row before activation. A press held over a page
+change cannot select a different account. Refresh and filter changes
+discard partial movement and row targets from the previous view.
+
 Select another account with a click, Enter or Space to see its username,
 numeric user ID and account type. The chevron and close icon come from
 the existing FinnOS artwork. The compact detail replaces the list in
@@ -2279,13 +2287,26 @@ the same username and user ID at 360×480 and 800×500. The English filter
 and clipboard regression added 15 matching pairs. No real account list
 was captured. Check the installed session and its account policy separately.
 
+In a separate Sway comparison with the same synthetic reader, one
+24-pixel gesture left the previous list unchanged. With continuous
+scrolling, the aligned row interiors moved exactly 24 pixels at
+360×480 and 800×500. Four gestures moved the compact list 96 pixels.
+The header stayed fixed. Both targets opened the same account from
+a partly visible row and from a filtered result. Escape restored the
+whole row and Space reopened it. Reverse movement, the end stop,
+refresh and a press held across Page Down also matched. The compact
+and wide page captures at rest matched the previous implementation.
+The release broker and avatar checks passed on both targets. Of 36
+compared files, 34 matched. About showed different processor names
+and the Display refresh button had different hover shading.
+
 The account filter uses FinnSearchField's compact size, input surface
 and tinted icons. Comparing aligned interiors of the unfocused light
 fields to Qt at 1×, at 360 and 550 logical pixels of content width, the
 mean absolute difference per RGB channel fell from 17–26 to 5–9 levels.
 The sampled input background matched on both targets. These comparisons
 cover the field only. The native page uses initials for the other users
-and retains its paged layout and handoff to full Settings.
+and retains explicit paging and the handoff to full Settings.
 
 With the integrated SDK the signed-in account shows **Avatar color**.
 Click a swatch to save immediately. Left, Right, Home and End preview
@@ -2908,7 +2929,7 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   sides of the click. Window geometry alone can match while the compact
   search panel still covers Mouse & Touchpad.
 - [x] The Settings sidebar, Wi-Fi, Bluetooth, Network and its subpages,
-  Display, Power and Compatibility lists handle touchpad distances
+  Display, Power, Users and Compatibility lists handle touchpad distances
   directly in the integrated build. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical
   wheel steps and accumulated touchpad movement. The SDK ignores
