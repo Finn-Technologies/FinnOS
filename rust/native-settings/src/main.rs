@@ -1725,7 +1725,6 @@ impl Client for Settings {
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
                 if !self.menu && self.pending.is_none() =>
             {
-                #[cfg(feature = "sdk-preferences")]
                 if self.page == GENERAL && *k == NamedKey::F5 {
                     self.general = general::read();
                     return;
@@ -2251,6 +2250,8 @@ mod tests {
             (German, "Bildschirmzoom", DISPLAY),
             (German, "Avatarfarbe", USERS),
             (German, "Avatar colour", USERS),
+            (German, "Gerätename", GENERAL),
+            (Turkish, "Aygıt adı", GENERAL),
             (German, "Darstellung", APPEARANCE),
             (German, "Sprache", LANGUAGE),
             (German, "Aktive Schnittstelle", NETWORK),

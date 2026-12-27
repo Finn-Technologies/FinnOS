@@ -181,6 +181,7 @@ Power
 Compatibility
 Software Update
 Search anything
+Device name
 Hostname
 Could not change the hostname.
 Hostname changed. Sign in again to see it everywhere.

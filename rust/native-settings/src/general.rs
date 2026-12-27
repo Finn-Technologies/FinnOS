@@ -18,6 +18,7 @@ pub fn target(id: usize) -> Option<usize> {
 
 #[derive(Default)]
 pub struct Overview {
+    product: Option<String>,
     name: Option<String>,
     #[cfg(feature = "sdk-preferences")]
     keyboard: Option<finn_native::preferences::language::Keyboard>,
@@ -25,10 +26,31 @@ pub struct Overview {
 
 pub fn read() -> Overview {
     Overview {
+        product: std::fs::read_to_string(finn_system::hardware::DMI_PRODUCT_NAME)
+            .ok()
+            .and_then(|text| product_name(&text).map(str::to_owned)),
         name: hostname(),
         #[cfg(feature = "sdk-preferences")]
         keyboard: finn_native::preferences::language::Keyboard::load().ok(),
     }
+}
+
+// Match the Device row in Settings. Neither the hostname nor the CPU
+// identifies the machine model when firmware does not supply a name.
+fn product_name(text: &str) -> Option<&str> {
+    let product = text.lines().next()?.trim();
+    let lower = product.to_ascii_lowercase();
+    if product.is_empty()
+        || product.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        || ["standard pc", "to be filled", "unknown"]
+            .iter()
+            .any(|s| lower.contains(s))
+    {
+        return None;
+    }
+    Some(product)
 }
 
 pub fn hostname() -> Option<String> {
@@ -50,18 +72,6 @@ pub fn paint(
     let x = left + SP_3;
     let w = width - 2. * SP_3;
     f.card(Area(x, 64., w, 54.), false);
-    f.label(
-        language.text("Hostname"),
-        x + SP_3,
-        79.,
-        LABEL,
-        w - SP_6,
-        WINDOW_CAPTION,
-    );
-    let name = overview
-        .name
-        .as_deref()
-        .unwrap_or_else(|| language.text("Unavailable"));
     let available = w - SP_6;
     #[cfg(feature = "sdk-preferences")]
     let available = {
@@ -75,7 +85,36 @@ pub fn paint(
         );
         available - 106.
     };
-    f.label(name, x + SP_3, 101., BODY, available, WINDOW_INK);
+    let column = (available - SP_3) * 0.5;
+    let unavailable = language.text("Unavailable");
+    // Keep both values aligned and the localized fallback legible even in
+    // the narrow window. A model change must not resize the hostname.
+    let size = if f.measure(unavailable, BODY) > column {
+        LABEL
+    } else {
+        BODY
+    };
+    for (left, label, value) in [
+        (x + SP_3, "Device name", overview.product.as_deref()),
+        (x + SP_6 + column, "Hostname", overview.name.as_deref()),
+    ] {
+        f.label(
+            language.text(label),
+            left,
+            79.,
+            LABEL,
+            column,
+            WINDOW_CAPTION,
+        );
+        f.label(
+            value.unwrap_or(unavailable),
+            left,
+            101.,
+            size,
+            column,
+            WINDOW_INK,
+        );
+    }
 
     let items = &PAGES[ABOUT + 1..];
     let mut y = 128.;
@@ -154,6 +193,81 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
+    #[test]
+    fn product_name_uses_the_first_firmware_line_and_cannot_invent_a_model() {
+        for text in [
+            "",
+            "\nOther line",
+            "   \t",
+            "Standard PC (i440FX, 1996)",
+            "Board to BE fiLLED by OEM",
+            "UnKnOwN model",
+            "A\0B",
+            "Review\u{202e}14",
+        ] {
+            assert_eq!(product_name(text), None);
+        }
+        assert_eq!(product_name("  İnce 14\nmore\n"), Some("İnce 14"));
+    }
+
+    #[test]
+    fn long_product_does_not_cover_the_hostname_or_details() {
+        use crate::i18n::Language::{English, German, Turkish};
+        let mut renderer = Renderer::new().unwrap();
+        for (labels, left, width, scale) in [
+            (English, 250., 550., 1.),
+            (German, 250., 370., 1.25),
+            (Turkish, 0., 360., 2.),
+            (German, 0., 360., 0.75),
+        ] {
+            let mut render = |product| {
+                let mut frame = renderer
+                    .frame(
+                        ((left + width) * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                let mut input = Input::default();
+                let data = Overview {
+                    product,
+                    name: Some("example-host".into()),
+                    #[cfg(feature = "sdk-preferences")]
+                    keyboard: None,
+                };
+                paint(&mut frame, &mut input, left, width, false, &data, labels);
+                assert_eq!(input.hit(left + 53., 101.), Action::None);
+                #[cfg(feature = "sdk-preferences")]
+                assert_eq!(
+                    input.hit(left + width - 60., 101.),
+                    Action::Control(crate::hostname::OPEN)
+                );
+                frame.pixels
+            };
+            let before = render(None);
+            let after = render(Some("Teşekkür 東京 ".repeat(24)));
+            let split = left
+                + (width
+                    - if cfg!(feature = "sdk-preferences") {
+                        106.
+                    } else {
+                        0.
+                    })
+                    / 2.;
+            let mut changed = false;
+            for (n, (a, b)) in before.pixels().iter().zip(after.pixels()).enumerate() {
+                if a != b {
+                    let x = (n % before.width() as usize) as f32 / scale;
+                    let y = (n / before.width() as usize) as f32 / scale;
+                    assert!(x < split && (88.0..118.0).contains(&y));
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        }
+    }
+
     #[cfg(feature = "sdk-preferences")]
     #[test]
     fn saved_layout_caption_stays_between_the_title_and_chevron() {
@@ -177,6 +291,7 @@ mod tests {
                     .unwrap();
                 let mut input = Input::default();
                 let data = Overview {
+                    product: None,
                     name: None,
                     keyboard,
                 };
@@ -220,6 +335,7 @@ mod tests {
                     width,
                     busy,
                     &Overview {
+                        product: Some("A long product name ".repeat(10)),
                         name: Some("long-name-".repeat(15)),
                         #[cfg(feature = "sdk-preferences")]
                         keyboard: Some(Default::default()),

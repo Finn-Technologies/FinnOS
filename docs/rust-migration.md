@@ -1912,6 +1912,28 @@ also checks Power in the first result set before switching languages.
 The existing Settings app still handles account changes, software
 updates and other unported controls.
 
+General shows Device name beside Hostname. The first value comes from the
+first line of the firmware product name. Both native builds use the same
+path and placeholder checks as the Qt Device row. Missing or unreadable
+data, generic firmware labels such as `Standard PC` and names with control
+characters or directional overrides show Unavailable. The hostname stays
+independent. F5 rereads both fields. Search for Device name, Gerätename
+or Aygıt adı to reach this view.
+
+The Linux Qt 6.8.2 references at 800×500 showed the localized unavailable
+value on x86_64 and emulated AArch64. This host exposes no product name.
+In private Sway sessions the native release builds agreed across the same
+three languages at 800×500 and 360×480. The German fallback uses the SDK
+label size at compact width so both words fit. The Details button and
+links below the card kept their original positions.
+
+For a separate test build, redirect only the product name and the current
+hostname reads to private files. Keep the hostname fixed and press F5
+between short, long, non-ASCII and placeholder names. Only pixels in the
+device value changed. The normal builds had 24 matching capture and
+preference pairs across architectures and the fixture had 33. A physical
+machine with meaningful firmware data still needs a check.
+
 With the integrated SDK, open General → Hostname → Details. The current
 name comes from the kernel. The saved name comes from the system
 hostname service and can be empty or different. Use a single label of
@@ -1922,13 +1944,18 @@ interactive authorization and checks the result with a fresh read.
 There is no atomic compare-and-set. A detected conflict, failed request
 or unconfirmed result requires Refresh (F5). Back and Escape discard
 unsaved changes. Use full Settings when administrator approval is needed.
-The standalone build pinned to SDK `ccb9753` shows the current name only.
+The standalone build pinned to SDK `ccb9753` shows the current hostname
+and device name without the editor.
 
 Run `python3 tests/check-native-wayland.py BIN_DIR build/hostname --hostname-editor`
 in a new directory and repeat with `--dark --scale 2`. A private command
 fixture checks the arguments, validation, cancel, an unavailable service,
 malformed results, a competing change, denial, partial success and
-readback, including a previously unset name. The compact host checks use
+readback, including a previously unset name. After Undo the test compares
+the focused field edge and help text with the first successful undo in
+the same run. One x86_64 dark 2× capture used to accept the previous
+save confirmation because Apply stayed disabled in both frames.
+The compact host checks use
 the real `busctl` against a simulated service on a private bus. They
 cannot establish installed authorization policy or effects on a running
 network. In a live session, Apply can rename the machine.

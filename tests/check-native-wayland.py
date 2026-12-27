@@ -4470,8 +4470,15 @@ fi
     def replace(value):
         return click(642, 402), key("Ctrl+A"), dict(action="type", text=value)
 
+    def editing_hint(rgb):
+        # Ctrl+Z after a save keeps Apply disabled and the field nonempty.
+        # Wait for the focused border and the usual hint, since the earlier
+        # success message can still be on screen while the keys are queued.
+        return (rgb.crop((656, 380, 960, 392)).tobytes(),
+                rgb.crop((505, 446, 1025, 497)).tobytes())
+
     def step(label, *actions, calls="", field=True, enabled=False, error=False, general=False,
-             restored=None):
+             restored=None, editing=None):
         expected.extend(calls.split())
         desktop.form_action(*actions)
 
@@ -4494,6 +4501,8 @@ fi
                     # for its hover to clear and focus to return, just
                     # as it did when leaving with Escape.
                     return overview == general and (restored is None or restored == data)
+                if editing is not None and editing_hint(rgb) != editing:
+                    return False
                 r, g, b = rgb.getpixel((818, 573))
                 feedback = rgb.crop((505, 446, 1025, 497))
                 warning = any(r - max(g, b) > 65 for _, (r, g, b) in
@@ -4512,7 +4521,9 @@ fi
         step("general", general=True)
         step("hostname", details, calls="read")
         step("invalid", *replace("oops."), error=True)
-        step("undo-invalid", key("Ctrl+Z"))
+        undone = step("undo-invalid", key("Ctrl+Z"))
+        with Image.open(io.BytesIO(undone)) as frame:
+            editing = editing_hint(frame.convert("RGB"))
         step("redo-invalid", key("Ctrl+Y"), error=True)
         step("blocked", apply, error=True)
         step("valid", *replace("review-11"), enabled=True)
@@ -4522,8 +4533,8 @@ fi
         step("reopen", key("Enter"), calls="read")
         # A new editor starts from the stored value. Recalling the
         # cancelled draft or deleting the initial value would fail here.
-        step("undo-reopened", click(642, 402), key("Ctrl+Z"))
-        step("redo-reopened", key("Ctrl+Y"))
+        step("undo-reopened", click(642, 402), key("Ctrl+Z"), editing=editing)
+        step("redo-reopened", key("Ctrl+Y"), editing=editing)
         step("new", *replace("review-11"), enabled=True)
         saved.write_text("review-12\n")
         step("stale", apply, calls="read", field=False, error=True)
@@ -4544,7 +4555,7 @@ fi
             value = "review-11" if case in ("ok", "partial") else "review-10"
             if saved.read_text().strip() != value:
                 raise RuntimeError(f"Wrong fixture state after {case}")
-        step("undo-saved", click(642, 402), key("Ctrl+Z"))
+        step("undo-saved", click(642, 402), key("Ctrl+Z"), editing=editing)
         step("unchanged-blocked", apply)
         step("back", click(600, 578), general=True, restored=cancelled)
         if settings.poll() is not None:

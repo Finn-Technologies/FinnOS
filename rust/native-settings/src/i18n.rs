@@ -209,13 +209,14 @@ impl Language {
             ],
             #[cfg(feature = "sdk-preferences")]
             "general" => &[
+                "Device name",
                 "Hostname",
                 "Security",
                 "Auto-lock after inactivity",
                 "Lock screen wallpaper",
             ],
             #[cfg(not(feature = "sdk-preferences"))]
-            "general" => &["Hostname"],
+            "general" => &["Device name", "Hostname"],
             "deepsystem" => &["Assistant", "On-device models", "API providers", "Profile"],
             "mouse" => &[
                 "Mouse speed",

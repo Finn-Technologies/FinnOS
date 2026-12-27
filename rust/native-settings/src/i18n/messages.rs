@@ -203,6 +203,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Details", "Details", "Ayrıntılar"),
     ("Device battery", "Geräteakku", "Cihaz pili"),
     ("Device changed or unavailable. Check the list.", "Gerät geändert oder nicht verfügbar. Liste prüfen.", "Aygıt değişti veya kullanılamıyor. Listeyi kontrol edin."),
+    ("Device name", "Gerätename", "Aygıt adı"),
     ("Device query timed out", "Zeitüberschreitung bei Geräteabfrage", "Aygıt sorgusu zaman aşımına uğradı"),
     ("Devices", "Geräte", "Aygıtlar"),
     ("Dim wallpaper in Dark Mode", "Hintergrundbild im dunklen Modus abdunkeln", "Koyu modda duvar kâğıdını karart"),
