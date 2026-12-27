@@ -830,6 +830,11 @@ pub trait Client {
     fn scroll_page(&mut self, _at: (f32, f32), page: NamedKey, input: &mut Input) {
         self.key(&Key::Named(page), input);
     }
+    /// Move a continuous viewport by logical pixels (positive scrolls down).
+    /// Return false to accumulate the movement into the usual page steps.
+    fn scroll_pixels(&mut self, _at: (f32, f32), _distance: f32, _input: &mut Input) -> bool {
+        false
+    }
     fn poll(&mut self) -> bool {
         false
     }
@@ -846,6 +851,22 @@ struct PageScroll {
 }
 
 impl PageScroll {
+    fn vertical_pixels(delta: MouseScrollDelta, phase: TouchPhase, scale: f64) -> Option<f32> {
+        let MouseScrollDelta::PixelDelta(p) = delta else {
+            return None;
+        };
+        if !matches!(phase, TouchPhase::Started | TouchPhase::Moved)
+            || !scale.is_finite()
+            || scale <= 0.
+            || !p.x.is_finite()
+            || p.x.abs() >= p.y.abs()
+        {
+            return None;
+        }
+        let distance = (-p.y / scale) as f32;
+        (distance.is_finite() && distance != 0.).then_some(distance)
+    }
+
     fn update(
         &mut self,
         now: Instant,
@@ -1473,14 +1494,20 @@ impl<C: Client> ApplicationHandler for App<C> {
                     self.scroll = PageScroll::default();
                     return;
                 }
-                let Some(key) =
-                    self.scroll
-                        .update(now, delta, phase, win.scale_factor() * f64::from(self.fit))
-                else {
+                let scale = win.scale_factor() * f64::from(self.fit);
+                if PageScroll::vertical_pixels(delta, phase, scale)
+                    .is_some_and(|dy| self.client.scroll_pixels(cursor, dy, i))
+                {
+                    // A gesture over a different pane cannot complete a
+                    // partially accumulated page step when it returns.
+                    self.scroll = PageScroll::default();
+                    i.ime.cancel_draft(&win);
+                } else if let Some(key) = self.scroll.update(now, delta, phase, scale) {
+                    i.ime.cancel_draft(&win);
+                    self.client.scroll_page(cursor, key, i);
+                } else {
                     return;
-                };
-                i.ime.cancel_draft(&win);
-                self.client.scroll_page(cursor, key, i);
+                }
                 true
             }
             #[cfg(target_os = "linux")]
@@ -1951,6 +1978,26 @@ mod tests {
         assert_eq!(step(0., -0.5), None);
         assert_eq!(step(0., 0.5), None);
         assert_eq!(step(0., 0.5), Some(NamedKey::PageUp));
+    }
+
+    #[test]
+    fn touchpad_distances_follow_fitted_content_units_and_ignore_sideways_motion() {
+        use TouchPhase::*;
+        let delta = |x, y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(x, y));
+        let scroll = PageScroll::vertical_pixels;
+        for scale in [0.75, 1., 1.25, 2.] {
+            assert_eq!(scroll(delta(1., -7.5 * scale), Started, scale), Some(7.5));
+            assert_eq!(scroll(delta(0., 4. * scale), Moved, scale), Some(-4.));
+        }
+        for phase in [Ended, Cancelled] {
+            assert_eq!(scroll(delta(0., 2.), phase, 1.), None);
+        }
+        for value in [0., f64::NAN, f64::INFINITY] {
+            assert_eq!(scroll(delta(0., 2.), Moved, value), None);
+            assert_eq!(scroll(delta(0., value), Moved, 1.), None);
+        }
+        assert_eq!(scroll(delta(1., 1.), Moved, 1.), None);
+        assert_eq!(scroll(MouseScrollDelta::LineDelta(0., 1.), Moved, 1.), None);
     }
 
     #[test]

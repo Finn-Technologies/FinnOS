@@ -386,6 +386,26 @@ PY
         wait_region sidebar-top-detail sidebar-detail same
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
+        # A single 24-pixel finger frame used to stay below the page
+        # threshold. Compare interior rows, excluding the clipped edges
+        # and the independent position indicator on the right.
+        echo finger-down >&"${POINTER[1]}"
+        wait_region sidebar-finger sidebar-first different
+        python3 -B - "$dest" <<'PY'
+from pathlib import Path
+import sys
+from PIL import Image
+
+folder = Path(sys.argv[1])
+before = Image.open(folder / "sidebar-first.png").convert("RGB")
+after = Image.open(folder / "sidebar-finger.png").convert("RGB")
+rows = after.crop((0, 20, 226, 320)).tobytes()
+if (rows != before.crop((0, 44, 226, 344)).tobytes()
+        or rows == before.crop((0, 20, 226, 320)).tobytes()):
+    raise SystemExit("Sidebar did not move by the 24-pixel finger delta")
+PY
+        echo finger-up >&"${POINTER[1]}"
+        wait_region sidebar-finger-back sidebar-first same
         echo down >&"${POINTER[1]}"
         wait_region sidebar-next sidebar-first different
         echo finger >&"${POINTER[1]}"
@@ -403,7 +423,7 @@ PY
         wait_region sidebar-end sidebar-home different
         wtype -k Home
         wait_region sidebar-restore sidebar-home same
-        echo 'Verified independent sidebar wheel, touchpad and keyboard navigation'
+        echo 'Verified independent sidebar wheel, 24-pixel touchpad motion and keyboard navigation'
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
@@ -854,6 +874,11 @@ PY
         swaymsg -q 'floating disable'
         wait_for_size 400
         sleep 1
+        # Compare the equals key fill with its idle state, excluding the
+        # focus ring that remains after activation. On an emulated CPU even
+        # a second after pointer leave can be too early.
+        region="249,315 19x18"
+        grim -g "$region" "$dest/fitted-equals-idle.png"
         # Click 7 × 3 = using surface coordinates and read the result back.
         for xy in '141 206' '259 206' '220 285' '259 324'; do
             read -r key_x key_y <<< "$xy"
@@ -863,8 +888,7 @@ PY
         done
         expect_copy '21'
         swaymsg -q seat seat0 cursor set 100 250
-        # Let the previous key's press feedback settle before comparison.
-        sleep 1
+        wait_region fitted-equals-restored fitted-equals-idle same
         grim "$dest/fitted-calculator.png"
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
     elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 || ${FINN_TEST_PRIMARY:-0} == 1 ]]; then

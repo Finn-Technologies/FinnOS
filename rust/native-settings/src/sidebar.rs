@@ -1,5 +1,5 @@
-//! Window the sidebar in complete rows. The first eight retain their
-//! positions at the minimum window height, including both group gaps.
+//! Reveal whole rows for keyboard navigation. A touchpad can stop
+//! between rows without moving the search field or detail pane.
 use super::{
     i18n::{normalized, Language},
     is_native, ABOUT, GENERAL, PAGES,
@@ -81,10 +81,16 @@ pub fn filter(text: &str, labels: Language) -> Results {
     results
 }
 
+pub struct Row {
+    pub id: usize,
+    pub area: Area,
+    pub hit: Area,
+}
+
 #[derive(Default)]
 pub struct Sidebar {
     rows: Vec<usize>,
-    first: usize,
+    offset: f32,
     grouped: bool,
     bounds: Option<Area>,
     selected: Option<usize>,
@@ -95,26 +101,30 @@ impl Sidebar {
         self.bounds = None;
     }
 
-    fn positions(&self, first: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
-        let bottom = self.bounds.map_or(0., |a| a.1 + a.3 - SP_2);
-        self.rows[first..]
-            .iter()
-            .copied()
-            .scan(TOP, move |next, id| {
-                if *next > TOP && self.grouped && matches!(id, GENERAL | ABOUT) {
-                    *next += 15.;
-                }
-                let y = *next;
-                *next += STEP;
-                (y + HEIGHT <= bottom).then_some((id, y))
-            })
+    fn positions(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        self.rows.iter().copied().scan(TOP, move |next, id| {
+            if *next > TOP && self.grouped && matches!(id, GENERAL | ABOUT) {
+                *next += 15.;
+            }
+            let y = *next;
+            *next += STEP;
+            Some((id, y))
+        })
     }
 
-    fn limit(&self) -> usize {
-        // Leave no unnecessary space below the last item on tall outputs.
-        (0..self.rows.len())
-            .find(|&first| first + self.positions(first).count() == self.rows.len())
-            .unwrap_or(0)
+    fn bottom(&self) -> f32 {
+        let available = self.bounds.map_or(0., |a| a.1 + a.3 - SP_2);
+        // Keep the original whole-row layout at the top. The first
+        // hidden badge enters gradually as the content moves.
+        self.positions()
+            .find(|&(_, y)| y + HEIGHT > available)
+            .map_or(available, |(_, y)| y.min(available))
+    }
+
+    fn limit(&self) -> f32 {
+        self.positions()
+            .last()
+            .map_or(0., |(_, y)| (y + HEIGHT - self.bottom()).max(0.))
     }
 
     pub fn layout(
@@ -128,7 +138,7 @@ impl Sidebar {
     ) {
         let changed = rows != self.rows || self.grouped != grouped;
         if changed {
-            self.first = 0;
+            self.offset = 0.;
             self.rows = rows;
             self.grouped = grouped;
         }
@@ -139,8 +149,7 @@ impl Sidebar {
             || self.bounds.is_none_or(|area| area.3 != h - 54.);
         self.selected = Some(selected);
         self.bounds = Some(Area(0., 54., w, h - 54.));
-        let limit = self.limit();
-        self.first = self.first.min(limit);
+        self.offset = self.offset.min(self.limit());
         // Arrow keys can be exploring a different destination. Never
         // move actual keyboard focus just to show the selected page.
         let target = match focus {
@@ -148,34 +157,61 @@ impl Sidebar {
             _ if reveal && grouped => selected,
             _ => return,
         };
-        if let Some(index) = self.rows.iter().position(|&n| n == target) {
-            self.first = self.first.min(index);
-            while self.first < index.min(limit) && !self.visible(target) {
-                self.first += 1;
+        let row = self.positions().find(|&(id, _)| id == target);
+        if let Some((_, y)) = row {
+            if y - self.offset < TOP {
+                self.offset = y - TOP;
+            } else if y + HEIGHT - self.offset > self.bottom() {
+                self.offset = y + HEIGHT - self.bottom();
             }
         }
     }
 
-    pub fn visible(&self, id: usize) -> bool {
-        self.positions(self.first).any(|(row, _)| row == id)
+    #[cfg(any(feature = "sdk-preferences", test))]
+    pub(super) fn visible(&self, id: usize) -> bool {
+        self.rows().any(|row| row.id == id && row.area == row.hit)
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
+        let w = self.bounds.map_or(0., |a| a.2);
+        let bottom = self.bottom();
+        self.positions().filter_map(move |(id, y)| {
+            let y = y - self.offset;
+            let top = y.max(TOP);
+            let end = (y + HEIGHT).min(bottom);
+            (end > top).then(|| {
+                let row = Area(SP_3, y, w - SP_6, HEIGHT);
+                let hit = if top == y && end == y + HEIGHT {
+                    row
+                } else {
+                    Area(row.0, top, row.2, end - top)
+                };
+                Row { id, area: row, hit }
+            })
+        })
     }
 
     pub fn targets(&self) -> impl Iterator<Item = (usize, Area)> + '_ {
-        let w = self.bounds.map_or(0., |a| a.2);
-        self.positions(self.first)
-            .map(move |(id, y)| (id, Area(SP_3, y, w - SP_6, HEIGHT)))
+        self.rows().map(|row| (row.id, row.hit))
     }
 
     pub fn indicator(&self, f: &mut Frame) {
         let Some(Area(_, y, w, h)) = self.bounds else {
             return;
         };
-        let count = self.positions(self.first).count();
-        if count > 0 && count < self.rows.len() {
-            let step = (y + h - TOP - SP_2) / self.rows.len() as f32;
-            let top = TOP + self.first as f32 * step;
+        let limit = self.limit();
+        if limit > 0. {
+            let track = y + h - TOP - SP_2;
+            // Keep the original thumb length when the top row moves.
+            let bottom = self.bottom();
+            let count = self
+                .positions()
+                .take_while(|&(_, y)| y + HEIGHT <= bottom)
+                .count();
+            let length = track / self.rows.len() as f32 * count as f32;
+            let top = TOP + self.offset / limit * (track - length);
             f.rect(
-                Area(w - 6., top, 3., step * count as f32),
+                Area(w - 6., top, 3., length),
                 R_PILL,
                 TRACK.scale_alpha(0.44),
                 None,
@@ -185,16 +221,27 @@ impl Sidebar {
 
     #[cfg(feature = "sdk-preferences")]
     pub fn scroll(&mut self, at: (f32, f32), down: bool, focus: &mut Action) -> bool {
-        if !self.bounds.is_some_and(|area| area.contains(at.0, at.1)) {
+        // Wheel detents land on row boundaries even across a section
+        // gap or after a partial finger gesture.
+        let next = {
+            let mut stops = self.positions().map(|(_, y)| y - TOP);
+            if down {
+                stops.find(|&y| y > self.offset)
+            } else {
+                stops.take_while(|&y| y < self.offset).last()
+            }
+        };
+        self.scroll_by(at, next.unwrap_or(self.offset) - self.offset, focus)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, focus: &mut Action) -> bool {
+        if !distance.is_finite() || !self.bounds.is_some_and(|area| area.contains(at.0, at.1)) {
             return false;
         }
         // Consume even at the ends. A wheel over the sidebar must never
         // turn a page in an unrelated detail pane.
-        self.first = if down {
-            (self.first + 1).min(self.limit())
-        } else {
-            self.first.saturating_sub(1)
-        };
+        self.offset = (self.offset + distance).clamp(0., self.limit());
         if matches!(*focus, Action::Control(id) if id < super::SEARCH && !self.visible(id)) {
             *focus = Action::None;
         }
@@ -298,6 +345,62 @@ mod tests {
         view.hide();
         view.layout(pages(), true, 360., 480., WIFI, focus);
         assert!(view.visible(WIFI));
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn partial_rows_clip_ink_and_hits_at_the_same_coordinates() {
+        use crate::{COMPAT, LANGUAGE, SEARCH, WIFI};
+        let ids = || (0..=COMPAT).collect();
+        let mut view = Sidebar::default();
+        let mut focus = Action::Control(WIFI);
+        view.layout(ids(), true, 250., 500., WIFI, focus);
+        let at = (110., 207.);
+        assert!(!view.scroll_by((305., 207.), 24., &mut focus));
+        assert!(view.scroll_by(at, 24., &mut focus));
+        assert_eq!(focus, Action::None);
+        assert!(!view.visible(WIFI));
+        assert!(view.visible(1));
+        let row = |view: &Sidebar, id| view.rows().find(|row| row.id == id).unwrap();
+        let Row {
+            area: first, hit, ..
+        } = row(&view, WIFI);
+        assert_eq!((first.1, hit.1, hit.3), (90., TOP, 12.));
+        let Row {
+            area: last, hit, ..
+        } = row(&view, LANGUAGE);
+        assert_eq!((last.1, hit.1, hit.3), (448., 448., 24.));
+        assert!(hit.contains(70., 471.));
+        assert!(!hit.contains(70., 472.));
+        assert!(view.targets().all(|(_, a)| !a.contains(70., 106.)));
+        // Fractions accumulate between paints, even near a section gap.
+        focus = Action::Control(GENERAL);
+        for _ in 0..3 {
+            view.scroll_by(at, 0.25, &mut focus);
+            view.layout(ids(), true, 250., 500., WIFI, focus);
+        }
+        assert_eq!(row(&view, GENERAL).area.1, 227.25);
+        assert_eq!(focus, Action::Control(GENERAL));
+        assert!(!view.scroll_by(at, f32::NAN, &mut focus));
+        for id in 1..=GENERAL {
+            assert!(view.scroll(at, true, &mut focus));
+            assert_eq!(row(&view, id).area.1, TOP);
+        }
+        assert!(view.scroll(at, false, &mut focus));
+        assert_eq!(row(&view, GENERAL).area.1, TOP + STEP + 15.);
+        view.scroll_by(at, 2000., &mut focus);
+        assert!(view.visible(COMPAT));
+        assert!(view.scroll_by(at, 12.5, &mut focus));
+        assert_eq!(row(&view, COMPAT).hit.1 + HEIGHT, view.bottom());
+        view.layout(ids(), true, 250., 500., WIFI, Action::Control(WIFI));
+        assert_eq!(view.offset, 0.);
+        // Search is fixed. Filtering resets the list without losing the field.
+        focus = Action::Control(SEARCH);
+        view.scroll_by(at, 58., &mut focus);
+        view.layout(vec![LANGUAGE], false, 250., 500., WIFI, focus);
+        assert_eq!(focus, Action::Control(SEARCH));
+        assert_eq!(view.offset, 0.);
+        assert!(view.visible(LANGUAGE));
     }
 
     #[cfg(feature = "sdk-preferences")]

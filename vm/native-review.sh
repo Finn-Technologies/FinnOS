@@ -84,7 +84,9 @@ In `fullscreen.png` all four Calculator corners should be filled. The
 restore button must then exit fullscreen and return to the floating size.
 The optional Settings argument checks wheel navigation
 with a private Wi-Fi fixture, keeps the detail page fixed while scrolling
-the sidebar and checks Home and End on a focused row. It exercises pointer
+the sidebar and checks Home and End on a focused row. A 24-pixel touchpad
+step must move the sidebar content by exactly that distance. The opposite
+step should restore the original rows. The test also exercises pointer
 speed preview, cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing
 in the Settings search field using a separate clipboard reader.

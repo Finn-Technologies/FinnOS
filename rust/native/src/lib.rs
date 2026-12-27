@@ -317,6 +317,39 @@ impl Frame<'_> {
     fn transform(&self) -> Transform {
         Transform::from_scale(self.scale, self.scale)
     }
+
+    /// Draw in local coordinates on a transparent layer clipped to the
+    /// given viewport. Return false if there is no drawable region.
+    pub fn viewport(&mut self, area: Area, paint: impl FnOnce(&mut Frame)) -> bool {
+        let Area(x, y, w, h) = area;
+        if ![x, y, w, h].into_iter().all(f32::is_finite) || x < 0. || y < 0. || w <= 0. || h <= 0. {
+            return false;
+        }
+        let px = |v: f32| (v * self.scale).round() as u32;
+        let (left, top) = (px(x), px(y));
+        let right = px(x + w).min(self.pixels.width());
+        let bottom = px(y + h).min(self.pixels.height());
+        if left >= right || top >= bottom {
+            return false;
+        }
+        let Some(mut layer) =
+            self.renderer
+                .frame(right - left, bottom - top, self.scale, self.theme)
+        else {
+            return false;
+        };
+        paint(&mut layer);
+        self.pixels.draw_pixmap(
+            left as i32,
+            top as i32,
+            layer.pixels.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        true
+    }
+
     pub fn rect(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>) {
         let fill_color = self.theme.color(fill);
         let edge_color = edge
@@ -591,6 +624,38 @@ pub mod window;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn viewport_clips_local_paint_and_keeps_transparent_pixels() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [0.75, 1., 1.25, 2.] {
+            let mut frame = renderer.frame(64, 64, scale, Theme::default()).unwrap();
+            frame.pixels.fill(Color::from_rgba8(0, 0, 255, 255));
+            for area in [
+                Area(2., 2., 0., 1.),
+                Area(f32::NAN, 2., 1., 2.),
+                Area(3., 200., 3., 7.),
+            ] {
+                assert!(!frame.viewport(area, |_| panic!("outside the frame")));
+            }
+            assert!(frame.viewport(Area(4., 8., 12., 16.), |layer| {
+                layer.rect(
+                    Area(-3., -2., 11., 50.),
+                    0.,
+                    Pair(0xffff0000, 0xffff0000),
+                    None,
+                );
+            }));
+            for (n, pixel) in frame.pixels.pixels().iter().enumerate() {
+                let red = ((4. * scale) as usize..(12. * scale) as usize).contains(&(n % 64))
+                    && ((8. * scale) as usize..(24. * scale) as usize).contains(&(n / 64));
+                assert_eq!(
+                    (pixel.red(), pixel.blue()),
+                    if red { (255, 0) } else { (0, 255) }
+                );
+            }
+        }
+    }
+
     #[test]
     fn tinted_symbols_follow_the_requested_width_scale_and_opacity() {
         let mut renderer = Renderer::new().unwrap();

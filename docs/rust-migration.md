@@ -1745,12 +1745,16 @@ physical brightness separately on a device with a display service.
 The integrated Settings sidebar keeps the first eight rows in their
 original positions and reveals six more native destinations as space
 permits. The last row is Compatibility. A thin position indicator
-shows where the visible rows fall in the list. Wheel and touchpad input
-over the sidebar scrolls by a whole row, independently of detail pages.
+shows where the visible rows fall in the list. Wheel steps align the
+next or previous row with the top, including across section gaps.
+Touchpad movement over the sidebar follows logical pixels. Search and
+the detail pane stay in place. A row can stop at either edge. Only
+the visible part accepts clicks, and moving keyboard focus to a
+partially shown row brings the whole row into view.
 From the search field press Down, then use Up, Down, Home or End to
 move focus. Enter opens the focused row. Filtering, clearing and
-resizing recompute which complete rows fit, including in the compact
-navigation view. The pinned SDK lacks separate wheel routing and keeps
+resizing recompute the visible range, including in the compact navigation
+view. The pinned SDK lacks separate wheel routing and keeps
 the original eight unfiltered destinations.
 
 Use the seat test with both native clients to check sidebar navigation
@@ -1759,6 +1763,15 @@ Qt Settings sidebar at 800×500 and 360×480. The native view preserves
 its existing badges, group spacing and compact back button. Language,
 Users, FinnIntelligence and Power use the artwork already carried by the
 SDK export. The mouse outline follows the shell glyph.
+
+On private Sway seats at 800×500, the earlier native sidebar ignored
+three 24-pixel finger frames separated by 35 ms. With the same input,
+the Qt 6.8.2 sidebar moved 48 pixels on x86_64 and emulated AArch64.
+The native client now follows each frame directly. The seat test
+compares the interior rows after a 24-pixel move and reverses it to
+recover the original image. SDK and Settings tests cover clipping and
+input at 0.75×, 1×, 1.25× and 2×. Physical touchpads, momentum and
+overscroll still need installed checks.
 
 In the integrated build, opening a page, changing the viewport height,
 clearing a filter or reopening navigation brings the current destination
@@ -2711,8 +2724,9 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   highlight. A stationary caret can otherwise match several successive
   frames before the selection appears. The exact strings still come
   from `wl-paste`.
-- [x] Vertical wheel steps and accumulated touchpad movement use the
-  native clients' existing Page Up and Page Down actions. The SDK ignores
+- [x] Outside the Settings sidebar, vertical wheel steps and accumulated
+  touchpad movement use the native clients' existing Page Up and Page
+  Down actions. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption
   or pause clears partial movement. This is paging. Continuous scrolling
   on long pages and physical input-device checks are still open.

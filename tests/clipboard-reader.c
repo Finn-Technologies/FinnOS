@@ -1262,9 +1262,10 @@ static void headless_pointer(struct client *c) {
             continue;
         }
         bool wheel = strcmp(cmd, "up\n") == 0 || strcmp(cmd, "down\n") == 0;
-        if (!wheel && strcmp(cmd, "finger\n") != 0) die("unknown scroll step");
-        int step = strcmp(cmd, "down\n") == 0 ? 1 : -1;
-        int frames = wheel ? 1 : 4;
+        bool nudge = strcmp(cmd, "finger-up\n") == 0 || strcmp(cmd, "finger-down\n") == 0;
+        if (!wheel && !nudge && strcmp(cmd, "finger\n") != 0) die("unknown scroll step");
+        int step = (strcmp(cmd, "down\n") == 0 || strcmp(cmd, "finger-down\n") == 0) ? 1 : -1;
+        int frames = wheel || nudge ? 1 : 4;
         for (int frame = 0; frame < frames; frame++) {
             wb_init(&wb, pointer, 5); /* axis_source */
             wb_u32(&wb, wheel ? 0 : 1);

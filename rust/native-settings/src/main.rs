@@ -465,42 +465,58 @@ impl Settings {
         self.sidebar
             .layout(pages, grouped, sidebar, height, active, i.focus);
         self.sidebar.indicator(f);
-        for (id, area) in self.sidebar.targets() {
+        for sidebar::Row { id, area, hit } in self.sidebar.rows() {
             let name = PAGES[id].0;
-            let y = area.1;
             let action = Action::Control(id);
-            if self.pending.is_none() {
-                i.register(area, action)
-            }
-            let fill = i
-                .highlight(action)
-                .or_else(|| (id == active).then_some(WINDOW_SELECTION));
-            let focus = (i.focus == action).then(|| f.theme.focus());
-            if fill.is_some() || focus.is_some() {
-                f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
-            }
-            self.badge(f, id, y);
-            let center = if let Some(caption) = captions[id] {
+            let paint = |f: &mut Frame, area: Area| {
+                let y = area.1;
+                let fill = i
+                    .highlight(action)
+                    .or_else(|| (id == active).then_some(WINDOW_SELECTION));
+                let focus = (i.focus == action).then(|| f.theme.focus());
+                if fill.is_some() || focus.is_some() {
+                    f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
+                }
+                self.badge(f, id, y);
+                let center = if let Some(caption) = captions[id] {
+                    f.label(
+                        self.labels.text(caption),
+                        53.,
+                        y + 26.,
+                        LABEL,
+                        width - 50.,
+                        WINDOW_CAPTION,
+                    );
+                    y + 10.
+                } else {
+                    y + 18.
+                };
                 f.label(
-                    self.labels.text(caption),
+                    self.labels.text(name),
                     53.,
-                    y + 26.,
-                    LABEL,
+                    center,
+                    BODY,
                     width - 50.,
-                    WINDOW_CAPTION,
+                    WINDOW_INK,
                 );
-                y + 10.
-            } else {
-                y + 18.
             };
-            f.label(
-                self.labels.text(name),
-                53.,
-                center,
-                BODY,
-                width - 50.,
-                WINDOW_INK,
-            );
+            #[cfg(feature = "sdk-preferences")]
+            if area != hit {
+                // Only the two cut edges need an intermediate layer. Keep
+                // offscreen ink and input out of Search and the footer.
+                let clip = Area(0., hit.1, sidebar, hit.3);
+                let local = Area(area.0, area.1 - hit.1, area.2, area.3);
+                if !f.viewport(clip, |layer| paint(layer, local)) {
+                    continue;
+                }
+            } else {
+                paint(f, area);
+            }
+            #[cfg(not(feature = "sdk-preferences"))]
+            paint(f, area);
+            if self.pending.is_none() {
+                i.register(hit, action);
+            }
         }
         if self.sidebar.targets().next().is_none() {
             f.label(
@@ -1443,6 +1459,10 @@ impl Client for Settings {
         true
     }
     #[cfg(feature = "sdk-preferences")]
+    fn scroll_pixels(&mut self, at: (f32, f32), distance: f32, i: &mut Input) -> bool {
+        self.pending.is_none() && self.sidebar.scroll_by(at, distance, &mut i.focus)
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn scroll_page(&mut self, at: (f32, f32), page: NamedKey, i: &mut Input) {
         if self.pending.is_none()
             && !self
@@ -1932,6 +1952,56 @@ mod tests {
             s.key(&Key::Named(NamedKey::Escape), &mut i);
             s.paint(&mut f, &mut i, width, height);
             assert_eq!(s.sidebar.visible(WIFI), width >= 620.);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn sidebar_touchpad_clips_paint_and_input_without_moving_search() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [0.75, 1., 1.25, 2.] {
+            let mut settings = Settings::new();
+            settings.page = WIFI;
+            let mut draw = |s: &mut Settings| {
+                let mut f = renderer
+                    .frame(
+                        (250. * scale) as u32,
+                        (500. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                let mut input = Input::default();
+                s.sidebar(&mut f, &mut input, 250., 500.);
+                (input, f.pixels)
+            };
+            let (mut input, initial) = draw(&mut settings);
+            assert!(!settings.scroll_pixels((252., 180.), 24., &mut input));
+            assert!(settings.scroll_pixels((40., 180.), 24., &mut input));
+            let (mut input, moved) = draw(&mut settings);
+            assert_eq!(input.hit(70., 80.), Action::Control(SEARCH));
+            assert_eq!(input.hit(70., 108.), Action::None);
+            assert_eq!(input.hit(70., 118.), Action::Control(WIFI));
+            assert_eq!(input.hit(70., 460.), Action::Control(LANGUAGE));
+            assert_eq!(input.hit(70., 478.), Action::None);
+            assert_eq!(settings.page, WIFI);
+            // The first pixel intersecting the viewport can contain
+            // part of a rounded selection edge at fractional scale.
+            let stride = moved.width() as usize;
+            let above = (114. * scale).floor() as usize * stride;
+            let below = (472. * scale).ceil() as usize * stride;
+            assert!(initial.pixels()[..above] == moved.pixels()[..above]);
+            // Exclude the independent indicator near the right edge.
+            for (old, new) in initial.pixels()[below..]
+                .chunks_exact(stride)
+                .zip(moved.pixels()[below..].chunks_exact(stride))
+            {
+                let end = (240. * scale) as usize;
+                assert!(old[..end] == new[..end]);
+            }
+            assert!(initial.pixels() != moved.pixels());
+            assert!(settings.scroll_pixels((40., 180.), -24., &mut input));
+            assert!(draw(&mut settings).1.pixels() == initial.pixels());
         }
     }
 
