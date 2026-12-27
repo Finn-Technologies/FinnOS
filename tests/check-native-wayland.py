@@ -268,6 +268,8 @@ def radio_fixtures(root, env, power=False, many=False):
     if many:
         cases["nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"] = "\n".join(
             f"wlan{i}:wifi:disconnected:" for i in range(7))
+        cases["ip -brief address show"] = "\n".join(
+            f"fixture{i} UP 192.0.2.{i}/24" for i in range(1, 10))
     directory = root / "fixtures"
     directory.mkdir()
     mutations = """
@@ -294,7 +296,7 @@ elif command == "bluetoothctl show":
     powered = "unknown" if mode == "blocked" else "yes" if on else "no"
     cases[command] = f"Controller {address}\\n Alias: Test adapter\\n Powered: {powered}"
 """
-    for name in ("nmcli", "bluetoothctl"):
+    for name in sorted({command.split()[0] for command in cases}):
         script = directory / name
         script.write_text(
             f"#!{sys.executable}\n"

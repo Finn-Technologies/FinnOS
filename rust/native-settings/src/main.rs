@@ -1464,7 +1464,13 @@ impl Client for Settings {
             || (!self.menu
                 && self.form.is_none()
                 && self.network.is_none()
-                && matches!(self.page, WIFI | BLUETOOTH)
+                && !self.scale.visible
+                && !self.modes.visible
+                && !self.brightness.visible
+                && matches!(
+                    self.page,
+                    WIFI | BLUETOOTH | NETWORK | DISPLAY | POWER | COMPAT
+                )
                 && self.list().is_some_and(|list| list.scroll_by(at, distance)))
     }
     #[cfg(feature = "sdk-preferences")]

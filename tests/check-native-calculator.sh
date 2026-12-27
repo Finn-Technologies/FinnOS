@@ -59,6 +59,26 @@ if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Primary selection test needs Settings' >&2; exit 1; }
     command -v wl-copy >/dev/null
 fi
+# Advertise a keyboard before the client binds its seats. On a slow
+# start the clipboard listener can see a newly added keyboard before
+# the window does, dropping the first expression. Keep the device for
+# the whole test, including the longer emulated input checks.
+wtype -s 600000 &
+keyboard=$!
+python3 -B - <<'PY'
+import json
+import subprocess
+import time
+
+until = time.monotonic() + 10
+while time.monotonic() < until:
+    seats = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_seats"], timeout=5))
+    if any(s["name"] == "seat0" and s["capabilities"] & 2 for s in seats):
+        break
+    time.sleep(.1)
+else:
+    raise SystemExit("No keyboard on the headless seat")
+PY
 # Only this isolated Calculator receives the synthetic expressions. Keep
 # its protocol trace so resize gestures can wait for the compositor grab.
 WAYLAND_DEBUG=client "$bin" >"$dest/client.log" 2>&1 &
@@ -139,10 +159,11 @@ else:
 PY
 }
 wait_for_size 380
-# Keep a keyboard on the headless seat between input batches.
-wtype -s 180000 &
-keyboard=$!
-sleep .4
+for _ in {1..100}; do
+    if grep -Eq 'wl_keyboard[#@][0-9]+\.enter\(' "$dest/client.log"; then break; fi
+    sleep .1
+done
+grep -Eq 'wl_keyboard[#@][0-9]+\.enter\(' "$dest/client.log"
 wtype '2+3*4' -k Return
 expect_copy 14
 wtype -M ctrl -k s -m ctrl
@@ -483,7 +504,7 @@ folder, pane = Path(sys.argv[1]), sys.argv[2]
 before = Image.open(folder / f"{pane}-first.png").convert("RGB")
 after = Image.open(folder / f"{pane}-finger.png").convert("RGB")
 # Rounded card corners can differ by one color level after clipping.
-left = 10 if pane == "wifi" else 0
+left = 0 if pane == "sidebar" else 10
 right, bottom = before.width - 10, before.height - 40
 rows = after.crop((left, 20, right, bottom)).tobytes()
 if (rows != before.crop((left, 44, right, bottom + 24)).tobytes()
@@ -555,6 +576,49 @@ PY
         wtype -k Home
         wait_region sidebar-restore sidebar-home same
         echo 'Verified independent sidebar wheel, 24-pixel touchpad motion and keyboard navigation'
+
+        # Network fits two rows under a pair of summary cards. Wait for
+        # both counts and both addresses, not just a change of page.
+        swaymsg -q seat seat0 cursor set 320 380
+        swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1'
+        swaymsg -q seat seat0 cursor set 700 422
+        python3 -B - "$dest" "$runtime/fixtures/calls" <<'PY'
+import io
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image
+
+dest, calls = map(Path, sys.argv[1:])
+until = time.monotonic() + 12
+while time.monotonic() < until:
+    if "ip -brief address show" in calls.read_text().splitlines():
+        data = subprocess.check_output(["grim", "-g", "502,230 526x198", "-"], timeout=5)
+        with Image.open(io.BytesIO(data)) as image:
+            light = image.convert("L")
+            if all(light.crop((x, y, x + 32, y + 16)).getextrema()[0] < 160
+                   for x, y in [(11, 38), (279, 38), (10, 114), (10, 174)]):
+                (dest / "network-loaded.png").write_bytes(data)
+                break
+    time.sleep(.1)
+else:
+    raise SystemExit("No Network summary with both fixture addresses")
+PY
+        grim -g "502,230 526x72" "$dest/network-summary.png"
+        region="502,314 526x114"
+        grim -g "$region" "$dest/network-first.png"
+        check_finger_step network
+        wtype -k Page_Down
+        wait_region network-second network-first different
+        echo up >&"${POINTER[1]}"
+        wait_region network-up network-first same
+        grim -g "502,230 526x72" "$dest/network-restored.png"
+        cmp "$dest/network-summary.png" "$dest/network-restored.png"
+        grep '^ip ' "$runtime/fixtures/calls" >"$dest/network-calls.txt"
+        [[ $(cat "$dest/network-calls.txt") == "ip -brief address show" ]]
+        echo 'Verified touchpad and wheel movement under the Network summary without a new query'
+
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"

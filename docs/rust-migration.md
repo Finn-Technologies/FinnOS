@@ -1171,6 +1171,30 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+In integrated Settings, slide a finger over the address list to move
+the rows while keeping the summary and footer in place. The same
+gesture works on Power, Display and Compatibility when more rows are
+available. With two summary cards, the list shows two rows. Without
+them, Display and Compatibility fit four. Updating the active mode
+keeps the scroll position. If the window loses its output, the new
+page still includes the old first row. The wheel and page keys keep
+their discrete steps. Network notices with actions and the secondary
+network pages still use those steps.
+
+At 800×500 under Sway with nine fixture interfaces the previous
+Network page changed on a wheel step but stayed still on a 24-pixel
+finger step. The updated release moved the addresses by 24 pixels,
+then by 96 in total after three more steps. Both window sizes
+(800×500 and 360×480) kept the two counts fixed. Scrolling reached
+the last two interfaces and stopped there. Page Up, Page Down and
+the wheel still reached the same pages. Only launch and F5 queried
+the fixture. All 60 image pairs matched across x86_64 and emulated
+AArch64 in English, German and Turkish. In the Turkish dark review
+one clipped border differed from the corresponding uncut border by
+one blue level along a single scan line. The translated text moved
+by the full distance on both targets. Check physical gestures and
+output changes with real hardware.
+
 Network shows **Active interface** and **Active IPv4 address** above
 the address rows. The reference was the Connection and IPv4 address
 section in the Linux Qt 6.8.2 Settings window at 800×500 on both
@@ -2663,6 +2687,21 @@ No ownership changes were posted.
 
 ### Performance
 
+- [x] Compared General before and after adding the saved layout in
+  `6b1ed8f`. The release builds opened `--page=general` with US Dvorak
+  saved, using the same private software compositor per architecture.
+  Each had one warm-up and 30 measured maximize, restore, minimize,
+  refocus and close cycles with `tests/bench-native-windows.py`. MCP
+  median time to observe the map went from 81.76 to 81.52 ms on x86_64
+  and 567.17 to 566.35 ms on emulated AArch64. Maxima went from 85.15
+  to 83.38 ms and 650.48 to 649.95 ms respectively. These small
+  differences do not establish a speedup. Client RSS held at 10,180
+  and 10,256 KiB on x86_64 and 37,136 and 37,104 KiB under emulation
+  during the 20-second idle samples. Each client kept 16 descriptors.
+  Every sampled close restored the original pixels and five server
+  descriptors. In the earlier x86_64 run, server RSS grew by 4,160 KiB
+  by cycle five. All four runs were flat from cycle five through 30.
+
 - [x] The mixed-direction SDK change was compared with `e2fd467` on a
   private Linux software compositor. Each release ran one warm-up and
   30 Settings window cycles per target. MCP median time to observe a
@@ -2785,6 +2824,12 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   independent wl-paste read 14, 81 and the divide-by-zero error from the
   private clipboard. The GTK-free client needs a compositor with Wayland
   data-device support for Copy. No clipboard access is implied by a screenshot.
+- [x] Bring up the virtual keyboard before launching Calculator. In one
+  emulated AArch64 trace the clipboard listener received the first
+  expression and Copy before the application bound its keyboard.
+  The test now checks the seat capability before launch and waits for
+  keyboard focus before typing. It still requires the result from
+  the independent clipboard reader.
 - [x] Check the visible state separately from the clipboard using Pillow.
   The clipboard can be current while Sway still shows the preceding frame.
   One emulated ARM64 run returned the divide-by-zero error while the

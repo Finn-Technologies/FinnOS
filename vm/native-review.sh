@@ -89,9 +89,11 @@ compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
 click in `gallery-selected.png` should enable Import.
 The test keeps the detail page fixed while scrolling the sidebar
 and checks Home and End on a focused row. A 24-pixel touchpad
-step must move the Wi-Fi list or sidebar under the pointer by exactly
+step must move the Wi-Fi list, Network addresses or sidebar by exactly
 that distance. The opposite step should restore the original rows.
 Compare `wifi-first.png`, `wifi-finger.png` and `wifi-finger-back.png`.
+The private `ip` fixture supplies nine interfaces. The Network summary
+must stay in place and `network-calls.txt` must show a single query.
 The test also exercises pointer
 speed preview, cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing

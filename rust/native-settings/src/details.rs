@@ -20,7 +20,6 @@ const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
 const STRIDE: f32 = 60.;
 const ROW_HEIGHT: f32 = 54.;
-const LIST_HEIGHT: f32 = STRIDE * (PAGE - 1) as f32 + ROW_HEIGHT;
 // A continuous viewport can show parts of two edge rows at once.
 const SLOTS: usize = PAGE + 1;
 const CONNECT: usize = 300;
@@ -297,7 +296,7 @@ impl List {
         let current = self.offset as f32 * STRIDE + self.shift;
         // Page Down can land on a short final page. Allow a continuous
         // return from there without jumping backward on downward input.
-        let limit = rows.len().saturating_sub(PAGE) as f32 * STRIDE;
+        let limit = rows.len().saturating_sub(self.page_size()) as f32 * STRIDE;
         let next = (current + distance).clamp(0., limit.max(current));
         if next != current {
             self.offset = (next / STRIDE).floor() as usize;
@@ -310,7 +309,7 @@ impl List {
     fn device_row(&self, slot: usize) -> Option<&Row> {
         let top = slot as f32 * STRIDE - self.shift;
         // Only the part of the 34px button inside the list can act.
-        if top + 44. <= 0. || top + 10. >= LIST_HEIGHT {
+        if top + 44. <= 0. || top + 10. >= self.list_height() {
             return None;
         }
         self.data.as_ref()?.as_ref().ok()?.get(self.offset + slot)
@@ -525,6 +524,10 @@ impl List {
         self.offset == 0 && !self.pending() && self.account_palette() && !self.account_detail()
     }
 
+    fn list_height(&self) -> f32 {
+        STRIDE * (self.page_size() - 1) as f32 + ROW_HEIGHT
+    }
+
     fn page_size(&self) -> usize {
         if self.summary.is_some() {
             2
@@ -547,10 +550,16 @@ impl List {
 
     #[cfg(feature = "sdk-preferences")]
     pub fn set_summary(&mut self, summary: Option<Summary>) {
+        let resized = self.summary.is_some() != summary.is_some();
         self.summary = summary;
-        // If the window leaves its output the two cards disappear.
-        // Keep the old first item on the newly expanded page.
-        self.offset -= self.offset % self.page_size();
+        // The display refreshes its mode cards on every paint. Only a change
+        // in available row count should interrupt a continuous scroll.
+        if resized {
+            self.offset -= self.offset % self.page_size();
+            self.shift = 0.;
+            self.scroll_bounds = None;
+            self.painted_offset = None;
+        }
     }
 
     fn has_next(&self) -> bool {
@@ -712,7 +721,7 @@ impl List {
             }
         }
         #[cfg(feature = "sdk-preferences")]
-        if !busy && self.pending.is_none() {
+        if !busy && self.pending.is_none() && matches!(self.source.read, Reader::Radio(_)) {
             self.reveal_radio_focus(i);
         }
         self.painted_offset = (!busy && self.pending.is_none()).then_some(self.offset);
@@ -723,12 +732,21 @@ impl List {
             .as_ref()
             .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
         #[cfg(feature = "sdk-preferences")]
+        let list_height = self.list_height();
+        #[cfg(feature = "sdk-preferences")]
         {
+            // Network notices can have their own action. Keep those pages
+            // discrete until the action can follow a partially visible row.
+            let scrollable = match self.source.read {
+                Reader::Radio(_) | Reader::Rows(_) => true,
+                Reader::Summary(_) => self.summary.is_some(),
+                _ => false,
+            };
             self.scroll_bounds = (!busy
                 && self.pending.is_none()
-                && matches!(self.source.read, Reader::Radio(_))
-                && matches!(&self.data, Some(Ok(rows)) if rows.len() > PAGE))
-            .then_some(Area(left, top, width, LIST_HEIGHT));
+                && scrollable
+                && matches!(&self.data, Some(Ok(rows)) if rows.len() > self.page_size()))
+            .then_some(Area(left, top, width, list_height));
         }
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
@@ -912,12 +930,12 @@ impl List {
                         draw(f, row, area);
                     };
                     #[cfg(feature = "sdk-preferences")]
-                    if y < top || y + ROW_HEIGHT > top + LIST_HEIGHT {
+                    if y < top || y + ROW_HEIGHT > top + list_height {
                         // The card border straddles its path. Include the outside
                         // half where the edge faces the gap between two cards.
                         let pad = SP_1;
                         let start = (y - pad).max(top);
-                        let end = (y + ROW_HEIGHT + pad).min(top + LIST_HEIGHT);
+                        let end = (y + ROW_HEIGHT + pad).min(top + list_height);
                         if start < end {
                             let clip = Area(x - pad, start, w + 2. * pad, end - start);
                             i.button_viewport(f, clip, |layer, i| {
@@ -1095,26 +1113,34 @@ mod tests {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    #[test]
-    fn changing_output_availability_keeps_rows_reachable() {
-        let mut list = List::new(crate::display::SOURCE);
+    fn sample_list(source: Source) -> List {
+        let mut list = List::new(source);
         list.data = Some(Ok((0..7)
             .map(|n| Row {
                 title: n.to_string().into(),
-                detail: "".into(),
+                detail: format!("Detail {n}").into(),
                 state: "".into(),
             })
             .collect()));
-        let cards = || {
-            crate::display::summary(
-                finn_native::window::OutputMode {
-                    width: 800,
-                    height: 600,
-                    refresh_millihertz: None,
-                },
-                Language::English,
-            )
-        };
+        list
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    fn cards() -> Summary {
+        crate::display::summary(
+            finn_native::window::OutputMode {
+                width: 800,
+                height: 600,
+                refresh_millihertz: None,
+            },
+            Language::English,
+        )
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn changing_output_availability_keeps_rows_reachable() {
+        let mut list = sample_list(crate::display::SOURCE);
         list.set_summary(Some(cards()));
         for _ in 0..3 {
             list.activate(NEXT);
@@ -1128,6 +1154,107 @@ mod tests {
         assert!(list.has_next());
         list.activate(PREVIOUS);
         assert_eq!(list.offset, 2);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn finger_scroll_stays_below_the_summary_and_above_the_footer() {
+        let mut renderer = Renderer::new().unwrap();
+        for (source, left, width, top, scale) in [
+            (crate::network::SOURCE, 250., 550., 148., 1.),
+            (crate::power::SOURCE, 0., 360., 180., 2.),
+            (crate::display::SOURCE, 250., 370., 180., 1.25),
+        ] {
+            let mut list = sample_list(source);
+            list.set_summary(Some(cards()));
+            let mut paint = |list: &mut List, busy| {
+                let mut frame = renderer
+                    .frame(
+                        ((left + width) * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                list.paint(
+                    &mut frame,
+                    &mut Input::default(),
+                    left,
+                    width,
+                    busy,
+                    Language::English,
+                );
+                frame.pixels
+            };
+            let before = paint(&mut list, false);
+            let x = left + 70.;
+            let end = top + 114.;
+            let at = (x, top + 60.);
+            assert!(!list.scroll_by((left - 1., top), 24.));
+            assert!(!list.scroll_by((x, top - 1.), 24.));
+            assert!(!list.scroll_by((x, end), 24.));
+            assert!(list.scroll_by((x, top), 24.));
+            let after = paint(&mut list, false);
+            let mut changed = false;
+            for (n, (a, b)) in before.pixels().iter().zip(after.pixels()).enumerate() {
+                let y = (n / before.width() as usize) as f32 / scale;
+                // Allow for the half-pixel stroke of the original full cards.
+                if y < top - 2. || (end + 2. ..308.).contains(&y) {
+                    assert_eq!(a, b);
+                } else if y < end && a != b {
+                    changed = true;
+                }
+            }
+            assert!(changed);
+            assert!(list.scroll_by((x, end - 1.), 72.));
+            // Display supplies the current mode on every paint.
+            list.set_summary(Some(cards()));
+            paint(&mut list, false);
+            assert_eq!((list.offset, list.shift), (1, 36.));
+            list.key(NamedKey::PageDown);
+            assert_eq!((list.offset, list.shift), (2, 0.));
+            assert!(list.scroll_by(at, 900.));
+            assert_eq!((list.offset, list.shift), (5, 0.));
+            list.key(NamedKey::PageUp);
+            assert_eq!((list.offset, list.shift), (4, 0.));
+            paint(&mut list, true);
+            assert!(!list.scroll_by(at, -24.));
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn lost_output_resets_scroll_bounds_and_notices_keep_discrete_pages() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        let mut paint = |list: &mut List| {
+            list.paint(
+                &mut frame,
+                &mut Input::default(),
+                250.,
+                550.,
+                false,
+                Language::English,
+            );
+        };
+        let at = (300., 178.);
+        let mut display = sample_list(crate::display::SOURCE);
+        display.set_summary(Some(cards()));
+        paint(&mut display);
+        assert!(display.scroll_by(at, 96.));
+        display.set_summary(None);
+        assert_eq!((display.offset, display.shift), (0, 0.));
+        assert!(!display.scroll_by(at, 24.));
+        for mut list in [display, sample_list(crate::compatibility::SOURCE)] {
+            paint(&mut list);
+            assert!(list.scroll_by((300., 70.), 600.));
+            assert_eq!((list.offset, list.shift), (3, 0.));
+        }
+        let mut network = sample_list(crate::network::SOURCE);
+        paint(&mut network);
+        assert!(!network.scroll_by(at, 24.));
+        network.key(NamedKey::PageDown);
+        assert_eq!(network.offset, 4);
     }
 
     #[test]
