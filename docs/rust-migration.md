@@ -1705,8 +1705,13 @@ timing is reported, all modes must agree on aspect. Missing hardware,
 invalid replies and incompatible helpers leave the full Settings link.
 
 Select a resolution, then a rate or **Automatic**. Page Up and Page Down
-page through long lists. Save is available only for a selection on the
-visible page. Back returns to the sizes. Cancel and F5 discard a draft.
+move between groups of four. Touchpad gestures move the buttons inside
+the list. Between pages, the counter shows the range of visible choices.
+Tab and Shift+Tab reveal clipped buttons. Selecting a partially visible
+rate brings the full label into view. Save is available only while the
+entire selected rate is visible. Returning to it restores the draft.
+Back returns to the page containing the chosen resolution. Cancel and
+F5 discard the draft.
 Save sends a single canonical size and optional integer rate through
 the signed-in `finn-display --set` interface. There is no custom timing
 or restart action. The existing helper verifies the active session and
@@ -1736,6 +1741,21 @@ The extracted x86_64 review bundle passed both the mode and scale
 checks. No test changed a system display configuration. The privileged
 helper path, persistent configuration, guest resize and restart still
 need a disposable installed system.
+
+In a separate 360×480 Sway check, holding the first button across
+Page Down and releasing previously opened 1366 × 768 instead of
+3840 × 2160. On the rate list, holding Automatic the same way selected
+120 Hz. The updated client discarded both presses on x86_64 and
+emulated AArch64. A fresh click still selected 120 Hz. The private
+helper logged only list requests during cancellation. The Wayland
+fixture also tries Save while the chosen rate is on a different page
+and confirms that paging back restores the selection.
+
+The compact gesture test moved the simulated sizes and rates by 24
+pixels with the same input in English, German and Turkish. A click in
+the six-pixel gap did nothing. Selecting the lower edge of 120 Hz
+revealed the entire button. With the label clipped again, Save was
+inactive. The temporary preference file stayed unchanged.
 
 **Brightness** appears beside the scale button in the integrated build
 when `brightnessctl` reports adjustable backlights. The helper runs as
@@ -3014,8 +3034,9 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   sides of the click. Window geometry alone can match while the compact
   search panel still covers Mouse & Touchpad.
 - [x] The Settings sidebar, Wi-Fi, Bluetooth, Network and its subpages,
-  Display, Power, Users, Sound output and Compatibility lists handle
-  touchpad distances directly in the integrated build. Other paged views use the
+  Display including mode choices, Power, Users, Sound output, Language
+  & Keyboard and Compatibility lists handle touchpad distances directly
+  in the integrated build. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical
   wheel steps and accumulated touchpad movement. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption

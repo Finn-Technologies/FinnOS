@@ -5134,7 +5134,11 @@ def display_modes(client, desktop, env, root, dark, pause, changed):
         else:
             step(name + "-rates", third)
             step(name + "-page", down)
-        step(name + "-selected", first)
+        # Both the selected rate and the enabled Save button must arrive.
+        # A focus ring or a partially presented page is insufficient.
+        marked = changed(last, (522, 300, 1008, 320), 20)
+        enabled = changed(last, (688, 575, 843, 599), 20)
+        step(name + "-selected", first, ready=lambda data: marked(data) and enabled(data))
 
     with process([client, "--page=displays"], dict(env, PATH=str(directory))) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -5142,6 +5146,14 @@ def display_modes(client, desktop, env, root, dark, pause, changed):
         last = desktop.still("modes-overview", lambda data: ink(data, (895, 526, 1024, 553)))
         link = click(960, 539)
         pick("cancel", link)
+        # Keep the draft on a different page, but never let an invisible
+        # rate submit a display change. The helper log must stay read-only.
+        rate = changed(last, (522, 300, 1008, 320), 20)
+        button = changed(last, (688, 575, 843, 599), 20)
+        step("rate-hidden", dict(action="key", chord="PageUp"),
+             ready=lambda data: rate(data) and button(data))
+        desktop.form_action(save)
+        step("rate-visible", down, ready=lambda data: not rate(data) and not button(data))
         step("back", dict(action="key", chord="Ctrl+["))
         step("closed", dict(action="key", chord="Escape"), 1,
              lambda data: ink(data, (895, 526, 1024, 553)))

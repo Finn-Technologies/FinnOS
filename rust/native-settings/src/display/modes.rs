@@ -2,6 +2,7 @@
 //! Keep this separate from the Wayland output actually showing Settings.
 mod service;
 use crate::{
+    choice_list::{ChoiceList, PAGE},
     i18n::{self, Language},
     navigation,
 };
@@ -21,7 +22,7 @@ const NEXT: usize = OPEN + 4;
 const BACK: usize = OPEN + 5;
 const SAVE: usize = OPEN + 6;
 const FIRST: usize = OPEN + 7;
-const PAGE: usize = 4;
+const LIST_TOP: f32 = 126.;
 
 #[derive(Default)]
 pub struct Panel {
@@ -30,7 +31,7 @@ pub struct Panel {
     snapshot: Option<Snapshot>,
     resolution: Option<usize>,
     rate: Option<usize>,
-    offset: usize,
+    rows: ChoiceList<FIRST, 36, 6>,
     request: Option<(String, bool)>,
     error: Option<String>,
 }
@@ -99,8 +100,12 @@ impl Panel {
     }
 
     fn selected(&self) -> Option<usize> {
-        self.rate
-            .filter(|r| *r >= self.offset && *r < self.offset + PAGE)
+        // The full rate must be visible on the confirmation screen.
+        self.rate.filter(|&n| self.rows.fully_visible(n))
+    }
+
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        self.visible && self.snapshot.is_some() && self.rows.scroll_by(at, distance, self.count())
     }
 
     pub fn key(&self, key: NamedKey, i: &Input) -> Option<usize> {
@@ -110,7 +115,7 @@ impl Panel {
             NamedKey::Escape => Some(navigation::BACK),
             NamedKey::F5 => Some(REFRESH),
             NamedKey::Space => match i.focus {
-                Action::Control(id) if (CLOSE..FIRST + PAGE).contains(&id) => Some(id),
+                Action::Control(id) if (CLOSE..=FIRST + PAGE).contains(&id) => Some(id),
                 _ => None,
             },
             _ => None,
@@ -128,7 +133,7 @@ impl Panel {
         }
         match id {
             BACK | navigation::BACK if self.resolution.is_some() => {
-                self.offset = self.resolution.take()? / PAGE * PAGE;
+                self.rows.return_to(self.resolution.take()?);
                 self.rate = None;
                 i.focus = Action::None;
             }
@@ -138,8 +143,8 @@ impl Panel {
                 i.focus = Action::Control(OPEN);
             }
             REFRESH => self.refresh(),
-            PREV if self.offset > 0 => self.offset -= PAGE,
-            NEXT if self.offset + PAGE < self.count() => self.offset += PAGE,
+            PREV if self.rows.previous() => self.rows.page(false),
+            NEXT if self.rows.next(self.count()) => self.rows.page(true),
             SAVE => {
                 let (n, r) = (self.resolution?, self.selected()?);
                 let choice = self.choice()?;
@@ -152,7 +157,7 @@ impl Panel {
                 self.request = Some((label, snapshot.catalog.connector.starts_with("Virtual-")));
                 self.resolution = None;
                 self.rate = None;
-                self.offset = 0;
+                self.rows.reset();
                 i.focus = Action::None;
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
@@ -161,30 +166,36 @@ impl Panel {
                 return Some(rx);
             }
             _ => {
-                let slot = id.checked_sub(FIRST).filter(|&n| n < PAGE)?;
-                let index = self.offset + slot;
-                if index < self.count() {
-                    if self.resolution.is_some() {
+                let index = self.rows.index(id).filter(|&n| n < self.count())?;
+                if self.resolution.is_some() {
+                    if self.rate != Some(index) {
+                        i.forget_buttons(|id| id == SAVE);
+                        self.rows.reveal(index);
                         self.rate = Some(index);
-                    } else {
-                        self.resolution = Some(index);
-                        self.offset = 0;
-                        i.focus = Action::None;
                     }
+                } else {
+                    self.resolution = Some(index);
+                    self.rows.reset();
+                    i.focus = Action::None;
                 }
             }
         }
         None
     }
 
-    fn option(&self, n: usize, labels: Language) -> String {
-        if let Some(choice) = self.choice() {
+    fn option(
+        choices: &[Resolution],
+        resolution: Option<usize>,
+        n: usize,
+        labels: Language,
+    ) -> String {
+        if let Some(choice) = resolution.map(|i| &choices[i]) {
             match choice.rates[n] {
                 0 => labels.text("Automatic").into(),
                 hz => format!("{hz} Hz"),
             }
         } else {
-            let size = &self.snapshot.as_ref().unwrap().catalog.choices[n];
+            let size = &choices[n];
             let mut label = format!("{} × {}", size.width, size.height);
             if size.native {
                 label.push_str(" · ");
@@ -195,7 +206,7 @@ impl Panel {
     }
 
     pub fn paint(
-        &self,
+        &mut self,
         f: &mut Frame,
         i: &mut Input,
         left: f32,
@@ -207,6 +218,10 @@ impl Panel {
         let w = width - SP_6;
         let active = !busy && !self.pending();
         let title = labels.text("Display mode");
+        if !self.rows.drawn() || !active {
+            // A press on Save must never follow a different set of rates.
+            i.forget_buttons(|id| id == SAVE);
+        }
         if let Some(snapshot) = &self.snapshot {
             let name = format!("{title} · {}", snapshot.catalog.connector);
             f.label(&name, x, 78., SECTION, w, WINDOW_INK);
@@ -219,35 +234,40 @@ impl Panel {
                     labels.text("Refresh rate")
                 ),
             };
-            f.label(&heading, x, 106., BODY, w - 62., WINDOW_HINT);
             let count = self.count();
-            let pages = count.div_ceil(PAGE);
-            if pages > 1 {
-                let page = format!("{} / {pages}", self.offset / PAGE + 1);
-                f.label(
-                    &page,
-                    x + w - f.measure(&page, LABEL),
-                    106.,
-                    LABEL,
-                    62.,
-                    WINDOW_HINT,
-                );
+            let resolution = self.resolution;
+            let rate = self.rate;
+            self.rows.paint(
+                f,
+                i,
+                (x, LIST_TOP, w),
+                count,
+                !active,
+                |f, i, area, n, id| {
+                    let selected = rate == Some(n);
+                    let name = Self::option(&snapshot.catalog.choices, resolution, n, labels);
+                    i.button_enabled(
+                        f,
+                        area,
+                        id.unwrap_or(FIRST),
+                        &name,
+                        selected,
+                        id.is_some() && !selected,
+                    );
+                },
+            );
+            let mut heading_width = w;
+            if count > PAGE {
+                let page = self.rows.position(count);
+                let len = f.measure(&page, LABEL);
+                heading_width -= (len + SP_2).max(62.);
+                f.label(&page, x + w - len, 106., LABEL, len.ceil(), WINDOW_HINT);
             }
-            for (slot, n) in (self.offset..count).take(PAGE).enumerate() {
-                let selected = self.rate == Some(n);
-                i.button_enabled(
-                    f,
-                    Area(x, 126. + 42. * slot as f32, w, 36.),
-                    FIRST + slot,
-                    &self.option(n, labels),
-                    selected,
-                    active && !selected,
-                );
-            }
+            f.label(&heading, x, 106., BODY, heading_width, WINDOW_HINT);
             let cell = (w - 12.) / 3.;
             for (n, (id, label, show)) in [
-                (PREV, "Previous page", self.offset > 0),
-                (NEXT, "Next page", self.offset + PAGE < count),
+                (PREV, "Previous page", self.rows.previous()),
+                (NEXT, "Next page", self.rows.next(count)),
                 (REFRESH, "Refresh", true),
             ]
             .into_iter()
@@ -341,6 +361,158 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
+    fn sample() -> Panel {
+        let mut snapshot = service::example();
+        for width in [1280, 1024, 960, 800] {
+            snapshot.catalog.choices.push(Resolution {
+                width,
+                height: width * 9 / 16,
+                native: false,
+                rates: vec![0, 60],
+            });
+        }
+        Panel {
+            visible: true,
+            snapshot: Some(snapshot),
+            ..Panel::default()
+        }
+    }
+
+    fn draw(panel: &mut Panel, i: &mut Input, renderer: &mut Renderer, busy: bool) {
+        let mut f = renderer
+            .frame(
+                450,
+                600,
+                1.25,
+                Theme {
+                    dark: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        i.chrome(&mut f, 360.);
+        panel.paint(&mut f, i, 0., 360., busy, Language::German);
+    }
+
+    #[test]
+    fn held_size_rate_and_save_never_follow_the_buttons_to_another_page() {
+        let mut panel = sample();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        for rate in [false, true] {
+            draw(&mut panel, &mut i, &mut r, false);
+            i.pressed = i.hit(130., 142.);
+            i.focus = i.pressed;
+            i.hover = i.pressed;
+            assert_eq!(i.pressed, Action::Control(FIRST));
+            panel.activate(NEXT, &mut i);
+            panel.activate(FIRST, &mut i);
+            assert_eq!(panel.resolution, rate.then_some(0));
+            assert_eq!(panel.rate, None);
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(
+                (i.pressed, i.hover, i.focus),
+                (Action::None, Action::None, Action::None)
+            );
+            assert_eq!(i.hit(130., 142.), Action::Control(FIRST));
+            assert_eq!(i.hit(180., 420.), Action::None);
+            if !rate {
+                panel.activate(PREV, &mut i);
+                draw(&mut panel, &mut i, &mut r, false);
+                panel.activate(FIRST, &mut i);
+                panel.activate(FIRST, &mut i);
+                assert_eq!(panel.rate, None);
+            }
+        }
+        panel.activate(FIRST, &mut i);
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.selected(), Some(4));
+        i.pressed = i.hit(180., 420.);
+        assert_eq!(i.pressed, Action::Control(SAVE));
+        panel.activate(PREV, &mut i);
+        panel.activate(NEXT, &mut i);
+        assert_eq!(panel.selected(), None);
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(i.pressed, Action::None);
+        assert_eq!(panel.selected(), Some(4));
+        panel.activate(BACK, &mut i);
+        assert_eq!(panel.rows.offset(), 0);
+        assert!(panel.request.is_none());
+    }
+
+    #[test]
+    fn mode_buttons_clip_in_their_own_gaps_and_reveal_focused_choices() {
+        let mut panel = sample();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let point = (100., 175.);
+        assert!(!panel.scroll_by(point, 24.));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.rows.position(panel.count()), "1 / 2");
+        assert!(!panel.scroll_by((100., 124.), 24.));
+        assert!(!panel.scroll_by((100., 289.), 24.));
+        assert!(panel.scroll_by(point, 6.));
+        draw(&mut panel, &mut i, &mut r, false);
+        let edge = FIRST + PAGE;
+        assert_eq!(panel.rows.index(edge), None);
+        assert_eq!(i.hit(120., 287.), Action::None);
+        assert!(panel.scroll_by(point, 18.));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.rows.position(panel.count()), "1–5 / 6");
+        assert_eq!(i.hit(120., 125.), Action::None);
+        assert_eq!(i.hit(120., 128.), Action::Control(FIRST));
+        assert_eq!(i.hit(120., 142.), Action::None);
+        assert_eq!(i.hit(120., 146.), Action::Control(FIRST + 1));
+        assert_eq!(i.hit(120., 280.), Action::Control(edge));
+        assert_eq!(i.hit(120., 288.), Action::None);
+        i.focus = Action::Control(edge - 1);
+        i.traverse(false);
+        assert_eq!(panel.key(NamedKey::Space, &i), Some(edge));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.rows.position(panel.count()), "2–5 / 6");
+        assert_eq!(i.focus, Action::Control(edge - 1));
+        panel.activate(edge - 1, &mut i);
+        assert_eq!(panel.resolution, Some(4));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert!(!panel.scroll_by(point, 24.));
+        panel.activate(BACK, &mut i);
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.rows.offset(), 4);
+        assert_eq!(panel.rows.position(panel.count()), "2 / 2");
+        assert!(panel.scroll_by(point, -36.));
+        draw(&mut panel, &mut i, &mut r, true);
+        assert_eq!(i.hit(120., 152.), Action::None);
+        assert!(!panel.scroll_by(point, 24.));
+    }
+
+    #[test]
+    fn saving_requires_the_entire_rate_button_to_be_visible() {
+        let mut panel = sample();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let point = (100., 175.);
+        draw(&mut panel, &mut i, &mut r, false);
+        panel.activate(FIRST, &mut i);
+        draw(&mut panel, &mut i, &mut r, false);
+        assert!(panel.scroll_by(point, 24.));
+        draw(&mut panel, &mut i, &mut r, false);
+        let edge = FIRST + PAGE;
+        assert_eq!(i.hit(120., 280.), Action::Control(edge));
+        panel.activate(edge, &mut i);
+        assert_eq!(panel.selected(), None);
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.selected(), Some(4));
+        assert_eq!(i.hit(180., 420.), Action::Control(SAVE));
+        assert!(panel.scroll_by(point, -1.));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.selected(), None);
+        assert_eq!(i.hit(180., 420.), Action::None);
+        assert!(panel.scroll_by(point, 1.));
+        draw(&mut panel, &mut i, &mut r, false);
+        assert_eq!(panel.selected(), Some(4));
+        assert!(panel.request.is_none());
+    }
+
     #[test]
     fn only_an_explicit_visible_rate_exposes_save() {
         let mut panel = Panel {
@@ -350,26 +522,26 @@ mod tests {
         };
         let mut renderer = Renderer::new().unwrap();
         let mut i = Input::default();
-        let mut paint = |panel: &Panel, busy| {
+        let mut paint = |panel: &mut Panel, busy| {
             let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
             let mut input = Input::default();
             panel.paint(&mut frame, &mut input, 0., 360., busy, Language::German);
             input.hit(180., 420.)
         };
-        assert_eq!(paint(&panel, false), Action::None);
+        assert_eq!(paint(&mut panel, false), Action::None);
         panel.activate(FIRST + 2, &mut i);
         assert!(panel.resolution.is_none());
         panel.activate(FIRST, &mut i);
-        assert_eq!(paint(&panel, false), Action::None);
+        assert_eq!(paint(&mut panel, false), Action::None);
         assert!(panel.activate(SAVE, &mut i).is_none());
         panel.activate(FIRST + 1, &mut i);
-        assert_eq!(paint(&panel, false), Action::Control(SAVE));
-        assert_eq!(paint(&panel, true), Action::None);
+        assert_eq!(paint(&mut panel, false), Action::Control(SAVE));
+        assert_eq!(paint(&mut panel, true), Action::None);
         panel.activate(NEXT, &mut i);
-        assert_eq!(paint(&panel, false), Action::None);
+        assert_eq!(paint(&mut panel, false), Action::None);
         assert!(panel.activate(SAVE, &mut i).is_none());
         panel.activate(PREV, &mut i);
-        assert_eq!(paint(&panel, false), Action::Control(SAVE));
+        assert_eq!(paint(&mut panel, false), Action::Control(SAVE));
         panel.activate(navigation::BACK, &mut i);
         assert!(panel.rate.is_none() && panel.resolution.is_none());
     }

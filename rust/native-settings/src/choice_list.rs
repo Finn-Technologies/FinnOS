@@ -8,8 +8,10 @@ use finn_native::{
 
 pub const PAGE: usize = 4;
 
+/// Contiguous card rows have an inset hit area and a shared divider.
+/// Spaced SDK buttons own their whole rectangle but never the gap.
 #[derive(Default)]
-pub struct ChoiceList<const FIRST: usize, const ROW: usize> {
+pub struct ChoiceList<const FIRST: usize, const ROW: usize, const GAP: usize = 0> {
     offset: usize,
     shift: f32,
     drawn: bool,
@@ -17,8 +19,9 @@ pub struct ChoiceList<const FIRST: usize, const ROW: usize> {
     bounds: Option<Area>,
 }
 
-impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
-    const HEIGHT: f32 = (ROW * PAGE) as f32;
+impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, ROW, GAP> {
+    const STRIDE: f32 = (ROW + GAP) as f32;
+    const HEIGHT: f32 = (ROW * PAGE + GAP * (PAGE - 1)) as f32;
 
     #[cfg(feature = "sdk-preferences")]
     pub fn offset(&self) -> usize {
@@ -42,6 +45,24 @@ impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
         self.offset = 0;
         self.shift = 0.;
         self.drawn = false;
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn return_to(&mut self, index: usize) {
+        self.reset();
+        self.offset = index / PAGE * PAGE;
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn position(&self, count: usize) -> String {
+        if self.offset.is_multiple_of(PAGE) && self.shift == 0. {
+            return format!("{} / {}", self.offset / PAGE + 1, count.div_ceil(PAGE));
+        }
+        // A gesture can straddle two numbered pages. Report the actual
+        // choice range, excluding fully clipped buttons and their gaps.
+        let first = self.offset + usize::from(!self.visible(0)) + 1;
+        let last = (self.offset + PAGE + usize::from(self.visible(PAGE))).min(count);
+        format!("{first}–{last} / {count}")
     }
 
     pub fn previous(&self) -> bool {
@@ -71,7 +92,7 @@ impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
         {
             return false;
         }
-        let stride = ROW as f32;
+        let stride = Self::STRIDE;
         let current = self.offset as f32 * stride + self.shift;
         // Explicit paging can show a short last page beyond the gesture limit.
         let limit = (count - PAGE) as f32 * stride;
@@ -88,9 +109,9 @@ impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
         if slot > PAGE {
             return false;
         }
-        // Targets are inset by one pixel on each side of the row.
-        let top = slot as f32 * ROW as f32 - self.shift;
-        top + ROW as f32 - 1. > 0. && top + 1. < Self::HEIGHT
+        let inset = if GAP == 0 { 1. } else { 0. };
+        let top = slot as f32 * Self::STRIDE - self.shift;
+        top + ROW as f32 - inset > 0. && top + inset < Self::HEIGHT
     }
 
     pub fn index(&self, id: usize) -> Option<usize> {
@@ -103,6 +124,14 @@ impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
         index
             .checked_sub(self.offset)
             .is_some_and(|slot| self.visible(slot))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn fully_visible(&self, index: usize) -> bool {
+        self.drawn
+            && index
+                .checked_sub(self.offset)
+                .is_some_and(|slot| slot < PAGE && (slot != 0 || self.shift == 0.))
     }
 
     // Both keyboard traversal and selection should leave the full label
@@ -163,22 +192,24 @@ impl<const FIRST: usize, const ROW: usize> ChoiceList<FIRST, ROW> {
         {
             self.bounds = None;
         }
-        let stride = ROW as f32;
-        let height =
-            (count.saturating_sub(self.offset) as f32 * stride - self.shift).min(Self::HEIGHT);
+        let stride = Self::STRIDE;
+        let height = (count.saturating_sub(self.offset) as f32 * stride - GAP as f32 - self.shift)
+            .min(Self::HEIGHT);
         if height <= 0. {
             return;
         }
         let card = Area(x, y, width, height);
-        f.card(card, false);
+        if GAP == 0 {
+            f.card(card, false);
+        }
         let draw = |f: &mut Frame, i: &mut Input, x: f32, y: f32| {
             let slots = PAGE + usize::from(self.shift > 0.);
             for (slot, index) in (self.offset..count).take(slots).enumerate() {
                 let top = y + slot as f32 * stride - self.shift;
-                let area = Area(x, top, width, stride);
+                let area = Area(x, top, width, ROW as f32);
                 let control = (!busy).then_some(FIRST + slot);
                 row(f, i, area, index, control);
-                if index + 1 < count && top + stride < y + height {
+                if GAP == 0 && index + 1 < count && top + stride < y + height {
                     f.rect(Area(x, top + stride - 1., width, 1.), 0., HAIR, None);
                 }
             }
