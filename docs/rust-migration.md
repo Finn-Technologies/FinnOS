@@ -2073,12 +2073,36 @@ Turkish F updates General on Back and F5 reads a different saved
 layout without rewriting either preference file.
 
 Use General → Language & Keyboard or `--page=language` with the integrated
-SDK preferences. Choose a row, filter by the translated name, English
-name or code, then confirm with Save. If a change of display language
-changes the filtered choices, Settings keeps the query and requires a
-new selection. Enter in the filter selects the first result. Escape cancels and
-F5 reloads the preferences. The keyboard sample uses the window's active
-keymap. Leaving the page clears the sample.
+SDK preferences. Filter by translated name, English name, code, native
+language name or keyboard sample. For example, 日本語 finds Japanese
+and QWERTZ finds German and Swiss layouts. Enter in the filter chooses
+the first result. Space on a focused row selects it. Confirm with Save.
+Changing the page or filter discards the selection and any held click
+on the old rows. Changing the display language keeps the query but
+requires a new choice if the results changed. Escape cancels and F5
+reloads the preferences. The typing sample uses the window's active
+keymap. Leaving the page clears it.
+
+The grouped rows use the native names and keyboard samples from
+`SettingsController`. On compact cards a long pair wraps above and
+below the row center so neither label overlaps the code. The saved
+choice keeps a text label alongside its dot. With all catalog entries
+available, the Rust filter returned the same ordered codes as the Qt
+6.8.2 controller for 18 queries, including Cyrillic, Arabic and Hebrew
+samples. In headless Sway, 12 searches that previously showed no matches
+found results on both x86_64 and emulated AArch64. The host supplied
+19 of the 22 UTF-8 locales. Its non-UTF-8 British English and Hindi
+locales and missing Saudi Arabic locale stayed out of the picker.
+For each of English, German and Turkish, 22 result rows from 17 searches
+matched the corresponding unfiltered rows on both architectures. The
+comparison used 360×480 windows and a dark appearance for Turkish.
+These checks cover the review client and host helpers. They do not
+establish font coverage or keyboard behavior on an installed desktop.
+
+To check row identity, hold the second layout (English UK), press Page
+Down, then release over Italian. The earlier client selected Italian
+and enabled Save. On both architectures the updated client left Save
+hidden until a fresh click. Escape preserved both preference files.
 
 The language list intersects the installed app's catalog with `locale -a`.
 Saving updates the user's LANG and LC_ALL together and keeps unrelated
@@ -2119,11 +2143,12 @@ at 10%. A second drag wrote the previewed 80% once. The display and
 lock indicators kept their original levels. A separate unit test
 checks that a slow lighting query leaves the layout picker usable.
 
-With the German UTF-8 locale and the Turkish F XKB variant available, run
+With the German UTF-8 locale, French layout and Turkish F XKB variant available, run
 `python3 tests/check-native-wayland.py rust/target/release build/language --language-editor`.
-The temporary home isolates edits. The check covers typing, switching
-to German, finding French by its German label and Turkish by its English
-label, save, cancel, conflict, refresh and readback of both files. The helpers
+The temporary home isolates edits. The check covers typing, switching to
+German using “Deutsch”, finding French by its German label, cancelling,
+saving French via “AZERTY”, finding Turkish by its English label,
+conflict, refresh and readback of both files. The helpers
 ran on the x86_64 host for both the native and emulated ARM64 clients.
 Readback matched on both. In a separate headless Sway check the two
 clients produced identical 360×480 dark captures of the overview,

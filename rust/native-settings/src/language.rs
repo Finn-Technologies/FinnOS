@@ -34,6 +34,7 @@ struct Picker {
     query: Search,
     offset: usize,
     selected: Option<Choice>,
+    drawn: bool,
 }
 
 impl Picker {
@@ -44,11 +45,12 @@ impl Picker {
             .unwrap_or_default()
             .iter()
             .copied()
-            .filter(|(code, name)| {
+            .filter(|item| {
                 term.is_empty()
-                    || normalized(code).contains(&term)
-                    || normalized(name).contains(&term)
-                    || normalized(self.labels.text(name)).contains(&term)
+                    || normalized(item.code).contains(&term)
+                    || normalized(item.name).contains(&term)
+                    || normalized(item.hint).contains(&term)
+                    || normalized(self.labels.text(item.name)).contains(&term)
             })
             .collect()
     }
@@ -56,7 +58,7 @@ impl Picker {
     fn choice(&self, snapshot: &Snapshot) -> Option<Choice> {
         let choice = self.selected?;
         let old = snapshot.code(self.field).ok()?;
-        if old.is_some_and(|code| self.field.matches(code, choice.0)) {
+        if old.is_some_and(|code| self.field.matches(code, choice.code)) {
             return None;
         }
         self.options(snapshot)
@@ -66,16 +68,25 @@ impl Picker {
             .find(|c| *c == choice)
     }
 
+    fn reset_rows(&mut self) {
+        self.offset = 0;
+        self.selected = None;
+        self.drawn = false;
+    }
+
     fn step(&mut self, forward: bool, snapshot: &Snapshot) {
         if forward {
             if self.offset + COUNT >= self.options(snapshot).len() {
                 return;
             }
             self.offset += COUNT;
-        } else {
+        } else if self.offset > 0 {
             self.offset = self.offset.saturating_sub(COUNT);
+        } else {
+            return;
         }
         self.selected = None;
+        self.drawn = false;
     }
 }
 
@@ -112,8 +123,7 @@ impl Page {
             if previous != picker.options(data) {
                 // A translated filter can expose an entirely different row
                 // at the same position. Require a fresh choice before Save.
-                picker.offset = 0;
-                picker.selected = None;
+                picker.reset_rows();
             }
         }
     }
@@ -206,8 +216,7 @@ impl Page {
                 }
                 CLEAR_FILTER => {
                     picker.query.clear();
-                    picker.offset = 0;
-                    picker.selected = None;
+                    picker.reset_rows();
                     input.focus = Action::Control(FILTER);
                 }
                 PREVIOUS | NEXT => picker.step(id == NEXT, data),
@@ -218,7 +227,10 @@ impl Page {
                         self.start(move || old.save(field, choice));
                     }
                 }
-                FILTER | FIRST.. => {
+                // Enter in the field may immediately follow the last
+                // typed character. Row clicks require the new results
+                // to have replaced the old hit targets first.
+                FILTER | FIRST.. if id == FILTER || picker.drawn => {
                     let index = if id == FILTER { 0 } else { id - FIRST };
                     if index < COUNT {
                         picker.selected = picker.options(data).get(picker.offset + index).copied();
@@ -244,6 +256,7 @@ impl Page {
                     query: Search::default(),
                     offset: 0,
                     selected: None,
+                    drawn: false,
                 });
                 input.focus = Action::Control(FILTER);
             }
@@ -257,8 +270,7 @@ impl Page {
         let old = picker.query.text().to_owned();
         edit(&mut picker.query);
         if picker.query.text() != old {
-            picker.offset = 0;
-            picker.selected = None;
+            picker.reset_rows();
             self.error = None;
         }
     }
@@ -315,6 +327,15 @@ impl Page {
                 _ if input.focus == Action::Control(FILTER) && edits_text(key) => {
                     self.edit_filter(|query| query.edit(key, input));
                 }
+                Key::Named(NamedKey::Space) if !input.shortcut => {
+                    if let Action::Control(id) = input.focus {
+                        if (FIRST..FIRST + COUNT).contains(&id) {
+                            self.activate(id, input);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
                 _ => return false,
             }
             return true;
@@ -336,7 +357,7 @@ impl Page {
         let w = width - SP_6;
         let blocked = busy || self.pending();
         if let Some(data) = self.current.as_ref() {
-            if let Some(picker) = self.picker.as_ref() {
+            if let Some(picker) = self.picker.as_mut() {
                 picker.paint(data, f, input, Area(x, 64., w, 327.), blocked);
             } else {
                 for (n, field) in FIELDS.into_iter().enumerate() {
@@ -474,8 +495,93 @@ fn row(f: &mut Frame, input: &mut Input, area: Area, id: Option<usize>, selected
 }
 
 impl Picker {
-    fn paint(
+    fn paint_choice(
         &self,
+        f: &mut Frame,
+        input: &mut Input,
+        Area(x, y, width, height): Area,
+        item: Choice,
+        old: Option<&str>,
+        id: Option<usize>,
+    ) {
+        let saved = old.is_some_and(|s| self.field.matches(s, item.code));
+        let selected = !saved && self.selected == Some(item);
+        let target = Area(x + 1., y + 1., width - 2., height - 2.);
+        let action = id.map(Action::Control);
+        if let Some(action) = action {
+            input.register(target, action);
+        }
+        let ring = action
+            .filter(|&a| input.focus == a)
+            .map(|_| f.theme.focus_ring());
+        let hover = action.and_then(|a| input.highlight(a));
+        let fill = if saved {
+            Some(TILE_ON)
+        } else if selected {
+            Some(WINDOW_SELECTION)
+        } else {
+            hover
+        };
+        if ring.is_some() || fill.is_some() {
+            f.rect(target, R_NAV, fill.unwrap_or(SURFACE_HOVER), ring);
+        }
+
+        let title = self.labels.text(item.name);
+        let center = y + height * 0.5;
+        let left = x + 14.;
+        let mut right = x + width - 14.;
+        let uppercase = (self.field == Field::Layout).then(|| item.code.to_ascii_uppercase());
+        if saved {
+            f.rect(
+                Area(right - 8., center - 4., 8., 8.),
+                R_PILL,
+                f.theme.focus_ring(),
+                None,
+            );
+            right -= 8. + SP_2;
+        }
+        let detail = if saved {
+            self.labels.text("Saved")
+        } else if selected {
+            self.labels.text("Selected")
+        } else {
+            uppercase.as_deref().unwrap_or(item.code)
+        };
+        if !detail.is_empty() {
+            let len = f.measure(detail, LABEL_SM).ceil();
+            right -= len;
+            f.label(detail, right, center, LABEL_SM, len, MUTE);
+            right -= SP_2;
+        }
+
+        // Match FinnOS's inline native name or keyboard sample. Wrap the
+        // hint on narrow cards instead of letting it run into the code.
+        let ink = if saved { ON } else { INK };
+        let available = right - left;
+        if item.hint.is_empty() || item.hint == title {
+            f.label(title, left, center, BODY, available, ink);
+            return;
+        }
+        let title_width = f.measure(title, BODY).ceil();
+        let hint_width = f.measure(item.hint, LABEL).ceil();
+        if title_width + SP_2 + hint_width <= available {
+            f.label(title, left, center, BODY, title_width, ink);
+            f.label(
+                item.hint,
+                left + title_width + SP_2,
+                center,
+                LABEL,
+                hint_width,
+                MUTE,
+            );
+        } else {
+            f.label(title, left, center - 7., BODY, available, ink);
+            f.label(item.hint, left, center + 8., LABEL, available, MUTE);
+        }
+    }
+
+    fn paint(
+        &mut self,
         data: &Snapshot,
         f: &mut Frame,
         input: &mut Input,
@@ -512,41 +618,33 @@ impl Picker {
                 WINDOW_CAPTION,
             );
         }
-        for (n, choice) in options.iter().skip(self.offset).take(COUNT).enumerate() {
-            let &(code, name) = choice;
-            let top = y + 68. + 39. * n as f32;
-            let current = old.is_some_and(|s| self.field.matches(s, code));
-            let chosen = self.selected == Some(*choice);
-            row(
+        if !self.drawn || blocked {
+            // Enter can focus Save before the first filtered frame. Keep
+            // that new focus, never the press on a previous selection.
+            let focus_save =
+                !blocked && input.focus == Action::Control(SAVE) && self.choice(data).is_some();
+            input.forget_buttons(|id| (FIRST..FIRST + COUNT).contains(&id) || id == SAVE);
+            if focus_save {
+                input.focus = Action::Control(SAVE);
+            }
+        }
+        self.drawn = !blocked;
+        let count = options.len().saturating_sub(self.offset).min(COUNT);
+        if count > 0 {
+            f.card(Area(x, y + 68., w, 40. * count as f32), false);
+        }
+        for (n, &choice) in options.iter().skip(self.offset).take(COUNT).enumerate() {
+            let top = y + 68. + 40. * n as f32;
+            if n > 0 {
+                f.rect(Area(x, top - 1., w, 1.), 0., HAIR, None);
+            }
+            self.paint_choice(
                 f,
                 input,
-                Area(x, top, w, 35.),
+                Area(x, top, w, 40.),
+                choice,
+                old,
                 (!blocked).then_some(FIRST + n),
-                chosen,
-            );
-            let detail = if current {
-                self.labels.text("Saved")
-            } else if chosen {
-                self.labels.text("Selected")
-            } else {
-                code
-            };
-            let len = f.measure(detail, LABEL).ceil();
-            f.label(
-                self.labels.text(name),
-                x + SP_3,
-                top + 17.,
-                BODY,
-                w - len - 36.,
-                WINDOW_INK,
-            );
-            f.label(
-                detail,
-                x + w - len - SP_3,
-                top + 17.,
-                LABEL,
-                len,
-                WINDOW_CAPTION,
             );
         }
         let hint = match self.field {
@@ -554,7 +652,7 @@ impl Picker {
             Field::Layout => "A new layout starts with its standard variant.",
             Field::Variant => "Save checks the variant against the chosen layout.",
         };
-        f.label(self.labels.text(hint), x, 300., LABEL, w, WINDOW_CAPTION);
+        f.label(self.labels.text(hint), x, 303., LABEL, w, WINDOW_CAPTION);
         if blocked {
             return;
         }
@@ -691,7 +789,11 @@ mod tests {
         page.activate(FILTER, &mut i);
         assert_eq!(i.focus, Action::Control(SAVE));
         assert_eq!(
-            page.picker.as_ref().unwrap().selected,
+            page.picker
+                .as_ref()
+                .unwrap()
+                .selected
+                .map(|c| (c.code, c.name)),
             Some(("tr", "Turkish"))
         );
         assert_eq!(
@@ -734,7 +836,11 @@ mod tests {
             page.paste(FILTER, term);
             page.activate(FILTER, &mut input);
             assert_eq!(
-                page.picker.as_ref().unwrap().selected,
+                page.picker
+                    .as_ref()
+                    .unwrap()
+                    .selected
+                    .map(|c| (c.code, c.name)),
                 Some(("tr", "Turkish"))
             );
         }
@@ -748,9 +854,106 @@ mod tests {
             Action::Control(SAVE)
         );
         assert_eq!(
-            page.picker.as_ref().unwrap().selected,
+            page.picker
+                .as_ref()
+                .unwrap()
+                .selected
+                .map(|c| (c.code, c.name)),
             Some(("tr", "Turkish"))
         );
+    }
+
+    #[test]
+    fn native_language_names_and_keyboard_samples_match_in_catalog_order() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        for (term, languages, layouts) in [
+            ("français", "fr_FR.UTF-8", ""),
+            ("日本語", "ja_JP.UTF-8", ""),
+            ("русский", "ru_RU.UTF-8", ""),
+            ("español", "es_ES.UTF-8", ""),
+            ("türkçe", "tr_TR.UTF-8", ""),
+            ("简体中文", "zh_CN.UTF-8", ""),
+            ("العربية", "ar_SA.UTF-8", "ar"),
+            ("हिन्दी", "hi_IN.UTF-8", ""),
+            ("polski", "pl_PL.UTF-8", ""),
+            ("qwertz", "", "de,ch"),
+            ("AZERTY", "", "fr"),
+            ("abnt2", "", "br"),
+            ("йцукен", "", "ru,ua"),
+            ("עברית", "", "il"),
+            ("jis", "", "jp"),
+            ("2-bulsik", "", "kr"),
+            ("qwerty", "", "us,gb,es,it,pt,nl,se,no,dk,fi,ca,pl,tr"),
+            ("zzmissing", "", ""),
+        ] {
+            for (field, expected) in [(OPEN, languages), (OPEN + 1, layouts)] {
+                page.activate(field, &mut input);
+                page.paste(FILTER, term);
+                let matches = page
+                    .picker
+                    .as_ref()
+                    .unwrap()
+                    .options(page.current.as_ref().unwrap());
+                let codes = matches.iter().map(|c| c.code).collect::<Vec<_>>().join(",");
+                assert_eq!(codes, expected, "{term}");
+                page.activate(CANCEL, &mut input);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_results_disarms_old_rows_but_enter_can_select_before_paint() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        let mut renderer = Renderer::new().unwrap();
+        let mut repaint = |page: &mut Page, input: &mut Input| {
+            let mut frame = renderer.frame(450, 600, 1.25, Theme::default()).unwrap();
+            input.chrome(&mut frame, 360.);
+            page.paint(&mut frame, input, 0., 360., false);
+        };
+        page.activate(OPEN + 1, &mut input);
+        repaint(&mut page, &mut input);
+        assert_eq!(input.hit(150., 152.), Action::Control(FIRST));
+        assert_eq!(input.hit(150., 172.), Action::None);
+        for change in [NEXT, PREVIOUS, FILTER, CLEAR_FILTER] {
+            input.pressed = Action::Control(FIRST);
+            input.hover = input.pressed;
+            input.focus = input.pressed;
+            if change == FILTER {
+                page.paste(FILTER, "AZERTY");
+            } else {
+                page.activate(change, &mut input);
+            }
+            page.activate(FIRST, &mut input);
+            assert!(page.picker.as_ref().unwrap().selected.is_none());
+            repaint(&mut page, &mut input);
+            assert_eq!(input.pressed, Action::None);
+            assert_eq!(input.hover, Action::None);
+            assert_ne!(input.focus, Action::Control(FIRST));
+        }
+
+        input.focus = Action::Control(FIRST + 2);
+        assert!(page.key(&Key::Named(NamedKey::Space), &mut input));
+        let selected = |p: &Page| p.picker.as_ref().unwrap().selected.map(|item| item.code);
+        assert_eq!(selected(&page), Some("de"));
+        assert_eq!(input.focus, Action::Control(SAVE));
+        repaint(&mut page, &mut input);
+        input.pressed = Action::Control(SAVE);
+        page.paste(FILTER, "azerty");
+        page.activate(FILTER, &mut input);
+        repaint(&mut page, &mut input);
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(input.focus, Action::Control(SAVE));
+        assert_eq!(input.hit(150., 192.), Action::None);
+        assert_eq!(selected(&page), Some("fr"));
+        assert!(!page.pending());
     }
 
     #[test]
@@ -770,7 +973,11 @@ mod tests {
         let picker = page.picker.as_ref().unwrap();
         assert_eq!(picker.offset, 0);
         assert_eq!(
-            picker.options(page.current.as_ref().unwrap()),
+            picker
+                .options(page.current.as_ref().unwrap())
+                .iter()
+                .map(|c| (c.code, c.name))
+                .collect::<Vec<_>>(),
             [("de", "German")]
         );
         assert!(!page.pending());

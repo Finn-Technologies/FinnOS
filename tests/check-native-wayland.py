@@ -1946,6 +1946,8 @@ def language_editor(client, desktop, env, root, dark, changed):
     installed = subprocess.check_output(["locale", "-a"], text=True, env=env)
     if "de_de.utf8" not in installed.lower().replace("utf-8", "utf8").splitlines():
         raise RuntimeError("Install the de_DE.UTF-8 locale on the review host")
+    subprocess.run(["xkbcli", "compile-keymap", "--layout", "fr"],
+                   env=env, timeout=10, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["xkbcli", "compile-keymap", "--layout", "tr", "--variant", "f"],
                    env=env, timeout=10, check=True, stdout=subprocess.DEVNULL)
     prefs = root / ".config/finn/settings"
@@ -2009,7 +2011,7 @@ def language_editor(client, desktop, env, root, dark, changed):
                               not ink(frame, (594, 429, 691, 445)))
         if not all(ink(typed, (254, y, 284, y + 20)) for y in (330, 608)):
             raise RuntimeError("Keyboard sample filtered the sidebar")
-        choose("language", 257, "ger")
+        choose("language", 257, "deutsch")  # Native name in an English session
         expected_locale = other + "LANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n"
         submit("language", locale, expected_locale)
         if prefs.read_text() != base:
@@ -2020,6 +2022,8 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.still("layout-cancelled", overview)
         if prefs.read_text() != base:
             raise RuntimeError("Cancelled keyboard edit was saved")
+        choose("layout-sample", 317, "azerty")
+        submit("layout-sample", prefs, keep + "kb_layout=fr\nkb_variant=\n")
         choose("layout-retry", 317, "turk")  # English lookup still works
         standard = keep + "kb_layout=tr\nkb_variant=\n"
         submit("layout", prefs, standard)

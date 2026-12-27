@@ -4,69 +4,80 @@ use crate::i18n::Language;
 use crate::probe::run;
 use finn_native::preferences::language::{Keyboard, Locale};
 
-pub type Choice = (&'static str, &'static str);
+/// The hint is the native language name or keyboard sample in
+/// SettingsController. Keep its original spelling across UI languages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub hint: &'static str,
+}
+
+const fn choice(code: &'static str, name: &'static str, hint: &'static str) -> Choice {
+    Choice { code, name, hint }
+}
 
 const LANGUAGES: &[Choice] = &[
-    ("en_US.UTF-8", "English (United States)"),
-    ("en_GB.UTF-8", "English (United Kingdom)"),
-    ("es_ES.UTF-8", "Spanish"),
-    ("fr_FR.UTF-8", "French"),
-    ("de_DE.UTF-8", "German"),
-    ("it_IT.UTF-8", "Italian"),
-    ("pt_BR.UTF-8", "Portuguese (Brazil)"),
-    ("pt_PT.UTF-8", "Portuguese (Portugal)"),
-    ("nl_NL.UTF-8", "Dutch"),
-    ("sv_SE.UTF-8", "Swedish"),
-    ("nb_NO.UTF-8", "Norwegian"),
-    ("da_DK.UTF-8", "Danish"),
-    ("fi_FI.UTF-8", "Finnish"),
-    ("pl_PL.UTF-8", "Polish"),
-    ("tr_TR.UTF-8", "Turkish"),
-    ("ru_RU.UTF-8", "Russian"),
-    ("uk_UA.UTF-8", "Ukrainian"),
-    ("ar_SA.UTF-8", "Arabic"),
-    ("hi_IN.UTF-8", "Hindi"),
-    ("ja_JP.UTF-8", "Japanese"),
-    ("ko_KR.UTF-8", "Korean"),
-    ("zh_CN.UTF-8", "Chinese (Simplified)"),
+    choice("en_US.UTF-8", "English (United States)", "English (US)"),
+    choice("en_GB.UTF-8", "English (United Kingdom)", "English (UK)"),
+    choice("es_ES.UTF-8", "Spanish", "Español"),
+    choice("fr_FR.UTF-8", "French", "Français"),
+    choice("de_DE.UTF-8", "German", "Deutsch"),
+    choice("it_IT.UTF-8", "Italian", "Italiano"),
+    choice("pt_BR.UTF-8", "Portuguese (Brazil)", "Português (Brasil)"),
+    choice("pt_PT.UTF-8", "Portuguese (Portugal)", "Português"),
+    choice("nl_NL.UTF-8", "Dutch", "Nederlands"),
+    choice("sv_SE.UTF-8", "Swedish", "Svenska"),
+    choice("nb_NO.UTF-8", "Norwegian", "Norsk"),
+    choice("da_DK.UTF-8", "Danish", "Dansk"),
+    choice("fi_FI.UTF-8", "Finnish", "Suomi"),
+    choice("pl_PL.UTF-8", "Polish", "Polski"),
+    choice("tr_TR.UTF-8", "Turkish", "Türkçe"),
+    choice("ru_RU.UTF-8", "Russian", "Русский"),
+    choice("uk_UA.UTF-8", "Ukrainian", "Українська"),
+    choice("ar_SA.UTF-8", "Arabic", "العربية"),
+    choice("hi_IN.UTF-8", "Hindi", "हिन्दी"),
+    choice("ja_JP.UTF-8", "Japanese", "日本語"),
+    choice("ko_KR.UTF-8", "Korean", "한국어"),
+    choice("zh_CN.UTF-8", "Chinese (Simplified)", "简体中文"),
 ];
 
 const LAYOUTS: &[Choice] = &[
-    ("us", "English (US)"),
-    ("gb", "English (UK)"),
-    ("de", "German"),
-    ("fr", "French"),
-    ("es", "Spanish"),
-    ("it", "Italian"),
-    ("pt", "Portuguese"),
-    ("br", "Portuguese (Brazil)"),
-    ("nl", "Dutch"),
-    ("se", "Swedish"),
-    ("no", "Norwegian"),
-    ("dk", "Danish"),
-    ("fi", "Finnish"),
-    ("ch", "Swiss"),
-    ("ca", "Canadian"),
-    ("pl", "Polish"),
-    ("tr", "Turkish"),
-    ("ru", "Russian"),
-    ("ua", "Ukrainian"),
-    ("gr", "Greek"),
-    ("ar", "Arabic"),
-    ("il", "Hebrew"),
-    ("in", "Indian"),
-    ("jp", "Japanese"),
-    ("kr", "Korean"),
+    choice("us", "English (US)", "QWERTY"),
+    choice("gb", "English (UK)", "QWERTY (£)"),
+    choice("de", "German", "QWERTZ"),
+    choice("fr", "French", "AZERTY"),
+    choice("es", "Spanish", "QWERTY (Ñ)"),
+    choice("it", "Italian", "QWERTY"),
+    choice("pt", "Portuguese", "QWERTY"),
+    choice("br", "Portuguese (Brazil)", "ABNT2"),
+    choice("nl", "Dutch", "QWERTY"),
+    choice("se", "Swedish", "QWERTY (ÅÄÖ)"),
+    choice("no", "Norwegian", "QWERTY (ÆØÅ)"),
+    choice("dk", "Danish", "QWERTY (ÆØÅ)"),
+    choice("fi", "Finnish", "QWERTY (ÄÖ)"),
+    choice("ch", "Swiss", "QWERTZ"),
+    choice("ca", "Canadian", "QWERTY"),
+    choice("pl", "Polish", "QWERTY"),
+    choice("tr", "Turkish", "QWERTY"),
+    choice("ru", "Russian", "ЙЦУКЕН"),
+    choice("ua", "Ukrainian", "ЙЦУКЕН"),
+    choice("gr", "Greek", "Ελληνικά"),
+    choice("ar", "Arabic", "العربية"),
+    choice("il", "Hebrew", "עברית"),
+    choice("in", "Indian", "InScript"),
+    choice("jp", "Japanese", "JIS"),
+    choice("kr", "Korean", "2-Bulsik"),
 ];
 
 const VARIANTS: &[Choice] = &[
-    ("", "Standard"),
-    ("intl", "International (dead keys)"),
-    ("dvorak", "Dvorak"),
-    ("colemak", "Colemak"),
-    ("nodeadkeys", "No dead keys"),
-    ("mac", "Macintosh"),
-    ("f", "Turkish F"),
+    choice("", "Standard", ""),
+    choice("intl", "International (dead keys)", ""),
+    choice("dvorak", "Dvorak", ""),
+    choice("colemak", "Colemak", ""),
+    choice("nodeadkeys", "No dead keys", ""),
+    choice("mac", "Macintosh", ""),
+    choice("f", "Turkish F", ""),
 ];
 
 /// Describe the saved pair without probing the seat or starting XKB helpers.
@@ -86,10 +97,10 @@ pub(crate) fn keyboard_summary(layout: Option<&str>, variant: &str, labels: Lang
     }
     let base = LAYOUTS
         .iter()
-        .find(|(c, _)| c.eq_ignore_ascii_case(layout))
+        .find(|item| item.code.eq_ignore_ascii_case(layout))
         .map_or_else(
             || layout.to_ascii_uppercase(),
-            |&(_, name)| labels.text(name).into(),
+            |item| labels.text(item.name).into(),
         );
     if variant.is_empty() {
         return base;
@@ -98,11 +109,11 @@ pub(crate) fn keyboard_summary(layout: Option<&str>, variant: &str, labels: Lang
         if layout.eq_ignore_ascii_case("tr") {
             return labels.text("Turkish F").into();
         }
-    } else if let Some(&(_, name)) = VARIANTS
+    } else if let Some(item) = VARIANTS
         .iter()
-        .find(|(c, _)| c.eq_ignore_ascii_case(variant))
+        .find(|item| item.code.eq_ignore_ascii_case(variant))
     {
-        return format!("{base} — {}", labels.text(name));
+        return format!("{base} — {}", labels.text(item.name));
     }
     format!("{base} ({variant})")
 }
@@ -150,9 +161,9 @@ fn installed_locales(list: &str) -> Vec<Choice> {
     LANGUAGES
         .iter()
         .copied()
-        .filter(|&(code, _)| {
+        .filter(|item| {
             list.lines()
-                .any(|s| Field::Language.matches(code, s.trim()))
+                .any(|s| Field::Language.matches(item.code, s.trim()))
         })
         .collect()
 }
@@ -181,7 +192,7 @@ fn check_keymap(layout: &str, variant: &str) -> Result<(), &'static str> {
 // A variant name accepted for one layout can fail for another. Only
 // probe known layouts and retain combinations this host can compile.
 fn variants(layout: &str, mut available: impl FnMut(&str, &str) -> bool) -> Vec<Choice> {
-    if !LAYOUTS.iter().any(|&(c, _)| c == layout) || !available(layout, "") {
+    if !LAYOUTS.iter().any(|item| item.code == layout) || !available(layout, "") {
         return Vec::new();
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -189,7 +200,8 @@ fn variants(layout: &str, mut available: impl FnMut(&str, &str) -> bool) -> Vec<
         .iter()
         .copied()
         .take_while(|_| std::time::Instant::now() < deadline)
-        .filter(|&(code, _)| {
+        .filter(|item| {
+            let code = item.code;
             code.is_empty() || ((code != "f" || layout == "tr") && available(layout, code))
         })
         .collect()
@@ -242,8 +254,8 @@ impl Snapshot {
             Ok(Some(code)) => field
                 .all()
                 .iter()
-                .find(|(c, _)| field.matches(c, code))
-                .map(|&(_, name)| labels.text(name))
+                .find(|item| field.matches(item.code, code))
+                .map(|item| labels.text(item.name))
                 .unwrap_or(code)
                 .chars()
                 .filter(|c| !c.is_control())
@@ -265,7 +277,7 @@ impl Snapshot {
             return Ok(LAYOUTS);
         }
         let layout = self.code(Field::Layout)?.ok_or("Choose a layout first")?;
-        if !LAYOUTS.iter().any(|&(c, _)| c == layout) {
+        if !LAYOUTS.iter().any(|item| item.code == layout) {
             return Err("Use full Settings for this layout");
         }
         if self.variants.is_empty() {
@@ -278,7 +290,7 @@ impl Snapshot {
         if !self.options(field)?.contains(&choice) {
             return Err("Choice unavailable".into());
         }
-        let code = choice.0;
+        let code = choice.code;
         let mut next = self.clone();
         match field {
             Field::Language => {
@@ -329,10 +341,12 @@ mod tests {
     fn incompatible_keymaps_are_not_offered() {
         let tr = variants("tr", |_, v| matches!(v, "" | "intl" | "f"));
         assert_eq!(
-            tr.iter().map(|c| c.0).collect::<Vec<_>>(),
+            tr.iter().map(|c| c.code).collect::<Vec<_>>(),
             ["", "intl", "f"]
         );
-        assert!(!variants("de", |_, _| true).iter().any(|&(c, _)| c == "f"));
+        assert!(!variants("de", |_, _| true)
+            .iter()
+            .any(|item| item.code == "f"));
         assert!(variants("us", |_, _| false).is_empty());
         assert!(variants("unknown", |_, _| panic!("custom layout probed")).is_empty());
     }
@@ -344,7 +358,10 @@ mod tests {
         );
         assert_eq!(
             entries,
-            [("de_DE.UTF-8", "German"), ("tr_TR.UTF-8", "Turkish")]
+            [
+                choice("de_DE.UTF-8", "German", "Deutsch"),
+                choice("tr_TR.UTF-8", "Turkish", "Türkçe")
+            ]
         );
         assert!(installed_locales("C.UTF-8\nes_ES.iso88591").is_empty());
     }
@@ -392,7 +409,9 @@ mod tests {
             data.label(Field::Language, Language::English),
             "No preference set"
         );
-        assert!(data.save(Field::Layout, ("arbitrary", "Unknown")).is_err());
+        assert!(data
+            .save(Field::Layout, choice("arbitrary", "Unknown", ""))
+            .is_err());
         assert!(fixture(false).options(Field::Layout).is_err());
         assert!(fixture(false).options(Field::Language).is_err());
     }
