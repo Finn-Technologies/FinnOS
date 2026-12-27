@@ -89,8 +89,10 @@ compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
 click in `gallery-selected.png` should enable Import.
 The test keeps the detail page fixed while scrolling the sidebar
 and checks Home and End on a focused row. A 24-pixel touchpad
-step must move the sidebar content by exactly that distance. The opposite
-step should restore the original rows. The test also exercises pointer
+step must move the Wi-Fi list or sidebar under the pointer by exactly
+that distance. The opposite step should restore the original rows.
+Compare `wifi-first.png`, `wifi-finger.png` and `wifi-finger-back.png`.
+The test also exercises pointer
 speed preview, cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing
 in the Settings search field using a separate clipboard reader.

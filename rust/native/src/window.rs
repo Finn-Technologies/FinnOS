@@ -357,6 +357,38 @@ impl Input {
     pub fn register(&mut self, area: Area, action: Action) {
         self.targets.push((area, action))
     }
+
+    /// Paint buttons and switches in local coordinates. Clip their hit
+    /// targets to the same viewport and omit fully hidden ones from Tab.
+    /// Text fields and sliders track extra geometry and must stay outside.
+    pub fn button_viewport(
+        &mut self,
+        f: &mut Frame,
+        area: Area,
+        paint: impl FnOnce(&mut Frame, &mut Self),
+    ) -> bool {
+        let first = self.targets.len();
+        if !f.viewport(area, |layer| paint(layer, self)) {
+            return false;
+        }
+        let Area(left, top, w, h) = area;
+        let width = w.min(f.pixels.width() as f32 / f.scale - left);
+        let height = h.min(f.pixels.height() as f32 / f.scale - top);
+        let mut end = first;
+        for index in first..self.targets.len() {
+            let (Area(x, y, w, h), action) = self.targets[index];
+            let right = (x + w).min(width);
+            let bottom = (y + h).min(height);
+            let (x, y) = (x.max(0.), y.max(0.));
+            if x < right && y < bottom {
+                self.targets[end] = (Area(left + x, top + y, right - x, bottom - y), action);
+                end += 1;
+            }
+        }
+        self.targets.truncate(end);
+        true
+    }
+
     fn pointer_target(&self, at: (f32, f32), fit: f32) -> (Action, Option<ResizeDirection>) {
         let (x, y) = content_point(at, fit);
         let target = self.hit(x, y);
@@ -1692,6 +1724,46 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_viewport_clips_pointer_and_keyboard_targets_in_paint_order() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [0.75, 1., 1.25, 2.] {
+            let mut f = renderer
+                .frame(
+                    (160. * scale) as u32,
+                    (120. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let mut input = Input::default();
+            input.register(Area(0., 0., 160., 120.), Action::Control(1));
+            assert!(
+                input.button_viewport(&mut f, Area(20., 40., 120., 60.), |f, i| {
+                    i.button(f, Area(-5., -19., 60., 30.), 2, "Up", false);
+                    i.button(f, Area(0., -30., 70., 30.), 3, "Hidden", false);
+                    i.switch(f, Area(10., 40., 120., 32.), 4, "", true, true);
+                    i.button(f, Area(2., 60., 90., 30.), 5, "Below", false);
+                })
+            );
+            assert_eq!(input.hit(19., 40.), Action::Control(1));
+            assert_eq!(input.hit(20., 40.), Action::Control(2));
+            assert_eq!(input.hit(20., 51.), Action::Control(1));
+            assert_eq!(input.hit(139., 99.), Action::Control(4));
+            assert_eq!(input.hit(140., 99.), Action::Control(1));
+            assert_eq!(input.hit(139., 100.), Action::Control(1));
+            assert!(!input.button_viewport(
+                &mut f,
+                Area(0., 121., 20., 20.),
+                |_, _| unreachable!()
+            ));
+            for expected in [1, 2, 4, 1] {
+                input.traverse(false);
+                assert_eq!(input.focus, Action::Control(expected));
+            }
+        }
+    }
 
     #[test]
     fn output_reports_preserve_fractional_rates_and_reject_missing_modes() {

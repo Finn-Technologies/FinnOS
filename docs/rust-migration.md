@@ -865,6 +865,29 @@ together, and fresh clicks on both adapters. The Sway seat test holds
 Scan across Page Up and compares the restored page and command log.
 Neither exercise needs a real network.
 
+In the integrated client, use a touchpad over the Wi-Fi or Bluetooth
+list to move by the reported distance. The sidebar, heading and footer
+stay in place. A continuous gesture stops at the last full set of rows.
+Page Up, Page Down, the wheel and the footer buttons still move to page
+boundaries. From a short last page, an upward gesture moves smoothly
+back through the preceding rows.
+
+At 800×500 on a private Sway seat, three quick 24-pixel finger events
+moved the Linux Qt 6.8.2 Wi-Fi list 24 pixels on both x86_64 and
+emulated AArch64. The earlier native list stayed still. The native
+seat test checks the displacement from one 24-pixel event and compares
+the entire list after reversing it. This checks logical movement,
+without assuming identical gesture filtering between toolkits.
+
+Only the visible part of an edge button accepts a click. Tab brings
+its full row into view so the address can be checked before pressing
+Enter. At 360×480, a partially revealed Connect button previously
+showed only part of its caption and hid the address. To check this,
+use the Bluetooth fixture with four identically named paired devices,
+scroll 96 pixels and Tab to the last button. Confirm that the last
+address is readable and that only that address reaches the recorder.
+Real devices, momentum and installed input scaling still need checks.
+
 With `nmcli` 1.52.1 on both architectures and a simulated service on a private
 bus, `wifi list --rescan yes` returned cached rows and exit status zero
 even after a rejected request. The separate `wifi rescan` command
@@ -2739,12 +2762,13 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   highlight. A stationary caret can otherwise match several successive
   frames before the selection appears. The exact strings still come
   from `wl-paste`.
-- [x] Outside the Settings sidebar, vertical wheel steps and accumulated
-  touchpad movement use the native clients' existing Page Up and Page
-  Down actions. The SDK ignores
+- [x] The Settings sidebar and the main Wi-Fi and Bluetooth lists
+  handle touchpad distances directly. Other paged views use the
+  native clients' existing Page Up and Page Down actions for vertical
+  wheel steps and accumulated touchpad movement. The SDK ignores
   modified, horizontal and title-bar scrolling. A reversal, interruption
-  or pause clears partial movement. This is paging. Continuous scrolling
-  on long pages and physical input-device checks are still open.
+  or pause clears partial movement. Continuous scrolling in the remaining
+  paged views and physical input-device checks are still open.
   Pass the native Settings executable as a third argument to
   `tests/check-native-calculator.sh` to include Wi-Fi fixture pages.
   A C11 helper keeps Sway's virtual pointer active and sends wheel and

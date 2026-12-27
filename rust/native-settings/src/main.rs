@@ -1465,7 +1465,15 @@ impl Client for Settings {
     }
     #[cfg(feature = "sdk-preferences")]
     fn scroll_pixels(&mut self, at: (f32, f32), distance: f32, i: &mut Input) -> bool {
-        self.pending.is_none() && self.sidebar.scroll_by(at, distance, &mut i.focus)
+        if self.pending.is_some() {
+            return false;
+        }
+        self.sidebar.scroll_by(at, distance, &mut i.focus)
+            || (!self.menu
+                && self.form.is_none()
+                && self.network.is_none()
+                && matches!(self.page, WIFI | BLUETOOTH)
+                && self.list().is_some_and(|list| list.scroll_by(at, distance)))
     }
     #[cfg(feature = "sdk-preferences")]
     fn scroll_page(&mut self, at: (f32, f32), page: NamedKey, i: &mut Input) {

@@ -461,12 +461,41 @@ PY
         sleep .1
     done
     grep -q -- '--rescan no' "$runtime/fixtures/calls"
-    # Sway centers the 800×500 Settings window at (240,166).
-    swaymsg -q seat seat0 cursor set 700 330
+    # Sway centers the 800×500 Settings window at (240,166). Keep
+    # the cursor in the list but below the displacement sample.
+    swaymsg -q seat seat0 cursor set 700 459
     region="502,230 526x236"
     wtype -s 1400 -k Page_Up -s 350
     grim -g "$region" "$dest/wifi-first.png"
     grim -g "502,230 526x54" "$dest/wifi-radio.png"
+    # A single finger frame is below the paging threshold. Compare the
+    # interior pixels, excluding clipped edges and the sidebar indicator.
+    check_finger_step() {
+        local pane=$1
+        echo finger-down >&"${POINTER[1]}"
+        wait_region "$pane-finger" "$pane-first" different
+        python3 -B - "$dest" "$pane" <<'PY'
+from pathlib import Path
+import sys
+from PIL import Image
+
+folder, pane = Path(sys.argv[1]), sys.argv[2]
+before = Image.open(folder / f"{pane}-first.png").convert("RGB")
+after = Image.open(folder / f"{pane}-finger.png").convert("RGB")
+# Rounded card corners can differ by one color level after clipping.
+left = 10 if pane == "wifi" else 0
+right, bottom = before.width - 10, before.height - 40
+rows = after.crop((left, 20, right, bottom)).tobytes()
+if (rows != before.crop((left, 44, right, bottom + 24)).tobytes()
+        or rows == before.crop((left, 20, right, bottom)).tobytes()):
+    raise SystemExit(f"{pane} did not move by the 24-pixel finger delta")
+PY
+        echo finger-up >&"${POINTER[1]}"
+        wait_region "$pane-finger-back" "$pane-first" same
+    }
+    if grep -qx mouse <<<"$pages"; then
+        check_finger_step wifi
+    fi
     wtype -k Page_Down
     wait_region wifi-second wifi-first different
     echo up >&"${POINTER[1]}"
@@ -483,7 +512,7 @@ PY
     region="502,230 526x54"
     wait_region wifi-held wifi-radio same
     swaymsg -q seat seat0 cursor release button1
-    swaymsg -q seat seat0 cursor set 700 330
+    swaymsg -q seat seat0 cursor set 700 459
     region="502,230 526x236"
     wait_region wifi-released wifi-first same
     wtype -k Page_Down
@@ -507,26 +536,7 @@ PY
         wait_region sidebar-top-detail sidebar-detail same
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
-        # A single 24-pixel finger frame used to stay below the page
-        # threshold. Compare interior rows, excluding the clipped edges
-        # and the independent position indicator on the right.
-        echo finger-down >&"${POINTER[1]}"
-        wait_region sidebar-finger sidebar-first different
-        python3 -B - "$dest" <<'PY'
-from pathlib import Path
-import sys
-from PIL import Image
-
-folder = Path(sys.argv[1])
-before = Image.open(folder / "sidebar-first.png").convert("RGB")
-after = Image.open(folder / "sidebar-finger.png").convert("RGB")
-rows = after.crop((0, 20, 226, 320)).tobytes()
-if (rows != before.crop((0, 44, 226, 344)).tobytes()
-        or rows == before.crop((0, 20, 226, 320)).tobytes()):
-    raise SystemExit("Sidebar did not move by the 24-pixel finger delta")
-PY
-        echo finger-up >&"${POINTER[1]}"
-        wait_region sidebar-finger-back sidebar-first same
+        check_finger_step sidebar
         echo down >&"${POINTER[1]}"
         wait_region sidebar-next sidebar-first different
         echo finger >&"${POINTER[1]}"

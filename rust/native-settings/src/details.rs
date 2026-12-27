@@ -18,11 +18,16 @@ pub const MORE: usize = 33;
 const TURN_ON: usize = 36;
 const TURN_OFF: usize = 37;
 const PAGE: usize = 4;
+const STRIDE: f32 = 60.;
+const ROW_HEIGHT: f32 = 54.;
+const LIST_HEIGHT: f32 = STRIDE * (PAGE - 1) as f32 + ROW_HEIGHT;
+// A continuous viewport can show parts of two edge rows at once.
+const SLOTS: usize = PAGE + 1;
 const CONNECT: usize = 300;
-const DISCONNECT: usize = CONNECT + PAGE;
-const END_DEVICE: usize = DISCONNECT + PAGE;
+const DISCONNECT: usize = CONNECT + SLOTS;
+const END_DEVICE: usize = DISCONNECT + SLOTS;
 const SCAN: usize = 370;
-const END_SCAN: usize = SCAN + PAGE;
+const END_SCAN: usize = SCAN + SLOTS;
 const BLUETOOTH_SCAN: usize = END_SCAN;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
@@ -172,6 +177,9 @@ pub struct List {
     restore_device: Option<String>,
     restore_refresh: bool,
     offset: usize,
+    shift: f32,
+    #[cfg(feature = "sdk-preferences")]
+    scroll_bounds: Option<Area>,
     painted_offset: Option<usize>,
 }
 
@@ -266,12 +274,74 @@ impl List {
             restore_device: None,
             restore_refresh: false,
             offset: 0,
+            shift: 0.,
+            #[cfg(feature = "sdk-preferences")]
+            scroll_bounds: None,
             painted_offset: None,
         }
     }
 
     pub fn stale_action(&self, id: usize) -> bool {
-        self.painted_offset != Some(self.offset) && row_slot(id)
+        self.painted_offset != Some(self.offset)
+            && (row_slot(id) || matches!(id, TURN_ON | TURN_OFF))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        if !distance.is_finite() || !self.scroll_bounds.is_some_and(|a| a.contains(at.0, at.1)) {
+            return false;
+        }
+        let Some(Ok(rows)) = &self.data else {
+            return false;
+        };
+        let current = self.offset as f32 * STRIDE + self.shift;
+        // Page Down can land on a short final page. Allow a continuous
+        // return from there without jumping backward on downward input.
+        let limit = rows.len().saturating_sub(PAGE) as f32 * STRIDE;
+        let next = (current + distance).clamp(0., limit.max(current));
+        if next != current {
+            self.offset = (next / STRIDE).floor() as usize;
+            self.shift = next % STRIDE;
+            self.painted_offset = None;
+        }
+        true
+    }
+
+    fn device_row(&self, slot: usize) -> Option<&Row> {
+        let top = slot as f32 * STRIDE - self.shift;
+        // Only the part of the 34px button inside the list can act.
+        if top + 44. <= 0. || top + 10. >= LIST_HEIGHT {
+            return None;
+        }
+        self.data.as_ref()?.as_ref().ok()?.get(self.offset + slot)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    fn reveal_radio_focus(&mut self, input: &mut Input) {
+        if self.shift == 0. || input.pressed != Action::None {
+            return;
+        }
+        let Action::Control(id) = input.focus else {
+            return;
+        };
+        // Tab can reach a sliver of a button before the device name or
+        // address is visible. Show the full row before accepting Enter.
+        if matches!(id, TURN_ON | TURN_OFF | SCAN | CONNECT | DISCONNECT) {
+            self.shift = 0.;
+        } else if [SCAN, CONNECT, DISCONNECT]
+            .iter()
+            .any(|base| id == base + PAGE)
+        {
+            // The last device moves up one slot, keeping its action.
+            self.offset += 1;
+            self.shift = 0.;
+            input.focus = Action::Control(id - 1);
+        } else {
+            return;
+        }
+        if matches!(input.hover, Action::Control(control) if is_radio_target(control)) {
+            input.hover = Action::None;
+        }
     }
 
     pub fn key(&mut self, key: NamedKey) {
@@ -292,8 +362,7 @@ impl List {
         if !is_connection_target(id) {
             return None;
         }
-        let index = self.offset + (id - CONNECT) % PAGE;
-        let row = self.data.as_ref()?.as_ref().ok()?.get(index)?;
+        let row = self.device_row((id - CONNECT) % SLOTS)?;
         let (_, connected) = row.detail.connection(None)?;
         (connected == (id >= DISCONNECT)).then_some(&row.detail)
     }
@@ -324,9 +393,13 @@ impl List {
         };
         self.restore_refresh = false;
         self.offset = 0;
+        self.shift = 0.;
         #[cfg(feature = "sdk-preferences")]
-        if let Some(directory) = &mut self.directory {
-            directory.invalidate();
+        {
+            self.scroll_bounds = None;
+            if let Some(directory) = &mut self.directory {
+                directory.invalidate();
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         self.items.clear();
@@ -529,9 +602,18 @@ impl List {
         }
         match id {
             REFRESH => self.refresh(),
-            PREVIOUS => self.offset = self.offset.saturating_sub(self.page_size()),
-            NEXT if self.has_next() => self.offset += self.page_size(),
-            TURN_ON | TURN_OFF if self.offset == 0 => {
+            PREVIOUS => {
+                let size = self.page_size();
+                let row = self.offset.saturating_sub(usize::from(self.shift == 0.));
+                self.offset = row / size * size;
+                self.shift = 0.;
+            }
+            NEXT if self.has_next() => {
+                let size = self.page_size();
+                self.offset += size - self.offset % size;
+                self.shift = 0.;
+            }
+            TURN_ON | TURN_OFF if self.offset == 0 && self.shift < 47. => {
                 if let Some(power) = &self.power {
                     if power.on == (id == TURN_OFF) {
                         self.start(Some(Request::Power(power.clone())));
@@ -544,8 +626,7 @@ impl List {
                 }
             }
             _ if (SCAN..END_SCAN).contains(&id) => {
-                let Some(Ok(rows)) = &self.data else { return };
-                let Some(row) = rows.get(self.offset + (id - SCAN)) else {
+                let Some(row) = self.device_row(id - SCAN) else {
                     return;
                 };
                 if let (Some((device, SCAN, _)), Some(power)) =
@@ -555,9 +636,8 @@ impl List {
                 }
             }
             _ if (CONNECT..END_DEVICE).contains(&id) => {
-                let index = self.offset + (id - CONNECT) % PAGE;
-                let Some(Ok(rows)) = &self.data else { return };
-                let Some(Cell::Bluetooth(peer)) = rows.get(index).map(|row| &row.detail) else {
+                let row = self.device_row((id - CONNECT) % SLOTS);
+                let Some(Cell::Bluetooth(peer)) = row.map(|row| &row.detail) else {
                     return;
                 };
                 if let Some(power) = &self.power {
@@ -625,6 +705,10 @@ impl List {
                 *action = Action::None;
             }
         }
+        #[cfg(feature = "sdk-preferences")]
+        if !busy && self.pending.is_none() {
+            self.reveal_radio_focus(i);
+        }
         self.painted_offset = (!busy && self.pending.is_none()).then_some(self.offset);
         let x = left + SP_3;
         let w = width - 2. * SP_3;
@@ -632,6 +716,14 @@ impl List {
             .summary
             .as_ref()
             .map_or(64., |summary| paint_summary(f, summary, x, w, labels));
+        #[cfg(feature = "sdk-preferences")]
+        {
+            self.scroll_bounds = (!busy
+                && self.pending.is_none()
+                && matches!(self.source.read, Reader::Radio(_))
+                && matches!(&self.data, Some(Ok(rows)) if rows.len() > PAGE))
+            .then_some(Area(left, top, width, LIST_HEIGHT));
+        }
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",
             None if self.restore_scan => "Scanning for Bluetooth devices…",
@@ -664,150 +756,171 @@ impl List {
                 ""
             }
             Some(Ok(rows)) => {
-                for (n, row) in rows
-                    .iter()
-                    .skip(self.offset)
-                    .take(self.page_size())
-                    .enumerate()
-                {
-                    let y = top + 60. * n as f32;
-                    let area = Area(x, y, w, 54.);
-                    f.card(area, false);
-                    #[cfg(feature = "sdk-preferences")]
-                    if let Cell::Interface(device) = &row.detail {
-                        let id = FIRST_ITEM + n;
-                        if !busy
-                            && i.focus == Action::None
-                            && self
-                                .restore_device
-                                .as_ref()
-                                .is_some_and(|key| *key == device.key())
-                        {
-                            i.focus = Action::Control(id);
-                        }
-                        i.switch(f, area, id, "", device.managed, !busy);
-                        draw(f, &row.visible(labels), Area(x, y, w - 62., 54.));
-                        continue;
-                    }
-                    if matches!(self.source.read, Reader::Radio(Kind::Wifi))
-                        && row.state == Cell::Label("Connected")
-                    {
-                        crate::wifi::paint_connected(f, &row.visible(labels), area);
-                        continue;
-                    }
-                    if !busy {
+                let count = self.page_size() + usize::from(self.shift > 0.);
+                for (n, row) in rows.iter().skip(self.offset).take(count).enumerate() {
+                    let y = top + STRIDE * n as f32 - self.shift;
+                    let paint = |f: &mut Frame, i: &mut Input, area: Area| {
+                        let Area(x, y, w, _) = area;
+                        f.card(area, false);
                         #[cfg(feature = "sdk-preferences")]
-                        if let Cell::Button(_, id, caption) = row.title {
-                            let mut cell = row.visible(labels);
-                            let width = w - 100.;
-                            // Keep the source of an address visible on
-                            // narrow screens with long translated labels.
-                            if f.measure(&cell.title, BODY) + f.measure(&cell.state, LABEL)
-                                > width - 30.
-                                && !cell.state.is_empty()
-                            {
-                                let second = format!("{}  ·  {}", cell.detail, cell.state);
-                                if f.measure(&second, LABEL) <= width - 20. {
-                                    cell.detail = second.into();
-                                    cell.state = "".into();
-                                }
-                            }
-                            draw(f, &cell, Area(x, y, width, 54.));
-                            i.button(
-                                f,
-                                Area(x + w - 100., y + 10., 90., 34.),
-                                id,
-                                labels.text(caption),
-                                false,
-                            );
-                            continue;
-                        }
-                        if let Some((key, start, caption)) = self.device_action(row) {
-                            let id = start + n;
-                            if self.restore_device.as_deref() == Some(key)
+                        if let Cell::Interface(device) = &row.detail {
+                            let id = FIRST_ITEM + n;
+                            if !busy
                                 && i.focus == Action::None
+                                && self
+                                    .restore_device
+                                    .as_ref()
+                                    .is_some_and(|key| *key == device.key())
                             {
                                 i.focus = Action::Control(id);
                             }
-                            draw(f, &row.visible(labels), Area(x, y, w - 114., 54.));
-                            i.button(
-                                f,
-                                Area(x + w - 114., y + 10., 104., 34.),
-                                id,
-                                labels.text(caption),
-                                false,
-                            );
-                            continue;
+                            i.switch(f, area, id, "", device.managed, !busy);
+                            draw(f, &row.visible(labels), Area(x, y, w - 62., 54.));
+                            return;
                         }
-                    }
-                    #[cfg(feature = "sdk-preferences")]
-                    if let Cell::SavedStatus(id, _) = &row.state {
-                        if !busy
-                            && self.restore_device.as_ref() == Some(id)
-                            && i.focus == Action::None
+                        if matches!(self.source.read, Reader::Radio(Kind::Wifi))
+                            && row.state == Cell::Label("Connected")
                         {
-                            i.focus = Action::Control(FIRST_ITEM + n);
+                            crate::wifi::paint_connected(f, &row.visible(labels), area);
+                            return;
                         }
-                    }
-                    let row = &row.visible(labels);
-                    #[cfg(feature = "sdk-preferences")]
-                    if !busy && !self.items.is_empty() {
-                        draw(f, row, Area(x, y, w - 98., 54.));
-                        i.button(
-                            f,
-                            Area(x + w - 94., y + 10., 84., 34.),
-                            FIRST_ITEM + n,
-                            labels.text("Open"),
-                            false,
-                        );
-                        continue;
-                    }
-                    if n + self.offset == 0 {
-                        if let Some(power) = self.power.as_ref().filter(|_| !busy) {
-                            let id = if power.on { TURN_OFF } else { TURN_ON };
-                            if self.restore_switch
-                                && matches!(
-                                    i.focus,
-                                    Action::None | Action::Control(TURN_ON | TURN_OFF)
-                                )
-                            {
-                                i.focus = Action::Control(id);
-                            }
+                        if !busy {
                             #[cfg(feature = "sdk-preferences")]
-                            {
-                                f.label(&row.title, x + 10., y + 15., BODY, w - 134., WINDOW_INK);
-                                f.label(
-                                    &row.detail,
-                                    x + 10.,
-                                    y + 38.,
-                                    LABEL,
-                                    w - 134.,
-                                    WINDOW_HINT,
-                                );
-                                i.switch(
-                                    f,
-                                    Area(x + w - 116., y + 7., 116., 40.),
-                                    id,
-                                    &row.state,
-                                    power.on,
-                                    true,
-                                );
-                            }
-                            #[cfg(not(feature = "sdk-preferences"))]
-                            {
-                                draw(f, row, Area(x, y, w - 100., 54.));
+                            if let Cell::Button(_, id, caption) = row.title {
+                                let mut cell = row.visible(labels);
+                                let width = w - 100.;
+                                // Keep the source of an address visible on
+                                // narrow screens with long translated labels.
+                                if f.measure(&cell.title, BODY) + f.measure(&cell.state, LABEL)
+                                    > width - 30.
+                                    && !cell.state.is_empty()
+                                {
+                                    let second = format!("{}  ·  {}", cell.detail, cell.state);
+                                    if f.measure(&second, LABEL) <= width - 20. {
+                                        cell.detail = second.into();
+                                        cell.state = "".into();
+                                    }
+                                }
+                                draw(f, &cell, Area(x, y, width, 54.));
                                 i.button(
                                     f,
-                                    Area(x + w - 96., y + 10., 86., 34.),
+                                    Area(x + w - 100., y + 10., 90., 34.),
                                     id,
-                                    labels.text(if power.on { "Turn off" } else { "Turn on" }),
+                                    labels.text(caption),
                                     false,
                                 );
+                                return;
                             }
-                            continue;
+                            if let Some((key, start, caption)) = self.device_action(row) {
+                                let id = start + n;
+                                if self.restore_device.as_deref() == Some(key)
+                                    && i.focus == Action::None
+                                {
+                                    i.focus = Action::Control(id);
+                                }
+                                draw(f, &row.visible(labels), Area(x, y, w - 114., 54.));
+                                i.button(
+                                    f,
+                                    Area(x + w - 114., y + 10., 104., 34.),
+                                    id,
+                                    labels.text(caption),
+                                    false,
+                                );
+                                return;
+                            }
                         }
+                        #[cfg(feature = "sdk-preferences")]
+                        if let Cell::SavedStatus(id, _) = &row.state {
+                            if !busy
+                                && self.restore_device.as_ref() == Some(id)
+                                && i.focus == Action::None
+                            {
+                                i.focus = Action::Control(FIRST_ITEM + n);
+                            }
+                        }
+                        let row = &row.visible(labels);
+                        #[cfg(feature = "sdk-preferences")]
+                        if !busy && !self.items.is_empty() {
+                            draw(f, row, Area(x, y, w - 98., 54.));
+                            i.button(
+                                f,
+                                Area(x + w - 94., y + 10., 84., 34.),
+                                FIRST_ITEM + n,
+                                labels.text("Open"),
+                                false,
+                            );
+                            return;
+                        }
+                        if n + self.offset == 0 {
+                            if let Some(power) = self.power.as_ref().filter(|_| !busy) {
+                                let id = if power.on { TURN_OFF } else { TURN_ON };
+                                if self.restore_switch
+                                    && matches!(
+                                        i.focus,
+                                        Action::None | Action::Control(TURN_ON | TURN_OFF)
+                                    )
+                                {
+                                    i.focus = Action::Control(id);
+                                }
+                                #[cfg(feature = "sdk-preferences")]
+                                {
+                                    f.label(
+                                        &row.title,
+                                        x + 10.,
+                                        y + 15.,
+                                        BODY,
+                                        w - 134.,
+                                        WINDOW_INK,
+                                    );
+                                    f.label(
+                                        &row.detail,
+                                        x + 10.,
+                                        y + 38.,
+                                        LABEL,
+                                        w - 134.,
+                                        WINDOW_HINT,
+                                    );
+                                    i.switch(
+                                        f,
+                                        Area(x + w - 116., y + 7., 116., 40.),
+                                        id,
+                                        &row.state,
+                                        power.on,
+                                        true,
+                                    );
+                                }
+                                #[cfg(not(feature = "sdk-preferences"))]
+                                {
+                                    draw(f, row, Area(x, y, w - 100., 54.));
+                                    i.button(
+                                        f,
+                                        Area(x + w - 96., y + 10., 86., 34.),
+                                        id,
+                                        labels.text(if power.on { "Turn off" } else { "Turn on" }),
+                                        false,
+                                    );
+                                }
+                                return;
+                            }
+                        }
+                        draw(f, row, area);
+                    };
+                    #[cfg(feature = "sdk-preferences")]
+                    if y < top || y + ROW_HEIGHT > top + LIST_HEIGHT {
+                        // The card border straddles its path. Include the outside
+                        // half where the edge faces the gap between two cards.
+                        let pad = SP_1;
+                        let start = (y - pad).max(top);
+                        let end = (y + ROW_HEIGHT + pad).min(top + LIST_HEIGHT);
+                        if start < end {
+                            let clip = Area(x - pad, start, w + 2. * pad, end - start);
+                            i.button_viewport(f, clip, |layer, i| {
+                                paint(layer, i, Area(pad, y - start, w, ROW_HEIGHT));
+                            });
+                        }
+                        continue;
                     }
-                    draw(f, row, area);
+                    paint(f, i, Area(x, y, w, ROW_HEIGHT));
                 }
                 ""
             }
@@ -856,7 +969,7 @@ impl List {
             (
                 PREVIOUS,
                 "Previous",
-                self.offset > 0 && !self.account_detail(),
+                (self.offset > 0 || self.shift > 0.) && !self.account_detail(),
             ),
             (NEXT, "Next", self.has_next() && !self.account_detail()),
             (REFRESH, "Refresh", self.pending.is_none()),
@@ -1049,10 +1162,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn paging_cancels_input_for_reused_rows_before_and_after_redraw() {
+    fn adapters(count: usize) -> List {
         let mut list = List::new(crate::wifi::SOURCE);
-        let names: Vec<_> = (0..8).map(|n| format!("wlan{n}")).collect();
+        let names: Vec<_> = (0..count).map(|n| format!("wlan{n}")).collect();
         list.data = Some(Ok(names
             .iter()
             .map(|name| Row {
@@ -1065,6 +1177,140 @@ mod tests {
             adapters: names,
             on: true,
         });
+        list
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn finger_scroll_clips_both_edges_and_rejects_unpainted_device_actions() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [0.75, 1., 1.25, 2.] {
+            let mut list = adapters(8);
+            let mut input = Input::default();
+            let mut frame = renderer
+                .frame(
+                    (360. * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let mut paint = |list: &mut List, i: &mut Input, busy| {
+                i.chrome(&mut frame, 360.);
+                list.paint(&mut frame, i, 0., 360., busy, Language::English);
+            };
+            let at = (290., 180.);
+            assert!(!list.scroll_by(at, 24.));
+            paint(&mut list, &mut input, true);
+            assert!(!list.scroll_by(at, 24.));
+            paint(&mut list, &mut input, false);
+            assert!(!list.scroll_by((290., 63.), 24.));
+            assert!(!list.scroll_by((290., 298.), 24.));
+            assert!(!list.scroll_by(at, f32::NAN));
+            assert!(list.device_row(PAGE).is_none());
+            input.focus = Action::Control(SCAN);
+            assert!(list.scroll_by(at, 24.));
+            assert!(list.stale_action(SCAN));
+            paint(&mut list, &mut input, false);
+            assert_eq!(input.focus, Action::None);
+            assert_eq!(input.hit(290., 63.), Action::None);
+            assert_eq!(input.hit(290., 64.), Action::Control(SCAN));
+            assert_eq!(input.hit(290., 84.), Action::None);
+            assert_eq!(input.hit(290., 289.), Action::None);
+            assert_eq!(input.hit(290., 290.), Action::Control(SCAN + PAGE));
+            assert_eq!(input.hit(290., 298.), Action::None);
+            assert_eq!(list.device_row(PAGE).unwrap().english().title, "wlan4");
+            assert!(list.scroll_by(at, 20.));
+            assert!(list.device_row(0).is_none());
+            paint(&mut list, &mut input, false);
+            assert_eq!(input.hit(290., 64.), Action::None);
+            assert!(list.scroll_by(at, 21.));
+            assert!(list.stale_action(SCAN + PAGE));
+            paint(&mut list, &mut input, false);
+            assert_eq!(list.device_row(0).unwrap().english().title, "wlan1");
+            assert!(list.device_row(PAGE).is_none());
+            assert_eq!(input.hit(290., 72.), Action::Control(SCAN));
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn tab_reveals_the_device_name_and_keeps_the_same_adapter() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut list = adapters(7);
+        let mut i = Input::default();
+        let mut paint = |list: &mut List, i: &mut Input| {
+            i.chrome(&mut frame, 360.);
+            list.paint(&mut frame, i, 0., 360., false, Language::English);
+        };
+        paint(&mut list, &mut i);
+        assert!(list.scroll_by((270., 100.), 24.));
+        paint(&mut list, &mut i);
+        i.focus = Action::Control(SCAN + PAGE - 1);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(SCAN + PAGE));
+        i.hover = Action::Control(SCAN + 1);
+        paint(&mut list, &mut i);
+        assert_eq!(i.focus, Action::Control(SCAN + PAGE - 1));
+        assert_eq!(i.hover, Action::None);
+        assert_eq!(i.hit(290., 271.), i.focus);
+        assert_eq!(list.device_row(PAGE - 1).unwrap().english().title, "wlan4");
+        assert_eq!((list.offset, list.shift), (1, 0.));
+        assert!(list.scroll_by((270., 100.), 16.));
+        paint(&mut list, &mut i);
+        i.focus = Action::Control(SCAN + 1);
+        i.traverse(true);
+        assert_eq!(i.focus, Action::Control(SCAN));
+        paint(&mut list, &mut i);
+        assert_eq!((list.offset, list.shift), (1, 0.));
+        assert_eq!(list.device_row(0).unwrap().english().title, "wlan1");
+        assert_eq!(i.hit(290., 91.), i.focus);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn touchpad_and_keyboard_share_a_list_without_skipping_rows() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        let mut paint = |list: &mut List| {
+            let mut input = Input::default();
+            list.paint(&mut frame, &mut input, 250., 550., false, Language::English);
+            input.hit(315., 325.)
+        };
+        let at = (390., 200.);
+        let mut short = adapters(PAGE);
+        paint(&mut short);
+        assert!(!short.scroll_by(at, 24.));
+        let mut list = adapters(10);
+        assert_eq!(paint(&mut list), Action::None);
+        assert!(!list.scroll_by((245., 150.), 24.));
+        assert!(list.scroll_by(at, 0.5));
+        assert!(list.scroll_by(at, 1.75));
+        assert_eq!(list.shift, 2.25);
+        assert_eq!(paint(&mut list), Action::Control(PREVIOUS));
+        list.key(NamedKey::PageUp);
+        assert_eq!((list.offset, list.shift), (0, 0.));
+        assert!(list.scroll_by(at, 145.));
+        list.key(NamedKey::PageDown);
+        assert_eq!((list.offset, list.shift), (4, 0.));
+        list.key(NamedKey::PageDown);
+        assert_eq!((list.offset, list.shift), (8, 0.));
+        assert!(list.scroll_by(at, 24.));
+        assert_eq!((list.offset, list.shift), (8, 0.));
+        assert!(list.scroll_by(at, -24.));
+        assert_eq!((list.offset, list.shift), (7, 36.));
+        list.key(NamedKey::PageUp);
+        assert_eq!((list.offset, list.shift), (4, 0.));
+        assert!(list.scroll_by(at, 900.));
+        assert_eq!((list.offset, list.shift), (6, 0.));
+        assert!(list.scroll_by(at, -900.));
+        assert_eq!((list.offset, list.shift), (0, 0.));
+    }
+
+    #[test]
+    fn paging_cancels_input_for_reused_rows_before_and_after_redraw() {
+        let mut list = adapters(8);
         let mut renderer = Renderer::new().unwrap();
         let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
         let mut paint = |list: &mut List, input: &mut Input| {
