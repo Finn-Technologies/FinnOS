@@ -335,6 +335,7 @@ impl List {
             // The last device moves up one slot, keeping its action.
             self.offset += 1;
             self.shift = 0.;
+            input.forget_buttons(row_slot);
             input.focus = Action::Control(id - 1);
         } else {
             return;
@@ -700,6 +701,11 @@ impl List {
         // A release can arrive after the redraw, when the same button ID
         // already refers to a different row. Clear old input before restoring
         // any focus by stable device identity below.
+        #[cfg(feature = "sdk-preferences")]
+        if self.painted_offset != Some(self.offset) {
+            i.forget_buttons(|id| self.stale_action(id));
+        }
+        #[cfg(not(feature = "sdk-preferences"))]
         for action in [&mut i.pressed, &mut i.hover, &mut i.focus] {
             if matches!(*action, Action::Control(id) if self.stale_action(id)) {
                 *action = Action::None;
@@ -1306,6 +1312,38 @@ mod tests {
         assert_eq!((list.offset, list.shift), (6, 0.));
         assert!(list.scroll_by(at, -900.));
         assert_eq!((list.offset, list.shift), (0, 0.));
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn paging_does_not_fade_the_old_focus_ring_over_a_different_adapter() {
+        use std::time::{Duration, Instant};
+
+        let mut list = adapters(8);
+        let mut renderer = Renderer::new().unwrap();
+        let theme = Theme::default();
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, input: &mut Input| {
+            let mut frame = renderer.frame(360, 480, 1., theme).unwrap();
+            input.chrome(&mut frame, 360.);
+            list.paint(&mut frame, input, 0., 360., false, Language::English);
+            frame.pixels
+        };
+        let start = Instant::now();
+        paint(&mut list, &mut input);
+        input.focus = Action::Control(SCAN + 1);
+        input.sync_transitions(start, theme);
+        let next = start + Duration::from_secs(1);
+        input.step_transitions(next, theme);
+        paint(&mut list, &mut input);
+        list.key(NamedKey::PageDown);
+        let page = paint(&mut list, &mut input);
+        assert_eq!(input.focus, Action::None);
+        // The next input event synchronizes focus against the new targets.
+        input.sync_transitions(next, theme);
+        let after = paint(&mut list, &mut input);
+        assert!(page.data() == after.data());
+        assert!(!input.has_active_transitions());
     }
 
     #[test]

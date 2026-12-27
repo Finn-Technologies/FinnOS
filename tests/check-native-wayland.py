@@ -564,18 +564,22 @@ else:
     read = [status, radio]
     snapshot = read + [cached]
     previous_radio = None
+    cached_row = None
 
     def key(name):
         return dict(action="key", chord=name)
 
     def step(name, scenario, actions, queries, warning=False, networks=True, paged=False):
-        nonlocal previous_radio
+        nonlocal previous_radio, cached_row
         mode.write_text(scenario)
         expected.extend(queries)
         desktop.form_action(*actions)
 
         def radio_row(frame):
             return frame.crop((512, 236, 1024, 280)).tobytes()
+
+        def network_row(frame):
+            return frame.crop((512, 416, 1024, 456)).tobytes()
 
         def visible(data):
             if len(log.read_text().splitlines()) < len(expected):
@@ -596,10 +600,23 @@ else:
                 red = any(r - max(g, b) > 60 for _, (r, g, b) in
                           notice.getcolors(notice.width * notice.height))
                 if scenario == "many":
-                    # Both pages have a fourth Scan button. Only page two
-                    # has a Previous button in the first footer position.
-                    return (not red and ink(914, 426) and ink(914, 306)
+                    # The cached badge can overlap the top of the Scan label.
+                    # Check its lower half and the first button's focus ring.
+                    button = frame.crop((909, 293, 1025, 339)).convert("RGB")
+                    blue = sum(n for n, (r, g, b) in button.getcolors(button.width * button.height)
+                               if b - r > 90 and b - g > 55)
+                    return (not red and ink(914, 434) and ink(914, 306)
+                            and (blue > 300) == (name in ("focus-first", "focus-fifth"))
                             and ink(542, 479) == paged)
+                # Restoring management leaves the radio summary unchanged.
+                # Only the managed second adapter has a Scan button.
+                if name == "restored" or scenario == "unmanaged":
+                    if ink(914, 374) != (name == "restored"):
+                        return False
+                # An ambiguous connection and an idle adapter have the same
+                # radio summary. Wait for the cached row to replace Café.
+                if name == "no-active" and network_row(frame) != cached_row:
+                    return False
                 # The short, literal SSID replaces the longer radio description
                 # only when one named network and one device are active.
                 summary = ink(574, 257) != (scenario == "active")
@@ -609,6 +626,8 @@ else:
         presented = desktop.still("scan-" + name, visible)
         with Image.open(io.BytesIO(presented)) as frame:
             previous_radio = radio_row(frame)
+            if name == "restored":
+                cached_row = network_row(frame)
         if log.read_text().splitlines() != expected or prefs.read_bytes() != keep:
             raise RuntimeError(f"Unexpected Wi-Fi commands or preferences on {name}")
 

@@ -560,11 +560,7 @@ impl Editor {
         // Navigation can replace a page while the pointer is down. Forget
         // the old mapping even if loading finished between two frames.
         if !self.tiles_presented {
-            for action in [&mut input.pressed, &mut input.hover, &mut input.focus] {
-                if matches!(*action, Action::Control(id) if gallery_action(id)) {
-                    *action = Action::None;
-                }
-            }
+            input.forget_buttons(gallery_action);
             self.tiles_presented = self.gallery.is_some() && !self.pending();
         }
         // An intermediate loading frame has no tile or place targets.

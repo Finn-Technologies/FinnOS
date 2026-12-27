@@ -861,7 +861,12 @@ client can still restore focus by device identity. The same rule covers
 connection buttons, network links, interface switches and account rows.
 
 The scan fixture checks Enter after paging, Page Up and Enter sent
-together, and fresh clicks on both adapters. The Sway seat test holds
+together, and fresh clicks on both adapters. It waits for the cached
+network to replace the active badge and checks which Scan button has
+a focus ring. A fading ring used to reappear on the new adapter during
+the next input event, even when no scan was sent. The integrated SDK
+now discards hover, press and focus animations when a button ID is
+reused for a different row or wallpaper tile. The Sway seat test holds
 Scan across Page Up and compares the restored page and command log.
 Neither exercise needs a real network.
 
@@ -2761,7 +2766,14 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   for each step. The Settings search checks also require the selection
   highlight. A stationary caret can otherwise match several successive
   frames before the selection appears. The exact strings still come
-  from `wl-paste`.
+  from `wl-paste`. For the long Hebrew and numeric line the test checks
+  both the complete copied text and a full-width selection before
+  comparing End, Home and End again. Under emulation a fixed delay
+  previously captured the field when only 16 of 20 numbers were visible.
+  Before switching to the small tiled output, the seat test waits for
+  the search field to clear. It then checks the switch thumb on both
+  sides of the click. Window geometry alone can match while the compact
+  search panel still covers Mouse & Touchpad.
 - [x] The Settings sidebar and the main Wi-Fi and Bluetooth lists
   handle touchpad distances directly. Other paged views use the
   native clients' existing Page Up and Page Down actions for vertical

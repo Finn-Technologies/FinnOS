@@ -633,6 +633,27 @@ impl Input {
         self.last_step = self.has_active_transitions().then_some(now);
         visual_changed
     }
+    /// Call before painting buttons whose IDs now represent different items.
+    /// A pending fade belongs to the previous item just as a held click does.
+    pub fn forget_buttons(&mut self, replaced: impl Fn(usize) -> bool) {
+        let stale = |action| matches!(action, Action::Control(id) if replaced(id));
+        for action in [
+            &mut self.pressed,
+            &mut self.hover,
+            &mut self.focus,
+            &mut self.tracked_pressed,
+            &mut self.tracked_hover,
+            &mut self.tracked_focus,
+        ] {
+            if stale(*action) {
+                *action = Action::None;
+            }
+        }
+        self.motions.retain(|(action, _)| !stale(*action));
+        if !self.has_active_transitions() {
+            self.last_step = None;
+        }
+    }
     fn prune_missing_targets(&mut self) {
         if self
             .fields
@@ -2310,6 +2331,36 @@ mod tests {
         let b_after = input.highlight(b).map_or(0, |p| p.0);
         assert!(a_after < a_peak);
         assert!(b_after > 0);
+    }
+
+    #[test]
+    fn replacing_buttons_forgets_old_feedback_and_preserves_unrelated_motion() {
+        let row = Action::Control(1);
+        let footer = Action::Control(2);
+        let mut input = Input {
+            buttons: vec![row, footer],
+            focus: footer,
+            hover: row,
+            pressed: row,
+            ..Input::default()
+        };
+        let theme = Theme::default();
+        let start = Instant::now();
+        input.sync_transitions(start, theme);
+        let mid = start + MOTION_HOVER_IN / 2;
+        input.step_transitions(mid, theme);
+        let ring = input.ring_opacity(footer);
+        assert!(ring > 0. && ring < 1.);
+        assert!(input.highlight(row).is_some());
+        input.forget_buttons(|id| id == 1);
+        assert_eq!(input.hover, Action::None);
+        assert_eq!(input.pressed, Action::None);
+        assert!(input.highlight(row).is_none());
+        assert_eq!(input.focus, footer);
+        assert_eq!(input.ring_opacity(footer), ring);
+        assert!(input.step_transitions(start + MOTION_HOVER_IN, theme));
+        assert_eq!(input.ring_opacity(footer), 1.);
+        assert!(input.highlight(row).is_none());
     }
 
     #[test]

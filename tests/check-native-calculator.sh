@@ -632,18 +632,22 @@ from PIL import Image
 import sys
 
 with Image.open(sys.argv[1]) as frame:
-    if sys.argv[2] == "switch-off":
-        # A busy switch dims before its thumb moves. The white thumb
-        # must be on the left, with the darker track to its right.
+    if sys.argv[2] in ("switch-on", "switch-off"):
+        # Geometry can change before Settings redraws. A busy switch
+        # also dims before its thumb moves. Check the actual thumb.
         light = frame.convert("L")
         x, y = light.width // 4, light.height // 2
-        sys.exit(light.getpixel((x, y)) - light.getpixel((3 * x, y)) < 80)
+        delta = light.getpixel((x, y)) - light.getpixel((3 * x, y))
+        sys.exit(delta < 80 if sys.argv[2] == "switch-off" else delta > -80)
     # A stationary caret can precede the selection for several samples.
     # Exclude the blue border and icons when checking the selection fill.
     text = frame.crop((35, 6, 170, 24)).convert("RGB")
     colors = text.getcolors(text.width * text.height)
     selected = sum(n for n, (r, g, b) in colors
                    if r >= 150 and g >= r + 14 and b >= g + 16)
+    if sys.argv[2] == "full-line":
+        # The prior short Hebrew selection only fills the right edge.
+        sys.exit(selected < 1500)
     sys.exit(selected < 40)
 PY
         }
@@ -777,8 +781,14 @@ PY
             expect_copy 'לום'
             wtype -M ctrl -k a -m ctrl -s 200 -k Right -M shift -k End -m shift
             expect_copy 'שלום'
-            wtype -M ctrl -k a -m ctrl -s 250 'אבג 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20' -s 1200
-            grim -g "$region" "$dest/rtl-end.png"
+            # Key delivery and presentation are independent. A timed capture
+            # can end at 16 and mistake the last four numbers for Home.
+            rtl_line='אבג 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20'
+            wtype -M ctrl -k a -m ctrl -s 250 "$rtl_line" -M ctrl -k a -m ctrl
+            expect_copy "$rtl_line"
+            capture_change rtl-selected mixed-rtl-selection full-line
+            wtype -k End
+            capture_change rtl-end rtl-selected surface
             wtype -k Home
             wait_region rtl-home rtl-end different
             wtype -k End
@@ -980,15 +990,18 @@ PY
 
         # A small tiled output can configure clients below the requested
         # minimum. Match the 400×350 logical size seen at 2× on offscreen Qt.
-        wtype -k Escape -s 300
+        # Resizing with an outstanding search can open the compact
+        # results panel instead of the Mouse & Touchpad page.
+        wtype -k Escape
+        region="456,236 16x16"
+        wait_region search-dismissed search-empty same
         swaymsg -q 'output * resolution 800x700 scale 2'
         swaymsg -q 'floating disable'
         wait_for_size 400
-        sleep 1.5
         swaymsg -q seat seat0 cursor set 140 130
-        grim "$dest/fitted-before.png"
         region="353,263 27x11"
-        grim -g "$region" "$dest/fitted-switch-on.png"
+        capture_change fitted-switch-on "" switch-on
+        grim "$dest/fitted-before.png"
         grim -g '20,300 45x15' "$dest/fitted-refresh.png"
         swaymsg -q seat seat0 cursor set 364 268
         click_text
