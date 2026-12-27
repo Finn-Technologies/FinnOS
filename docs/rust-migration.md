@@ -344,7 +344,7 @@ multi-output moves, touch input and hardware presentation separately.
   positions in its own scrollback. Use Ctrl+Shift+Left and Right for
   previous and next prompt. VTE's Ctrl+Shift+Up and Down scroll one
   line. The separate Rust Terminal uses those vertical arrows for
-  prompt navigation. No key is remapped in the preview.
+  prompt navigation. The preview keeps VTE's vertical arrow behavior.
 
   Set `FINN_TEST_VTE_PROMPTS=1` with `--terminal-controls`. The test
   uses `seq` to print 550 lines before marking three prompts, past the
@@ -355,6 +355,26 @@ multi-output moves, touch input and hardware presentation separately.
   only the subsequent Ctrl+F. Separate Sway runs used just OSC 133
   without shell-specific prompt hooks. Test the installed shell
   integration and older VTE builds separately.
+- [x] GTK Terminal recognizes the physical Ctrl+Shift command keys on
+  Linux when the active layout produces a non-Latin letter. This covers
+  Copy, Paste, Select All, Clear, Search, New Tab, Split and Close.
+  Latin layouts keep their logical letters. The fallback excludes plain
+  Ctrl, Alt combinations, dead keys and punctuation. It leaves the GDK
+  event intact for VTE if no action handles the key.
+
+  Run `python3 tests/check-native-clipboard.py BIN_DIR --shortcut-layout ru --terminal-bin DESKTOP`
+  with GTK 3 and VTE 0.80. Repeat with `gr`, `il`, `us`, `fr` and `de`.
+  On a Russian-only seat the previous preview typed the shortcut letters
+  at the shell prompt. No new shell appeared and the reader got no offer.
+  On x86_64 and emulated AArch64 the updated preview passed all six
+  layouts. Each run pasted distinct text into two tabs and a split,
+  selected and copied it, then copied just the matched digits from
+  Search. The test leaves the pasted text unsubmitted. A separate run
+  on the Russian seat used three raw foreground readers. Clear erased
+  the visible split contents. Ctrl+Shift+W hid the split and then
+  closed the second tab. Restoring the split returned to its original
+  reader. Only the intended input reached each reader. Check physical
+  keyboards and live layout changes on installed systems.
 - [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
   the pointer over the GTK window's Close button after cancelling the
   confirmation, wait for a tooltip and press a key. GTK destroys the

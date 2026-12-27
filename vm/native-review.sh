@@ -152,6 +152,11 @@ the middle of some text and hold Shift+Insert. Check for one insertion.
 Select that insertion and hold Shift+Delete. Check the surrounding
 text and paste the cut selection in a separate scratch field.
 
+Add `--terminal-bin /path/to/finn-desktop-rs` to the layout command
+to exercise the GTK preview with VTE. This pastes distinct markers
+into the first tab, a new tab and its split, then reads the selections
+and a search match through the independent reader.
+
 With a GTK desktop build, Pillow, stty and dd, run
 `python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-controls NEW_DIR`.
 This saves PTY sizes and private display captures in a new directory.

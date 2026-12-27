@@ -757,6 +757,61 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
           "undo, redo, edit menu Copy, Ctrl+Insert, Shift+Delete and Shift+Insert")
 
 
+def verify_terminal_shortcuts(layout, terminal, env, desktop, reader, reader_id,
+                              focus, wait, pause, root, log):
+    find, select, copy, _ = SHORTCUT_LAYOUTS[layout][0]
+    paste, tab, split = {"ru": "мев", "gr": "ωτδ", "il": "האג"}.get(layout, "vtd")
+
+    def chord(letter):
+        desktop.act(dict(action="key", chord="Ctrl+Shift+" + letter))
+
+    def read_selection():
+        before = count_in(log, ".set_selection(")
+        chord(copy)
+        wait(lambda: count_in(log, ".set_selection(") > before,
+             f"{layout} Terminal did not offer the selection")
+        focus(reader_id, READER_TITLE)
+        wait(lambda: reader.status()["offer"], f"{layout} missing Terminal offer")
+        return reader.read(UTF8_MIME)
+
+    # Distinct, unsubmitted input in each pane. The test doesn't need to
+    # type a shell command in a layout without ASCII letters.
+    tokens = ["first-147", "second-258", "third-369"]
+    with log.open("w") as stream, process(
+        [terminal, "terminal"], env, cwd=root, stderr=stream
+    ):
+        wait(lambda: any(w["title"] == "Terminal" and w["focused"] for w in desktop.windows()),
+             f"{layout} Terminal missing focus")
+        wid = next(w["id"] for w in desktop.windows() if w["title"] == "Terminal")
+        focus(reader_id, READER_TITLE)
+        for action, text in zip((None, tab, split), tokens):
+            reader.claim(text)
+            before = reader.status()["sends"]
+            focus(wid, "Terminal")
+            if action:
+                chord(action)
+            pause(0.8)
+            chord(paste)
+            wait(lambda: reader.status()["sends"] > before, f"{layout} Terminal paste failed")
+            pause(0.4)
+            chord(select)
+            pause(0.2)
+            payload = read_selection()
+            if [t for t in tokens if t.encode() in payload] != [text]:
+                raise RuntimeError(f"{layout} Terminal expected only {text!r} in the active pane")
+
+        focus(wid, "Terminal")
+        chord(find)
+        pause(0.4)
+        desktop.act(dict(action="type", text="369"))
+        pause(0.4)
+        desktop.act(dict(action="key", chord="Escape"))
+        pause(0.3)
+        if read_selection() != b"369":
+            raise RuntimeError(f"{layout} Terminal search did not select the numeric suffix")
+    print(f"Verified {layout} Terminal Paste, Select All, Copy, New Tab, Split and Search")
+
+
 def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compiler, settle,
                      settings_paste=False, terminal_controls=None, shortcut_layout=None):
     os.chmod(root, 0o700)
@@ -828,6 +883,11 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
 
     def pause(seconds):
         time.sleep(max(seconds, settle))
+
+    term_env = dict(env, GDK_BACKEND="wayland", G_DEBUG="fatal-criticals", WAYLAND_DEBUG="client")
+    if vte_lib_dir is not None:
+        prior = term_env.get("LD_LIBRARY_PATH", "")
+        term_env["LD_LIBRARY_PATH"] = f"{vte_lib_dir}:{prior}" if prior else str(vte_lib_dir)
 
     with contextlib.ExitStack() as stack:
         comp_fh = stack.enter_context(comp_log.open("w"))
@@ -924,6 +984,10 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         if shortcut_layout:
             verify_shortcuts(shortcut_layout, bin_dir / "finn-settings-native", env, desktop,
                              reader, reader_id, focus_window, wait_checked, pause, root / "settings.log")
+            if terminal_bin:
+                verify_terminal_shortcuts(shortcut_layout, terminal_bin, term_env, desktop,
+                                          reader, reader_id, focus_window, wait_checked,
+                                          pause, root, term_err)
             reader.quit()
             return
         unsupported = reader.read("image/png")
@@ -1037,17 +1101,6 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 "Calculator did not offer 14 before GTK VTE paste",
             )
 
-            term_env = dict(
-                env,
-                GDK_BACKEND="wayland",
-                G_DEBUG="fatal-criticals",
-                WAYLAND_DEBUG="client",
-            )
-            if vte_lib_dir is not None:
-                prior = term_env.get("LD_LIBRARY_PATH", "")
-                term_env["LD_LIBRARY_PATH"] = (
-                    f"{vte_lib_dir}:{prior}" if prior else str(vte_lib_dir)
-                )
             term_out_fh = stack.enter_context(term_out.open("w"))
             term_err_fh = stack.enter_context(term_err.open("w"))
             term = stack.enter_context(
@@ -1512,7 +1565,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--shortcut-layout",
         choices=SHORTCUT_LAYOUTS,
-        help="run only native Calculator and Settings shortcuts with this XKB layout",
+        help="check Calculator and Settings shortcuts with this XKB layout, plus GTK with --terminal-bin",
     )
     parser.add_argument(
         "--settings-paste",
@@ -1554,9 +1607,10 @@ def parse_args(argv=None):
         help="minimum seconds before input on slow emulators",
     )
     args = parser.parse_args(argv)
-    if args.shortcut_layout and (args.terminal_bin or args.terminal_primary or args.terminal_controls
-                                 or args.require_terminal or args.settings_paste or args.vte_lib_dir):
-        parser.error("--shortcut-layout runs independently of paste and terminal tests")
+    if args.shortcut_layout and (args.terminal_primary or args.terminal_controls or args.settings_paste):
+        parser.error("--shortcut-layout runs independently of paste and terminal control tests")
+    if args.shortcut_layout and args.no_terminal and args.terminal_bin:
+        parser.error("Cannot request and skip Terminal shortcuts")
     if args.no_terminal and args.require_terminal:
         parser.error("Cannot pass both --no-terminal and --require-terminal")
     if args.terminal_controls and args.no_terminal:
@@ -1602,7 +1656,7 @@ def main(argv=None):
             raise SystemExit(f"Missing required binary ({label}): {required}")
 
     terminal_bin = None
-    if not args.no_terminal and not args.shortcut_layout:
+    if not args.no_terminal and (not args.shortcut_layout or args.terminal_bin or args.require_terminal):
         candidate = (
             args.terminal_bin.resolve()
             if args.terminal_bin is not None

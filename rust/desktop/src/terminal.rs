@@ -926,7 +926,7 @@ fn start(panel: &Panel, status: &Label, tabs: &Rc<Tabs>) -> Result<Session, Stri
         let paste = paste.clone();
         move |_, event| {
             let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
-            let button = match clipboard_action(event.keyval(), modifiers) {
+            let button = match clipboard_action(shortcut_key(event, modifiers), modifiers) {
                 Some(ClipboardAction::Copy) => &copy,
                 Some(ClipboardAction::Paste) => &paste,
                 Some(ClipboardAction::SelectAll) => &select_all,
@@ -1150,7 +1150,7 @@ impl View {
         let clear = view.clear.clone();
         terminal.connect_key_press_event(move |_, event| {
             let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
-            let Some(action) = ViewAction::key(event.keyval(), modifiers) else {
+            let Some(action) = ViewAction::key(shortcut_key(event, modifiers), modifiers) else {
                 return glib::Propagation::Proceed;
             };
             let button = view.button(action);
@@ -1196,6 +1196,86 @@ enum ClipboardAction {
     Copy,
     Paste,
     SelectAll,
+}
+
+fn shortcut_key(event: &gtk::gdk::EventKey, mods: gtk::gdk::ModifierType) -> gtk::gdk::keys::Key {
+    terminal_key(event.keyval(), event.hardware_keycode(), mods)
+}
+
+// GDK on Linux reports XKB keycodes (evdev + 8). Only use a physical
+// position for a Terminal command with a non-Latin letter. Leave the
+// event intact so VTE and the foreground job still get the actual key
+// whenever the command is unavailable or the modifiers don't match.
+fn terminal_key(
+    key: gtk::gdk::keys::Key,
+    code: u16,
+    mods: gtk::gdk::ModifierType,
+) -> gtk::gdk::keys::Key {
+    use glib::{Unichar, UnicodeScript as Script};
+    use gtk::gdk::{keys::constants as k, ModifierType as Mod};
+    if mods != (Mod::CONTROL_MASK | Mod::SHIFT_MASK) {
+        return key;
+    }
+    let Some(ch) = key.to_unicode() else {
+        return key;
+    };
+    if ch.is_ascii()
+        || !ch.is_alphabetic()
+        || matches!(
+            ch.script(),
+            Script::Latin
+                | Script::Common
+                | Script::Inherited
+                | Script::Unknown
+                | Script::InvalidCode
+        )
+    {
+        return key;
+    }
+    match code {
+        25 => k::W,
+        28 => k::T,
+        38 => k::A,
+        40 => k::D,
+        41 => k::F,
+        45 => k::K,
+        54 => k::C,
+        55 => k::V,
+        _ => key,
+    }
+}
+
+#[test]
+fn terminal_shortcuts_accept_non_latin_letters_at_command_positions() {
+    use gtk::gdk::{keys::constants as k, keys::Key, ModifierType as Mod};
+    let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
+    for (letter, code, expected) in [
+        ('Ц', 25, k::W),
+        ('е', 28, k::T),
+        ('Α', 38, k::A),
+        ('В', 40, k::D),
+        ('כ', 41, k::F),
+        ('Л', 45, k::K),
+        ('С', 54, k::C),
+        ('м', 55, k::V),
+    ] {
+        let key = Key::from_unicode(letter);
+        assert_eq!(terminal_key(key, code, both), expected);
+        for mask in [Mod::CONTROL_MASK, Mod::SHIFT_MASK, both | Mod::MOD1_MASK] {
+            assert_eq!(terminal_key(key, code, mask), key);
+        }
+    }
+    for key in [
+        k::Q,
+        k::eacute,
+        k::F10,
+        k::dead_acute,
+        Key::from_unicode('。'),
+    ] {
+        assert_eq!(terminal_key(key, 38, both), key);
+    }
+    let other = Key::from_unicode('Ж');
+    assert_eq!(terminal_key(other, 47, both), other);
 }
 
 fn clipboard_action(
@@ -1360,7 +1440,8 @@ fn context_actions(
         terminal.connect_key_press_event(move |widget, event| {
             use gtk::gdk::{keys::constants as k, ModifierType as Mod};
             let mods = event.state() & gtk::accelerator_get_default_mod_mask();
-            if matches!(event.keyval(), k::F | k::f) && mods == Mod::CONTROL_MASK | Mod::SHIFT_MASK
+            if matches!(shortcut_key(event, mods), k::F | k::f)
+                && mods == Mod::CONTROL_MASK | Mod::SHIFT_MASK
             {
                 if let Some(tabs) = owner.upgrade() {
                     tabs.find.open(widget, api);
@@ -2303,7 +2384,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         window.connect_key_press_event(move |_, event| {
             let mods = event.state() & gtk::accelerator_get_default_mod_mask();
             owner.upgrade().map_or(glib::Propagation::Proceed, |tabs| {
-                tabs.key(event.keyval(), mods, event.hardware_keycode())
+                tabs.key(shortcut_key(event, mods), mods, event.hardware_keycode())
             })
         });
         let owner = Rc::downgrade(&active);
