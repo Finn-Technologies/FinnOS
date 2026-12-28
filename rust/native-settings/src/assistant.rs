@@ -10,10 +10,10 @@ use std::{
 };
 
 const FIRST: usize = 160;
-const PANELS: [(&str, &str); 3] = [
-    ("Profile", "profile"),
-    ("On-device models", "models"),
-    ("API providers", "providers"),
+const PANELS: [(&str, &str, &str); 3] = [
+    ("Profile", "profile", "user"),
+    ("On-device models", "models", "cpu"),
+    ("API providers", "providers", "globe"),
 ];
 const REFRESH: usize = FIRST + PANELS.len();
 pub const MORE: usize = REFRESH + 1;
@@ -44,7 +44,7 @@ impl Page {
             self.refresh();
             return None;
         }
-        let &(_, panel) = PANELS.get(id.checked_sub(FIRST)?)?;
+        let &(_, panel, _) = PANELS.get(id.checked_sub(FIRST)?)?;
         if !self.available {
             return None;
         }
@@ -104,7 +104,7 @@ impl Page {
         f.label(labels.text("Assistant"), x, 72., BODY, w, WINDOW_INK);
         let open = labels.text("Open");
         f.card(Area(x, 88., w, 126.), false);
-        for (n, (title, _)) in PANELS.iter().enumerate() {
+        for (n, (title, _, symbol)) in PANELS.iter().enumerate() {
             let y = 109. + 42. * n as f32;
             if n != 0 {
                 f.rect(
@@ -114,13 +114,26 @@ impl Page {
                     None,
                 );
             }
+            // SettingsRow reserves 14 px before the glyph and 10 after.
+            // Preserve the existing label and Open target if space is tight
+            // or the SDK export lacks this symbol.
+            let title = labels.text(title);
+            let space = w - 106.;
+            let extra = 40. - SP_3;
+            let inset = if f.measure(title, BODY) <= space - extra
+                && f.status_icon(symbol, x + 14., y - 8., 16., DIM)
+            {
+                extra
+            } else {
+                0.
+            };
             i18n::wrapped(
                 f,
-                labels.text(title),
-                x + SP_3,
+                title,
+                x + SP_3 + inset,
                 y,
                 BODY,
-                w - 106.,
+                space - inset,
                 WINDOW_INK,
             );
             let area = Area(x + w - SP_3 - 72., y - 15., 72., 30.);
@@ -215,6 +228,55 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("finn-{}-{name}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn symbols_stay_inside_the_label_gutter_and_leave_open_as_the_only_target() {
+        let mut renderer = Renderer::new().unwrap();
+        let page = Page {
+            available: true,
+            ..Page::default()
+        };
+        for (width, scale, labels) in [
+            (360., 1., Language::English),
+            (360., 1.25, Language::German),
+            (550., 2., Language::Turkish),
+        ] {
+            let mut f = renderer
+                .frame(
+                    (width * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme {
+                        dark: scale > 1.,
+                        high_contrast: scale == 2.,
+                        ..Theme::default()
+                    },
+                )
+                .unwrap();
+            let mut input = Input::default();
+            page.paint(&mut f, &mut input, 0., width, false, labels);
+            for (n, (title, _, icon)) in PANELS.iter().enumerate() {
+                let y = 109. + n as f32 * 42.;
+                assert_eq!(input.hit(34., y), Action::None);
+                assert_eq!(input.hit(55., y), Action::None);
+                assert_eq!(input.hit(width - 56., y), Action::Control(FIRST + n));
+                assert!(f.measure(labels.text(title), BODY) <= width - 158.);
+                // Standalone SDK exports may not have all three icons.
+                if !f.has_icon(icon) {
+                    assert!(!f.status_icon(icon, 0., 0., 16., DIM));
+                    continue;
+                }
+                let center = (y * scale).round() as u32;
+                let left = (26. * scale).round() as u32;
+                let right = left + (16. * scale) as u32;
+                let pixel = |x: u32, y: u32| f.pixels.pixel(x, y).unwrap();
+                let tile = pixel(right + 3, center);
+                let painted = ((center - 6)..(center + 6))
+                    .any(|line| (left..right).any(|x| pixel(x, line) != tile));
+                assert!(painted, "{icon}");
+            }
+        }
     }
 
     #[test]

@@ -36,9 +36,10 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
         Some(false) => "Not on PATH",
         None => "Unknown",
     };
-    let row = |title: &'static str, state: &'static str, detail: Cell| Row {
+    // PATH discovery alone cannot confirm a working runtime.
+    let row = |title: &'static str, label: &'static str, confirmed: bool, detail: Cell| Row {
         title: title.into(),
-        state: state.into(),
+        state: Cell::RuntimeState { label, confirmed },
         detail,
     };
     let flatpak = match report.flatpak {
@@ -84,26 +85,33 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
         row(
             "Linux Flatpak",
             flatpak,
+            report.flatpak == Some(true),
             "Sandboxed Linux desktop apps".into(),
         ),
         row(
             "Windows",
             wine,
+            report.wine == Some(true)
+                && report.runner == Some(true)
+                && report.prefix_ready == Some(true),
             Cell::Joined(" · ", windows.into_iter().map(Cell::Label).collect()),
         ),
         row(
             "Android",
             android,
+            report.android == Some(true),
             "apklayer · Android apps in Wayland windows".into(),
         ),
         row(
             "macOS",
             discovery(&["finn-darwin"]),
+            false,
             "Darwin runtime · Mach-O, SwiftUI and AppKit".into(),
         ),
         row(
             "OpenHarmony",
             discovery(&["finn-ohos"]),
+            false,
             "OpenHarmony runtime · HAP and ArkUI".into(),
         ),
     ];
@@ -115,6 +123,7 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
             } else {
                 "FUSE unavailable"
             },
+            fuse,
             "Support for mounting AppImage files".into(),
         ));
     }
@@ -122,6 +131,7 @@ fn rows(report: Status, paths: Option<&OsStr>) -> Vec<Row> {
         entries.push(row(
             "Xwayland",
             if ready { "Ready" } else { "Not ready" },
+            ready,
             "X11 apps on the current Wayland session".into(),
         ));
     }
@@ -153,8 +163,62 @@ mod tests {
         assert_eq!(entries[1].english().state, "On PATH");
         assert_eq!(entries[2].english().state, "Not on PATH");
         assert_eq!(entries[4].english().state, "On PATH");
+        assert!(entries.iter().all(|row| matches!(
+            row.state,
+            Cell::RuntimeState {
+                confirmed: false,
+                ..
+            }
+        )));
         assert_eq!(present(Some(OsStr::new(".::test")), &["wine64"]), None);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_confirmed_session_readings_use_positive_badges() {
+        let ready = Status {
+            wine: Some(true),
+            runner: Some(true),
+            prefix_ready: Some(true),
+            flatpak: Some(true),
+            android: Some(true),
+            appimage_fuse: Some(true),
+            xwayland: Some(true),
+        };
+        let confirmed = |report| {
+            rows(report, None)
+                .into_iter()
+                .map(|row| match row.state {
+                    Cell::RuntimeState { confirmed, .. } => confirmed,
+                    other => panic!("missing runtime state {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(confirmed(Status::default()), [false; 5]);
+        for value in [Some(false), None] {
+            assert!(
+                !confirmed(Status {
+                    wine: value,
+                    ..ready
+                })[1]
+            );
+            assert!(
+                !confirmed(Status {
+                    runner: value,
+                    ..ready
+                })[1]
+            );
+            assert!(
+                !confirmed(Status {
+                    prefix_ready: value,
+                    ..ready
+                })[1]
+            );
+        }
+        assert_eq!(
+            confirmed(ready),
+            [true, true, true, false, false, true, true]
+        );
     }
 
     #[test]

@@ -1106,6 +1106,12 @@ Missing apps have no Open targets. A failed spawn or immediate unsuccessful
 exit displays an error. Shortcuts describe the existing desktop entry
 points. Full Settings still uses the user session broker.
 
+The Profile, On-device models and API providers rows use the same
+user, CPU and globe symbols as the FinnOS Qt page. The SDK loads each
+symbol on demand. It keeps the original text inset if the export lacks
+the artwork or the translation needs the space. Only Open can launch
+a panel. The text, icon and disabled label have no hit target.
+
 The opt-in build tests use a temporary argument recorder for all three
 targets, a missing interpreter, an early failure and removal between paint
 and click. The broker review checks Refresh, the full-page handoff and
@@ -2949,6 +2955,14 @@ to finish. The empty search and retry checks allow the complete query
 to appear. Compare like-for-like states across architectures. The About
 page reports live CPU, storage and memory data that can differ by host.
 
+When full Wi-Fi settings are unavailable, move the pointer away from
+the button and wait for the error to settle. On Display, wait for both
+actions before clicking Refresh. Check that the controls return and
+the focused button changes before saving the next frame. A fixed delay
+had captured the loading message on emulated ARM64 and a transient
+hover on x86_64. Both reruns matched in 36 of the 37 route images.
+Only the live About readings differed.
+
 General → Compatibility (`--page=compat`) uses the integrated SDK's
 read-only `COMPAT.STATUS` request. The installed session reports the
 Windows engine, runner and prefix separately. It also reports Flatpak,
@@ -2961,6 +2975,32 @@ Settings uses that check for the Darwin and OpenHarmony tools and as a
 fallback with the Rust broker. The page never runs a candidate. Page Down
 shows additional entries and F5 repeats the checks. Use full Settings
 for the installed runtime details.
+
+Status badges use the same sizes and colors as the Network adapters.
+Only a positive session reading uses the success color. For Windows,
+the engine, runner and initialized prefix must all be present. An
+executable found on the search path alone stays neutral. High contrast
+uses the outlined style for every state and keeps the status text.
+At 360 logical pixels, the German Windows row can put the runner and
+prefix on a separate line so that the last result stays readable.
+
+The Linux review compared the existing Qt 6.8.2 Assistant and
+Compatibility pages with integrated Rust Settings on x86_64 and
+emulated ARM64. The Qt references were English offscreen renders.
+The native review used a private Wayland display at 1× and 2×,
+including compact and wide layouts, German, Turkish and English.
+All 12 page captures matched between architectures. Against the prior
+Rust build, only the three Assistant labels and four visible runtime
+rows changed. Another 24 images per architecture covered complete,
+partial and unsupported runtime replies, paging, refresh and high
+contrast. The replies came from a test socket. No runtime, model or
+account was opened. macOS and installed hardware were unavailable.
+
+The normal light success text and fill match FinnBadge. In the Flatpak
+row the measured color ratio was 4.32 to 1 in light mode and 5.25 to 1
+in dark mode. The light pair is below 4.5 to 1 for small text. Review
+the shared badge palette before sign-off. The dark high-contrast sample
+used neutral text and fill at 16.44 to 1.
 
 The broker review includes a private reply fixture, a refresh with an
 unsupported command and an executable that must stay unopened. A separate

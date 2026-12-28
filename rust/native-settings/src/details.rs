@@ -127,25 +127,21 @@ fn icon_text_area(f: &mut Frame, row: &Visible, area: Area, icon: &str, ink: Pai
 }
 
 #[cfg(feature = "sdk-preferences")]
-fn paint_adapter_state(
-    f: &mut Frame,
-    row: &Visible,
-    Area(x, y, w, h): Area,
-    connected: bool,
-) -> bool {
+fn paint_state_badge(f: &mut Frame, row: &Visible, Area(x, y, w, h): Area, positive: bool) -> bool {
     let text = f.measure(&row.state, LABEL_SM).ceil();
     let badge = text + 18.;
     let title_width = w - badge - 30.;
-    // Preserve the original text layout for long translations. A MAC
-    // address can use the full second line below a raised badge.
+    // Preserve the original text layout for long translations. Addresses
+    // and runtime descriptions can use the whole line below a raised badge.
     if row.state.is_empty() || f.measure(&row.title, BODY) > title_width || badge > w * 0.45 {
         return false;
     }
-    let compact = f.measure(&row.detail, LABEL) > title_width;
+    let detail_width = f.measure(&row.detail, LABEL);
+    let compact = detail_width > title_width;
     let center = y + if compact { 15. } else { h * 0.5 };
     let left = x + w - 10. - badge;
     // High contrast uses the opaque SDK input surface and its outline.
-    let (fill, border, ink) = if connected && !f.theme.high_contrast {
+    let (fill, border, ink) = if positive && !f.theme.high_contrast {
         (
             SUCCESS.scale_alpha(if f.theme.dark { 0.20 } else { 0.11 }),
             None,
@@ -157,14 +153,35 @@ fn paint_adapter_state(
     f.rect(Area(left, center - 11., badge, 22.), R_PILL, fill, border);
     f.label(&row.state, left + 9., center, LABEL_SM, text, ink);
     f.label(&row.title, x + 10., y + 15., BODY, title_width, WINDOW_INK);
-    f.label(
-        &row.detail,
-        x + 10.,
-        y + 38.,
-        LABEL,
-        if compact { w - 20. } else { title_width },
-        WINDOW_HINT,
-    );
+    // A narrow Windows row can include three separate checks. Keep the
+    // first phrase clear of the badge and give the rest the full width.
+    if let Some((first, rest)) = row.detail.split_once(" · ").filter(|(first, rest)| {
+        detail_width > w - 20.
+            && f.measure(first, LABEL) <= title_width
+            && f.measure(rest, LABEL) <= w - 20.
+    }) {
+        f.label(first, x + 10., y + 29., LABEL, title_width, WINDOW_HINT);
+        f.label(rest, x + 10., y + 44., LABEL, w - 20., WINDOW_HINT);
+    } else if detail_width > w - 20. {
+        crate::i18n::wrapped(
+            f,
+            &row.detail,
+            x + 10.,
+            y + 38.,
+            LABEL,
+            w - 20.,
+            WINDOW_HINT,
+        );
+    } else {
+        f.label(
+            &row.detail,
+            x + 10.,
+            y + 38.,
+            LABEL,
+            if compact { w - 20. } else { title_width },
+            WINDOW_HINT,
+        );
+    }
     true
 }
 
@@ -1011,28 +1028,29 @@ impl List {
                     let paint = |f: &mut Frame, i: &mut Input, area: Area| {
                         let Area(x, y, w, _) = area;
                         f.card(area, false);
-                        let draw = |f: &mut Frame, text: &Visible, area| {
-                            // Keep controls and their targets fixed. Never
-                            // infer the link type from a profile or device name.
-                            #[cfg(feature = "sdk-preferences")]
-                            let area = match &row.title {
-                                Cell::Icon { name, alert, .. } => icon_text_area(
-                                    f,
-                                    text,
-                                    area,
-                                    name,
-                                    if *alert { DANGER } else { DIM },
-                                ),
-                                _ => area,
-                            };
-                            #[cfg(feature = "sdk-preferences")]
-                            if let Cell::InterfaceState(key) = row.state {
-                                if paint_adapter_state(f, text, area, key == "connected") {
+                        let draw =
+                            |f: &mut Frame, text: &Visible, area| {
+                                // Keep controls and their targets fixed. Never
+                                // infer the link type from a profile or device name.
+                                #[cfg(feature = "sdk-preferences")]
+                                let area = match &row.title {
+                                    Cell::Icon { name, alert, .. } => icon_text_area(
+                                        f,
+                                        text,
+                                        area,
+                                        name,
+                                        if *alert { DANGER } else { DIM },
+                                    ),
+                                    _ => area,
+                                };
+                                #[cfg(feature = "sdk-preferences")]
+                                if row.state.badge().is_some_and(|positive| {
+                                    paint_state_badge(f, text, area, positive)
+                                }) {
                                     return;
                                 }
-                            }
-                            draw_text(f, text, area);
-                        };
+                                draw_text(f, text, area);
+                            };
                         #[cfg(feature = "sdk-preferences")]
                         if let Cell::Interface(device) = &row.detail {
                             let id = FIRST_ITEM + n;
@@ -1289,6 +1307,74 @@ mod tests {
 
     #[cfg(feature = "sdk-preferences")]
     #[test]
+    fn status_badges_require_a_structured_source() {
+        assert_eq!(Cell::Label("Ready").badge(), None);
+        assert_eq!(Cell::Literal("connected".into()).badge(), None);
+        assert_eq!(Cell::InterfaceState("connected").badge(), Some(true));
+        assert_eq!(Cell::InterfaceState("disconnected").badge(), Some(false));
+        for confirmed in [false, true] {
+            let state = Cell::RuntimeState {
+                label: "Engine found",
+                confirmed,
+            };
+            assert_eq!(state.badge(), Some(confirmed));
+            for lang in [Language::English, Language::German, Language::Turkish] {
+                assert_eq!(state.render(lang), lang.text("Engine found"));
+            }
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn compact_windows_row_keeps_the_prefix_result() {
+        let mut renderer = Renderer::new().unwrap();
+        let german = Language::German;
+        for scale in [1., 1.25, 2.] {
+            let width = (360. * scale) as u32;
+            let height = (ROW_HEIGHT * scale).ceil() as u32;
+            let area = Area(12., 0., 336., ROW_HEIGHT);
+            let row = Row {
+                title: Cell::Label("Windows"),
+                state: Cell::RuntimeState {
+                    label: "Engine found",
+                    confirmed: false,
+                },
+                detail: Cell::Joined(
+                    " · ",
+                    vec![
+                        Cell::Label("Wine or Proton"),
+                        Cell::Label("Runner found"),
+                        Cell::Label("Prefix not ready"),
+                    ],
+                ),
+            };
+            let text = row.visible(german);
+            let mut f = renderer
+                .frame(width, height, scale, Theme::default())
+                .unwrap();
+            assert!(f.measure(&text.detail, LABEL) > 316.);
+            assert!(paint_state_badge(&mut f, &text, area, false));
+            let actual = f.pixels;
+            let mut expected = renderer
+                .frame(width, height, scale, Theme::default())
+                .unwrap();
+            let trailing = format!(
+                "{} · {}",
+                german.text("Runner found"),
+                german.text("Prefix not ready")
+            );
+            assert!(expected.measure(&trailing, LABEL) <= 316.);
+            expected.label(&trailing, 22., 44., LABEL, 316., WINDOW_HINT);
+            let start = (37. * scale) as usize * width as usize;
+            assert_eq!(
+                &actual.pixels()[start..],
+                &expected.pixels.pixels()[start..]
+            );
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
     fn adapter_state_uses_the_reported_connection_and_fits_the_row() {
         let mut r = Renderer::new().unwrap();
         let row = Visible {
@@ -1311,21 +1397,21 @@ mod tests {
             let mut draw = |connected| {
                 let mut f = r.frame(540, 136, scale, theme).unwrap();
                 let narrow = Area(6., 4., 52., ROW_HEIGHT);
-                assert!(!paint_adapter_state(&mut f, &row, narrow, connected));
+                assert!(!paint_state_badge(&mut f, &row, narrow, connected));
                 let long = Visible {
                     title: "W".repeat(36).into(),
                     detail: row.detail.clone(),
                     state: row.state.clone(),
                 };
-                assert!(!paint_adapter_state(&mut f, &long, area, connected));
+                assert!(!paint_state_badge(&mut f, &long, area, connected));
                 let long = Visible {
                     state: "W".repeat(32).into(),
                     title: row.title.clone(),
                     detail: row.detail.clone(),
                 };
-                assert!(!paint_adapter_state(&mut f, &long, area, connected));
+                assert!(!paint_state_badge(&mut f, &long, area, connected));
                 assert!(f.pixels.pixels().iter().all(|p| p.alpha() == 0));
-                assert!(paint_adapter_state(&mut f, &row, area, connected));
+                assert!(paint_state_badge(&mut f, &row, area, connected));
                 assert!(f.pixels.pixels().iter().any(|p| p.alpha() != 0));
                 f.pixels
             };

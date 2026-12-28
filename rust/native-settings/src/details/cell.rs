@@ -44,6 +44,11 @@ pub enum Cell {
     #[cfg(feature = "sdk-preferences")]
     InterfaceState(&'static str),
     #[cfg(feature = "sdk-preferences")]
+    RuntimeState {
+        label: &'static str,
+        confirmed: bool,
+    },
+    #[cfg(feature = "sdk-preferences")]
     Link(Box<crate::network::Link>),
     #[cfg(feature = "sdk-preferences")]
     Tunnel(Box<crate::network::Tunnel>),
@@ -84,6 +89,16 @@ impl Cell {
         }
     }
 
+    /// Some(true) marks a positive reading. Other badges stay neutral.
+    #[cfg(feature = "sdk-preferences")]
+    pub(super) fn badge(&self) -> Option<bool> {
+        match self {
+            Self::InterfaceState(key) => Some(*key == "connected"),
+            Self::RuntimeState { confirmed, .. } => Some(*confirmed),
+            _ => None,
+        }
+    }
+
     pub fn render(&self, lang: Language) -> Cow<'_, str> {
         match self {
             Self::Literal(value) => Cow::Borrowed(value),
@@ -91,7 +106,9 @@ impl Cell {
             Self::Icon { label, .. } => label.render(lang),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             #[cfg(feature = "sdk-preferences")]
-            Self::InterfaceState(key) => Cow::Borrowed(lang.text(key)),
+            Self::InterfaceState(key) | Self::RuntimeState { label: key, .. } => {
+                Cow::Borrowed(lang.text(key))
+            }
             Self::CurrentUser => Cow::Borrowed(lang.text("You")),
             Self::Account(account) => Cow::Owned(account.summary(lang)),
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),

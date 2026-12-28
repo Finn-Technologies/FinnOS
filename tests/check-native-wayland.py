@@ -1326,6 +1326,18 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         desktop.still("pointer-recovered", lambda frame: loaded(frame) and not pending(frame))
         desktop.act(click(755, 590))
 
+    def list_controls(data, shift=0):
+        # A pending device read hides Refresh. Check both actions so a
+        # heading or a loading message cannot satisfy the condition.
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+        for rect in ((899, 483 + shift, 980, 504 + shift),
+                     (680, 528 + shift, 850, 550 + shift)):
+            low, high = frame.crop(rect).getextrema()
+            if high - low < 85:
+                return False
+        return True
+
     def device_page(rows, previous=False, following=False):
         # Distinguish pending probes and adjacent pages even if the title
         # and background have already changed. Both scales use a 1280px JPEG.
@@ -1408,8 +1420,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             offline.unlink()
             desktop.act(key("F5"))
             desktop.capture("fixture-wifi-recovered", device_page(4, following=True))
-            desktop.act(click(720, 539))
-            pause(1.3)
+            desktop.form_action(click(720, 539))
             footer = (502, 640, 1028, 664)
 
             def error_visible(data):
@@ -1419,7 +1430,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                               for x in range(pixels.width))
                     return sum(r - max(g, b) > 35 for r, g, b in values) > 30
 
-            desktop.capture("route-unavailable", error_visible)
+            desktop.still("route-unavailable", error_visible)
             if output.stat().st_size:
                 raise RuntimeError("Uninstalled app received a launch request")
             marker.write_text("settings\n")
@@ -1476,14 +1487,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 data = desktop.screenshot()
                 if not left_general(data) or (hovered is not None and not hovered(data)):
                     return False
-                with Image.open(io.BytesIO(data)) as image:
-                    frame = image.convert("L")
-                for rect in ((899, 483 + shift, 980, 504 + shift),
-                             (680, 528 + shift, 850, 550 + shift)):
-                    low, high = frame.crop(rect).getextrema()
-                    if high - low < 85:
-                        return False
-                return True
+                return list_controls(data, shift)
 
             for page, y in (("language", 313), ("mouse", 351), ("users", 389),
                             ("deepsystem", 427), ("compat", 503), ("updates", 541),
@@ -1575,12 +1579,17 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         for page, y in (("network", 539), ("appearance", 552), ("sound", 539), ("displays", 539)):
             with process([client, "--page=" + page], env) as settings:
                 desktop.expect(x=240, y=166, width=800, height=500, focused=True)
-                pause(1.3)
-                desktop.capture("route-" + page)
                 if page == "displays":
-                    desktop.act(click(950, 493))
+                    before = desktop.still("route-displays", list_controls)
+                    desktop.form_action(click(950, 493))
+                    # Focus returns to Refresh when the snapshot is ready.
+                    # Reject both the old frame and the pending read.
+                    refreshed = changed(before, (850, 471, 1032, 515), 2)
+                    desktop.still("route-displays-refresh",
+                                  lambda data: list_controls(data) and refreshed(data))
+                else:
                     pause(1.3)
-                    desktop.capture("route-displays-refresh")
+                    desktop.capture("route-" + page)
                 desktop.act(click(720, y))
                 received(page)
                 desktop.act(click(1020, 186))
