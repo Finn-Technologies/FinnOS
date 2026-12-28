@@ -102,6 +102,55 @@ on both targets (46 on x86_64 and 69 including the AArch64 compositor
 tests). A symbolized trace from an installed ARM64 session is still
 needed to investigate the separate server failure.
 
+### Wayland pixel order
+
+The renderer supplies premultiplied RGBA bytes. An advertised
+`wl_shm` ABGR8888 format lets little-endian clients copy those bytes
+directly. Until that announcement, and on other byte orders, they
+pack each pixel as a native ARGB word. Opaque formats would lose the
+rounded corners. No extra round trip is required. A change of format
+retires the old buffers just like a resize. Each new buffer still
+has its own fixed pool and waits for release before reuse.
+
+To compare builds, run Settings with `--page=appearance` and start
+Calculator in a separate test window. Use `WAYLAND_DEBUG=client` on
+the private display, with no personal input. Match the application's
+`wl_shm_pool.create_buffer` calls to the advertised formats. Format
+0 is ARGB8888 and 875708993 is ABGR8888. Compare the settled client
+regions, including accent colors, rounded corners and translucent edges.
+Exercise the fallback with
+`python3 tests/check-native-wayland.py BIN_DIR OUT --contrast-fixture`
+and repeat in a new directory with `--dark --scale 2`.
+
+The release clients matched `de5666f` in 34 settled frame comparisons.
+On x86_64 and emulated AArch64, Qt 6.8.2 offscreen and the private
+Rust compositor advertised only ARGB8888 and XRGB8888. Traces showed
+ARGB8888 on both. Qt captured light and dark Appearance and Calculator.
+The Rust review captured five contrast states in light at 1× and dark
+at 2×. Headless Sway advertised ABGR8888 and Settings used
+it on both targets at 360×480, 645×480, 800×500 and 1152×720.
+
+When running an uninstalled Qt compositor outside the source root,
+set `FINN_ICON_DIR` to the checkout's absolute `assets/icons` path.
+With the default lookup the offscreen process reported missing window
+icons. Setting the path cleared those warnings. All six Qt captures
+were unchanged, and the packaged x86_64 clients passed 12 paired
+disconnects with live scaling. Qt used the software backend throughout.
+
+Two early 2× captures showed why a successful save is insufficient.
+Calculator could still show a scaled first buffer, and Settings could
+still show the switch in its previous state after Space. The fixture
+now waits for stable reference frames and checks the switch and palette
+against the matching pointer result after Space and Enter.
+
+For a separate Sway run, enable `FINN_TEST_PRIMARY=1`,
+`FINN_TEST_IME=1`, `FINN_TEST_OUTPUT=1` and `FINN_TEST_NOTO=1` with
+`bash tests/check-native-calculator.sh CALCULATOR OUT SETTINGS`.
+The packaged x86_64 clients and emulated AArch64 builds each passed
+26 interaction checks with `LANG=de_DE.UTF-8`. All 125 captured PNGs
+matched across architectures. The tests use virtual seats and a
+software renderer.
+
 ### Live scaling and small windows
 
 Offscreen Qt configured an 800×700 output at 200% as a 400×350 logical
@@ -116,7 +165,8 @@ than the preferred zoom. At or above the minimum the preference is unchanged.
 Add `--live-scale` to the Qt command above to require a fractional scale
 event and a subsequent frame callback from **each** client at all ten
 presets from 75% to 300%. This passed on x86_64 and emulated AArch64
-with 15 and 8 paired disconnects respectively. Separately, the Sway
+with 30 and 12 paired disconnects respectively after the pixel order
+change. Separately, the Sway
 review with Settings tiles each app at 400×350. It clicks Natural
 scrolling in a temporary profile, then clicks 7 × 3 = and reads back
 21 from the clipboard. Both targets passed with host Sway. Check real
@@ -554,7 +604,7 @@ multi-output moves, touch input and hardware presentation separately.
   pages in a real session. Keep the existing app registered while any route
   delegates to it. Additional pages, full translation coverage, assistive
   technology and content scrolling remain open.
-- [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
+- [ ] The Linux CPU surface presents premultiplied ARGB or advertised ABGR. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
 ### About
 
@@ -2931,6 +2981,20 @@ No ownership changes were posted.
 
 ### Performance
 
+- [x] Compared the new pixel copy paths with `de5666f` using Settings
+  `--page=appearance`, light colors and reduced motion on the private
+  Rust compositor (ARGB). Each release had one warm-up and 30 measured
+  window cycles with `tests/bench-native-windows.py`. MCP median map
+  times went from 82.00 to 81.91 ms on x86_64 and from 735.86 to
+  730.85 ms on emulated AArch64. Maxima went from 164.29 to 83.63 ms
+  and 1381.73 to 830.03 ms respectively. The 80 ms sampling interval
+  limits precision. The faster [copy loop](#buffer-copy-cost) does
+  not establish a launch speedup. Each client kept 16 descriptors and
+  steady RSS for 20 idle seconds (10,352 and 10,404 KiB on x86_64,
+  37,004 and 37,140 KiB under emulation). At every sampled close the
+  server returned to five descriptors. Its RSS with the new clients
+  stayed at 21,432 KiB and 36,448 KiB respectively.
+
 - [x] Compared General before and after adding the saved layout in
   `6b1ed8f`. The release builds opened `--page=general` with US Dvorak
   saved, using the same private software compositor per architecture.
@@ -3117,6 +3181,26 @@ python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
   entering 9 minus 2 and pressing equals twice following a division error.
 
 ### Buffer copy cost
+
+For the native client, two optimized runs compared the copy loop at
+`de5666f` with each new path. The harness interleaved the three
+implementations on the same premultiplied pixmap, checked all output
+channels, discarded five warm-ups per run and took 61 samples per run.
+The table gives the combined median in microseconds for a single copy.
+
+| Target | Frame | Previous ARGB | Packed ARGB | Direct ABGR |
+| --- | --- | ---: | ---: | ---: |
+| x86_64 | 361×481 | 82.87 | 26.20 | 14.89 |
+| x86_64 | 800×500 | 220.92 | 96.45 | 96.51 |
+| x86_64 | 1280×832 | 726.78 | 350.78 | 341.00 |
+| AArch64 under QEMU | 361×481 | 3610.15 | 247.32 | 30.26 |
+| AArch64 under QEMU | 800×500 | 8629.76 | 611.60 | 97.68 |
+| AArch64 under QEMU | 1280×832 | 22988.58 | 1766.21 | 298.84 |
+
+The two new paths were effectively tied at 800×500 on this x86_64
+host. Emulation magnifies the difference between per-pixel work and
+a bulk copy. Repeat on real ARM hardware. These timings omit drawing,
+compositing and scanout.
 
 On the ARM64 Linux guest the snapshot microbenchmark against `e375b8c`
 measured 0.7600 to 0.0930 ms for 800×500 packed ARGB and 2.7217 to

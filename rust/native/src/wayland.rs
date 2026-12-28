@@ -17,7 +17,7 @@ use wayland_client::{
         wl_compositor::WlCompositor,
         wl_region::WlRegion,
         wl_registry,
-        wl_shm::{Format, WlShm},
+        wl_shm::{self, Format, WlShm},
         wl_surface::WlSurface,
     },
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
@@ -35,10 +35,65 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Default)]
 struct Events {
     blur: bool,
+    pixels: PixelOrder,
     paste: Option<paste::Receiver>,
     seat: Option<seat::Seat>,
 }
-delegate_noop!(Events: ignore WlShm);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PixelOrder {
+    #[default]
+    Argb,
+    Abgr,
+}
+
+impl PixelOrder {
+    fn advertise(&mut self, format: WEnum<Format>) {
+        // tiny-skia stores premultiplied RGBA bytes. Only opt into the
+        // matching native word layout once the compositor advertises it.
+        if cfg!(target_endian = "little") && format == WEnum::Value(Format::Abgr8888) {
+            *self = Self::Abgr;
+        }
+    }
+
+    fn format(self) -> Format {
+        match self {
+            Self::Argb => Format::Argb8888,
+            Self::Abgr => Format::Abgr8888,
+        }
+    }
+
+    fn write(self, canvas: &mut [u8], pixels: &Pixmap) {
+        debug_assert_eq!(canvas.len(), pixels.data().len());
+        if self == Self::Abgr {
+            canvas.copy_from_slice(pixels.data());
+            return;
+        }
+        let (dst, _) = canvas.as_chunks_mut::<4>();
+        let (src, _) = pixels.data().as_chunks::<4>();
+        for (word, rgba) in dst.iter_mut().zip(src) {
+            // Read ABGR, swap red and blue, then store native ARGB.
+            let abgr = u32::from_le_bytes(*rgba);
+            *word = ((abgr & 0xff00_ff00) | (abgr.rotate_left(16) & 0x00ff_00ff)).to_ne_bytes();
+        }
+    }
+}
+
+impl Dispatch<WlShm, ()> for Events {
+    fn event(
+        state: &mut Self,
+        _: &WlShm,
+        event: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_shm::Event::Format { format } = event {
+            state.pixels.advertise(format);
+        }
+    }
+}
+
 delegate_noop!(Events: ignore WlRegion);
 delegate_noop!(Events: ignore WlCompositor);
 delegate_noop!(Events: ignore Effect);
@@ -88,6 +143,7 @@ impl Dispatch<Manager, ()> for Events {
 struct FrameBuffer {
     buffer: Buffer,
     pool: SlotPool,
+    order: PixelOrder,
 }
 
 fn pool_size(stride: i32, height: i32) -> Result<usize> {
@@ -252,8 +308,12 @@ impl Presenter {
         let height = i32::try_from(pixels.height())?;
         let stride = width.checked_mul(4).ok_or("Wayland stride overflow")?;
         let size = pool_size(stride, height)?;
-        self.buffers
-            .retain(|b| b.buffer.stride() == stride && b.buffer.height() == height);
+        // Formats may arrive after the first paint. Never reuse a wl_buffer
+        // with a different declared format, even at unchanged dimensions.
+        let order = self.events.pixels;
+        self.buffers.retain(|b| {
+            b.order == order && b.buffer.stride() == stride && b.buffer.height() == height
+        });
         let index = match self
             .buffers
             .iter()
@@ -262,19 +322,18 @@ impl Presenter {
             Some(i) => i,
             None => {
                 let mut pool = SlotPool::new(size, &self.shm)?;
-                let (buffer, _) = pool.create_buffer(width, height, stride, Format::Argb8888)?;
-                self.buffers.push(FrameBuffer { buffer, pool });
+                let (buffer, _) = pool.create_buffer(width, height, stride, order.format())?;
+                self.buffers.push(FrameBuffer {
+                    buffer,
+                    pool,
+                    order,
+                });
                 self.buffers.len() - 1
             }
         };
-        let FrameBuffer { buffer, pool } = &mut self.buffers[index];
+        let FrameBuffer { buffer, pool, .. } = &mut self.buffers[index];
         let canvas = buffer.canvas(pool).ok_or("Wayland buffer still busy")?;
-        let (words, remainder) = canvas.as_chunks_mut::<4>();
-        debug_assert!(remainder.is_empty());
-        for (dst, src) in words.iter_mut().zip(pixels.pixels()) {
-            let argb = u32::from_be_bytes([src.alpha(), src.red(), src.green(), src.blue()]);
-            *dst = argb.to_ne_bytes();
-        }
+        order.write(canvas, pixels);
         if let Some(effect) = &self.effect {
             let size = (
                 (width as f32 / scale).round() as i32,
@@ -316,6 +375,62 @@ impl Presenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_announced_alpha_preserving_formats_can_replace_argb() {
+        let mut order = PixelOrder::default();
+        assert_eq!(order.format(), Format::Argb8888);
+        for format in [
+            WEnum::Value(Format::Xrgb8888),
+            WEnum::Value(Format::Xbgr8888),
+            WEnum::Value(Format::Rgba8888),
+            WEnum::Unknown(u32::MAX),
+        ] {
+            order.advertise(format);
+            assert_eq!(order.format(), Format::Argb8888);
+        }
+        order.advertise(WEnum::Value(Format::Abgr8888));
+        order.advertise(WEnum::Value(Format::Argb8888));
+        order.advertise(WEnum::Unknown(0x12345678));
+        assert_eq!(
+            order.format(),
+            if cfg!(target_endian = "little") {
+                Format::Abgr8888
+            } else {
+                Format::Argb8888
+            }
+        );
+    }
+
+    #[test]
+    fn both_layouts_preserve_premultiplied_channels_on_odd_unaligned_rows() {
+        let mut image = Pixmap::new(17, 17).unwrap();
+        for (n, rgba) in image
+            .data_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let alpha = n as u8;
+            *rgba = [alpha & 0x75, alpha / 3, alpha & 0x8a, alpha];
+        }
+        let mut bytes = vec![0x5a; image.data().len() + 2];
+        let mut advertised = PixelOrder::default();
+        advertised.advertise(WEnum::Value(Format::Abgr8888));
+        for order in [PixelOrder::default(), advertised] {
+            let canvas = &mut bytes[1..=image.data().len()];
+            order.write(canvas, &image);
+            for (pixel, word) in image.pixels().iter().zip(canvas.as_chunks::<4>().0) {
+                let expected = match order {
+                    PixelOrder::Argb => [pixel.alpha(), pixel.red(), pixel.green(), pixel.blue()],
+                    PixelOrder::Abgr => [pixel.alpha(), pixel.blue(), pixel.green(), pixel.red()],
+                };
+                assert_eq!(u32::from_ne_bytes(*word), u32::from_be_bytes(expected));
+            }
+            assert_eq!((bytes[0], bytes[bytes.len() - 1]), (0x5a, 0x5a));
+        }
+    }
 
     #[test]
     fn one_aligned_slot_fits_without_resizing_the_pool() {

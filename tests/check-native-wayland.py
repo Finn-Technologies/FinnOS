@@ -5589,7 +5589,10 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
         calc_id = next(w["id"] for w in desktop.windows() if w["width"] == 380 * desktop.scale)
         desktop.act(dict(action="pointer", x=150, y=120))
         pause(0.8)
-        original = desktop.capture("contrast-before", ready)
+        # A scaled copy of the first Calculator buffer can already have
+        # legible keys. Wait for the native-size redraw before comparing.
+        original = desktop.still("contrast-before", ready)
+        presented = {}
         for active, label in ((True, "contrast-on"), (False, "contrast-off")):
             desktop.act(click(993, 250))
             expected = keep + f"high_contrast={int(active)}\n"
@@ -5600,7 +5603,9 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
                                    for w in desktop.windows()), "Calculator did not regain focus")
             pause(1.5)
             checks = [changed(original, box, 3 if active else 1) for box in regions]
-            desktop.capture(label, lambda data: ready(data) and all(test(data) == active for test in checks))
+            presented[active] = desktop.still(
+                label, lambda data: ready(data) and all(test(data) == active for test in checks)
+            )
         desktop.act(click(810, 166))
         if calc.wait(timeout=30):
             raise RuntimeError("Calculator exited abnormally after contrast changes")
@@ -5611,8 +5616,12 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
             desktop.act(dict(action="key", chord=chord))
             expected = keep + f"high_contrast={value}\n"
             wait_until(lambda: prefs.read_text() == expected, f"Lost focus before {chord}")
-            pause(1.5)
-            desktop.capture(f"contrast-{chord.lower()}")
+            # Saving can precede the new frame, especially at 2×. Match
+            # the switch and the unobscured palette from the pointer run.
+            reference = presented[bool(value)]
+            switch = changed(reference, (974, 242, 1014, 258), 2)
+            palette = changed(reference, regions[0], 1)
+            desktop.still(f"contrast-{chord.lower()}", lambda data: not switch(data) and not palette(data))
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings exited abnormally after contrast changes")
