@@ -2929,6 +2929,11 @@ The broker test uses a disposable home to check all six fields, stale
 edits, recovery and the link to full Settings. The optional Settings stage
 in `check-native-calculator.sh` uses Sway's virtual pointer to verify no
 write during a drag or after Escape, then a clamped save on release.
+Under CPU emulation, waiting 1.5 seconds after search once captured a
+blank percentage before the page arrived. The check now waits for the
+enabled track, centered thumb and value in a single frame, with the
+pointer off the thumb. Both drags must fill the track and show the same
+changed value. Escape must restore the exact original percentage.
 Both checks passed on x86_64 and on AArch64 under QEMU user mode with
 host Sway. Verify speed, scrolling direction and tapping on actual
 devices with the installed compositor.

@@ -720,7 +720,7 @@ PY
         # Search can return before Appearance has presented its switch.
         # After the click, the file can also change before the switch
         # accepts the opposite action. Wait for its track and knob.
-        wait_contrast() {
+        wait_control() {
             python3 -B - "$dest" "$1" <<'PY'
 import io
 from pathlib import Path
@@ -735,6 +735,22 @@ while time.monotonic() < until:
     data = subprocess.check_output(["grim", "-g", "502,230 526x90", "-"], timeout=5)
     with Image.open(io.BytesIO(data)) as image:
         card = image.convert("RGB")
+    if state.startswith("drag-"):
+        # Entry can still show search or a pending read. Wait for the
+        # enabled track, its position and the percentage in one frame.
+        start, middle, end = (card.getpixel((x, 56)) for x in (268, 320, 415))
+        half = state in ("drag-start", "drag-reverted")
+        if half:
+            ready = min(middle) > 225 and max(end) < 175 and max(end) - min(end) < 20
+        else:
+            ready = middle[2] - middle[0] > 90 and end[2] - end[0] > 90
+        value = card.crop((476, 45, 518, 67))
+        low, high = value.convert("L").getextrema()
+        if start[2] - start[0] > 90 and ready and high - low > 85:
+            value.save(folder / f"{state}.png")
+            break
+        time.sleep(0.12)
+        continue
     left, right = (card.getpixel((x, 20)) for x in (482, 504))
     off = min(left) > 225 and max(right) < 175 and max(right) - min(right) < 20
     on = left[2] - left[0] > 90 and max(right) - min(right) < 20
@@ -743,13 +759,14 @@ while time.monotonic() < until:
         break
     time.sleep(0.12)
 else:
-    (folder / f"switch-{state}-last.png").write_bytes(data)
-    raise RuntimeError(f"Missing High contrast switch in state {state}")
+    name = state if state.startswith("drag-") else f"switch-{state}"
+    (folder / f"{name}-last.png").write_bytes(data)
+    raise RuntimeError(f"Missing Settings control in state {state}")
 PY
         }
         swaymsg -q seat seat0 cursor set 160 120
         wtype -M ctrl -k f -m ctrl -s 250 appearance -k Return
-        wait_contrast off
+        wait_control off
         swaymsg -q seat seat0 cursor set 990 250
         swaymsg -q seat seat0 cursor press button1
         swaymsg -q seat seat0 cursor release button1
@@ -759,7 +776,7 @@ PY
             sleep .1
         done
         grep -qx 'high_contrast=1' "$prefs"
-        wait_contrast on
+        wait_control on
         wtype -P space -s 1800 -p space &
         held=$!
         for _ in {1..60}; do
@@ -776,20 +793,26 @@ PY
         exec {saved}<&-
         echo 'Verified a held Space saves the Settings switch exactly once'
         cp "$prefs" "$runtime/before"
-        wtype -M ctrl -k f -m ctrl -s 150 mouse -k Return -s 1500
-        region="978,275 42x22"
-        swaymsg -q seat seat0 cursor set 826 286
-        grim -g "$region" "$dest/drag-start.png"
+        wtype -M ctrl -k f -m ctrl -s 150 mouse -k Return
+        # Keep the pointer off the thumb until its frame is visible.
+        wait_control drag-start
         for action in cancel apply; do
             swaymsg -q seat seat0 cursor set 826 286
             swaymsg -q seat seat0 cursor press button1
             # Keep the cursor out of the percentage crop.
             echo drag >&"${POINTER[1]}"
-            wait_region "drag-$action" drag-start different
+            wait_control "drag-$action"
+            if cmp -s "$dest/drag-$action.png" "$dest/drag-start.png"; then
+                echo "Speed preview did not change for $action" >&2
+                exit 1
+            fi
             cmp "$prefs" "$runtime/before"
             if [[ $action == cancel ]]; then
                 wtype -k Escape
-                wait_region drag-reverted drag-start same
+                wait_control drag-reverted
+                cmp "$dest/drag-reverted.png" "$dest/drag-start.png"
+            else
+                cmp "$dest/drag-apply.png" "$dest/drag-cancel.png"
             fi
             swaymsg -q seat seat0 cursor release button1
             if [[ $action == cancel ]]; then
