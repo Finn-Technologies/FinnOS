@@ -29,11 +29,10 @@ impl Language {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn desktop() -> std::io::Result<Self> {
-        let locale = finn_native::preferences::language::Locale::load()?;
-        Ok(locale
+    pub fn desktop(locale: &finn_native::preferences::language::Locale) -> Self {
+        locale
             .preference()
-            .map_or_else(Self::session, Self::from_code))
+            .map_or_else(Self::session, Self::from_code)
     }
 
     pub fn text(self, source: &str) -> &str {

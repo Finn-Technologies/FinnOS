@@ -209,6 +209,7 @@ System language
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
     "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),
+    "Privacy": ("Datenschutz", "Gizlilik"),
     "Active IPv4 address": ("Aktive IPv4-Adresse", "Etkin IPv4 adresi"),
     "Active IPv4 addresses": ("Aktive IPv4-Adressen", "Etkin IPv4 adresleri"),
     "Active interface": ("Aktive Schnittstelle", "Etkin arayüz"),

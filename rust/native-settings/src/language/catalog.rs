@@ -209,7 +209,7 @@ fn variants(layout: &str, mut available: impl FnMut(&str, &str) -> bool) -> Vec<
 
 #[derive(Clone)]
 pub struct Snapshot {
-    locale: Result<Locale, &'static str>,
+    pub(super) locale: Result<Locale, &'static str>,
     keyboard: Result<Keyboard, &'static str>,
     languages: Result<Vec<Choice>, &'static str>,
     variants: Vec<Choice>,

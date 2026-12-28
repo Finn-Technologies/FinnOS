@@ -368,17 +368,21 @@ impl Settings {
             return false;
         }
         self.next_language_check = Some(now + std::time::Duration::from_millis(500));
-        let Ok(labels) = i18n::Language::desktop() else {
+        let Ok(locale) = finn_native::preferences::language::Locale::load() else {
             // Retain the last good locale while a file is unreadable.
             return false;
         };
+        let labels = i18n::Language::desktop(&locale);
         let changed = labels != self.labels;
         self.labels = labels;
         if changed {
             self.about_report = None;
             self.language.set_language(labels);
         }
-        changed
+        // Different preferences can share one translation, including
+        // both English regions. Refresh the value even in that case.
+        let preference_changed = self.page == LANGUAGE && self.language.observe_locale(locale);
+        changed || preference_changed
     }
 
     fn results(&self) -> sidebar::Results {

@@ -2280,7 +2280,8 @@ def language_editor(client, desktop, env, root, dark, changed):
     base = keep + "kb_layout=us\nkb_variant=intl\n"
     prefs.write_text(base)
     other = "# keep\nLC_TIME=C\n"
-    locale.write_text(other + "LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n")
+    original = other + "LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n"
+    locale.write_text(original)
 
     def key(chord):
         return dict(action="key", chord=chord)
@@ -2302,6 +2303,15 @@ def language_editor(client, desktop, env, root, dark, changed):
                                 ink(frame, (510, 302, 707, 325)))
         desktop.act(dict(action="type", text=word), key("Enter"))
         return desktop.still(name + "-draft", changed(options, (799, 530, 1000, 549), 35))
+
+    def conflict(name, draft):
+        desktop.form_action(click(888, 539))
+        warning = changed(draft, (505, 570, 797, 596), 2)
+        # A fast rejection can skip the busy frame. The draft's Save
+        # ring must still be gone before Enter can activate it again.
+        unfocused = changed(draft, (818, 517, 967, 524), 25)
+        desktop.still(name, lambda frame: warning(frame) and unfocused(frame) and
+                      ink(frame, (725, 603, 808, 629)))
 
     def submit(name, path, expected):
         desktop.act(key("Enter"))
@@ -2329,12 +2339,42 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.form_action(click(633, 437), dict(action="type", text="qwertz"))
         # A final pixel of window animation also changes this area. Wait
         # for the sample's clear icon to appear and the hint to disappear.
-        typed = desktop.still("layout-test", lambda frame:
-                              ink(frame, (1001, 428, 1023, 446)) and
-                              ink(frame, (514, 430, 561, 444)) and
-                              not ink(frame, (594, 429, 691, 445)))
+        def has_sample(frame):
+            return (ink(frame, (1001, 428, 1023, 446)) and
+                    ink(frame, (514, 430, 561, 444)) and
+                    not ink(frame, (594, 429, 691, 445)))
+
+        typed = desktop.still("layout-test", has_sample)
         if not all(ink(typed, (254, y, 284, y + 20)) for y in (330, 608)):
             raise RuntimeError("Keyboard sample filtered the sidebar")
+
+        # Both regions use English labels. Only the saved value should
+        # change, without reloading the page or clearing the sample.
+        preferred = changed(typed, (514, 258, 715, 279), 1)
+        region = original.replace("en_US", "en_GB")
+        locale.write_text(region)
+        desktop.still("language-region", lambda frame:
+                      overview(frame) and has_sample(frame) and preferred(frame))
+        if locale.read_text() != region or prefs.read_text() != base:
+            raise RuntimeError("Observing the language changed a preference")
+
+        # Wait for a watcher tick during an edit. A fresh title must
+        # not authorize the old picker to overwrite the new locale.
+        draft = choose("language-stale", 257, "deutsch")
+        external = original.replace("en_US", "tr_TR")
+        locale.write_text(external)
+        desktop.expect(title="Ayarlar", app="finn-settings-native", focused=True)
+        conflict("language-conflict", draft)
+        if locale.read_text() != external:
+            raise RuntimeError("A stale language edit replaced a newer preference")
+        desktop.act(key("Escape"))
+        # "Türkçe" is shorter than the previous English region.
+        desktop.still("language-cancelled", lambda frame:
+                      overview(frame) and ink(frame, (514, 259, 551, 278)) and
+                      not ink(frame, (570, 259, 689, 278)))
+        locale.write_text(original)
+        desktop.expect(title="Settings", app="finn-settings-native", focused=True)
+        desktop.still("language-restored", lambda frame: overview(frame) and not preferred(frame))
         choose("language", 257, "deutsch")  # Native name in an English session
         expected_locale = other + "LANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n"
         submit("language", locale, expected_locale)
@@ -2354,10 +2394,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         draft = choose("variant", 377, "turk")
         external = standard.replace("kb_layout=tr", "kb_layout=de")
         prefs.write_text(external)
-        desktop.form_action(click(888, 539))
-        warning = changed(draft, (505, 570, 797, 596), 2)
-        desktop.still("layout-conflict", lambda frame: warning(frame) and
-                      ink(frame, (725, 603, 808, 629)))
+        conflict("layout-conflict", draft)
         if prefs.read_text() != external:
             raise RuntimeError("A stale variant replaced a newer layout")
         desktop.form_action(click(765, 616))
@@ -2386,7 +2423,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         if settings.wait(timeout=30):
             raise RuntimeError("Settings failed during the language review")
         wait_until(lambda: not desktop.windows(), "Language window leaked")
-    print("Verified language, keyboard test, layout, variant, cancel and stale edit rejection")
+    print("Verified live language, keyboard test, layout, variant, cancel and stale edit rejection")
 
 
 def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):

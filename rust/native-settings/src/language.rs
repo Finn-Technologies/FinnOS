@@ -8,6 +8,7 @@ use crate::i18n::{normalized, Language};
 pub(crate) use catalog::keyboard_summary;
 use catalog::{Choice, Field, Snapshot};
 use finn_native::{
+    preferences::language::Locale,
     tokens::*,
     window::{Action, Input, Key, NamedKey},
     Area, Frame,
@@ -32,6 +33,7 @@ const LIST_TOP: f32 = 132.;
 struct Picker {
     labels: Language,
     field: Field,
+    observed_locale: Option<Locale>,
     query: Search,
     rows: ChoiceList<FIRST, 40>,
     selected: Option<Choice>,
@@ -110,6 +112,40 @@ impl Default for Page {
 }
 
 impl Page {
+    pub fn observe_locale(&mut self, locale: Locale) -> bool {
+        // A picker must keep the file version it opened with. Replacing
+        // it here would let a stale Save overwrite an external edit.
+        if let Some(picker) = &mut self.picker {
+            picker.observed_locale = Some(locale);
+            return false;
+        }
+        if self.pending() {
+            return false;
+        }
+        let Some(data) = self.current.as_mut() else {
+            return false;
+        };
+        if data.locale.as_ref().ok() == Some(&locale) {
+            return false;
+        }
+        data.locale = Ok(locale);
+        true
+    }
+
+    fn finish_picker(&mut self, saved: bool) {
+        let Some(picker) = self.picker.take() else {
+            return;
+        };
+        // After a successful language save use its readback. Otherwise
+        // show the latest observation on the first frame after closing.
+        if saved && picker.field == Field::Language {
+            return;
+        }
+        if let (Some(data), Some(locale)) = (&mut self.current, picker.observed_locale) {
+            data.locale = Ok(locale);
+        }
+    }
+
     pub fn set_language(&mut self, labels: Language) {
         self.labels = labels;
         if let (Some(picker), Some(data)) = (&mut self.picker, &self.current) {
@@ -177,6 +213,7 @@ impl Page {
             Ok(Err(e)) => self.error = Some(e),
             Ok(Ok(data)) => {
                 self.current = Some(data);
+                self.finish_picker(true);
                 self.leave();
             }
         }
@@ -227,7 +264,7 @@ impl Page {
             self.error = None;
             match id {
                 CANCEL => {
-                    self.picker = None;
+                    self.finish_picker(false);
                     input.focus = Action::None;
                 }
                 CLEAR_FILTER => {
@@ -240,6 +277,9 @@ impl Page {
                     if let Some(choice) = picker.choice(data) {
                         let old = data.clone();
                         let field = picker.field;
+                        // A fast conflict can return before the busy frame
+                        // removes Save. Never leave it armed for Enter.
+                        input.forget_buttons(|id| id == SAVE);
                         self.start(move || old.save(field, choice));
                     }
                 }
@@ -281,6 +321,7 @@ impl Page {
                 self.picker = Some(Picker {
                     labels: self.labels,
                     field,
+                    observed_locale: None,
                     query: Search::default(),
                     rows,
                     selected: None,
@@ -1147,6 +1188,67 @@ mod tests {
             [("de", "German")]
         );
         assert!(!page.pending());
+    }
+
+    #[test]
+    fn recovering_a_locale_keeps_the_sample_and_does_not_reload_the_page() {
+        let mut snapshot = catalog::fixture(true);
+        snapshot.locale = Err("Cannot read language preferences");
+        let mut page = Page {
+            current: Some(snapshot),
+            ..Page::default()
+        };
+        page.paste(TEST, "çğı");
+        assert!(page.observe_locale(Locale::default()));
+        assert!(!page.observe_locale(Locale::default()));
+        assert_eq!(page.sample.text(), "çğı");
+        let data = page.current.as_ref().unwrap();
+        assert_eq!(data.code(Field::Language), Ok(None));
+        assert!(!data.options(Field::Language).unwrap().is_empty());
+        assert!(!page.work_pending());
+    }
+
+    #[test]
+    fn locale_observations_wait_for_the_picker_and_pending_requests() {
+        let mut snapshot = catalog::fixture(true);
+        snapshot.locale = Err("Cannot read language preferences");
+        let mut page = Page {
+            current: Some(snapshot),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.activate(OPEN + 1, &mut input);
+        page.paste(FILTER, "turk");
+        assert!(!page.observe_locale(Locale::default()));
+        assert_eq!(page.picker.as_ref().unwrap().query.text(), "turk");
+        assert!(page.current.as_ref().unwrap().locale.is_err());
+        page.activate(CANCEL, &mut input);
+        assert_eq!(page.current.as_ref().unwrap().locale, Ok(Locale::default()));
+        page.current.as_mut().unwrap().locale = Err("Cannot read language preferences");
+        page.pending = Some(mpsc::channel().1);
+        assert!(!page.observe_locale(Locale::default()));
+        page.pending = None;
+        assert!(page.observe_locale(Locale::default()));
+    }
+
+    #[test]
+    fn keyboard_saves_keep_live_locale_updates_and_language_saves_use_their_readback() {
+        for (id, language_save) in [(OPEN, true), (OPEN + 1, false)] {
+            let mut page = Page {
+                current: Some(catalog::fixture(true)),
+                ..Page::default()
+            };
+            page.activate(id, &mut Input::default());
+            let (sender, receiver) = mpsc::channel();
+            page.pending = Some(receiver);
+            assert!(!page.observe_locale(Locale::default()));
+            let mut reply = catalog::fixture(true);
+            reply.locale = Err("Cannot read language preferences");
+            sender.send(Ok(reply)).unwrap();
+            assert!(page.poll(true));
+            assert!(!page.editing());
+            assert_eq!(page.current.unwrap().locale.is_err(), language_save);
+        }
     }
 
     #[test]

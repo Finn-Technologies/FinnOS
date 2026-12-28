@@ -2646,6 +2646,37 @@ requires a new choice if the results changed. Escape cancels and F5
 reloads the preferences. The typing sample uses the window's active
 keymap. Leaving the page clears it.
 
+The preferred language row and the window labels now use the same
+half-second locale check. A change between English regions updates
+the value even when every label stays in English. The editor keeps
+the typing sample and installed choices. While a
+picker is open or a read or save is pending, it keeps the preference
+version it started with. Save still detects an external edit. Cancel
+shows the latest observed locale immediately, as does a successful
+keyboard save. A successful language save uses the value read back
+from its own write. An unreadable file leaves the last good value
+visible until the next successful read.
+
+In headless Weston on x86_64 and emulated AArch64, switching from
+German to Turkish previously left “Almanca” under “Tercih edilen dil”
+until F5. At 800×500 only that value changed in the new capture.
+The live and refreshed frames now match, including in dark mode at
+360×480 and 2× with the pointer outside the rows. Both runs covered
+an unreadable file, recovery, US and UK English, removal of the
+override and restoring Turkish. The `--language-editor` review also
+checks that the sample survives a regional change and an open
+language picker cannot overwrite a later Turkish preference.
+
+Starting a save clears the Save button's focus. Previously a fast
+conflict could leave Enter armed to retry the same stale preference
+if the client had skipped the busy frame. Replaying the review against
+earlier captures caught this in light mode on x86_64 and dark mode on
+emulated AArch64. It also caught the previous British English value
+on Cancel in a packaged dark-mode run. With the fix, 34 editor frames
+per theme and the resulting preference files matched across targets.
+The x86_64 bundle produced the same dark-mode results with and without
+a 1.2-second delay before the installed locale query during Save.
+
 The grouped rows use the native names and keyboard samples from
 `SettingsController`. On compact cards a long pair wraps above and
 below the row center so neither label overlaps the code. The saved
@@ -2766,8 +2797,9 @@ at startup. Snapshot mode stays in English.
 Run `python3 rust/native-settings/translations.py --check` to compare the
 exported table with FinnUI's German and Turkish catalogs. Regenerate it
 without `--check`. The script keeps native-only copy separate. The
-catalog test also checks that regeneration retains both translations of
-the About page's Copy details button. Verify with
+native catalog includes both translations of the About page's Copy
+details button and the Privacy search term. Regenerating used to drop
+“Datenschutz” and “Gizlilik” from the search results. Verify with
 `python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
 both themes. It replaces the private locale file during a search, then
 checks the same window and page through German, Turkish and fallback.
