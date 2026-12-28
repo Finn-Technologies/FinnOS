@@ -1107,6 +1107,17 @@ installed app on each architecture and check global shortcuts separately.
 
 ### Wi-Fi and Bluetooth
 
+The network panel test follows the disabled radio into Saved networks
+and back. It waits for a fresh adapter and power reading after Escape.
+The earlier check could reject these passive reads on a slow frame.
+Only that ordered sequence is allowed on return. The check still
+compares the complete profile command history and saved preferences.
+The earlier check failed on emulated AArch64 and with an added
+4.25-second delay on x86_64. With the revised check the delayed test
+passed, as did the full 127-frame scenario on both targets. The
+extracted x86_64 review bundle reproduced the same captures and
+command log as the local x86_64 client. These use simulated devices.
+
 Wi-Fi uses `nmcli` to list adapters and profiles in use, the radio state
 and cached networks. List reads pass `--rescan no`, never ask for credentials
 and keep distinct security modes separate. Bluetooth reads the default

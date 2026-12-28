@@ -380,7 +380,7 @@ elif command == "bluetoothctl show":
 
 
 def wifi_page_trace(log, expected, snapshot):
-    """Allow only the page's passive read sequence before entering Saved."""
+    """Allow only the visible Wi-Fi page's ordered passive reads."""
     commands = log.read_text().splitlines()
     if commands == expected:
         return True
@@ -4314,8 +4314,13 @@ esac
         # the footer to clear in that case, even if focus has already moved.
         previous = desktop.still(name, lambda data: result(data) and
                                  (not form_error(data) if clear_error else updated(data)))
-        if name in ("saved", "wifi-refreshed"):
-            wait_until(lambda: wifi_page_trace(log, expected, ["adapters", "power"]),
+        if name in ("saved", "wifi-refreshed", "saved-back"):
+            snapshot = ["adapters", "power"]
+            if name == "saved-back":
+                # Escape shows the disabled radio again. Exercise a complete
+                # passive refresh even on fast hosts. No scan is expected.
+                expected.extend(snapshot)
+            wait_until(lambda: wifi_page_trace(log, expected, snapshot),
                        f"Unexpected Wi-Fi page queries on {name}")
         elif expected != log.read_text().splitlines():
             raise RuntimeError(f"Unexpected commands on {name}")
@@ -4949,6 +4954,8 @@ esac
         if settings.wait(timeout=10):
             raise RuntimeError("Wi-Fi did not close normally")
         wait_until(lambda: not desktop.windows(), "Wi-Fi still mapped")
+        if not wifi_page_trace(log, expected, ["adapters", "power"]) or keep != config.read_bytes():
+            raise RuntimeError("Unexpected request or settings write after leaving Saved")
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
