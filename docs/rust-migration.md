@@ -3871,6 +3871,122 @@ either as physical presentation latency. The two clients still
 differ in layout and features. Repeat these measurements on the
 installed system after the rewrite.
 
+#### Drawing a live window
+
+The native SDK prepares the window surface before calling the app.
+On a compositor without background blur it fills a rounded canvas.
+At 1× and 2× the SDK can use the same short top and bottom bands
+for this fill as for the Settings background. Clear and solid canvases
+keep their ordinary fills. The plain strip lasts for one draw.
+
+Calculator uses `window_glass`, which adds a layer over the current
+pixels. Unlike the explicit `window_background` reset, it has to
+preserve earlier drawing, including direct edits to the pixmap. Before
+using a short surface the SDK checks the top, bottom and every center
+scanline against a fresh canvas. One changed pixel keeps the entire
+overlay on the original path. A partial overlay, offscreen frame or
+unsupported geometry also keeps that path. This adds no retained
+surface to the renderer. The Settings background cache still holds
+only its own artwork within the original one MiB allocation limit.
+
+Check these paths with
+`cargo test --locked --manifest-path rust/Cargo.toml -p finn-native glass::`.
+The tests cover direct edits near both corners and through the middle,
+stacked overlays, previous frame contents, partial coverage and
+fractional geometry. Two release comparisons on x86_64 and emulated
+ARM64 tested each target against the full renderer. One checked
+1,296 draws across nine scales, including the first background and
+a cache hit. The other checked 1,830 size and shape cases near the
+corner and 4,096-pixel cutoffs. The pixels matched throughout.
+
+For a direct comparison, run the previous optimized Rust clients
+(`9f958a5`), this change and the Qt 6.8.2 apps from `8a72b4c`.
+Use English Settings on Appearance and the standard Calculator keypad.
+On the x86_64 Linux host, a separate Weston 14.0.2 headless Pixman
+session for each launch used an 800×540 logical output. Each client
+started in a fresh temporary home, with a shared warm cache for the
+app study. The clock ran from just before process creation to the first
+repaint with a full-size client surface, before copying its pixels.
+The 2× Rust clients first showed a smaller surface. The table counts
+the later 1600×1080 frame. It excludes display scanout.
+
+At each scale, three warmup rounds preceded 30 measured rounds per
+app. Each of the six launch orders occurred five times. Every one
+of the 396 frames matched the corresponding full-size RGBA reference.
+The Rust versions shared an image and Qt used its own. These clients
+differ in features and layout. Use the two Rust columns to judge
+the SDK change.
+
+| App | Scale | Qt median | Earlier Rust median | Updated Rust median | Lower than earlier Rust |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Calculator | 1× | 252.8 ms | 46.0 ms | 36.9 ms | 24/30 |
+| Calculator | 2× | 348.9 ms | 192.1 ms | 160.2 ms | 25/30 |
+| Settings | 1× | 836.5 ms | 38.2 ms | 38.2 ms | 15/30 |
+| Settings | 2× | 1293.7 ms | 199.3 ms | 185.2 ms | 17/30 |
+
+The clearest difference between the Rust builds was in Calculator.
+Compared within rounds, its median change was −9.5 ms at 1× and
+−30.6 ms at 2×. The Settings differences varied more. Its paired
+medians were −0.1 and −7.7 ms, with only 15 and 17 lower readings.
+Repeat on installed systems before drawing conclusions for users.
+
+A separate German Settings run used four matched pairs of Weston
+sessions for each scale and motion preference. In each session the
+pointer moved between two window controls ten times. Ignore the
+first two moves. At each repaint, sample two points in the controls.
+Measure from input dispatch in the compositor to the first change
+and to the last change during a 610 ms interval. Check the entire
+settled frame. All 320 settled frames including warmups matched the
+corresponding RGBA references.
+
+| Scale | Motion | First change | Last change | Earlier CPU | Updated CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | Standard | 35.7 ms | 168.7 ms | 80.4 ms | 84.7 ms |
+| 1× | Reduced | 36.1 ms | 36.1 ms | 15.7 ms | 15.8 ms |
+| 2× | Standard | 69.0 ms | 195.7 ms | 129.8 ms | 126.1 ms |
+| 2× | Reduced | 45.2 ms | 45.2 ms | 34.5 ms | 32.1 ms |
+
+The first and last change columns use the updated client. All entries
+are medians of 32 movements, with the CPU time from the client process
+clock. Standard motion had six changes at the median at 1× and four
+at 2×. Reduced motion showed one change per move. The results varied
+across sessions, with no consistent CPU improvement. This test measures
+two sample points in a virtual session. Physical response time and
+sustained frame rate need separate tests.
+
+Run the launch script above to compare the same clients in separate
+headless Sway sessions. Each row uses two warmup pairs followed by
+30 pairs in alternating order. Values are medians from the named
+baseline to the updated Rust client. Compare within a row. The window
+event can precede the first complete frame. PSS and accumulated client
+CPU time were sampled 1.5 seconds after the event. CPU samples have
+10 ms resolution.
+
+| App | Scale | Baseline | Window (ms) | PSS (MiB) | CPU (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| Calculator | 1× | Qt | 296.1 → 20.3 | 62.63 → 7.54 | 335 → 20 |
+| Calculator | 1× | Earlier Rust | 25.9 → 20.9 | 7.45 → 7.54 | 40 → 30 |
+| Calculator | 2× | Qt | 418.2 → 21.1 | 108.11 → 17.67 | 575 → 45 |
+| Calculator | 2× | Earlier Rust | 25.6 → 21.5 | 17.35 → 17.68 | 95 → 50 |
+| Settings | 1× | Qt | 863.9 → 28.5 | 210.59 → 9.09 | 1240 → 30 |
+| Settings | 1× | Earlier Rust | 30.1 → 30.6 | 9.07 → 9.09 | 40 → 40 |
+| Settings | 2× | Qt | 1458.9 → 28.5 | 370.25 → 19.23 | 1855 → 60 |
+| Settings | 2× | Earlier Rust | 28.3 → 27.8 | 19.21 → 19.20 | 60 → 65 |
+
+The Sway 1.10.1 run included 512 launches with warmups. Each build
+had a single distinct RGB frame per app and scale at the sample
+point. The updated Rust client used less proportional memory than
+Qt in all 120 measured pairs. These figures cover client processes,
+excluding the compositor and external services.
+
+Compared with the earlier Rust build, Calculator's PSS increased in
+all 60 pairs. The median paired change was +96 KiB at 1× and +337.5
+KiB at 2×. The temporary canvas strip occupies about 91 and 331 KiB
+at these sizes. Measuring process memory after launch does not tell
+us exactly which allocations account for the difference. For Settings
+the paired changes were +4 and −8 KiB, with changes in both directions
+at each scale. Keep these memory results alongside the timing data.
+
 #### First Settings frame
 
 On a full native window at 1× or 2×, the SDK can draw the rounded

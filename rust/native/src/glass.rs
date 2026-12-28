@@ -24,6 +24,10 @@ struct Geometry {
 }
 
 impl Geometry {
+    fn covers(self, width: f32, height: f32) -> bool {
+        width == self.width as f32 / self.scale && height == self.height as f32 / self.scale
+    }
+
     // At 1× and 2× the standard glass has vertical sides between
     // the two corner bands. Shorten those sides by whole pixels.
     // Fractional transforms can change the antialiasing at the foot
@@ -115,19 +119,81 @@ impl Glass {
     }
 }
 
+enum Layer {
+    Canvas,
+    Background,
+    Overlay,
+}
+
+// A short canvas represents the full one only if the ends and every
+// omitted row agree. The strip has an odd height and the same width.
+fn matches_canvas(pixels: &[u8], strip: &[u8], stride: usize) -> bool {
+    let band = (strip.len() - stride) / 2;
+    let (top, tail) = strip.split_at(band);
+    let (row, bottom) = tail.split_at(stride);
+    pixels.starts_with(top)
+        && pixels.ends_with(bottom)
+        && pixels[band..pixels.len() - band]
+            .chunks_exact(stride)
+            .all(|line| line == row)
+}
+
 impl Frame<'_> {
-    fn draw_strip(&mut self, geometry: Geometry) -> Option<Glass> {
+    fn geometry(&self, detail: Option<f32>, canvas: Canvas) -> Geometry {
+        Geometry {
+            width: self.pixels.width(),
+            height: self.pixels.height(),
+            scale: self.scale,
+            radius: self.window_radius,
+            detail,
+            canvas,
+            dark: self.theme.dark,
+            contrast: self.theme.high_contrast,
+        }
+    }
+
+    // Unlike window_background, window_glass is an overlay. The client
+    // can also change pixels directly. Never replace earlier artwork.
+    pub(super) fn glass_on_canvas(&mut self, width: f32, height: f32, detail: Option<f32>) -> bool {
+        let Some(canvas) = self.canvas_kind else {
+            return false;
+        };
+        let geometry = self.geometry(detail, canvas);
+        if !geometry.covers(width, height) {
+            return false;
+        }
+        let Some(glass) = self.draw_strip(geometry, Layer::Overlay) else {
+            return false;
+        };
+        glass.restore(self.pixels.data_mut());
+        true
+    }
+
+    fn draw_strip(&mut self, geometry: Geometry, layer: Layer) -> Option<Glass> {
         let strip = geometry.strip()?;
         let mut frame = self
             .renderer
             .frame(strip.width, strip.height, strip.scale, self.theme)?;
         frame.window_radius = strip.radius;
-        frame.prepare_canvas(strip.canvas);
-        frame.window_glass(
-            strip.width as f32 / strip.scale,
-            strip.height as f32 / strip.scale,
-            strip.detail,
-        );
+        frame.paint_canvas(strip.canvas);
+        if matches!(layer, Layer::Overlay)
+            && !matches_canvas(
+                self.pixels.data(),
+                frame.pixels.data(),
+                strip.width as usize * 4,
+            )
+        {
+            return None;
+        }
+        if !matches!(layer, Layer::Canvas) {
+            frame.paint_glass(
+                strip.width as f32 / strip.scale,
+                strip.height as f32 / strip.scale,
+                strip.detail,
+            );
+        }
+        // Drop the short canvas after use. Only a caller that explicitly
+        // starts a fresh window background will keep the finished glass.
         let mut glass = Glass::capture(strip, frame.pixels.take())?;
         glass.geometry = geometry;
         Some(glass)
@@ -135,6 +201,16 @@ impl Frame<'_> {
 
     pub(super) fn prepare_canvas(&mut self, canvas: Canvas) {
         self.canvas_kind = Some(canvas);
+        if canvas == Canvas::Rounded {
+            if let Some(plain) = self.draw_strip(self.geometry(None, canvas), Layer::Canvas) {
+                plain.restore(self.pixels.data_mut());
+                return;
+            }
+        }
+        self.paint_canvas(canvas);
+    }
+
+    fn paint_canvas(&mut self, canvas: Canvas) {
         let width = self.pixels.width() as f32 / self.scale;
         let height = self.pixels.height() as f32 / self.scale;
         if canvas == Canvas::Solid {
@@ -157,21 +233,11 @@ impl Frame<'_> {
     /// keep their caller-provided background, like `window_glass`.
     pub fn window_background(&mut self, width: f32, height: f32, detail: Option<f32>) {
         let Some(canvas) = self.canvas_kind else {
-            self.window_glass(width, height, detail);
+            self.paint_glass(width, height, detail);
             return;
         };
-        let geometry = Geometry {
-            width: self.pixels.width(),
-            height: self.pixels.height(),
-            scale: self.scale,
-            radius: self.window_radius,
-            detail,
-            canvas,
-            dark: self.theme.dark,
-            contrast: self.theme.high_contrast,
-        };
-        let full = width == geometry.width as f32 / self.scale
-            && height == geometry.height as f32 / self.scale;
+        let geometry = self.geometry(detail, canvas);
+        let full = geometry.covers(width, height);
         if full {
             if self
                 .renderer
@@ -179,7 +245,7 @@ impl Frame<'_> {
                 .as_ref()
                 .is_none_or(|g| g.geometry != geometry)
             {
-                self.renderer.glass = self.draw_strip(geometry);
+                self.renderer.glass = self.draw_strip(geometry, Layer::Background);
             }
             if let Some(saved) = &self.renderer.glass {
                 saved.restore(self.pixels.data_mut());
@@ -190,7 +256,7 @@ impl Frame<'_> {
         // Rebuild from the SDK canvas on a miss. Even accidental drawing
         // before this call must never enter the reusable surface.
         self.prepare_canvas(canvas);
-        self.window_glass(width, height, detail);
+        self.paint_glass(width, height, detail);
         if full {
             self.renderer.glass = Glass::capture(geometry, self.pixels.data());
         }
@@ -307,8 +373,8 @@ mod tests {
             let height = h as f32 / scale;
             let mut f = renderer.frame(w, h, scale, theme).unwrap();
             f.window_radius = radius;
-            f.prepare_canvas(canvas);
-            f.window_glass(width, height, detail);
+            f.paint_canvas(canvas);
+            f.paint_glass(width, height, detail);
             let reference = f.pixels;
             for _ in 0..2 {
                 let mut f = renderer.frame(w, h, scale, theme).unwrap();
@@ -326,6 +392,76 @@ mod tests {
                 assert_eq!(saved.geometry.detail, detail);
             }
         }
+    }
+
+    #[test]
+    fn plain_canvas_and_overlay_match_full_paint_without_retaining_pixels() {
+        let mut renderer = Renderer::new().unwrap();
+        for (w, h, scale, radius, canvas, detail, shorter) in [
+            (25, 30, 1., R_LG, Canvas::Rounded, None, true),
+            (49, 54, 2., R_LG, Canvas::Rounded, None, true),
+            (133, 87, 1., R_LG, Canvas::Rounded, Some(48.), true),
+            (145, 99, 2., R_LG, Canvas::Clear, Some(0.), true),
+            (169, 113, 2., 0., Canvas::Solid, None, true),
+            (121, 73, 1., R_LG, Canvas::Rounded, Some(42.5), false),
+            (152, 126, 1.5, R_LG, Canvas::Rounded, None, false),
+            (40, 47, 2., R_LG, Canvas::Rounded, None, false),
+        ] {
+            let width = w as f32 / scale;
+            let height = h as f32 / scale;
+            let mut f = renderer.frame(w, h, scale, Theme::default()).unwrap();
+            f.window_radius = radius;
+            f.paint_canvas(canvas);
+            let plain = f.pixels.clone();
+            f.paint_glass(width, height, detail);
+            let expected = f.pixels.clone();
+            f.pixels.data_mut().fill(0xab);
+            f.prepare_canvas(canvas);
+            assert!(f.pixels == plain, "canvas {w} × {h}");
+            assert_eq!(f.glass_on_canvas(width, height, detail), shorter);
+            if !shorter {
+                assert!(f.pixels == plain);
+            }
+            f.pixels = plain;
+            f.window_glass(width, height, detail);
+            assert!(f.pixels == expected, "overlay {w} × {h}");
+            assert!(f.renderer.glass.is_none());
+        }
+    }
+
+    #[test]
+    fn direct_pixel_edits_and_partial_overlays_always_composite_in_place() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(121, 79, 1., Theme::default()).unwrap();
+        f.window_radius = R_LG;
+        f.prepare_canvas(Canvas::Rounded);
+        f.window_background(121., 79., None);
+        let saved = f.renderer.glass.as_ref().unwrap().rows.clone();
+        for y in [0, 12, 13, 14, 39, 64, 65, 66, 78] {
+            f.prepare_canvas(Canvas::Rounded);
+            let at = (121 * y + 54) * 4;
+            f.pixels.data_mut()[at..at + 4].copy_from_slice(&[22, 44, 77, 255]);
+            let original = f.pixels.clone();
+            assert!(!f.glass_on_canvas(121., 79., None));
+            assert!(f.pixels == original);
+            f.paint_glass(121., 79., None);
+            let expected = f.pixels.clone();
+            f.pixels = original;
+            f.window_glass(121., 79., None);
+            assert!(f.pixels == expected, "row {y}");
+            assert_eq!(f.renderer.glass.as_ref().unwrap().rows, saved);
+        }
+        f.prepare_canvas(Canvas::Rounded);
+        let plain = f.pixels.clone();
+        assert!(!f.glass_on_canvas(121., 78., None));
+        assert!(!f.glass_on_canvas(120., 79., None));
+        assert!(f.pixels == plain);
+        f.window_glass(121., 79., None);
+        let once = f.pixels.clone();
+        assert!(!f.glass_on_canvas(121., 79., None));
+        f.window_glass(121., 79., None);
+        assert!(f.pixels != once);
+        assert_eq!(f.renderer.glass.as_ref().unwrap().rows, saved);
     }
 
     #[test]

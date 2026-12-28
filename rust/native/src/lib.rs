@@ -450,6 +450,12 @@ impl Frame<'_> {
         }
     }
     pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
+        if !self.glass_on_canvas(width, height, detail) {
+            self.paint_glass(width, height, detail);
+        }
+    }
+
+    fn paint_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
         let area = Area(0., 0., width, height);
         let r = self.window_radius;
         self.rect(area, r, WINDOW_GLAZE, None);
