@@ -11,6 +11,13 @@ const RESET: usize = OPEN + 2;
 
 type Extra = Vec<(usize, Thumbnail)>;
 
+fn paint_preview(f: &mut Frame, image: &Thumbnail, area: Area, dim: bool) {
+    f.cover(image, area, R_SM);
+    if f.theme.dark && dim {
+        f.rect(area, R_SM, BONE.scale_alpha(0.45), None);
+    }
+}
+
 pub(super) struct Options {
     desktop: Option<usize>,
     lock: Option<usize>,
@@ -164,8 +171,8 @@ impl Options {
             false,
             active,
         );
-        for (left, caption, at, target) in [
-            (x, "Desktop", self.desktop, Target::Desktop),
+        for (left, caption, at, target, dim) in [
+            (x, "Desktop", self.desktop, Target::Desktop, g.dim),
             (
                 right,
                 "Lock Screen",
@@ -175,6 +182,9 @@ impl Options {
                 } else {
                     Target::Lock
                 },
+                // The lock preview stays shaded in Dark Mode even when
+                // it follows an undimmed desktop.
+                true,
             ),
         ] {
             let at = if self.reset { self.default } else { at };
@@ -190,7 +200,7 @@ impl Options {
             );
             let area = Area(left + SP_2, 138., inner, 94.);
             if let Some(image) = at.and_then(|i| self.preview(g, i)) {
-                f.cover(image, area, R_SM);
+                paint_preview(f, image, area, dim);
             } else {
                 f.rect(area, R_SM, TILE, Some(WINDOW_DIVIDER));
                 i18n::wrapped(
@@ -280,5 +290,52 @@ impl Options {
             enabled,
             enabled,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn shade_only_covers_the_dark_preview_and_does_not_change_the_source() {
+        let mut renderer = Renderer::new().unwrap();
+        let original = [224, 76, 44, 255];
+        let mut source = renderer.frame(1, 1, 1., Theme::default()).unwrap();
+        source.pixels.data_mut().copy_from_slice(&original);
+        let image = Thumbnail::png(&source.pixels.encode_png().unwrap()).unwrap();
+
+        for scale in [1., 1.25, 2.] {
+            for (dark, dim, high_contrast) in [
+                (false, true, false),
+                (true, true, false),
+                (true, true, true),
+                (true, false, false),
+            ] {
+                let theme = Theme {
+                    dark,
+                    high_contrast,
+                    ..Theme::default()
+                };
+                let mut frame = renderer.frame(80, 80, scale, theme).unwrap();
+                paint_preview(&mut frame, &image, Area(4., 4., 32., 32.), dim);
+                let at = (20. * scale) as u32;
+                let pixel = frame.pixels.pixel(at, at).unwrap();
+                let rgba = [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()];
+                if dark && dim {
+                    // Qt Settings, same source, 45% shade. The SDK's dark
+                    // surface differs slightly from the legacy color.
+                    for (value, reference) in rgba.into_iter().zip([127, 47, 31, 255]) {
+                        assert!(value.abs_diff(reference) <= 2, "{rgba:?}");
+                    }
+                } else {
+                    assert_eq!(rgba, original);
+                }
+                assert_eq!(frame.pixels.pixel(0, 0).unwrap().alpha(), 0);
+                let corner = (4. * scale) as u32;
+                assert_eq!(frame.pixels.pixel(corner, corner).unwrap().alpha(), 0);
+            }
+        }
     }
 }

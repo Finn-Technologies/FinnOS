@@ -3436,6 +3436,24 @@ presentation latency and sustained frame rate still need measurement.
   screen. Later desktop changes leave that path alone. Pinning requires
   a readable preview. To choose a different file, return to the gallery.
 
+  In Dark Mode the lock preview always has a 45% shade, even if it
+  follows the desktop. The desktop preview follows the saved **Dim
+  wallpaper in Dark Mode** setting. Both cards use the original
+  thumbnails in Light Mode. The shade is painted over the cropped
+  preview with the SDK's dark surface color. It leaves the gallery
+  thumbnails, missing-image messages and stored photos unchanged.
+  This follows the Settings preview. The Qt compositor separately
+  sets its desktop dimming target to 158/255.
+
+  On Linux x86_64 and emulated ARM64, 38 pairs of Sway captures
+  matched exactly at 800 and 360 pixels wide, including a narrow
+  high-contrast run. Switch themes, link the cards, then change the
+  dimming preference externally and refresh. Across these states,
+  96 preview center samples matched the original Qt 6.8.2 Settings
+  offscreen colors within two levels per RGB channel. Unshaded colors
+  matched exactly. Changes from the earlier native captures stayed
+  inside the photos. Installed displays and macOS remain untested.
+
   Reset to Default previews clearing both paths. Undo Reset returns to
   the previous draft. Cancel, Escape and Back discard the options draft.
   Refresh or F5 reloads the gallery. Only Save changes preferences.
@@ -3464,6 +3482,14 @@ presentation latency and sustained frame rate still need measurement.
   with the revised checks matched 68 of 70 pairs. Two Turkish frames
   differed around button focus. All saved values matched, including
   the extracted x86_64 package.
+
+  With preview shading, the 2× run starts with desktop dimming off,
+  changes the preference outside Settings, then checks both cards
+  after F5. Across both scales, 72 of 74 frame pairs and all ten
+  preference files matched. The two other pairs differed at the
+  Cancel focus ring. The extracted x86_64 package matched the direct
+  Turkish run in all five saved files and 34 of 37 frames. The same
+  ring accounted for the remaining differences.
 
   The review host lacked the installed wallpaper directory. In 20
   compact Sway pairs both clients kept the default preview unavailable

@@ -2812,8 +2812,17 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
     def ocean(frame):
         return next((x for x in (585, 765, 944) if pixel(frame, x, 360, sea)), None)
 
+    dim_desktop = False
+
+    def preview_color(rgb, dim=True):
+        if not dark or not dim:
+            return rgb
+        # The Qt Settings reference uses a 45% shade over the image.
+        return tuple(round(0.55 * channel + 0.45 * shade) for channel, shade in zip(rgb, (9, 11, 16)))
+
     def pair(frame, left, right):
-        return pixel(frame, 631, 350, left) and pixel(frame, 899, 350, right)
+        return (pixel(frame, 631, 350, preview_color(left, dim_desktop))
+                and pixel(frame, 899, 350, preview_color(right)))
 
     def act(*steps):
         desktop.form_action(*steps)
@@ -2892,6 +2901,7 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
             raise RuntimeError("Stale options replaced another setting")
         desktop.act(key("F5"))
         capture("refreshed", lambda d: gallery(d) and not form_error(d))
+        dim_desktop = True
         show("sync", sun, city)
         act(click(994, 462))
         capture("sync-draft", lambda d: pair(d, sun, sun) and enabled(d))
@@ -2943,9 +2953,9 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         write(missing)
         open_gallery("missing-gallery")
         act(click(977, 551))
-        capture("missing", lambda d: pixel(d, 899, 350, moon) and loaded(d) and not enabled(d))
+        capture("missing", lambda d: pixel(d, 899, 350, preview_color(moon)) and loaded(d) and not enabled(d))
         act(click(750, 512))
-        capture("missing-reset", lambda d: not pixel(d, 899, 350, moon) and enabled(d))
+        capture("missing-reset", lambda d: not pixel(d, 899, 350, preview_color(moon)) and enabled(d))
         act(click(915, 596))
         verify("recovered", dict(initial, wallpaper="", lock_wallpaper=""))
         desktop.act(click(1020, 186))
