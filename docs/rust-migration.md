@@ -3915,6 +3915,92 @@ timeout. A fresh client received a callback after six paired disconnects
 on x86_64 and four on emulated ARM64. This leaves installed compositor
 behavior and GPU presentation open.
 
+#### Reusing the temporary window pixels
+
+At 1× and 2× the renderer can keep the temporary drawing's allocation.
+It moves the lower corners over the two extra check rows after
+verifying all three middle rows. If the allocation exceeds one MiB
+it copies only the rows that fit the budget. On a full frame it still
+takes a separate copy so the application can present the original
+pixels. The cached image contains no text, controls or app content.
+
+A retained strip now has room for two unused rows. At 800×540 logical
+pixels and the standard corner radius it can hold 92,800 bytes at
+1× and 339,200 at 2×. An isolated trial that allocated a 2× frame
+directly showed a median 12 KiB increase in memory growth. The same
+test starting at 1× before changing to 2× saved 400 KiB. These
+paired differences measure a short allocation sequence in a separate
+test process. Initial size and allocator history matter.
+
+Two integrated x86_64 releases opened Appearance in English at
+800×540 logical pixels on private Sway 1.10.1 software outputs. Each
+scale had two warmups per client and 30 measured pairs, alternating
+which client launched first. Main process proportional set size
+(PSS) was sampled 1.5 seconds after the window event. Each scale
+produced one RGB image across all trials and both builds.
+
+| Scale | Median PSS at `bf8e3cc` | Median PSS with reuse | Median saving within pairs |
+| --- | ---: | ---: | ---: |
+| 1× | 9,426 KiB | 9,308 KiB | 118 KiB |
+| 2× | 20,010 KiB | 19,682 KiB | 334 KiB |
+
+PSS was lower with reuse in all 60 measured pairs. The median of
+the paired differences can differ from the difference between the
+two medians. This recovers part of the memory cost of keeping the
+rows. Median CPU time remained 40 ms at 1× and 70 ms at 2×. The
+window event came sooner in 16 pairs at 1× and 13 at 2×.
+
+The separate Weston 14.0.2 test repeated the German Appearance
+comparison with three Rust builds. Each run rotated the launch order
+as above. The second run exchanged the positions of `77da285` and
+the new build. The table compares the new build with its immediate
+predecessor. Each median covers 30 launches. The last column counts
+rounds in which the new full-size repaint arrived sooner.
+
+| Scale | Run | `bf8e3cc` | With reuse | Earlier |
+| --- | ---: | ---: | ---: | ---: |
+| 1× | 1 | 36.6 ms | 38.9 ms | 9/30 |
+| 1× | 2 | 37.5 ms | 37.9 ms | 12/30 |
+| 2× | 1 | 160.0 ms | 161.1 ms | 15/30 |
+| 2× | 2 | 159.6 ms | 156.0 ms | 20/30 |
+
+All 396 full-size RGBA images matched, including warmups. At 2×
+every measured launch showed the smaller surface first. Across the
+60 measured pairs per scale the median paired change was 0.97 ms
+later at 1× and 3.02 ms sooner at 2×. This is a memory saving with
+a small measured 1× timing cost on this host.
+
+During the first pointer comparison on x86_64, the private Weston
+14.0.2 server exited with SIGSEGV on the third client. The updated
+client had shown its initial view and then reported a broken pipe at
+the first hover. We retained the incomplete run and excluded it from
+the timing summary. There was no stack trace. This server used the
+headless Pixman backend, kiosk shell and a test input module. Its
+failure and the earlier crash of the installed ARM64 compositor have
+no established link.
+
+A repeat with the same executables and harness completed eight
+pairs per scale. A second run reversed the starting order and
+completed twelve more. All 1,920 measured updates matched the
+reference pixels. Median per-process CPU time per update went
+from 15.82 ms to 15.45 ms at 1× and from 36.26 ms to 34.28 ms at
+2×. The new build used less CPU in 11 of 20 pairs at 1× and 12 at
+2×. The direction reversed between runs. Another 24 fresh starts
+with Wayland tracing at 1× matched 48 hover states and ended cleanly.
+Keep the isolated failure open for follow-up.
+
+The first draw and a redraw again matched the full path in all 864
+comparisons on each of x86_64 and emulated ARM64. The native releases
+matched all 123 feature captures and eight navigation and theme frames
+per target. All 12 Assistant and Compatibility views and 24 simulated
+service states matched too. Both targets passed 164 SDK tests and 321
+Settings tests. The frozen SDK passed 164 and the default and pinned
+Settings builds passed 129 each. The host suite passed 610 and skipped
+32. On Qt 6.8.2 both clients received callbacks at all ten live scales
+from 75% to 300%. Qt delivered another frame after six paired
+disconnects on packaged x86_64 and four on emulated ARM64.
+These are software renderer checks. Installed tests remain open.
+
 #### Renderer and earlier window checks
 
 - [x] At `5a902ab`, integrated Settings reuses the last plain window background.

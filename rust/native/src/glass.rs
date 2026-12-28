@@ -1,5 +1,6 @@
 //! Retain the unadorned window surface, never client text or application content.
 use super::{tokens::*, Area, Frame};
+use std::borrow::Cow;
 
 const LIMIT: usize = 1024 * 1024;
 
@@ -60,7 +61,8 @@ pub(super) struct Glass {
 }
 
 impl Glass {
-    fn capture(geometry: Geometry, pixels: &[u8]) -> Option<Self> {
+    fn capture<'a>(geometry: Geometry, pixels: impl Into<Cow<'a, [u8]>>) -> Option<Self> {
+        let pixels = pixels.into();
         let stride = (geometry.width as usize).checked_mul(4)?;
         let cap = ((geometry.radius * geometry.scale).ceil() as usize).checked_add(1)?;
         let lines = geometry.height as usize;
@@ -75,9 +77,23 @@ impl Glass {
         if !middle.chunks_exact(stride).all(|line| line == row) {
             return None;
         }
-        let mut rows = Vec::with_capacity(size);
-        rows.extend_from_slice(first);
-        rows.extend_from_slice(end);
+        // The temporary strip belongs to this renderer. Reuse its allocation
+        // and move just the bottom corners up over the extra check rows.
+        // A live full-size canvas must stay intact for presentation.
+        let rows = match pixels {
+            Cow::Owned(mut rows) if rows.capacity() <= LIMIT => {
+                let bottom = rows.len() - band;
+                rows.copy_within(bottom.., band + stride);
+                rows.truncate(size);
+                rows
+            }
+            _ => {
+                let mut rows = Vec::with_capacity(size);
+                rows.extend_from_slice(first);
+                rows.extend_from_slice(end);
+                rows
+            }
+        };
         Some(Self {
             geometry,
             rows,
@@ -112,7 +128,7 @@ impl Frame<'_> {
             strip.height as f32 / strip.scale,
             strip.detail,
         );
-        let mut glass = Glass::capture(strip, frame.pixels.data())?;
+        let mut glass = Glass::capture(strip, frame.pixels.take())?;
         glass.geometry = geometry;
         Some(glass)
     }
@@ -313,6 +329,43 @@ mod tests {
     }
 
     #[test]
+    fn shorten_owned_pixels_in_place_but_bound_the_backing_allocation() {
+        let geometry = Geometry {
+            width: 123,
+            height: 2 * R_LG as u32 + 5,
+            scale: 1.,
+            radius: R_LG,
+            detail: None,
+            canvas: Canvas::Rounded,
+            dark: false,
+            contrast: false,
+        };
+        let stride = geometry.width as usize * 4;
+        let band = (R_LG as usize + 1) * stride;
+        let size = geometry.height as usize * stride;
+        let mut original = vec![25; size];
+        original[..band].fill(10);
+        original[size - band..].fill(90);
+        let reference = Glass::capture(geometry, original.as_slice()).unwrap();
+        for capacity in [size, LIMIT + 1] {
+            let mut pixels = Vec::with_capacity(capacity);
+            pixels.extend_from_slice(&original);
+            let start = pixels.as_ptr();
+            let saved = Glass::capture(geometry, pixels).unwrap();
+            assert!(saved.rows.capacity() <= LIMIT);
+            assert_eq!(saved.rows, reference.rows);
+            if capacity == size {
+                assert_eq!(saved.rows.as_ptr(), start);
+            }
+            let mut restored = vec![0; size];
+            saved.restore(&mut restored);
+            assert_eq!(restored, original);
+        }
+        original[band + stride] ^= 1;
+        assert!(Glass::capture(geometry, original).is_none());
+    }
+
+    #[test]
     fn retain_only_exact_repetitions_within_the_pixel_budget() {
         let g = Geometry {
             width: 50,
@@ -335,7 +388,7 @@ mod tests {
                 radius: 24.,
                 ..g
             },
-            &vec![0; 8192 * 60 * 4]
+            vec![0; 8192 * 60 * 4]
         )
         .is_none());
     }
