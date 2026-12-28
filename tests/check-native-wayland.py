@@ -293,7 +293,7 @@ def radio_fixtures(root, env, power=False, many=False):
         "bluetoothctl devices":
             "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
     }
-    if power:
+    if power or many:
         cases["nmcli -t networking connectivity"] = "unknown"
     if many:
         cases["nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"] = "\n".join(
@@ -315,7 +315,9 @@ if command in ("nmcli radio wifi off", "nmcli radio wifi on", "bluetoothctl powe
     if mode != "ignored":
         state.write_text(sys.argv[-1])
     sys.exit(0)
-if command == "ip -brief address show" and mode == "link-local":
+if command == "ip -brief address show" and mode == "lost":
+    cases[command] = "lo UNKNOWN 127.0.0.1/8 ::1/128"
+elif command == "ip -brief address show" and mode == "link-local":
     cases[command] = "enp2s0 UP fe80::1234/64"
 elif command.endswith(" dev status") and mode in ("no-service", "link-local"):
     sys.exit(1)
@@ -884,6 +886,11 @@ def wired_only(client, desktop, env, root):
     def calls():
         return log.read_text().splitlines()
 
+    def stage(name):
+        changed = mode.with_suffix(".next")
+        changed.write_text(name)
+        changed.replace(mode)
+
     def ink(frame, rect):
         low, high = frame.crop(rect).getextrema()
         return high - low > 90
@@ -901,7 +908,9 @@ def wired_only(client, desktop, env, root):
             return False
         with Image.open(io.BytesIO(data)) as image:
             frame = image.convert("L")
-        return ink(frame, (513, 262, 709, 291)) and ink(frame, (513, 317, 709, 350))
+        # A slow renderer can leave the old Wi-Fi rows on screen after
+        # ip finishes. Require both summary cards and the address row.
+        return has_network_overview(frame) and ink(frame, (513, 317, 709, 350))
 
     with process([client, "--page=wifi"], clients) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -910,16 +919,28 @@ def wired_only(client, desktop, env, root):
         if set(calls()) != {devices}:
             raise RuntimeError(f"Unexpected queries before opening Network: {calls()}")
         desktop.act(click(973, 317), away)
-        desktop.still("wifi-open-network", overview)
+        first = desktop.still("wifi-open-network", overview)
+        # No refresh or navigation. The visible overview must retire
+        # both summary cards and rows together, then recover in place.
+        for name, connected in (("lost", False), ("wired", True)):
+            before = len(calls())
+            stage(name)
+
+            def present(data):
+                if addresses not in calls()[before:]:
+                    return False
+                if connected:
+                    return overview(data) and data == first
+                return status(data, False) and not overview(data)
+
+            desktop.still("network-" + name, present)
         desktop.act(click(890, 186), away)
         desktop.still("wifi-back-wired", lambda data: status(data, True))
         # No manual refresh. Removing the cable must retire the button.
         # The unmanaged and no-service cases need a new kernel reading.
         def sample(name, connected, previous=None):
             before = len(calls())
-            changed = mode.with_suffix(".next")
-            changed.write_text(name)
-            changed.replace(mode)
+            stage(name)
 
             def ready(data):
                 reads = calls()[before:]
@@ -2116,6 +2137,7 @@ print("Display DOWN")
         desktop.capture("fallback", presented("en"))
         # The last page contains one interface whose raw name is also a
         # catalog key. Only its state and explanatory text may change.
+        opened = time.monotonic()
         desktop.act(key("Ctrl+F"), enter("network"), key("Enter"))
 
         def network(data, pages):
@@ -2145,8 +2167,15 @@ print("Display DOWN")
             if changed(previous, (512, 319, 604, 339), 1)(current):
                 raise RuntimeError("Translation changed a literal interface name")
             previous = current
-        if calls.read_text().splitlines() != ["read"]:
-            raise RuntimeError("Changing language queried network interfaces again")
+        def verify_reads(manual):
+            # Only the initial read, F5 and the regular three-second
+            # samples are allowed. Paging and translation do not refresh.
+            rows = calls.read_text().splitlines()
+            limit = 1 + manual + int((time.monotonic() - opened) / 3)
+            if rows != ["read"] * len(rows) or not 1 + manual <= len(rows) <= limit:
+                raise RuntimeError(f"Unexpected Network reads: {rows} (limit {limit})")
+
+        verify_reads(0)
 
         def unreadable(data):
             with Image.open(io.BytesIO(data)) as frame:
@@ -2160,13 +2189,12 @@ print("Display DOWN")
 
         addresses = helpers / "addresses"
         addresses.write_text("Display UP 192.0.2.8/24\nbad UP malformed\n")
-        desktop.act(key("F5"))
         desktop.still("network-invalid", unreadable)
+        verify_reads(0)
         addresses.write_text("Display UP 192.0.2.8/24\n")
         desktop.act(key("F5"))
         desktop.still("network-recovered", lambda data: network(data, ""))
-        if calls.read_text().splitlines() != ["read"] * 3:
-            raise RuntimeError("Unexpected network reads after refresh")
+        verify_reads(1)
         if prefs.read_bytes() != original:
             raise RuntimeError("Translation changed unrelated preferences")
         desktop.act(click(1020, 186))
@@ -3534,6 +3562,7 @@ def network_sign_in(broker, client, desktop, env, root, pause):
     ip.write_text(r"""#!/bin/sh
 set -eu
 test "$*" = '-brief address show'
+echo interfaces >> "$HOME/queries"
 echo 'lab0 UP 192.0.2.8/24'
 if test -f "$HOME/many"; then
     for n in 1 2 3; do echo "lab$n UP 192.0.2.$n/24"; done
@@ -3573,23 +3602,41 @@ esac
     mode.write_text("portal\n")
     prefs = root / ".config/finn/settings"
     before = prefs.read_bytes()
-    total = 0
+    # Each overview pairs one interface read with one cached connectivity
+    # query. Only a browser request with an installed handler gets a
+    # separate connectivity recheck.
+    rechecks = 0
+    snapshots = 0
     expected = []
     button = click(971, 257)
     park = dict(action="pointer", x=850, y=210)
 
+    def counts():
+        lines = queries.read_text().splitlines()
+        if set(lines) - {"interfaces", "-t networking connectivity"}:
+            raise RuntimeError(f"Unexpected network command: {lines}")
+        return lines.count("interfaces"), lines.count("-t networking connectivity")
+
     def verify():
         if prefs.read_bytes() != before:
             raise RuntimeError("Sign-in changed preferences")
-        if queries.read_text().splitlines() != ["-t networking connectivity"] * total:
-            raise RuntimeError("Unexpected connectivity query")
+
+        def paired():
+            addresses, cached = counts()
+            if cached > addresses + rechecks:
+                raise RuntimeError(f"Extra connectivity query: {queries.read_text()}")
+            return addresses >= snapshots and cached == addresses + rechecks
+
+        wait_until(paired, "Incomplete or missing network reading")
         if [json.loads(line) for line in output.read_text().splitlines()] != expected:
             raise RuntimeError("Unexpected browser launch")
 
     def capture(name, portal, active, reads=1, error=False):
-        nonlocal total
-        total += reads
-        wait_until(lambda: len(queries.read_text().splitlines()) >= total, "Connectivity query missing")
+        nonlocal snapshots, rechecks
+        if reads:
+            snapshots += 1
+            rechecks += reads - 1
+            wait_until(lambda: counts()[1] >= snapshots + rechecks, "Connectivity query missing")
 
         def visible(data):
             with Image.open(io.BytesIO(data)) as image:
@@ -3612,6 +3659,8 @@ esac
         verify()
 
     def refresh(name, value, portal=False, active=False):
+        nonlocal snapshots
+        snapshots = counts()[0]
         mode.write_text(value + "\n")
         action = click(942, 495) if name == "restored" else dict(action="key", chord="F5")
         desktop.act(action, park)
@@ -3626,14 +3675,19 @@ esac
             desktop.act(button, park)
             pause(.4)
             verify()
+            # External changes to the browser and portal appear in place.
+            # They must never launch anything or force a connectivity check.
             marker.write_text("elaris\n")
+            capture("browser-appeared", True, True)
+            mode.write_text("full\n")
+            capture("portal-cleared", False, False)
             for value in ("unknown", "none", "limited", "full", "missing", "malformed"):
                 refresh(value, value)
                 desktop.act(button, park)
                 pause(.25)
                 verify()
-            # Page away and try the previous target. Neither the browser
-            # nor a second NetworkManager lookup should be reachable.
+            # An off-page click cannot launch the browser or perform an
+            # extra connectivity recheck outside the regular samples.
             many = root / "many"
             many.touch()
             refresh("paged", "portal", True, True)

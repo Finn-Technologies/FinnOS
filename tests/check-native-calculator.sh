@@ -686,6 +686,7 @@ PY
 
         # Network fits two rows under a pair of summary cards. Wait for
         # both counts and both addresses, not just a change of page.
+        network_open=$(python3 -c 'import time; print(time.monotonic())')
         swaymsg -q seat seat0 cursor set 320 380
         swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1'
         swaymsg -q seat seat0 cursor set 700 422
@@ -701,8 +702,17 @@ PY
         grim -g "502,230 526x72" "$dest/network-restored.png"
         cmp "$dest/network-summary.png" "$dest/network-restored.png"
         grep '^ip ' "$runtime/fixtures/calls" >"$dest/network-calls.txt"
-        [[ $(cat "$dest/network-calls.txt") == "ip -brief address show" ]]
-        echo 'Verified touchpad and wheel movement under the Network summary without a new query'
+        python3 - "$network_open" "$dest/network-calls.txt" <<'PY'
+from pathlib import Path
+import sys
+import time
+
+calls = Path(sys.argv[2]).read_text().splitlines()
+limit = 1 + int((time.monotonic() - float(sys.argv[1])) / 3)
+if calls != ["ip -brief address show"] * len(calls) or not 1 <= len(calls) <= limit:
+    raise SystemExit(f"Unexpected Network queries while scrolling: {calls}")
+PY
+        echo 'Verified touchpad and wheel movement under the Network summary'
 
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"

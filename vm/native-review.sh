@@ -97,9 +97,10 @@ Repeat with `saved-first.png`, `saved-finger.png` and `saved-finger-back.png`.
 Escape returns to the previous Wi-Fi page. `saved-calls.txt` should
 contain just one listing of saved networks.
 The private `ip` fixture supplies nine interfaces. The Network summary
-must stay in place and `network-calls.txt` must show a single query.
-The test also exercises pointer
-speed preview, cancellation and release under a temporary home.
+must stay in place. In `network-calls.txt` expect the initial address
+query and at most one scheduled read every three seconds. Scrolling
+does not trigger a read. The test also exercises pointer speed preview,
+cancellation and release under a temporary home.
 It also checks double-click selection, reverse dragging and word editing
 in the Settings search field using a separate clipboard reader.
 Leave key repeat enabled on the private seat. The test holds Return and
@@ -250,8 +251,9 @@ The private compositor cannot verify installed session locking or resume.
 Run `python3 check-native-wayland.py bin sign-in --network-sign-in /path/to/finn-session-rs`
 to check the Network sign-in row with a private registry and browser
 argument recorder. This test does not visit a website. In interactive
-Settings, Refresh reads cached connectivity. Open asks Elaris to open
-the displayed HTTP address, which a captive portal may redirect.
+Settings, the visible overview and Refresh read cached connectivity.
+Selecting Open asks Elaris to open the displayed HTTP address. A
+captive portal may redirect the request.
 
 On a supported Mac with an Apple Wi-Fi notice in Network, open Details.
 Use Copy report and paste into a local scratch field. Check the chip,
@@ -358,9 +360,10 @@ controls operate real radios and may disconnect a network or input device.
 
 Run `python3 check-native-wayland.py bin wired --wired-only` for the
 wired portion alone. It uses private network helpers to check the link
-to Network, Back, cable removal, unmanaged Ethernet, service loss and
-an interface with just a link-local IPv6 address. It also works with a
-standalone Settings client that uses text buttons for radio power.
+to Network, live address loss and recovery, Back, cable removal,
+unmanaged Ethernet, service loss and an interface with just a link-local
+IPv6 address. It also works with a standalone Settings client that uses
+text buttons for radio power.
 
 Run `python3 check-native-wayland.py bin wifi-devices --wifi-devices`
 as a regular user to exercise saved Wi-Fi connection requests with

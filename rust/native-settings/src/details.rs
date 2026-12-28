@@ -43,6 +43,29 @@ pub struct Stat {
 pub type Summary = [Stat; 2];
 pub type Overview = (Option<Summary>, Snapshot);
 
+// Each visible overview owns a sampler. A delayed Power reply must
+// never replace a Network reading when the user switches pages.
+#[derive(Default)]
+pub struct OverviewUpdates(crate::sampling::Sampler<Overview>);
+
+impl OverviewUpdates {
+    #[cfg(any(feature = "sdk-preferences", test))]
+    pub fn pending(&self) -> bool {
+        self.0.pending()
+    }
+
+    pub fn poll(&mut self, active: Option<&mut List>, now: std::time::Instant) -> bool {
+        // A manual refresh owns the next snapshot, even if its reply
+        // arrives during the same turn of the event loop.
+        let read = active.as_deref().and_then(List::summary_reader);
+        let Some(result) = self.0.poll(read, now) else {
+            return false;
+        };
+        let overview = result.unwrap_or((None, Err("Could not finish reading this list")));
+        active.is_some_and(|list| list.replace_overview(overview))
+    }
+}
+
 // Allow two full device rows below the cards even when stacked on a phone.
 fn paint_summary(f: &mut Frame, summary: &Summary, x: f32, w: f32, labels: Language) -> f32 {
     let single = w < 440.;
@@ -435,9 +458,22 @@ impl List {
         {
             return false;
         }
+        self.retire_overview_buttons();
         self.replace_rows(summary, rows);
         self.painted_position = None;
         true
+    }
+
+    // Even an unchanged sign-in caption can now refer to another link.
+    // A held button belongs to the snapshot shown at press time.
+    fn retire_overview_buttons(&mut self) {
+        if let Some(Ok(rows)) = &self.data {
+            self.changed_controls
+                .extend(rows.iter().filter_map(|row| match row.title {
+                    Cell::Button(_, id, _) => Some(id),
+                    _ => None,
+                }));
+        }
     }
 
     fn replace_rows(&mut self, summary: Option<Summary>, rows: Snapshot) {
@@ -488,6 +524,9 @@ impl List {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.radio_samples = Default::default();
+        if matches!(self.source.read, Reader::Summary(_)) {
+            self.retire_overview_buttons();
+        }
         self.painted_position = None;
         self.data = None;
         self.summary = None;
@@ -1165,6 +1204,94 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[test]
+    fn overview_actions_cannot_follow_a_new_interface_or_a_pending_refresh() {
+        const NOTICE: usize = 990;
+        let readings = |name: &str| {
+            (
+                None,
+                Ok(vec![
+                    Row {
+                        title: Cell::Button("Sign in to the network", NOTICE, "Open"),
+                        state: "".into(),
+                        detail: "Browser".into(),
+                    },
+                    Row {
+                        title: name.to_owned().into(),
+                        state: "UP".into(),
+                        detail: "IPv4 address".into(),
+                    },
+                ]),
+            )
+        };
+        let mut list = List::new(Source {
+            read: Reader::Summary(|| (None, Ok(Vec::new()))),
+            ..crate::network::SOURCE
+        });
+        list.data = Some(readings("lan0").1);
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, i: &mut Input| {
+            let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            i.chrome(&mut f, 360.);
+            list.paint(&mut f, i, 0., 360., false, Language::English);
+        };
+        paint(&mut list, &mut input);
+        let action = Action::Control(NOTICE);
+        assert_eq!(input.hit(285., 91.), action);
+        input.pressed = action;
+        input.focus = action;
+        assert!(!list.replace_overview(readings("lan0")));
+        assert!(!list.stale_action(NOTICE));
+        assert!(list.replace_overview(readings("lan1")));
+        assert!(list.replace_overview(readings("lan0")));
+        assert!(list.stale_action(NOTICE));
+        assert!(!list.stale_action(REFRESH));
+        paint(&mut list, &mut input);
+        assert_eq!((input.pressed, input.focus), (Action::None, Action::None));
+        assert_eq!(input.hit(285., 91.), action);
+        assert!(!list.stale_action(NOTICE));
+        list.refresh();
+        assert!(list.stale_action(NOTICE));
+        assert!(!list.replace_overview(readings("late")));
+    }
+
+    #[test]
+    fn hidden_network_or_busy_session_discards_pending_overview() {
+        use finn_native::window::Client;
+        use std::time::{Duration, Instant};
+        for situation in ["other page", "menu", "request"] {
+            let mut app = crate::Settings::new();
+            let mut list = List::new(Source {
+                read: Reader::Summary(|| (None, Ok(Vec::new()))),
+                ..crate::network::SOURCE
+            });
+            list.data = Some(Err("Previous reading"));
+            let start = Instant::now();
+            app.network_updates.poll(Some(&mut list), start);
+            app.network_updates
+                .poll(Some(&mut list), start + Duration::from_secs(3));
+            assert!(app.network_updates.pending());
+            let (_tx, rx) = mpsc::channel();
+            app.lists[crate::NETWORK] = Some(list);
+            app.page = if situation == "other page" {
+                crate::GENERAL
+            } else {
+                crate::NETWORK
+            };
+            app.menu = situation == "menu";
+            if situation == "request" {
+                app.pending = Some(rx);
+            }
+            app.poll();
+            assert!(!app.network_updates.pending());
+            assert_eq!(
+                app.lists[crate::NETWORK].as_ref().unwrap().data,
+                Some(Err("Previous reading"))
+            );
+        }
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

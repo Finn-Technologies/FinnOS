@@ -1,7 +1,7 @@
 //! A missing battery is not evidence of an AC connection.
-use crate::details::{Cell, List, Overview, Reader, Row, Source, Stat, Summary};
+use crate::details::{Cell, Overview, Reader, Row, Source, Stat, Summary};
 use finn_system::telemetry::{self, BatteryInfo};
-use std::{fs, path::Path, time::Instant};
+use std::{fs, path::Path};
 
 pub const SOURCE: Source = Source {
     read: Reader::Summary(|| overview(Path::new("/sys/class/power_supply"))),
@@ -10,27 +10,6 @@ pub const SOURCE: Source = Source {
     empty: "",
     more: "Open full power settings",
 };
-
-#[derive(Default)]
-pub struct Updates(crate::sampling::Sampler<Overview>);
-
-impl Updates {
-    #[cfg(any(feature = "sdk-preferences", test))]
-    pub fn pending(&self) -> bool {
-        self.0.pending()
-    }
-
-    pub fn poll(&mut self, active: Option<&mut List>, now: Instant) -> bool {
-        // A manual refresh owns the next snapshot, even if its reply
-        // arrives during the same turn of the event loop.
-        let read = active.as_deref().and_then(List::summary_reader);
-        let Some(result) = self.0.poll(read, now) else {
-            return false;
-        };
-        let overview = result.unwrap_or((None, Err("Could not finish reading this list")));
-        active.is_some_and(|list| list.replace_overview(overview))
-    }
-}
 
 fn field(dir: &Path, key: &str) -> Option<String> {
     fs::read_to_string(dir.join(key))
@@ -223,12 +202,13 @@ fn battery(root: &Path, b: BatteryInfo) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::details::{List, OverviewUpdates};
     use crate::i18n::Language;
     use finn_native::{
         window::{Action, Client, Input, NamedKey},
         Renderer, Theme,
     };
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn supply(root: &Path, name: &str, kind: &str, fields: &[(&str, &str)]) {
         let dir = root.join(name);
@@ -388,7 +368,7 @@ mod tests {
     #[test]
     fn visible_samples_skip_unchanged_readings_and_yield_to_manual_refresh() {
         let mut list = idle_list();
-        let mut updates = Updates::default();
+        let mut updates = OverviewUpdates::default();
         let start = Instant::now();
         assert!(!updates.poll(Some(&mut list), start));
         let due = start + Duration::from_secs(3);

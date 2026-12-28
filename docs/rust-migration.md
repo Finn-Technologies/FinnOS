@@ -1519,6 +1519,34 @@ language change redraws the same page from the current snapshot, without
 starting a new query. Interface names, addresses, connector names and
 reported device identifiers keep their original spelling.
 
+The Network overview checks interfaces every three seconds while it is
+visible, following the Qt desktop service. Power and Network have separate
+workers. No new sample starts behind a panel, the compact menu or a
+pending session request. Leaving the page or requesting a manual refresh
+discards any late reply. Unchanged readings leave input alone. A changed
+link retires a held notice button even when the next caption looks the
+same. The list keeps the current position where possible and retreats to
+the last available page if rows disappear.
+
+Use `--wired-only` to remove and restore the active interface while
+Network is open. The summary and address row should disappear together
+and return without input. The earlier x86_64 and emulated ARM64 clients
+kept the original address after 5.6 seconds and needed F5. On slow
+clients an address query can finish while the old Wi-Fi page is still
+visible. The check now waits for both cards and the interface row.
+The two earlier pinned exports passed again with this condition.
+
+On private Weston seats the 800×500 release clients agreed across
+38 screenshots on x86_64 and emulated ARM64. Renumbering retained
+the visible rows. A shorter list clamped to its final page and growing
+it left that page in place. A delayed sample could not overwrite F5.
+Opening Details stopped overview reads. Escape restored focus to
+Details and resumed sampling. A held sign-in button was retired when
+the interface, portal or available browser changed. An unchanged sample
+left the press intact. One deliberate release reached a local argument
+recorder in each run. These checks use simulated links and a private
+session broker.
+
 In integrated Settings, slide a finger over the address list to move
 the rows while keeping the summary and footer in place. The same
 gesture works on Power, Display and Compatibility when more rows are
@@ -1574,8 +1602,8 @@ light and Turkish dark pairs at 800×500 and 360×480 matched, including
 the command logs. Check real changes of link state on installed systems.
 
 With `sdk-preferences`, **Network** adds a sign-in row above the
-interface list when NetworkManager reports a captive portal. Opening
-the page and using Refresh or F5 reads the cached result of
+interface list when NetworkManager reports a captive portal. Each
+overview sample, including Refresh and F5, reads the cached result of
 `nmcli -t networking connectivity`. No HTTP probe runs in Settings.
 An unavailable, invalid, unknown or limited reading leaves the
 interface list alone. The cached answer can be out of date.
@@ -1594,7 +1622,11 @@ Run `python3 tests/check-native-wayland.py BIN_DIR build/sign-in --network-sign-
 as a regular user. It uses command fixtures, a private registry and
 an argument recorder. The test covers missing and malformed status,
 inactive rows, paging, browser removal, a rejected request, a changed
-network, repeated clicks, F5 and Refresh. It opens no site.
+network, repeated clicks, F5 and Refresh. It also waits for a newly
+available browser and a cleared portal without refreshing. Each
+overview has one address query and one cached status check. Only a
+request with an installed handler gets an extra status check. The
+test opens no site.
 
 The original Qt 6.8.2 Network page ran offscreen at 800×700 on
 x86_64 and emulated AArch64. With a simulated portal reply the sign-in
@@ -2709,7 +2741,9 @@ validation messages, unchanged digits, completion of the same field
 and cancellation without a settings write.
 It also supplies a private `ip` fixture with five interfaces. The last
 one is named `Display`. The test checks that its name stays intact as
-the state and address message change, and that the helper ran only once.
+the state and address message change. It allows the initial reading
+and scheduled samples during translation, then one extra read for F5.
+Changing language and scrolling do not initiate a query.
 All 46 captures in the expanded translation check matched between
 x86_64 and emulated AArch64 at 1× light and 2× dark. The initial frame
 must settle before comparing a 2× run. An earlier check could capture

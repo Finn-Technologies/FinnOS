@@ -262,7 +262,8 @@ struct Settings {
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
-    power_updates: power::Updates,
+    power_updates: details::OverviewUpdates,
+    network_updates: details::OverviewUpdates,
     #[cfg(feature = "sdk-preferences")]
     assistant: assistant::Page,
     #[cfg(feature = "sdk-preferences")]
@@ -306,7 +307,8 @@ impl Settings {
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
-            power_updates: power::Updates::default(),
+            power_updates: details::OverviewUpdates::default(),
+            network_updates: details::OverviewUpdates::default(),
             #[cfg(feature = "sdk-preferences")]
             assistant: assistant::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -686,6 +688,7 @@ impl Client for Settings {
                 .is_some_and(wallpaper::Editor::pending)
             || self.audio.pending()
             || self.power_updates.pending()
+            || self.network_updates.pending()
             || self.lists.iter().flatten().any(details::List::work_pending)
     }
 
@@ -1463,6 +1466,10 @@ impl Client for Settings {
         let visible = !self.menu && self.pending.is_none();
         #[cfg(feature = "sdk-preferences")]
         let visible = visible && self.network.is_none() && self.form.is_none();
+        let active = self.lists[NETWORK]
+            .as_mut()
+            .filter(|_| visible && self.page == NETWORK);
+        device_changed |= self.network_updates.poll(active, now);
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
                 device_changed |= list.poll_radio(visible && index == self.page, now);
