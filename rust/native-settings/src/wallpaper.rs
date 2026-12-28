@@ -10,6 +10,7 @@ use crate::{
 use finn_native::{
     preferences::wallpaper::{Picture, Target, Wallpaper},
     tokens::*,
+    window::NamedKey,
     Thumbnail,
 };
 pub use options::OPEN as OPTIONS;
@@ -368,6 +369,30 @@ impl Editor {
         self.loading.is_some() || self.options.as_ref().is_some_and(options::Options::pending)
     }
 
+    pub fn key(&self, key: NamedKey, input: &mut Input) -> Option<usize> {
+        if self.pending() || !self.tiles_presented || self.review.is_some() {
+            return None;
+        }
+        let Action::Control(id) = input.focus else {
+            return None;
+        };
+        // Stay in the visible row. In particular, a photo and its trash
+        // badge are separate controls even when their targets overlap.
+        let row = if self.options.is_some() {
+            options::FOLLOW..options::FOLLOW + 1
+        } else if (FIRST_PLACE..=UP).contains(&id) {
+            let start = FIRST_PLACE + (id - FIRST_PLACE) / PAGE * PAGE;
+            start..start + PAGE
+        } else if (FIRST_TARGET..FIRST_TARGET + TARGETS.len()).contains(&id) {
+            FIRST_TARGET..FIRST_TARGET + TARGETS.len()
+        } else if id == DIM {
+            DIM..DIM + 1
+        } else {
+            FIRST_IMAGE..FIRST_IMAGE + PAGE
+        };
+        input.choice_key(key, row)
+    }
+
     pub fn delete_target(&self, focus: Action) -> Option<usize> {
         let Action::Control(id) = focus else {
             return None;
@@ -683,8 +708,8 @@ impl Editor {
             f.label(&caption, x, 86., LABEL, available, WINDOW_CAPTION);
             for (n, folder) in PLACES.into_iter().enumerate() {
                 let a = Area(
-                    x + (n % 3) as f32 * (tile + SP_2),
-                    100. + (n / 3) as f32 * 34.,
+                    x + (n % PAGE) as f32 * (tile + SP_2),
+                    100. + (n / PAGE) as f32 * 34.,
                     tile,
                     28.,
                 );
@@ -978,6 +1003,43 @@ fn source_badge(f: &mut Frame, labels: Language, tile: Area, place: Place) {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn gallery_keys_require_a_presented_page_and_respect_row_boundaries() {
+        let mut editor = Editor::default();
+        let mut input = Input::default();
+        for id in [
+            FIRST_IMAGE,
+            FIRST_IMAGE + 2,
+            trash::FIRST,
+            FIRST_TARGET + 2,
+            UP - 3,
+            UP - 2,
+            UP - 1,
+            DIM,
+        ] {
+            input.register(Area(0., 0., 24., 24.), Action::Control(id));
+        }
+        input.focus = Action::Control(FIRST_IMAGE);
+        assert_eq!(editor.key(NamedKey::Space, &mut input), None);
+        assert_eq!(editor.key(NamedKey::ArrowRight, &mut input), None);
+        assert_eq!(input.focus, Action::Control(FIRST_IMAGE));
+        editor.tiles_presented = true;
+        assert_eq!(editor.key(NamedKey::ArrowRight, &mut input), None);
+        assert_eq!(
+            editor.key(NamedKey::Space, &mut input),
+            Some(FIRST_IMAGE + 2)
+        );
+        for id in [UP - 3, UP - 1, FIRST_TARGET + 2, DIM] {
+            input.focus = Action::Control(id);
+            assert_eq!(editor.key(NamedKey::ArrowRight, &mut input), None);
+            assert_eq!(editor.key(NamedKey::Space, &mut input), Some(id));
+        }
+        for id in [UP, FIRST_IMAGE + 1, trash::FIRST] {
+            input.focus = Action::Control(id);
+            assert_eq!(editor.key(NamedKey::Space, &mut input), None);
+        }
+    }
 
     #[test]
     fn only_input_tied_to_the_previous_gallery_is_cleared() {

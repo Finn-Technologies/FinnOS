@@ -3354,6 +3354,38 @@ presentation latency and sustained frame rate still need measurement.
   page when possible. Page Up and Page Down move between pages, and
   Home and End jump to the first and last.
 
+  Use Tab and Shift+Tab between controls. Left and Right move focus
+  within a single row of folders, photos, locations or destinations.
+  They stop at the ends and skip unreadable photos and a disabled Up
+  button. Space chooses the focused item. It also toggles the dimming
+  draft or **Show on Lock Screen** in Options. Enter still activates
+  the focused control. Save, Apply or Import commits the change.
+
+  The SDK's `Input::choice_key` takes a range of control IDs in visual
+  order. It uses the hit targets registered for the displayed frame.
+  Moving focus cancels a held press, and Space returns the selected ID
+  through the same path as a click. The gallery keeps photo actions
+  separate from their Trash badges. It ignores row keys during loading
+  and review, and until the replacement page is presented.
+
+  On x86_64 and emulated AArch64, the Sway keyboard checks matched
+  80 frame pairs. At 800×500, Space and a pointer click selected the
+  same photo. Changing focus while holding a different photo cancelled
+  the press. With an unreadable photo between two valid ones, Right
+  skipped it. At 360×480, the English, German and Turkish runs switched
+  between Pictures, Downloads and My Wallpapers, stopped before the
+  disabled Up button and toggled dimming. Cancelling left the private
+  preferences and original photos unchanged. A separate Options run
+  in the same review checked Space and Enter while switching themes.
+
+  The `--wallpaper-options` fixture checks a click, Space and Enter
+  before resetting the pair. German at 1× and Turkish at 2× produced
+  ten matching preference files and 72 of 74 matching frame pairs.
+  Two Turkish pairs differed at Cancel and the lock switch during
+  focus transitions. In the combined Sway test the switch check
+  now waits for the High contrast track and knob before clicking and
+  before holding Space. A save may finish before the switch repaints.
+
   The editor opens a nonblocking file handle without following a final
   symlink. It checks the file identity, type and dimensions before
   passing that handle to an image decoder off the UI thread. Sources are limited

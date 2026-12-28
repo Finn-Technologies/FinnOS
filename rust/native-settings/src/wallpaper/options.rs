@@ -6,7 +6,7 @@ use super::{
 use finn_native::tokens::*;
 
 pub const OPEN: usize = super::CONFIRM + 1;
-const FOLLOW: usize = OPEN + 1;
+pub(super) const FOLLOW: usize = OPEN + 1;
 const RESET: usize = OPEN + 2;
 
 type Extra = Vec<(usize, Thumbnail)>;

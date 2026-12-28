@@ -694,6 +694,39 @@ impl Input {
             self.last_step = None;
         }
     }
+    /// Move focus within a row of choices numbered from left to right.
+    /// Only controls registered for the displayed frame participate. Space
+    /// returns the focused ID for activation through the usual client path.
+    pub fn choice_key(&mut self, key: NamedKey, row: std::ops::Range<usize>) -> Option<usize> {
+        let Action::Control(id) = self.focus else {
+            return None;
+        };
+        if self.shortcut || self.shift || !row.contains(&id) {
+            return None;
+        }
+        let choices = self.targets.iter().filter_map(|(_, action)| match *action {
+            Action::Control(n) if row.contains(&n) => Some(n),
+            _ => None,
+        });
+        if !choices.clone().any(|n| n == id) {
+            return None;
+        }
+        let next = match key {
+            NamedKey::ArrowLeft => choices.filter(|&n| n < id).max(),
+            NamedKey::ArrowRight => choices.filter(|&n| n > id).min(),
+            NamedKey::Space => {
+                self.pressed = Action::None;
+                return Some(id);
+            }
+            _ => return None,
+        };
+        if let Some(next) = next {
+            // A later pointer release must not apply a different choice.
+            self.pressed = Action::None;
+            self.focus = Action::Control(next);
+        }
+        None
+    }
     pub fn traverse(&mut self, back: bool) {
         let actions: Vec<_> = self
             .targets
@@ -2396,6 +2429,57 @@ mod tests {
         let b_after = input.highlight(b).map_or(0, |p| p.0);
         assert!(a_after < a_peak);
         assert!(b_after > 0);
+    }
+
+    #[test]
+    fn choice_keys_skip_gaps_and_never_leave_the_presented_row() {
+        let mut input = Input {
+            focus: Action::Control(11),
+            pressed: Action::Control(10),
+            ..Input::default()
+        };
+        for n in [10, 13, 11, 14] {
+            input.register(Area(n as f32, 0., 1., 1.), Action::Control(n));
+        }
+        let key = |input: &mut Input, k| input.choice_key(k, 11..14);
+        assert_eq!(key(&mut input, NamedKey::ArrowRight), None);
+        assert_eq!(input.focus, Action::Control(13));
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(key(&mut input, NamedKey::ArrowRight), None);
+        assert_eq!(key(&mut input, NamedKey::Space), Some(13));
+        assert_eq!(key(&mut input, NamedKey::ArrowLeft), None);
+        assert_eq!(key(&mut input, NamedKey::ArrowLeft), None);
+        assert_eq!(input.focus, Action::Control(11));
+        for id in [10, 12, 14] {
+            input.focus = Action::Control(id);
+            assert_eq!(key(&mut input, NamedKey::ArrowRight), None);
+            assert_eq!(key(&mut input, NamedKey::Space), None);
+            assert_eq!(input.focus, Action::Control(id));
+        }
+    }
+
+    #[test]
+    fn modified_choice_keys_do_not_change_focus_or_cancel_a_press() {
+        let mut input = Input {
+            focus: Action::Control(1),
+            pressed: Action::Control(2),
+            ..Input::default()
+        };
+        for n in 1..=2 {
+            input.register(Area(n as f32, 0., 1., 1.), Action::Control(n));
+        }
+        for (shift, shortcut) in [(true, false), (false, true)] {
+            input.shift = shift;
+            input.shortcut = shortcut;
+            for key in [NamedKey::ArrowRight, NamedKey::Space] {
+                assert_eq!(input.choice_key(key, 1..3), None);
+                assert_eq!(input.focus, Action::Control(1));
+                assert_eq!(input.pressed, Action::Control(2));
+            }
+        }
+        input.shortcut = false;
+        assert_eq!(input.choice_key(NamedKey::Space, 1..3), Some(1));
+        assert_eq!(input.pressed, Action::None);
     }
 
     #[test]

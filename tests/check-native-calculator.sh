@@ -391,8 +391,23 @@ frame("picker", preview("orange"))
 key("Page_Down")
 page = frame("page", preview("green"))
 key("Tab")
-clean = frame("focus", lambda image: image.crop((439, 168, 611, 266)).tobytes() !=
-              page.crop((439, 168, 611, 266)).tobytes())
+
+def thumb(image, slot):
+    left = 262 + slot * 177
+    return image.crop((left, 168, left + 172, 266)).tobytes()
+
+clean = frame("focus", lambda image: thumb(image, 1) != thumb(page, 1))
+# Focus stays in this row and moving it cancels a conflicting press.
+cursor("set 585 360", "press button1")
+frame("held-first", lambda image: thumb(image, 0) != thumb(clean, 0) and thumb(image, 1) == thumb(clean, 1))
+key("Right")
+frame("right", lambda image: thumb(image, 1) == thumb(page, 1) and thumb(image, 2) != thumb(page, 2))
+cursor("release button1", "set 1 1")
+key("Left")
+frame("left", lambda image: image.tobytes() == clean.tobytes())
+key("space")
+by_key = frame("space", lambda image: preview("green")(image) and
+               image.crop((540, 416, 575, 440)).tobytes() != clean.crop((540, 416, 575, 440)).tobytes())
 key("Page_Up")
 frame("return", preview("orange"))
 cursor("set 765 360", "press button1")
@@ -407,13 +422,12 @@ cursor("release button1", "set 1 1")
 key("Tab")
 frame("released", lambda image: image.tobytes() == clean.tobytes())
 click(765, 360)
-frame("selected", lambda image: preview("green")(image) and
-      image.crop((540, 416, 575, 440)).tobytes() != clean.crop((540, 416, 575, 440)).tobytes())
+frame("selected", lambda image: image.tobytes() == by_key.tobytes())
 PY
         cmp "$gallery_home/.config/finn/settings" "$runtime/initial-gallery"
         kill "$client"
         wait "$client" || true
-        echo 'Verified that changing photo pages cancels a held thumbnail press'
+        echo 'Verified photo focus, keyboard selection and cancellation of a held thumbnail press'
     fi
     if [[ ${FINN_TEST_OUTPUT:-0} == 1 ]]; then
         # Change only the private headless output. Do not resize, click or
@@ -655,7 +669,39 @@ PY
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
-        wtype -M ctrl -k f -m ctrl -s 250 appearance -k Return -s 1400
+        # Search can return before Appearance has presented its switch.
+        # After the click, the file can also change before the switch
+        # accepts the opposite action. Wait for its track and knob.
+        wait_contrast() {
+            python3 -B - "$dest" "$1" <<'PY'
+import io
+from pathlib import Path
+import subprocess
+import sys
+import time
+from PIL import Image
+
+folder, state = Path(sys.argv[1]), sys.argv[2]
+until = time.monotonic() + 20
+while time.monotonic() < until:
+    data = subprocess.check_output(["grim", "-g", "502,230 526x90", "-"], timeout=5)
+    with Image.open(io.BytesIO(data)) as image:
+        card = image.convert("RGB")
+    left, right = (card.getpixel((x, 20)) for x in (482, 504))
+    off = min(left) > 225 and max(right) < 175 and max(right) - min(right) < 20
+    on = left[2] - left[0] > 90 and max(right) - min(right) < 20
+    if (state == "on" and on) or (state == "off" and off):
+        (folder / f"switch-{state}.png").write_bytes(data)
+        break
+    time.sleep(0.12)
+else:
+    (folder / f"switch-{state}-last.png").write_bytes(data)
+    raise RuntimeError(f"Missing High contrast switch in state {state}")
+PY
+        }
+        swaymsg -q seat seat0 cursor set 160 120
+        wtype -M ctrl -k f -m ctrl -s 250 appearance -k Return
+        wait_contrast off
         swaymsg -q seat seat0 cursor set 990 250
         swaymsg -q seat seat0 cursor press button1
         swaymsg -q seat seat0 cursor release button1
@@ -665,7 +711,7 @@ PY
             sleep .1
         done
         grep -qx 'high_contrast=1' "$prefs"
-        sleep 1.2
+        wait_contrast on
         wtype -P space -s 1800 -p space &
         held=$!
         for _ in {1..60}; do

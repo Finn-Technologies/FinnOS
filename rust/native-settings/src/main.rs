@@ -1661,6 +1661,14 @@ impl Client for Settings {
                     Key::Named(NamedKey::PageUp) => return self.activate(wallpaper::PREV, i),
                     Key::Named(NamedKey::Home) => return self.activate(wallpaper::HOME, i),
                     Key::Named(NamedKey::End) => return self.activate(wallpaper::END, i),
+                    Key::Named(
+                        k @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Space),
+                    ) => {
+                        if let Some(id) = editor.key(*k, i) {
+                            self.activate(id, i);
+                        }
+                        return;
+                    }
                     _ => {}
                 }
             }
