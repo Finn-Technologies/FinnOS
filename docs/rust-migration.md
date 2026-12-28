@@ -207,6 +207,12 @@ scrolling in a temporary profile, then clicks 7 × 3 = and reads back
 21 from the clipboard. Both targets passed with host Sway. Check real
 multi-output moves, physical touch input and hardware presentation separately.
 
+The clipboard can return 21 before the output has advanced past `7×`.
+The idle center of the equals key looked the same in both frames.
+Require the focus ring around that key and the restored fill in the
+same 800×700 capture. Replaying 47 saved frames rejected the intermediate
+operation and accepted the 46 completed captures.
+
 ### Touchscreens
 
 On a seat that delivers direct touch events, the native SDK uses the
@@ -3174,6 +3180,14 @@ devices with the installed compositor.
   It pins the first replacement file long enough to catch a second save.
   Standalone builds still pinned to the older SDK lack the repeat guard.
 
+  In the search check, the previous fully selected query could persist
+  until after the reader received the word restored by Undo. Wait for
+  the selected word between the unselected `a` and `Z` in `aBirdZ` before
+  taking the reference. With `FINN_TEST_NOTO=1`, also wait for a caret
+  and text at the expected paragraph edge before clicking. Earlier
+  timed captures sometimes still showed selected CJK text in the Arabic
+  step and selected Arabic text in the Hebrew step.
+
 - [x] Settings keeps up to 32 native page visits in each window. Back and
   Forward appear beside the window controls after the first page change.
   Ctrl+[ and Ctrl+] (or the corresponding Super shortcuts) and dedicated
@@ -3410,6 +3424,17 @@ devices with the installed compositor.
   closing its descriptor. On withdrawal, a nonblocking read must reach
   EOF within the byte limit. An open writer still cancels the paste.
   The receiver rechecks the deadline and focus before delivery.
+
+  With `--settings-paste --no-terminal --settle 8`, the old focus helper
+  waited two seconds for the next input before checking the transfer.
+  The test now confirms the writer is still open, requests a focus
+  change, observes closure within the original two seconds and verifies
+  focus in both the reader and compositor. The separate timeout case
+  still leaves the writer open until the SDK cancels it.
+  The default and eight-second settling checks both passed on x86_64
+  and emulated AArch64. A control run that withheld the focus change
+  still failed at the deadline. In the Sway review, the German clients
+  on both targets and the Turkish x86_64 package passed all 26 checks.
 
   On a private Sway seat, `wl-copy --paste-once` sent the sample once
   in every trial. Before the fix, the old selection survived all four

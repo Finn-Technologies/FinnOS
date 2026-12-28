@@ -1697,8 +1697,12 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                             wait_checked(lambda: not reader.status()["has_source"],
                                          "One-shot owner did not close after sending")
                         if hold:
+                            if reader.cmd("HELD") != "OPEN":
+                                raise RuntimeError(f"{hold} paste was not pending before the check")
                             if hold == "focus":
-                                focus_window(reader_id, READER_TITLE)
+                                # Measure cancellation before any input settling.
+                                # At --settle 8 the focus helper sleeps for the entire deadline.
+                                desktop.act(dict(action="focus", id=reader_id))
                             elif hold == "owner":
                                 reader.destroy_source()
                             elif hold == "edit":
@@ -1710,6 +1714,13 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                                 raise RuntimeError(f"{hold} failed to cancel before timeout")
                             if hold == "timeout" and elapsed < 1.95:
                                 raise RuntimeError("Transfer ended before the timeout")
+                            if hold == "focus":
+                                wait_checked(
+                                    lambda: reader.status()["focused"] and any(
+                                        w["id"] == reader_id and w["focused"] for w in desktop.windows()
+                                    ),
+                                    "Clipboard reader did not receive focus",
+                                )
                             if reader.cmd("RELEASE") != "RELEASED":
                                 raise RuntimeError("Could not release clipboard fixture")
                             if hold == "focus":

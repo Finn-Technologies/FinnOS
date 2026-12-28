@@ -140,6 +140,22 @@ from PIL import Image
 
 
 def presented(frame, state, x, y):
+    if state == "fitted-calculator":
+        # At 2× an idle equals key can also mean Sway is still showing
+        # the previous operation. Require focus on equals and the idle
+        # fill in the same frame as the completed readout.
+        if frame.size != (800, 700):
+            return False
+        button = frame.crop((478, 608, 558, 688)).convert("RGB")
+        colors = button.getcolors(button.width * button.height)
+        if sum(n for n, (r, g, b) in colors if b > r + 50 and b > g + 22) < 150:
+            return False
+        with Image.open(Path(folder) / "fitted-equals-idle.png") as idle:
+            fill = frame.crop((498, 630, 536, 666)).convert("RGB")
+            if fill.tobytes() != idle.convert("RGB").tobytes():
+                return False
+            fill.save(Path(folder) / "fitted-equals-restored.png")
+        return True
     # Relative to the reported window position, check the active History
     # button at 560 px, then the primary readout at 380 px.
     if frame.size != (1280, 832):
@@ -853,6 +869,24 @@ with Image.open(sys.argv[1]) as frame:
         x, y = light.width // 4, light.height // 2
         delta = light.getpixel((x, y)) - light.getpixel((3 * x, y))
         sys.exit(delta < 80 if sys.argv[2] == "switch-off" else delta > -80)
+    if sys.argv[2] in ("typed-left", "typed-right", "undo-word"):
+        # Check the top of the highlight, above the glyphs. A previous
+        # selection can remain stable well after Copy reaches the reader.
+        line = frame.convert("RGB")
+        row = (line.getpixel((x, 8)) for x in range(35, 194))
+        blue = [x for x, (r, g, b) in enumerate(row, 35) if g >= r + 14 and b >= g + 16]
+
+        def ink(start, end):
+            return any(max(line.getpixel((x, y))) < 140
+                       for x in range(start, end) for y in range(8, 23))
+
+        if sys.argv[2] == "undo-word":
+            # Only Bird is selected. Both a and Z must remain outside.
+            sys.exit(not (len(blue) >= 18 and ink(35, blue[0]) and ink(blue[-1] + 1, 194)))
+        # Only the caret should remain blue. Arabic and Hebrew
+        # start on the right, CJK and Latin on the left.
+        start = ink(35, 51) if sys.argv[2] == "typed-left" else ink(172, 190)
+        sys.exit(not (1 <= len(blue) <= 3 and start))
     # A stationary caret can precede the selection for several samples.
     # Exclude the blue border and icons when checking the selection fill.
     text = frame.crop((35, 6, 170, 24)).convert("RGB")
@@ -919,15 +953,15 @@ PY
         echo 'Verified pointer word selection, reverse drag, insertion and keyboard word editing'
 
         if [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
-            wtype -M ctrl -k a -m ctrl -s 200 '漢字日本語 Café' -s 1100
-            grim -g '252,230 226x30' "$dest/cjk.png"
+            wtype -M ctrl -k a -m ctrl -s 200 '漢字日本語 Café'
+            capture_change cjk line typed-left
             # Two full-width glyphs at the 12px label size after x=287.
             swaymsg -q seat seat0 cursor set 311 245
             click_text
             wtype -M shift -k Home -m shift
             expect_copy '漢字'
-            wtype -M ctrl -k a -m ctrl -s 200 'مرحبا بالعالم' -s 900
-            grim -g '252,230 226x30' "$dest/arabic.png"
+            wtype -M ctrl -k a -m ctrl -s 200 'مرحبا بالعالم'
+            capture_change arabic cjk typed-right
             # The right edge of an RTL line maps to logical Home.
             swaymsg -q seat seat0 cursor set 447 245
             click_text
@@ -953,8 +987,8 @@ with Image.open(sys.argv[1]) as frame:
         raise SystemExit(f"Expected two selection regions, got {pieces}")
 PY
             }
-            wtype -M ctrl -k a -m ctrl -s 250 'ABC אבג XYZ' -s 1200
-            grim -g '252,230 226x30' "$dest/mixed.png"
+            wtype -M ctrl -k a -m ctrl -s 250 'ABC אבג XYZ'
+            capture_change mixed arabic typed-left
             # Hit the two interior boundaries of the reversed Hebrew run.
             # The first logical letter is on the right of the other two.
             swaymsg -q seat seat0 cursor set 325 245
@@ -977,8 +1011,8 @@ PY
             swaymsg -q seat seat0 cursor set 1 1
             capture_change mixed-word mixed-selection
             expect_copy 'אבג'
-            wtype -M ctrl -k a -m ctrl -s 250 'אבג ABC 12' -s 1200
-            grim -g '252,230 226x30' "$dest/mixed-rtl.png"
+            wtype -M ctrl -k a -m ctrl -s 250 'אבג ABC 12'
+            capture_change mixed-rtl mixed-word typed-right
             # The Latin word remains left-to-right inside the right-aligned paragraph.
             swaymsg -q seat seat0 cursor set 393 245
             click_text
@@ -1081,7 +1115,7 @@ PY
         expect_copy 'Xcafé 86ZQ'
         region="252,230 226x30"
         wtype 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift
-        capture_change undo-before line
+        capture_change undo-before line undo-word
         wtype 'sea' -s 200 -M ctrl -k z -m ctrl
         expect_copy Bird
         wait_region undo-selection undo-before same
@@ -1260,8 +1294,7 @@ PY
         done
         expect_copy '21'
         swaymsg -q seat seat0 cursor set 100 250
-        wait_region fitted-equals-restored fitted-equals-idle same
-        grim "$dest/fitted-calculator.png"
+        capture_calculation fitted-calculator
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
     elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 || ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
         echo 'The font, input and primary checks require the integrated Settings review build' >&2
