@@ -1,5 +1,6 @@
 //! GTK-free live hardware and OS facts for the native About view.
 
+use crate::i18n::Language;
 use finn_system::{
     display,
     telemetry::{self, MemoryInfo, OsRelease},
@@ -26,6 +27,43 @@ impl Facts {
             cpu: read_cpu(Path::new("/proc/cpuinfo")),
             gpu: read_gpu(Path::new(display::DRM_CLASS_PATH)),
         }
+    }
+
+    // Copy only the readings on the five cards. Keep firmware and OS
+    // strings from inserting extra fields or reordering nearby text.
+    pub fn report(&self, labels: Language) -> Option<String> {
+        fn usable(s: &str) -> bool {
+            s.len() <= 512
+                && !s.trim().is_empty()
+                && s != UNAVAILABLE
+                && !s.chars().any(|c| {
+                    c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+        }
+        let mut lines = Vec::with_capacity(5);
+        let (name, version) = &self.system;
+        if usable(name) {
+            lines.push(if usable(version) {
+                format!("{name} {version}")
+            } else {
+                name.clone()
+            });
+        }
+        for (label, (value, detail)) in [("RAM", &self.ram), ("Storage", &self.storage)] {
+            if usable(value) {
+                let mut line = format!("{}\t{}", labels.text(label), labels.capacity(value));
+                if usable(detail) {
+                    line.push_str(&format!(" ({})", labels.capacity(detail)));
+                }
+                lines.push(line);
+            }
+        }
+        for (label, value) in [("CPU", &self.cpu), ("GPU", &self.gpu)] {
+            if usable(value) {
+                lines.push(format!("{}\t{value}", labels.text(label)));
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 }
 
@@ -289,6 +327,41 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir().join(format!("finn-facts-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn report_uses_the_localized_card_snapshot_without_inventing_missing_data() {
+        let mut facts = Facts {
+            system: ("Example OS".into(), "4.2".into()),
+            ram: ("15.5 GiB".into(), "2.7 GiB available".into()),
+            storage: ("100 GiB".into(), "49 GiB free".into()),
+            cpu: "Processor 2.4".into(),
+            gpu: UNAVAILABLE.into(),
+        };
+        assert_eq!(facts.report(Language::English).as_deref(), Some(
+            "Example OS 4.2\nRAM\t15.5 GiB (2.7 GiB available)\nStorage\t100 GiB (49 GiB free)\nCPU\tProcessor 2.4"));
+        assert_eq!(facts.report(Language::German).as_deref(), Some(
+            "Example OS 4.2\nRAM\t15,5 GiB (2,7 GiB verfügbar)\nSpeicher\t100 GiB (49 GiB frei)\nCPU\tProcessor 2.4"));
+        facts.system.1 = "\nGPU\tExtra row".into();
+        facts.gpu = "Graphics 5".into();
+        facts.ram.1.clear();
+        facts.cpu = "CPU\u{202e}rev".into();
+        assert_eq!(
+            facts.report(Language::Turkish).as_deref(),
+            Some("Example OS\nRAM\t15,5 GiB\nDepolama\t100 GiB (49 GiB boş)\nGPU\tGraphics 5")
+        );
+        facts.system.0.clear();
+        facts.ram.0 = UNAVAILABLE.into();
+        facts.storage.0 = " ".into();
+        for bad in [
+            "a".repeat(513),
+            "name\0".into(),
+            "a\u{2028}b".into(),
+            UNAVAILABLE.into(),
+        ] {
+            facts.gpu = bad;
+            assert!(facts.report(Language::English).is_none());
+        }
     }
 
     #[test]

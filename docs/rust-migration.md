@@ -556,6 +556,37 @@ multi-output moves, touch input and hardware presentation separately.
   technology and content scrolling remain open.
 - [ ] The Linux CPU surface presents ARGB. Verify shadows and hardware presentation timing before switching the registry. Dark and compact variants extend the light reference. Calculator uses the existing expression parser. Verify history, keyboard and scientific parity before switching the registry.
 
+### About
+
+Open `--page=about` and choose **Copy details** to share the system,
+RAM, storage, CPU and GPU readings from the cards. Enter and Space
+activate the focused button. F5 refreshes the readings. A click held
+across a refresh is discarded. Search retains its own Copy command.
+The button needs both a clipboard provider and a usable reading.
+
+The report uses the full values behind the cards, including localized
+capacity labels. It omits missing readings and fields over 512 bytes
+or containing control characters. It excludes the device name, kernel and display metadata
+from the Qt controller's larger system report. A clipboard offer does
+not prove another application received the text.
+
+Run `python3 tests/check-native-clipboard.py BIN_DIR --settings-paste`
+on Linux. A second client reads UTF-8 after a click and after Enter
+and requires the same report. The independent search and paste checks
+then replace the selection. The x86_64 and emulated AArch64 review
+builds passed with a private software compositor. This check skips
+the optional GTK stage when the terminal preview is absent.
+
+Separate Sway runs covered English, German and Turkish at 360×480,
+645×480, 800×500 and 1152×720 on each architecture. Copying after
+resize, Enter and Space preserved the original report. Refresh during
+a press kept the previous clipboard contents. The 24 settled frames
+matched the previous layout outside the new button and the live RAM
+and storage readings. Wait for the title controls and two identical
+frames after resizing. One earlier ARM64 capture still showed the old
+surface centered inside the new bounds. A Search assertion also timed
+out under load. The repeat checked for the selection itself.
+
 ### Window controls
 
 Double-click the free title area in Settings or Calculator to maximize.

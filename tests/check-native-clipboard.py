@@ -1583,6 +1583,29 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 )
                 settings_id = next(w["id"] for w in desktop.windows() if w["app"] == "finn-settings-native")
                 pause(0.8)
+                if settings_paste:
+                    # Use a second client to read the same card snapshot
+                    # twice. Never include machine details in diagnostics.
+                    window = window_by_id(settings_id)
+                    right, top = window["x"] + window["width"], window["y"]
+                    first = None
+                    for action in (click(right - 65, top + 49), dict(action="key", chord="Enter")):
+                        before = count_in(settings_log, ".set_selection(")
+                        desktop.act(action)
+                        wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
+                                     "About did not offer a system summary")
+                        focus_window(reader_id, READER_TITLE)
+                        wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
+                                     "Missing About clipboard offer")
+                        data = reader.read(UTF8_MIME)
+                        lines = data.decode("utf-8").splitlines() if data else []
+                        if not 1 <= len(lines) <= 5 or not any(row.startswith("RAM\t") for row in lines):
+                            raise RuntimeError("Missing About readings in the private clipboard")
+                        if first is not None and data != first:
+                            raise RuntimeError("About copied a different snapshot on Enter")
+                        first = data
+                        focus_window(settings_id, "Settings")
+                    print("Verified About details from a click and Enter")
                 desktop.act(dict(action="key", chord="Ctrl+F"), dict(action="type", text="volumex"))
                 for select_chord, transfer, expected in (
                     ("Shift+Left", "Ctrl+X", b"x"), ("Ctrl+A", "Ctrl+C", b"volume")
@@ -1730,7 +1753,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--settings-paste",
         action="store_true",
-        help="test the integrated Settings paste receiver and cancellation",
+        help="test About copy and the integrated Settings paste receiver and cancellation",
     )
     parser.add_argument(
         "--terminal-primary",

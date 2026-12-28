@@ -163,6 +163,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Connection status unavailable", "Verbindungsstatus nicht verfügbar", "Bağlantı durumu bilinmiyor"),
     ("Connects automatically", "Verbindet automatisch", "Otomatik bağlanır"),
     ("Copy", "Kopieren", "Kopyala"),
+    ("Copy details", "Details kopieren", "Ayrıntıları kopyala"),
     ("Copy report", "Bericht kopieren", "Raporu kopyala"),
     ("Coral", "Koralle", "Mercan"),
     ("Could not change Wi-Fi management. Refresh to check.", "WLAN-Verwaltung nicht geändert. Bitte aktualisieren.", "Wi-Fi yönetimi değiştirilemedi. Kontrol için yenileyin."),

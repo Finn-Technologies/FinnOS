@@ -90,6 +90,7 @@ const POWER: usize = 12;
 #[cfg(any(feature = "sdk-preferences", test))]
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
+const COPY_DETAILS: usize = 269;
 
 impl Settings {
     fn badge(&self, f: &mut Frame, id: usize, y: f32) {
@@ -256,6 +257,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     next_language_check: Option<std::time::Instant>,
     facts: Facts,
+    about_report: Option<String>,
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
@@ -298,6 +300,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             next_language_check: None,
             facts: Facts::read(),
+            about_report: None,
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
@@ -360,6 +363,7 @@ impl Settings {
         let changed = labels != self.labels;
         self.labels = labels;
         if changed {
+            self.about_report = None;
             self.language.set_language(labels);
         }
         changed
@@ -406,6 +410,7 @@ impl Settings {
     }
     fn open(&mut self, page: usize) {
         self.appearance_focus = None;
+        self.about_report = None;
         #[cfg(feature = "sdk-preferences")]
         {
             self.schedules = None;
@@ -530,9 +535,30 @@ impl Settings {
             );
         }
     }
-    fn about(&self, f: &mut Frame, left: f32, width: f32) {
+    fn about(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32) {
         let first = left + SP_3;
         let full = width - SP_3 * 2.;
+        // A held click belongs to the displayed readings. F5 or a locale
+        // change between press and release must not replace the selection.
+        if !i.can_copy() || self.menu || self.pending.is_some() {
+            self.about_report = None;
+        } else if self.about_report.is_none() {
+            if i.pressed == Action::Control(COPY_DETAILS) {
+                i.pressed = Action::None;
+            }
+            self.about_report = self.facts.report(self.labels);
+        }
+        if self.about_report.is_some() {
+            let caption = self.labels.text("Copy details");
+            let button_width = (f.measure(caption, BODY).ceil() + SP_6).max(106.);
+            i.button(
+                f,
+                Area(first + full - button_width, 36., button_width, 26.),
+                COPY_DETAILS,
+                caption,
+                false,
+            );
+        }
         let single = full < 420.;
         let col = if single { full } else { (full - 10.) * 0.5 };
         let second = first + col + 10.;
@@ -913,7 +939,7 @@ impl Client for Settings {
                 self.assistant
                     .paint(f, i, sidebar, w - sidebar, busy, labels);
             } else {
-                self.about(f, sidebar, w - sidebar);
+                self.about(f, i, sidebar, w - sidebar);
             }
         }
         let error = self.error.as_deref().map(|msg| self.labels.failure(msg));
@@ -965,6 +991,14 @@ impl Client for Settings {
         // A second input event may be queued before a page change or a
         // replacement snapshot has reached the screen.
         if self.list().is_some_and(|list| list.stale_action(id)) {
+            return;
+        }
+        if id == COPY_DETAILS {
+            if self.page == ABOUT && !self.menu && self.pending.is_none() {
+                if let Some(text) = self.about_report.as_deref() {
+                    i.copy(text);
+                }
+            }
             return;
         }
         #[cfg(feature = "sdk-preferences")]
@@ -1732,9 +1766,17 @@ impl Client for Settings {
             }
         }
         match key {
+            Key::Named(NamedKey::Space) if i.focus == Action::Control(COPY_DETAILS) => {
+                self.activate(COPY_DETAILS, i);
+            }
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
                 if !self.menu && self.pending.is_none() =>
             {
+                if self.page == ABOUT && *k == NamedKey::F5 {
+                    self.about_report = None;
+                    self.facts = Facts::read();
+                    return;
+                }
                 if self.page == GENERAL && *k == NamedKey::F5 {
                     self.general = general::read();
                     return;
@@ -2095,6 +2137,31 @@ mod tests {
     }
 
     #[test]
+    fn about_copy_fits_the_smallest_header_and_needs_a_clipboard_and_current_data() {
+        use i18n::Language::{English, German, Turkish};
+        let mut settings = Settings::new();
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        let mut frame = renderer.frame(450, 600, 1.25, Theme::default()).unwrap();
+        for lang in [English, German, Turkish] {
+            let heading = frame.measure(lang.text("About this device"), SECTION);
+            let button = (frame.measure(lang.text("Copy details"), BODY).ceil() + SP_6).max(106.);
+            assert!(heading + SP_3 + button <= 360. - 2. * SP_3);
+            settings.labels = lang;
+            settings.about_report = Some("old".into());
+            settings.about(&mut frame, &mut input, 0., 360.);
+            assert!(settings.about_report.is_none());
+            assert_eq!(input.hit(291., 49.), Action::None);
+        }
+        settings.about_report = Some("before refresh".into());
+        settings.key(&Key::Named(NamedKey::F5), &mut input);
+        assert!(settings.about_report.is_none());
+        settings.about_report = Some("before navigation".into());
+        settings.open(GENERAL);
+        assert!(settings.about_report.is_none());
+    }
+
+    #[test]
     fn about_centers_the_actual_system_label_at_each_scale() {
         let mut renderer = Renderer::new().unwrap();
         let mut settings = Settings::new();
@@ -2109,7 +2176,7 @@ mod tests {
                         Theme::default(),
                     )
                     .unwrap();
-                settings.about(&mut frame, 250., 550.);
+                settings.about(&mut frame, &mut Input::default(), 250., 550.);
                 let mut ink = ((270. * scale) as u32..(512. * scale) as u32).filter(|&x| {
                     ((122. * scale) as u32..(156. * scale) as u32)
                         .any(|y| frame.pixels.pixel(x, y).unwrap().red() < 150)
