@@ -2474,8 +2474,27 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     from PIL import Image, ImageStat
     import shutil
 
-    if not shutil.which("dwebp", path=env["PATH"]):
+    decoder = shutil.which("dwebp", path=env["PATH"])
+    if not decoder:
         raise RuntimeError("Wallpaper review needs dwebp on PATH")
+    # Count calls to the real decoder. Reusing a preview and decoding it
+    # again produce identical frames.
+    tools = root / "gallery-tools"
+    tools.mkdir()
+    calls = tools / "calls"
+    wrapper = tools / "dwebp"
+    wrapper.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                       f"with open({str(calls)!r}, 'ab') as out:\n"
+                       "    out.write(b'+')\n"
+                       f"os.execv({decoder!r}, [{decoder!r}, *sys.argv[1:]])\n")
+    wrapper.chmod(0o700)
+    env = dict(env, PATH=str(tools) + os.pathsep + env["PATH"])
+
+    def check_decodes(count, operation):
+        actual = calls.stat().st_size if calls.exists() else 0
+        if actual != count:
+            raise RuntimeError(f"Expected {count} decoder calls after {operation}, got {actual}")
+
     gallery = root / ".local/share/finn/wallpapers"
     gallery.mkdir(parents=True)
     for name in ["dark", "default", "dunes"]:
@@ -2523,6 +2542,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         pause(0.5)
         first = open_gallery("gallery")
         check_switch_descriptions(first, 508)
+        check_decodes(3, "opening the gallery")
         desktop.act(dict(action="key", chord="PageDown"))
         gone = changed(first, (854, 323, 1018, 398), 55)
         def unreadable(frame):
@@ -2536,11 +2556,37 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
             raise RuntimeError("An unavailable preview was selectable")
         desktop.act(dict(action="key", chord="PageUp"))
         desktop.still("gallery-return", thumbnails)
+        check_decodes(3, "revisiting the unchanged page")
+
+        # Rewrite the first file in place while its page is hidden. Even
+        # the path, inode, size and mtime are the same after this edit.
+        desktop.act(dict(action="key", chord="PageDown"))
+        desktop.still("away", unreadable)
+        night = gallery / "dark.webp"
+        with night.open("r+b") as out:
+            out.write(b"gone")
+        os.utime(night, (100, 100))
+        desktop.act(dict(action="key", chord="PageUp"))
+        replaced = changed(first, (519, 327, 655, 396), 20)
+        neighbors = changed(first, (697, 327, 1011, 396), 5)
+        desktop.still("stale-tile", lambda data: replaced(data) and not neighbors(data))
+        desktop.act(click(585, 356), click(910, 596))
+        pause(0.4)
+        if prefs.read_text() != initial:
+            raise RuntimeError("A changed file was still selectable")
+        check_decodes(3, "revisiting a page with an invalid header")
+        with night.open("r+b") as out:
+            out.write(b"RIFF")
+        os.utime(night, (100, 100))
+        desktop.act(dict(action="key", chord="F5"))
+        desktop.still("after-refresh", thumbnails)
+        check_decodes(6, "refreshing the gallery")
         desktop.act(click(943, 360), dict(action="key", chord="Escape"))
         wait_until(lambda: not thumbnails(desktop.screenshot()), "Escape did not close gallery")
         if prefs.read_text() != initial:
             raise RuntimeError("Cancelled wallpaper edit was saved")
         open_gallery("gallery-reopened")
+        check_decodes(9, "closing and reopening the editor")
         desktop.act(click(768, 288), click(585, 356), click(997, 506))
         save_area = (790, 582, 1004, 606)
         enabled = changed(first, save_area, 38)

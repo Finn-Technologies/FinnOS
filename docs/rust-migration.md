@@ -4454,6 +4454,31 @@ presentation latency and sustained frame rate still need measurement.
   region as before. At 2×, 20 of 31 Turkish pairs differed by up to four
   levels inside the previews. The caption areas matched in every pair.
   Recheck preview latency on hardware.
+- [x] The wallpaper library keeps up to three previews from the previous
+  page while the editor is open. Going back reopens each file on the
+  worker and compares its path, device, inode, size, modification time
+  and change time before reusing the image. Only successful previews
+  qualify. This adds at most 3 MiB of pixel storage. The photo picker
+  keeps no previous page. Refresh, closing the editor, resetting a
+  selection and moving a copy to Trash discard the retained page.
+
+  The gallery review below counts launches of the real decoder. While
+  another page is visible, it overwrites a header in place and restores
+  the old modification time. The damaged file must become unavailable
+  on return. Its neighbors must remain visible without new decoder
+  calls. Restoring the header and pressing F5 must reload all three.
+
+  A separate German run opened the gallery, went to the page with
+  the unreadable image and back three times and requested a fresh
+  load. On x86_64 and emulated AArch64 with dwebp 1.5.0, this took
+  six decoder launches per run, down from fifteen at `88487da`.
+  All eight captures matched the earlier build on each target.
+  The full German 1× and dark Turkish 2× reviews also reproduced all
+  46 existing gallery captures and ten saved files per target. Across
+  targets the new 26-frame reviews differed by up to one channel level
+  in 14 German frames and four levels in 22 Turkish frames, confined
+  to the previews. Installed frame timing still needs a hardware check.
+
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run

@@ -90,6 +90,7 @@ impl Options {
         at.checked_sub(g.offset)
             .and_then(|slot| g.previews.get(slot))
             .and_then(Option::as_ref)
+            .map(|tile| &tile.image)
             .or_else(|| self.extra.iter().find(|(i, _)| *i == at).map(|(_, t)| t))
     }
 

@@ -127,7 +127,8 @@ struct Gallery {
     dim: bool,
     target: Target,
     items: Vec<Picture>,
-    previews: Vec<Option<Thumbnail>>,
+    previews: Vec<Option<preview::Tile>>,
+    previous: Vec<Option<preview::Tile>>,
     trash: Option<trash::Controls>,
     offset: usize,
     selected: Option<usize>,
@@ -147,6 +148,7 @@ impl Gallery {
             offset: 0,
             target,
             previews: vec![],
+            previous: vec![],
             trash: None,
             selected: None,
             message: None,
@@ -164,6 +166,7 @@ impl Gallery {
             folders: Vec::new(),
             items: Vec::new(),
             previews: Vec::new(),
+            previous: Vec::new(),
             trash: None,
             selected: None,
             offset,
@@ -183,7 +186,14 @@ impl Gallery {
     }
 
     fn load_previews(&mut self) {
-        self.previews.clear();
+        // Only the wallpaper library keeps one previous page. Never
+        // keep other folders' images in the picker or reuse failures.
+        let mut earlier = std::mem::take(&mut self.previous);
+        if self.place.is_none() {
+            self.previous = std::mem::take(&mut self.previews);
+        } else {
+            self.previews.clear();
+        }
         self.trash = None;
         self.selected = None;
         if let (0, Some(place)) = (self.len(), &mut self.place) {
@@ -210,9 +220,10 @@ impl Gallery {
                 .place
                 .as_ref()
                 .map(|place| place.source(picture).ok_or(preview::INVALID));
+            let old = earlier.get_mut(self.previews.len()).and_then(Option::take);
             match source
                 .transpose()
-                .and_then(|dir| preview::decode(picture, dir))
+                .and_then(|dir| preview::tile(picture, dir, old))
             {
                 Ok(preview) => self.previews.push(Some(preview)),
                 Err(message) => {
@@ -445,6 +456,9 @@ impl Editor {
             return;
         };
         let removed = g.offset + review.slot;
+        // Reload both previews and controls after a reset or Trash move.
+        g.previous.clear();
+        g.previews.clear();
         if let Some((_, after)) = review.request.reset.take() {
             // Reset alone never moves a photo. Reload the controls and
             // require a fresh review even if the user still wants to move it.
@@ -828,8 +842,12 @@ impl Editor {
                 WINDOW_DIVIDER
             };
             f.rect(a, R_SM, fill, Some(edge));
-            if let Some(image) = preview {
-                f.cover(image, Area(a.0 + 4., a.1 + 4., tile - 8., a.3 - 36.), R_SM);
+            if let Some(view) = preview {
+                f.cover(
+                    &view.image,
+                    Area(a.0 + 4., a.1 + 4., tile - 8., a.3 - 36.),
+                    R_SM,
+                );
                 if let Some(picker @ Picker::Photos(_)) = &g.place {
                     if let Some(source) = picker.source(item) {
                         source_badge(f, labels, a, source.place);

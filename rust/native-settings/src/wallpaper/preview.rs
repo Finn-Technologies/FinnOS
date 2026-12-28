@@ -3,7 +3,9 @@
 use super::{open_picture, Location, Picture, Thumbnail};
 use crate::probe;
 use std::{
+    fs::File,
     io::{self, Read, Seek},
+    os::unix::fs::MetadataExt,
     process::Command,
     time::Duration,
 };
@@ -115,11 +117,43 @@ fn helper(error: io::Error, missing: &'static str) -> &'static str {
     }
 }
 
+pub(super) struct Tile {
+    pub(super) image: Thumbnail,
+    source: Option<(Picture, i64, i64)>,
+}
+
+pub(super) fn tile(
+    picture: &Picture,
+    location: Option<&Location>,
+    previous: Option<Tile>,
+) -> Result<Tile, &'static str> {
+    // Reopen through the same checks on every visit. A file can also
+    // be rewritten in place with its size and modification time restored.
+    let file = open_picture(picture, location).map_err(|_| INVALID)?;
+    let source = if location.is_none() {
+        let m = file.metadata().map_err(|_| INVALID)?;
+        Some((picture.clone(), m.ctime(), m.ctime_nsec()))
+    } else {
+        None
+    };
+    if let Some(old) = previous {
+        if source.is_some() && old.source == source {
+            return picture.unchanged().then_some(old).ok_or(INVALID);
+        }
+    }
+    let image = decode_file(picture, file)?;
+    Ok(Tile { image, source })
+}
+
 pub(super) fn decode(
     picture: &Picture,
     location: Option<&Location>,
 ) -> Result<Thumbnail, &'static str> {
-    let mut file = open_picture(picture, location).map_err(|_| INVALID)?;
+    let file = open_picture(picture, location).map_err(|_| INVALID)?;
+    decode_file(picture, file)
+}
+
+fn decode_file(picture: &Picture, mut file: File) -> Result<Thumbnail, &'static str> {
     let ext = picture.extension();
     if ext == "bmp" {
         let thumbnail = Thumbnail::bmp(io::BufReader::new(&file)).ok_or(INVALID)?;
@@ -176,6 +210,50 @@ pub(super) fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_tile_must_still_match_its_readable_library_picture() {
+        use std::{fs, io::Write, time::SystemTime};
+        let dir = std::env::temp_dir().join(format!("native-tiles-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let photo = dir.join("one.bmp");
+        let second = dir.join("two.bmp");
+        // One padded BGR pixel. No external decoder or real photos.
+        let mut bmp = [0_u8; 58];
+        bmp[..2].copy_from_slice(b"BM");
+        for (offset, value) in [
+            (2, 58),
+            (10, 54),
+            (14, 40),
+            (18, 1),
+            (22, 1),
+            (26, 1),
+            (28, 24),
+        ] {
+            bmp[offset] = value;
+        }
+        let mut file = File::create_new(&photo).unwrap();
+        file.write_all(&bmp).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        fs::write(&second, [0; 58]).unwrap();
+        let pictures = Picture::in_open_folder(&File::open(&dir).unwrap(), &dir).unwrap();
+        let find = |path: &std::path::Path| pictures.iter().find(|p| p.path() == path).unwrap();
+        let one = find(&photo);
+        let two = find(&second);
+        let good = || tile(one, None, None).unwrap();
+        let old = tile(one, None, Some(good())).unwrap();
+        assert!(tile(two, None, Some(old)).is_err());
+        let previous = good();
+        let removed = good();
+        fs::rename(&photo, dir.join("original.bmp")).unwrap();
+        assert!(tile(one, None, Some(removed)).is_err());
+        fs::rename(&second, &photo).unwrap();
+        file = File::options().write(true).open(&photo).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert!(tile(one, None, Some(previous)).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn static_webp_dimensions_keep_the_preview_inside_both_limits() {
         let mut header = *b"RIFF....WEBPVP8 ..............";

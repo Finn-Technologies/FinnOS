@@ -251,9 +251,9 @@ impl Review {
         f.card(Area(x, 98., w, 254.), false);
         let image_height = (208. - lines.len().min(10) as f32 * 14.).min(156.);
         let image_width = (image_height * 1.6).min(inner);
-        if let Some(image) = &g.previews[self.slot] {
+        if let Some(tile) = &g.previews[self.slot] {
             f.cover(
-                image,
+                &tile.image,
                 Area(x + (w - image_width) * 0.5, 110., image_width, image_height),
                 R_SM,
             );
