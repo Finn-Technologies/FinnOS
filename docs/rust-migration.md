@@ -3018,10 +3018,32 @@ unrelated lines, replaces the user file and reads the result back. A
 conflict disables editing until a refresh. Clients check for completed
 work at frame intervals only while a request is pending.
 
-The broker test uses a disposable home to check all six fields, stale
-edits, recovery and the link to full Settings. The optional Settings stage
-in `check-native-calculator.sh` uses Sway's virtual pointer to verify no
-write during a drag or after Escape, then a clamped save on release.
+Mouse & Touchpad checks the saved values every half second while the
+page is visible. It keeps the last good values if the file becomes
+unreadable. The controls use an external change on the next idle frame.
+While a slider or switch is held, the value at press time remains the
+reference for that edit. Cancellation shows the latest values. Saving
+uses the SDK readback and discards any observation from before the save.
+A conflict or failed manual reload still requires Refresh or F5.
+
+In a private Sway session the existing Linux Qt 6.8.2 app followed all
+six changed values without reloading. On emulated AArch64 the first
+capture was early. The next three showed the same controls as x86_64.
+The old native page kept all six original values until F5. Under
+Weston, the new live and reloaded controls matched on both targets.
+Touch tests covered a held slider, a held Tap to click switch, a
+cancelled Natural scrolling press, an unrelated edit during a save,
+a change followed by its reversal and recovery from an unreadable file.
+
+The broker test uses a disposable home to check all six fields, an
+external change to all of them, a subsequent single-field save and
+the link to full Settings. The optional Settings stage in
+`check-native-calculator.sh` uses Sway's virtual pointer to test a
+conflicting edit during an actual drag. It keeps the button down
+until a language change reaches the window title. Release must show
+the conflict and F5 must read 65%. The external restoration to 100%
+must appear without another F5. The same run verifies no write during
+a drag or after Escape, then a clamped save on release.
 Under CPU emulation, waiting 1.5 seconds after search once captured a
 blank percentage before the page arrived. The check now waits for the
 enabled track, centered thumb and value in a single frame, with the

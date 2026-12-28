@@ -1287,22 +1287,32 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         change(click(995, 487), "tap_to_click", "0")
         change(click(995, 534), "natural_scroll", "0")
         change(key("Space"), "natural_scroll", "1")
-        after = desktop.capture("pointer-adjusted", changed(start, (682, 260, 970, 454), 1))
+        after = desktop.still("pointer-adjusted", changed(start, (682, 260, 970, 454), 1))
         if extra not in prefs.read_text():
             raise RuntimeError("Pointer save lost unrelated settings")
 
-        # A concurrent change to the same slider must win over a stale edit.
-        external = prefs.read_text().replace("pointer_speed=1.05", "pointer_speed=0.65")
+        # Exercise a complete external edit while the page stays open.
+        # The Sway test holds a real slider press across a conflicting edit.
+        values = dict(pointer_speed="0.65", trackpad_speed="1.65", scroll_speed="0.40",
+                      finger_speed="3.00", tap_to_click="1", natural_scroll="0")
+        replacement = []
+        for line in prefs.read_text().splitlines(keepends=True):
+            name = line.partition("=")[0]
+            replacement.append(f"{name}={values[name]}\n" if name in values else line)
+        external = "".join(replacement)
+        if any(f"{name}={value}" not in external.splitlines() for name, value in values.items()):
+            raise RuntimeError("Missing field in the external pointer edit")
+        fields = [changed(after, (971, y - 12, 1018, y + 12), 1) for y in rows.values()]
         prefs.write_text(external)
-        desktop.act(click(960, 286))
-        pause(0.6)
-        desktop.capture("pointer-conflict", changed(after, (682, 260, 970, 454), 2))
+        desktop.still("pointer-external", lambda frame:
+                      loaded(frame) and not pending(frame) and all(field(frame) for field in fields))
         if prefs.read_text() != external:
-            raise RuntimeError("Pointer control overwrote a concurrent edit")
-        desktop.act(key("F5"))
-        wait_until(lambda: loaded(desktop.screenshot()), "Pointer reload did not finish")
+            raise RuntimeError("Viewing external pointer changes rewrote settings")
         change(click(826, 286), "pointer_speed", "1.00")
-        desktop.capture("pointer-recovered")
+        expected = external.replace("pointer_speed=0.65", "pointer_speed=1.00")
+        if sorted(prefs.read_text().splitlines()) != sorted(expected.splitlines()):
+            raise RuntimeError("Mouse speed save changed an unrelated preference")
+        desktop.still("pointer-recovered", lambda frame: loaded(frame) and not pending(frame))
         desktop.act(click(755, 590))
 
     def device_page(rows, previous=False, following=False):

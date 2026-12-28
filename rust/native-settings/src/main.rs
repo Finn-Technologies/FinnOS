@@ -370,18 +370,18 @@ impl Settings {
             return false;
         }
         self.next_preference_check = Some(now + std::time::Duration::from_millis(500));
-        // These are independent files. A bad locale must not prevent a
-        // fresh keyboard summary or vice versa.
-        let keyboard_changed = match self.page {
+        // The locale and the page preferences live in independent files.
+        let page_changed = match self.page {
             GENERAL if !self.menu => {
                 Keyboard::load().is_ok_and(|saved| self.general.observe_keyboard(saved))
             }
             LANGUAGE if !self.menu => self.language.check_keyboard(),
+            MOUSE if !self.menu => self.mouse.check_preferences(),
             _ => false,
         };
         let Ok(locale) = Locale::load() else {
             // Retain the last good locale while a file is unreadable.
-            return keyboard_changed;
+            return page_changed;
         };
         let labels = i18n::Language::desktop(&locale);
         let changed = labels != self.labels;
@@ -393,7 +393,7 @@ impl Settings {
         // Different preferences can share one translation, including
         // both English regions. Refresh the value even in that case.
         let preference_changed = self.page == LANGUAGE && self.language.observe_locale(locale);
-        changed || preference_changed || keyboard_changed
+        changed || preference_changed || page_changed
     }
 
     fn results(&self) -> sidebar::Results {

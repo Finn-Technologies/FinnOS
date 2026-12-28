@@ -751,13 +751,25 @@ while time.monotonic() < until:
     data = subprocess.check_output(["grim", "-g", "502,230 526x90", "-"], timeout=5)
     with Image.open(io.BytesIO(data)) as image:
         card = image.convert("RGB")
+    if state == "pointer-conflict":
+        # The conflict page replaces the track with a red heading.
+        alert = card.crop((0, 44, 260, 70))
+        pixels = (alert.getpixel((x, y)) for y in range(alert.height) for x in range(alert.width))
+        if sum(r > max(g, b) + 45 for r, g, b in pixels) > 40:
+            (folder / "pointer-conflict.png").write_bytes(data)
+            break
+        time.sleep(0.12)
+        continue
     if state.startswith("drag-"):
         # Entry can still show search or a pending read. Wait for the
         # enabled track, its position and the percentage in one frame.
         start, middle, end = (card.getpixel((x, 56)) for x in (268, 320, 415))
-        half = state in ("drag-start", "drag-reverted")
+        half = state in ("drag-start", "drag-reverted", "drag-restored")
         if half:
             ready = min(middle) > 225 and max(end) < 175 and max(end) - min(end) < 20
+        elif state == "drag-reloaded":
+            # At 65% the center is gray and the thumb is left of center.
+            ready = min(card.getpixel((282, 56))) > 225 and max(middle) < 175
         else:
             ready = middle[2] - middle[0] > 90 and end[2] - end[0] > 90
         value = card.crop((476, 45, 518, 67))
@@ -775,7 +787,7 @@ while time.monotonic() < until:
         break
     time.sleep(0.12)
 else:
-    name = state if state.startswith("drag-") else f"switch-{state}"
+    name = state if state.startswith(("drag-", "pointer-")) else f"switch-{state}"
     (folder / f"{name}-last.png").write_bytes(data)
     raise RuntimeError(f"Missing Settings control in state {state}")
 PY
@@ -812,7 +824,25 @@ PY
         wtype -M ctrl -k f -m ctrl -s 150 mouse -k Return
         # Keep the pointer off the thumb until its frame is visible.
         wait_control drag-start
-        for action in cancel apply; do
+        settings_title() {
+            swaymsg -rt get_tree | python3 -c '
+import json, sys
+def visit(node):
+    if node.get("app_id") == "finn-settings-native" and node.get("focused"):
+        print(node["name"])
+    for child in node["nodes"] + node["floating_nodes"]:
+        visit(child)
+visit(json.load(sys.stdin))'
+        }
+        wait_settings_title() {
+            for _ in {1..100}; do
+                if [[ $(settings_title) == "$1" ]]; then return; fi
+                sleep .1
+            done
+            echo "Missing focused Settings title $1" >&2
+            exit 1
+        }
+        for action in cancel conflict apply; do
             swaymsg -q seat seat0 cursor set 826 286
             swaymsg -q seat seat0 cursor press button1
             # Keep the cursor out of the percentage crop.
@@ -827,6 +857,25 @@ PY
                 wtype -k Escape
                 wait_control drag-reverted
                 cmp "$dest/drag-reverted.png" "$dest/drag-start.png"
+            elif [[ $action == conflict ]]; then
+                # A single MCP click cannot straddle an external edit.
+                # Keep the press down until a new title proves a preference
+                # check ran with the replacement file in place.
+                sed 's/^pointer_speed=1\.00$/pointer_speed=0.65/' "$runtime/before" >"$runtime/other"
+                grep -qx 'pointer_speed=0\.65' "$runtime/other"
+                cp "$runtime/other" "$prefs"
+                locale_file="$runtime/.config/finn/locale.conf"
+                title=$(settings_title)
+                [[ -n $title && ! -e $locale_file ]]
+                if [[ $title == Einstellungen ]]; then
+                    printf 'LANG=tr_TR.UTF-8\n' >"$locale_file"
+                    wait_settings_title Ayarlar
+                else
+                    printf 'LANG=de_DE.UTF-8\n' >"$locale_file"
+                    wait_settings_title Einstellungen
+                fi
+                wait_control drag-held
+                cmp "$prefs" "$runtime/other"
             else
                 cmp "$dest/drag-apply.png" "$dest/drag-cancel.png"
             fi
@@ -834,6 +883,18 @@ PY
             if [[ $action == cancel ]]; then
                 sleep .3
                 cmp "$prefs" "$runtime/before"
+            elif [[ $action == conflict ]]; then
+                wait_control pointer-conflict
+                cmp "$prefs" "$runtime/other"
+                rm "$locale_file"
+                wait_settings_title "$title"
+                wtype -k F5
+                wait_control drag-reloaded
+                cmp "$prefs" "$runtime/other"
+                cp "$runtime/before" "$prefs"
+                wait_control drag-restored
+                cmp "$dest/drag-restored.png" "$dest/drag-start.png"
+                echo 'Verified held pointer conflict, refresh and external restoration'
             fi
         done
         for _ in {1..50}; do

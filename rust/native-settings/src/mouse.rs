@@ -51,12 +51,39 @@ fn speed(id: usize) -> Option<Speed> {
 #[derive(Default)]
 pub struct Page {
     current: Option<Pointer>,
+    observed: Option<Pointer>,
     pending: Option<Receiver<io::Result<Pointer>>>,
     error: Option<String>,
     restore: Option<usize>,
 }
 
 impl Page {
+    pub fn check_preferences(&mut self) -> bool {
+        // Keep a conflict or failed read visible until an explicit
+        // refresh. A save supplies its own readback.
+        if self.current.is_none() || self.pending() {
+            return false;
+        }
+        let Ok(latest) = Pointer::load() else {
+            return false;
+        };
+        if self.current == Some(latest) {
+            self.observed = None;
+            return false;
+        }
+        self.observed.replace(latest) != Some(latest)
+    }
+
+    fn present_preferences(&mut self, pressed: Action) {
+        // Save compares the edited field with the value shown at press
+        // time. A change made during a drag must not rebase that edit.
+        if !matches!(pressed, Action::Control(FIRST..=NATURAL)) {
+            if let Some(next) = self.observed.take() {
+                self.current = Some(next);
+            }
+        }
+    }
+
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -70,6 +97,7 @@ impl Page {
     }
 
     fn start(&mut self, task: impl FnOnce() -> io::Result<Pointer> + Send + 'static) {
+        self.observed = None;
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.error = None;
@@ -172,6 +200,7 @@ impl Page {
         let w = width - SP_6;
         let active = !busy && self.pending.is_none();
         if active {
+            self.present_preferences(i.pressed);
             if let Some(id) = self.restore.take() {
                 if i.focus == Action::None {
                     i.focus = Action::Control(id);
@@ -329,10 +358,14 @@ mod tests {
                 crate::i18n::Language::English,
             );
             assert_eq!(i.hit(50., 422.), Action::None);
+            assert!(!page.check_preferences());
+            assert!(page.pending());
             assert!(!page.poll());
             drop(tx);
             assert!(page.poll());
             assert!(!page.pending() && page.error.is_some());
+            assert!(!page.check_preferences());
+            assert!(page.current.is_none() && page.error.is_some());
             page.paint(
                 &mut f,
                 &mut i,
