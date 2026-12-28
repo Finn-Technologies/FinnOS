@@ -3785,6 +3785,18 @@ distinct RGB image per build. Inspect the images and local log before
 using the summary. Early 2× captures under load could show the first
 shorter frame even after the compositor reported the final geometry.
 
+`summary.json` excludes warmups. For each metric it lists medians,
+nearest-rank 95th percentiles and maxima for both executables. The
+paired median change uses candidate minus baseline **within each
+pair**. A negative time means the candidate took less time. The two
+group medians can move in a different direction from the paired
+median. Check the counts of lower, higher and equal values alongside
+the raw `samples.jsonl`. The summary also lists the measured RGB hashes
+for each client. Image consistency alone cannot verify the design.
+
+Run `python3 -B -m unittest discover -s rust/native-settings -p test_bench_launch.py`
+to check the pairing and warmup rules without a compositor.
+
 The timer starts before process creation and ends when the private
 Sway connection receives the new window event for that process.
 After 1.5 seconds the runner samples the main process. Proportional
@@ -3816,6 +3828,48 @@ A window event can precede the final layout. The higher resolution
 Rust run had a slightly lower median but a higher 95th percentile and
 higher CPU time. Repeat on installed systems at feature parity before
 drawing conclusions about responsiveness or the whole desktop.
+
+#### Calculator launch and memory
+
+Use the same environment and flags with two Calculator binaries.
+`--calculator` starts each with no page argument. It cannot be
+combined with the Settings option `--page`.
+
+```sh
+for scale in 1 2; do
+    python3 rust/native-settings/bench_launch.py \
+        build/apps/calculator/finn-calculator \
+        rust/target/release/finn-calculator-native \
+        "build/calculator-launch-${scale}x" --calculator --scale "$scale" || break
+done
+```
+
+The original runs used this launch procedure with a separate copy of
+the runner that omitted the page argument. Both applications showed
+Standard mode with zero in the display. The Qt source matched
+`8a72b4c` and the Rust build came from `77da285`. These x86_64 Linux
+software tests used a four-core quota, an 800×540 logical output,
+two warmups and 30 measured launches per build at each scale.
+Each pair started both clients, alternating the order. All columns
+show medians.
+
+| Scale | Build | Sway window event | PSS | Process CPU | Weston full-size frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | Qt 6.8.2 | 291.0 ms | 62.6 MiB | 340 ms | 280.2 ms |
+| 1× | Rust | 24.2 ms | 7.5 MiB | 40 ms | 47.3 ms |
+| 2× | Qt 6.8.2 | 440.4 ms | 108.0 MiB | 575 ms | 354.9 ms |
+| 2× | Rust | 25.1 ms | 17.3 MiB | 80 ms | 193.7 ms |
+
+The last column comes from a **separate** Weston 14.0.2 test.
+An observer timestamped each Pixman repaint before copying pixels.
+Timing ran from just before process creation through the first
+matching full-size surface. The 128 full-size RGBA frames including
+warmups matched each client's own reference. In all 30 measured
+Rust launches at 2× a smaller frame appeared first. Its median time
+was 112.8 ms. Do not subtract times across compositors or interpret
+either as physical presentation latency. The two clients still
+differ in layout and features. Repeat these measurements on the
+installed system after the rewrite.
 
 #### First Settings frame
 

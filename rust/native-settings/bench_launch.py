@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compare two Settings clients on one private, software-rendered Wayland output.
+"""Compare two builds of Settings or Calculator on a private Wayland output.
 
 Run from the source root so Qt can load the project fonts. The map time
 ends when Sway announces the new window. Check the later screenshots for
-content. Each launch uses a fresh process with warm caches.
+content. Each launch uses a fresh process with warm caches and software
+rendering. Use --calculator for two Calculator executables.
 """
 
 import argparse
@@ -152,7 +153,7 @@ def seat(root, log, scale):
 def cycle(opts, seat_data, client, index, log):
     env, sock, server = seat_data
     label, binary = client
-    cmd = [binary, "--page=" + opts.page]
+    cmd = [binary] if opts.calculator else [binary, "--page=" + opts.page]
     # Include spawning the process. The event timestamp is recorded as
     # soon as the complete message arrives, before decoding its JSON.
     start = time.perf_counter_ns()
@@ -166,7 +167,7 @@ def cycle(opts, seat_data, client, index, log):
         elapsed = time.monotonic() - idle_start
         views = [v for v in nodes(sway(env, "-t", "get_tree")) if v.get("pid")]
         if len(views) != 1 or views[0]["id"] != node or views[0]["pid"] != proc.pid:
-            raise RuntimeError("A single mapped Settings window was expected")
+            raise RuntimeError("Expected one mapped window belonging to the launched client")
         rect = views[0]["rect"]
         if (rect["width"], rect["height"]) != (800, 540):
             raise RuntimeError(f"Unexpected window size {rect}")
@@ -193,12 +194,43 @@ def cycle(opts, seat_data, client, index, log):
                 server_after_close=sample(server.pid), **memory)
 
 
+def summary(rows, pairs):
+    """Compare adjacent launches after warmup without sorting away their pairing."""
+    names = ("baseline", "candidate")
+    measured = [r for r in rows if r["pair"] > 0]
+    expected = [(i, key) for i in range(1, pairs + 1)
+                for key in (names if i % 2 else names[::-1])]
+    if pairs < 2 or pairs % 2 or [(r["pair"], r["client"]) for r in measured] != expected:
+        raise ValueError("Expected complete alternating pairs")
+    by_client = {name: [r for r in measured if r["client"] == name] for name in names}
+    images = {k: sorted({r["pixels"] for r in batch}) for k, batch in by_client.items()}
+    report = dict(pairs=pairs, captures=images, metrics={})
+    for key in ("map_ms", "pss_kib", "private_kib", "rss_kib", "cpu_ms", "idle_cpu_ms"):
+        metric = {}
+        for name, batch in by_client.items():
+            series = sorted(r[key] for r in batch)
+            metric[name] = dict(median=statistics.median(series),
+                                p95=series[math.ceil(.95 * pairs) - 1], maximum=series[-1])
+        # A difference of independent medians can have a different sign.
+        delta = [b[key] - a[key] for a, b in zip(by_client["baseline"], by_client["candidate"])]
+        metric["paired"] = dict(median_change=statistics.median(delta),
+                                candidate_lower=sum(d < 0 for d in delta),
+                                candidate_higher=sum(d > 0 for d in delta),
+                                equal=delta.count(0))
+        report["metrics"][key] = metric
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--page", choices=["appearance", "general", "sound"], default="appearance")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--page", choices=["appearance", "general", "sound"],
+                        help="Settings page (defaults to appearance)")
+    target.add_argument("--calculator", action="store_true",
+                        help="Open Calculator in its standard mode")
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
     parser.add_argument("--pairs", type=int, default=30)
     parser.add_argument("--warmups", type=int, default=2)
@@ -208,11 +240,13 @@ def main():
     if args.pairs < 2 or args.pairs % 2 or args.warmups < 1 or not all(
             math.isfinite(t) and t > 0 for t in (args.settle, args.idle)):
         parser.error("Use an even number of pairs, at least one warmup and positive durations")
+    app = "calculator" if args.calculator else "settings"
+    args.page = "standard" if args.calculator else args.page or "appearance"
     clients = [("baseline", args.baseline.resolve(strict=True)),
                ("candidate", args.candidate.resolve(strict=True))]
     # The private output contains app screenshots and local diagnostic logs.
     args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    meta = dict(page=args.page, scale=args.scale, pairs=args.pairs, warmups=args.warmups,
+    meta = dict(app=app, page=args.page, scale=args.scale, pairs=args.pairs, warmups=args.warmups,
                 settle=args.settle, idle=args.idle, hz=os.sysconf("SC_CLK_TCK"),
                 sway=subprocess.check_output(["sway", "--version"], text=True).strip(),
                 kernel=platform.release(), machine=platform.machine(),
@@ -220,7 +254,7 @@ def main():
                 binaries={k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in clients})
     (args.output / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
     rows = []
-    with tempfile.TemporaryDirectory(prefix="settings-") as temp, \
+    with tempfile.TemporaryDirectory(prefix=app + "-") as temp, \
             (args.output / "client.log").open("wb") as log, \
             (args.output / "samples.jsonl").open("w") as stream, \
             seat(Path(temp), log, args.scale) as display:
@@ -228,20 +262,20 @@ def main():
             for client in (clients if i % 2 else reversed(clients)):
                 row = cycle(args, display, client, i, log)
                 print(json.dumps(row), file=stream, flush=True)
-                if i > 0:
-                    rows.append(row)
+                rows.append(row)
+    report = summary(rows, args.pairs)
     for name, path in clients:
         if hashlib.sha256(path.read_bytes()).hexdigest() != meta["binaries"][name]:
             raise RuntimeError(f"{name} executable changed during the run")
-        unique = {r["pixels"] for r in rows if r["client"] == name}
+        unique = report["captures"][name]
         print(f"{name} distinct captures={len(unique)}")
         if len(unique) > 1:
             print(f"Review every {name} capture before interpreting these numbers")
-        for key in ("map_ms", "pss_kib", "private_kib", "rss_kib", "cpu_ms", "idle_cpu_ms"):
-            values = sorted(r[key] for r in rows if r["client"] == name)
-            p95 = values[math.ceil(.95 * len(values)) - 1]
-            print(f"{name} {key} n={len(values)} median={statistics.median(values):.3f}"
-                  f" p95={p95:.3f} max={max(values):.3f}")
+        for key, metric in report["metrics"].items():
+            stats = metric[name]
+            print(f"{name} {key} n={args.pairs} median={stats['median']:.3f}"
+                  f" p95={stats['p95']:.3f} max={stats['maximum']:.3f}")
+    (args.output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":
