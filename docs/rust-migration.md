@@ -2258,6 +2258,14 @@ The system library supplies capacity, state, watts, energy and cycles
 where available. Empty slots are skipped. Batteries identified as
 peripherals appear separately and never set the system charge level.
 
+When a pack has no valid energy pair, Settings looks for both
+`charge_now` and `charge_full` on that same supply. The detail row
+shows the reported charge in mAh, retaining up to three decimal places
+from the kernel's microamp-hours. The current charge can be zero. The
+reported full capacity must be positive and at least as large as the
+current charge. Settings never estimates watt-hours or a percentage from
+charge, or substitutes design capacity for the present maximum.
+
 The adapter list reads the Linux power supply class. AC Power is shown
 as plugged in only for an online mains input. Recognized USB and wireless
 inputs are listed separately. Offline, missing and ambiguous readings
@@ -2282,12 +2290,21 @@ The broker test checks both cards, refresh, history and direct navigation.
 To review fixture captures, set `FINN_TEST_POWER_CAPTURES` to a new
 directory and run
 `cargo test --locked --manifest-path rust/Cargo.toml -p finn-settings-native --features sdk-preferences power::`.
-The test uses temporary supply files. The low, charging and two
-paging states matched across x86_64 and emulated AArch64 in all eight
-German 1× and Turkish 2× frames. On Sway with no supplies, ten German
+The test uses temporary supply files. The low, charging, charge-only
+and two paging states matched across x86_64 and emulated AArch64 in ten
+German 1× and Turkish 2× frames. On Sway with no supplies, twelve German
 light and Turkish dark captures also matched, including Refresh focus
 after a click, F5 and a change from 360×480 to 800×500. Verify charging,
 unplugging, real adapter names, battery swaps and suspend on hardware.
+
+For charge-only supplies, two disposable clients read a temporary tree
+on Sway. At 360×480 in German and 800×500 in Turkish, the pack changed
+from 675 to 1350 mAh without input. F5 gave the same result. Zero
+remained visible and an overfull reading disappeared. Adding valid energy
+readings restored Wh. Removing the system pack left the accessory's
+charge visible without reporting a system percentage. All 16 frame
+pairs matched on x86_64 and emulated ARM64. Compared with the previous
+clients, only the relevant rows changed. The tests used simulated values.
 
 For the live test, two disposable builds read a temporary supply tree.
 On Sway the previous builds kept showing a low, discharging pack until
@@ -2475,7 +2492,9 @@ at startup. Snapshot mode stays in English.
 
 Run `python3 rust/native-settings/translations.py --check` to compare the
 exported table with FinnUI's German and Turkish catalogs. Regenerate it
-without `--check`. The script keeps native-only copy separate. Verify with
+without `--check`. The script keeps native-only copy separate. The
+catalog test also checks that regeneration retains both translations of
+the About page's Copy details button. Verify with
 `python3 tests/check-native-wayland.py BIN OUT --translation-fixture` in
 both themes. It replaces the private locale file during a search, then
 checks the same window and page through German, Turkish and fallback.

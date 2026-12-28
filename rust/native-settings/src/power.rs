@@ -62,7 +62,7 @@ fn read_from(root: &Path) -> (Summary, Vec<Row>) {
             continue;
         }
         if field(&dir, "scope").as_deref() == Some("Device") {
-            let mut row = battery(b);
+            let mut row = battery(root, b);
             row.title = Cell::Joined("  ·  ", vec!["Device battery".into(), row.title]);
             devices.push(row);
         } else {
@@ -123,7 +123,7 @@ fn read_from(root: &Path) -> (Summary, Vec<Row>) {
         };
         [stat("Power source", source.into()), count]
     };
-    let mut rows: Vec<_> = packs.into_iter().map(battery).collect();
+    let mut rows: Vec<_> = packs.into_iter().map(|b| battery(root, b)).collect();
     rows.extend(adapters.into_iter().map(|(name, kind, state)| Row {
         title: kind.into(),
         state: state.into(),
@@ -165,18 +165,32 @@ fn status(value: &str) -> Cell {
     }
 }
 
-fn battery(b: BatteryInfo) -> Row {
-    let mut details = Vec::new();
-    if let Some(power) = b.power_now_uw {
-        details.push(Cell::Measures("%1 W", vec![power as f64 / 1e6]));
-    }
+fn battery_amount(root: &Path, b: &BatteryInfo) -> Option<Cell> {
     if let (Some(now), Some(full)) = (b.energy_now_uwh, b.energy_full_uwh) {
         if full > 0 && now <= full {
-            details.push(Cell::Measures(
+            return Some(Cell::Measures(
                 "%1 of %2 Wh",
                 vec![now as f64 / 1e6, full as f64 / 1e6],
             ));
         }
+    }
+    // Linux power supplies may expose charge instead of energy. Read
+    // a complete pair from this pack and keep its reported units. A
+    // conversion to Wh would require more than the current voltage.
+    let dir = root.join(&b.name);
+    let reading = |key| field(&dir, key)?.parse::<u32>().ok();
+    let now_uah = reading("charge_now")?;
+    let full_uah = reading("charge_full")?;
+    (full_uah > 0 && now_uah <= full_uah).then_some(Cell::Charge { now_uah, full_uah })
+}
+
+fn battery(root: &Path, b: BatteryInfo) -> Row {
+    let mut details = Vec::new();
+    if let Some(power) = b.power_now_uw {
+        details.push(Cell::Measures("%1 W", vec![power as f64 / 1e6]));
+    }
+    if let Some(amount) = battery_amount(root, &b) {
+        details.push(amount);
     }
     if let Some(cycles) = b.cycle_count {
         details.push(if cycles == 1 {
@@ -430,6 +444,8 @@ mod tests {
                 ("power_now", "6800000"),
                 ("energy_now", "6160000"),
                 ("energy_full", "44000000"),
+                ("charge_now", "675500"),
+                ("charge_full", "4500000"),
                 ("cycle_count", "128"),
             ],
         );
@@ -447,13 +463,17 @@ mod tests {
             fs::create_dir(path).unwrap();
         }
         let mut first = Vec::new();
-        for stage in ["low", "next", "previous", "charging"] {
+        for stage in ["low", "next", "previous", "charge", "charging"] {
             let list = app.list().unwrap();
             match stage {
                 "next" => list.key(NamedKey::PageDown),
                 "previous" => list.key(NamedKey::PageUp),
                 _ => {
-                    if stage == "charging" {
+                    if stage == "charge" {
+                        fs::remove_file(root.join("BAT0/energy_now")).unwrap();
+                        list.key(NamedKey::F5);
+                    } else if stage == "charging" {
+                        fs::write(root.join("BAT0/energy_now"), "6160000").unwrap();
                         fs::write(root.join("BAT0/status"), "Charging").unwrap();
                         fs::write(root.join("AC0/online"), "1").unwrap();
                         list.key(NamedKey::PageDown);
@@ -527,13 +547,108 @@ mod tests {
     }
 
     #[test]
+    fn charge_is_local_to_a_pack_and_never_supplies_a_missing_percentage() {
+        let root = std::env::temp_dir().join(format!("settings-charge-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        supply(
+            &root,
+            "BAT0",
+            "Battery",
+            &[
+                ("status", "Discharging"),
+                ("charge_now", "675500"),
+                ("charge_full", "4500000"),
+                ("cycle_count", "4"),
+            ],
+        );
+        supply(
+            &root,
+            "hid",
+            "Battery",
+            &[
+                ("scope", "Device"),
+                ("charge_now", "1"),
+                ("charge_full", "320050"),
+                ("capacity", "92"),
+            ],
+        );
+        let ([level, _], rows) = read_from(&root);
+        assert_eq!(level.value, "Unknown".into());
+        assert!(!level.alert);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].english().title, "BAT0  ·  Discharging");
+        assert!(rows[0].english().state.is_empty());
+        assert_eq!(rows[0].english().detail, "675.5 of 4500 mAh  ·  4 cycles");
+        assert_eq!(
+            rows[0].visible(Language::German).detail,
+            "675,5 von 4500 mAh  ·  4 Zyklen"
+        );
+        assert_eq!(
+            rows[0].visible(Language::Turkish).detail,
+            "675,5 / 4500 mAh  ·  4 döngü"
+        );
+        assert_eq!(rows[1].english().detail, "0.001 of 320.05 mAh");
+        assert_eq!(rows[1].english().state, "92%");
+        fs::write(root.join("BAT0/energy_now"), "14000000").unwrap();
+        assert_eq!(rows, read_from(&root).1);
+        fs::write(root.join("BAT0/energy_full"), "44000000").unwrap();
+        assert_eq!(
+            read_from(&root).1[0].english().detail,
+            "14.0 of 44.0 Wh  ·  4 cycles"
+        );
+        fs::write(root.join("BAT0/energy_full"), "10").unwrap();
+        assert_eq!(rows, read_from(&root).1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn charge_requires_current_and_full_readings_in_the_same_units() {
+        let root =
+            std::env::temp_dir().join(format!("settings-charge-range-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        supply(
+            &root,
+            "BAT0",
+            "Battery",
+            &[
+                ("energy_full", "9000000"),
+                ("charge_full_design", "7000000"),
+                ("charge_now", "15"),
+                ("status", "Full"),
+            ],
+        );
+        let detail = || read_from(&root).1[0].english().detail.into_owned();
+        assert_eq!(detail(), "Full");
+        for (now, full, expected) in [
+            ("0", "100000", "0 of 100 mAh"),
+            ("99999", "99999", "99.999 of 99.999 mAh"),
+            ("100", "99", "Full"),
+            ("1", "0", "Full"),
+            ("0", "0", "Full"),
+            ("-1", "100", "Full"),
+            ("0", "-1", "Full"),
+            ("12", "4294967296", "Full"),
+            ("", "100", "Full"),
+            ("1.2", "100", "Full"),
+            ("40", "unknown", "Full"),
+        ] {
+            fs::write(root.join("BAT0/charge_now"), now).unwrap();
+            fs::write(root.join("BAT0/charge_full"), full).unwrap();
+            assert_eq!(detail(), expected);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn power_capacity_energy_and_cycles_are_independent() {
+        let root = std::env::temp_dir().join(format!("settings-energy-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
         let mut data = BatteryInfo {
             name: "BAT0".into(),
             capacity_percent: Some(0),
             ..Default::default()
         };
-        let row = battery(data.clone());
+        let row = battery(&root, data.clone());
         assert_eq!(row.english().state, "0%");
         assert_eq!(row.english().detail, "Battery status unavailable");
         data.status = "Charging".into();
@@ -542,7 +657,7 @@ mod tests {
         data.energy_full_uwh = Some(44_000_000);
         data.power_now_uw = Some(6_800_000);
         data.cycle_count = Some(1);
-        let row = battery(data.clone());
+        let row = battery(&root, data.clone());
         assert!(row.english().state.is_empty());
         assert_eq!(row.english().title, "BAT0  ·  Charging");
         assert_eq!(
@@ -566,6 +681,7 @@ mod tests {
             "6,8 W  ·  21,5 / 44,0 Wh  ·  1 döngü"
         );
         data.energy_full_uwh = Some(0);
-        assert!(!battery(data).english().detail.contains("Wh"));
+        assert!(!battery(&root, data).english().detail.contains("Wh"));
+        fs::remove_dir(root).unwrap();
     }
 }

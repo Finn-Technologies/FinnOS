@@ -208,6 +208,7 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),
     "Active IPv4 address": ("Aktive IPv4-Adresse", "Etkin IPv4 adresi"),
     "Active IPv4 addresses": ("Aktive IPv4-Adressen", "Etkin IPv4 adresleri"),
     "Active interface": ("Aktive Schnittstelle", "Etkin arayüz"),
@@ -518,6 +519,7 @@ NATIVE = {
     "Reading network interfaces…": ("Netzwerkschnittstellen werden gelesen…", "Ağ arayüzleri okunuyor…"),
     "%1 cycles": ("%1 Zyklen", "%1 döngü"),
     "%1 of %2 Wh": ("%1 von %2 Wh", "%1 / %2 Wh"),
+    "%1 of %2 mAh": ("%1 von %2 mAh", "%1 / %2 mAh"),
     "1 cycle": ("1 Zyklus", "1 döngü"),
     "Battery status unavailable": ("Akkustatus nicht verfügbar", "Pil durumu bilinmiyor"),
     "Not charging": ("Lädt nicht", "Şarj olmuyor"),

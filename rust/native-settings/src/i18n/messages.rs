@@ -10,6 +10,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("%1 min", "%1 Min.", "%1 dk."),
     ("%1 of %2", "%1 von %2", "%1 / %2"),
     ("%1 of %2 Wh", "%1 von %2 Wh", "%1 / %2 Wh"),
+    ("%1 of %2 mAh", "%1 von %2 mAh", "%1 / %2 mAh"),
     ("%1% signal", "%1 % Signal", "Sinyal %%1"),
     ("1 available mode", "1 verfügbarer Modus", "1 kullanılabilir mod"),
     ("1 cycle", "1 Zyklus", "1 döngü"),

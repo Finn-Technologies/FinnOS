@@ -19,6 +19,10 @@ pub enum Cell {
     Format(&'static str, String),
     Percent(u32),
     Measures(&'static str, Vec<f64>),
+    Charge {
+        now_uah: u32,
+        full_uah: u32,
+    },
     Joined(&'static str, Vec<Cell>),
     BluetoothDiscovery {
         active: bool,
@@ -103,6 +107,25 @@ impl Cell {
             Self::Link(link) => Cow::Borrowed(link.device()),
             #[cfg(feature = "sdk-preferences")]
             Self::Tunnel(tunnel) => Cow::Borrowed(lang.text(tunnel.label)),
+            Self::Charge { now_uah, full_uah } => {
+                // Convert microamp-hours exactly, even for a small accessory.
+                let mah = |value: u32| {
+                    let whole = value / 1000;
+                    let part = value % 1000;
+                    if part == 0 {
+                        return whole.to_string();
+                    }
+                    let point = if lang == Language::English { '.' } else { ',' };
+                    format!("{whole}{point}{part:03}")
+                        .trim_end_matches('0')
+                        .to_owned()
+                };
+                Cow::Owned(
+                    lang.text("%1 of %2 mAh")
+                        .replace("%1", &mah(*now_uah))
+                        .replace("%2", &mah(*full_uah)),
+                )
+            }
             Self::Measures(key, values) => {
                 let mut result = lang.text(key).to_owned();
                 for (n, value) in values.iter().enumerate() {
