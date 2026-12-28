@@ -1767,6 +1767,29 @@ driver loading and installed network setup still need testing.
 
 #### Network Details
 
+The integrated client uses the shell's Wi-Fi and Ethernet artwork in
+the active profile row and the Wi-Fi symbol in the management list.
+The profile type and the adapter inventory determine the icon. A name
+that resembles another type has no effect. Selecting the symbol has
+the same effect as selecting its row. In particular, an adapter that
+is changing state remains read-only.
+
+As in the Qt Settings rows, the 16 px symbol starts 14 px from the
+edge and the text starts at 40 px. If the title, translated state or
+second line would no longer fit, the row keeps its original text area
+and skips the symbol. Exports without the optional artwork use the
+same fallback. Neither case moves the switch or changes the tab order.
+
+On Linux, four Qt 6.8.2 adapter lists with sample readings matched
+between x86_64 and emulated ARM64 in light, dark, compact and dark
+2× layouts. In the native client, the two targets agreed on 241
+frames and all command logs across the English adapter, Network and
+address checks and the Turkish dark 2× adapter check. Against the
+previous client, 169 frames stayed identical. Changes in the other
+72 were confined to symbols and the start of the text in those rows.
+The x86_64 package reproduced the 38 English adapter frames. The
+tests used private fixtures and did not change a physical link.
+
 To check scrolling on the private seat, run the Calculator seat test
 with integrated Settings as its third argument. It supplies nine saved
 Wi-Fi profiles. A single finger step must move the list by 24 pixels
@@ -2579,6 +2602,22 @@ partial scroll positions survive a level change. If a battery or
 adapter disappears, the view moves back only as far as needed.
 Opening compact navigation or pressing Ctrl+F pauses sampling until
 the page is active again.
+
+The integrated Power list uses the sidebar's reading beside a single
+system battery. A discharging battery at 15% or below uses the warning
+color. Charging at that level uses the normal charging symbol. A
+confirmed online AC supply has a plug beside its name. Accessories
+and multiple batteries keep their own text without borrowing a system
+reading. The symbols have no separate click targets.
+
+The Linux reference used the Qt 6.8.2 Power source row with six
+sample supplies in light, dark, compact and dark 2× layouts. Both
+targets produced the same four reference images. For the native
+client, all ten German 360 px and Turkish 800 px 2× captures matched
+across x86_64 and emulated ARM64. Refresh, paging, switching to charge
+units and plugging in AC left the rest of each frame unchanged from
+the previous client. These checks used temporary power readings.
+They do not establish reporting or timing on a laptop.
 
 Use Page Up and Page Down for two readings at a time. F5 or Refresh
 discards an older sample and returns to the first pair. The button

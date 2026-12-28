@@ -155,7 +155,7 @@ impl Interface {
 
     fn row(self) -> Row {
         Row {
-            title: self.name.clone().into(),
+            title: Cell::Literal(self.name.clone()).with_icon("wifi", false),
             state: self.status().into(),
             detail: if self.editable() {
                 Cell::Interface(Box::new(self))
@@ -316,6 +316,28 @@ mod tests {
 
     fn wifi() -> Interface {
         parse(SAMPLE, ":1.22").unwrap().remove(0)
+    }
+
+    #[test]
+    fn wifi_titles_preserve_literal_names_and_switch_eligibility() {
+        let mut adapter = wifi();
+        adapter.name = "Display".into();
+        let row = adapter.clone().row();
+        assert_eq!(row.visible(Language::German).title, "Display");
+        assert!(matches!(
+            row.title,
+            Cell::Icon {
+                name: "wifi",
+                alert: false,
+                ..
+            }
+        ));
+        assert!(matches!(row.detail, Cell::Interface(_)));
+        adapter.mac.clear();
+        let row = adapter.row();
+        assert!(matches!(row.title, Cell::Icon { name: "wifi", .. }));
+        assert!(!matches!(row.detail, Cell::Interface(_)));
+        assert_eq!(row.english().detail, "Wi-Fi adapter");
     }
 
     #[test]

@@ -6,6 +6,12 @@ use std::borrow::Cow;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
     Literal(String),
+    #[cfg(feature = "sdk-preferences")]
+    Icon {
+        label: Box<Cell>,
+        name: &'static str,
+        alert: bool,
+    },
     Label(&'static str),
     CurrentUser,
     Account(crate::users::Identity),
@@ -54,6 +60,15 @@ impl From<&'static str> for Cell {
 }
 
 impl Cell {
+    #[cfg(feature = "sdk-preferences")]
+    pub fn with_icon(self, name: &'static str, alert: bool) -> Self {
+        Self::Icon {
+            label: Box::new(self),
+            name,
+            alert,
+        }
+    }
+
     pub(super) fn connection(&self, power: Option<&crate::radio::Power>) -> Option<(&str, bool)> {
         match self {
             Self::Bluetooth(peer) if peer.paired && power.is_some_and(|p| p.on) => {
@@ -70,6 +85,8 @@ impl Cell {
     pub fn render(&self, lang: Language) -> Cow<'_, str> {
         match self {
             Self::Literal(value) => Cow::Borrowed(value),
+            #[cfg(feature = "sdk-preferences")]
+            Self::Icon { label, .. } => label.render(lang),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             Self::CurrentUser => Cow::Borrowed(lang.text("You")),
             Self::Account(account) => Cow::Owned(account.summary(lang)),

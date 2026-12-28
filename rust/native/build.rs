@@ -9,6 +9,8 @@ fn status_icons() {
     let mut missing = false;
     for name in [
         "collapse",
+        "wifi",
+        "ethernet",
         "volume-mute",
         "volume-min",
         "volume-02",

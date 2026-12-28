@@ -142,7 +142,8 @@ impl Profile {
         };
         let wired = self.kind == "802-3-ethernet";
         let mut rows = vec![Row {
-            title: self.name.clone().into(),
+            title: Cell::Literal(self.name.clone())
+                .with_icon(if wired { "ethernet" } else { "wifi" }, false),
             state: if wired { "Ethernet" } else { "Wi-Fi" }.into(),
             detail: Link::parse(self, &fields)
                 .map(|link| Cell::Link(Box::new(link)))
@@ -303,6 +304,13 @@ mod tests {
     fn label_configuration_separately_from_live_addresses() {
         let rows = read(DATA).unwrap();
         assert_eq!(rows.len(), 9);
+        assert!(matches!(
+            rows[0].title,
+            Cell::Icon {
+                name: "ethernet",
+                ..
+            }
+        ));
         assert_eq!(rows[0].english().title, r"Geschäft: Nord\West");
         assert_eq!(rows[0].english().detail, "review0");
         assert_eq!(rows[1].english().title, "Configured IPv4");
@@ -377,6 +385,7 @@ mod tests {
             connection.uuid:{ID}\nconnection.autoconnect:yes\nipv4.method:auto\nipv4.ignore-auto-dns:no\n\
             ipv6.method:disabled\n802-11-wireless.mtu:auto\n802-3-ethernet.mtu:1400\nGENERAL.DEVICES:wl0\n")).unwrap();
         assert_eq!(rows[0].english().state, "Wi-Fi");
+        assert!(matches!(rows[0].title, Cell::Icon { name: "wifi", .. }));
         assert_eq!(rows[5].english().state, "Disabled");
         assert_eq!(rows[8].english().detail, "Automatic MTU");
         assert_eq!(rows[8].english().state, "On");

@@ -102,8 +102,29 @@ fn read_from(root: &Path) -> (Summary, Vec<Row>) {
         };
         [stat("Power source", source.into()), count]
     };
-    let mut rows: Vec<_> = packs.into_iter().map(|b| battery(root, b)).collect();
+    let mut rows = Vec::with_capacity(packs.len() + adapters.len() + devices.len());
+    for pack in packs {
+        let row = battery(root, pack);
+        #[cfg(feature = "sdk-preferences")]
+        let row = match icon(&summary) {
+            // Only a single system pack has a summary reading. Never
+            // apply that reading to a peripheral or a second pack.
+            Some(name) => Row {
+                title: row.title.with_icon(name, summary[0].alert),
+                ..row
+            },
+            None => row,
+        };
+        rows.push(row);
+    }
     rows.extend(adapters.into_iter().map(|(name, kind, state)| Row {
+        #[cfg(feature = "sdk-preferences")]
+        title: if (kind, state) == ("AC Power", "Plugged in") {
+            Cell::Label(kind).with_icon("plug", false)
+        } else {
+            kind.into()
+        },
+        #[cfg(not(feature = "sdk-preferences"))]
         title: kind.into(),
         state: state.into(),
         detail: name.to_string_lossy().into_owned().into(),
@@ -287,6 +308,17 @@ mod tests {
         let root = std::env::temp_dir().join(format!("settings-power-icon-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let badge = || icon(&read_from(&root).0);
+        let symbols = || {
+            read_from(&root)
+                .1
+                .into_iter()
+                .map(|row| match row.title {
+                    Cell::Icon { name, alert, .. } => Some((name, alert)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let plug = Some(("plug", false));
         assert_eq!(badge(), None);
         supply(
             &root,
@@ -297,8 +329,10 @@ mod tests {
         assert_eq!(badge(), None);
         supply(&root, "AC", "Mains", &[("online", "1")]);
         assert_eq!(badge(), Some("plug"));
+        assert_eq!(symbols(), [plug, None]);
         supply(&root, "BAT0", "Battery", &[("status", "Discharging")]);
         assert_eq!(badge(), None);
+        assert_eq!(symbols(), [None, plug, None]);
         for (level, expected) in [
             ("0", "battery-empty"),
             ("15", "battery-empty"),
@@ -311,13 +345,22 @@ mod tests {
         ] {
             fs::write(root.join("BAT0/capacity"), level).unwrap();
             assert_eq!(badge(), Some(expected));
+            assert_eq!(
+                symbols(),
+                [Some((expected, matches!(level, "0" | "15"))), plug, None]
+            );
         }
         fs::write(root.join("BAT0/capacity"), "101").unwrap();
         assert_eq!(badge(), None);
         fs::write(root.join("BAT0/status"), "Charging").unwrap();
         assert_eq!(badge(), Some("battery-charging"));
+        assert_eq!(symbols(), [Some(("battery-charging", false)), plug, None]);
+        fs::write(root.join("AC/online"), "0").unwrap();
+        fs::write(root.join("BAT0/capacity"), "15").unwrap();
+        assert_eq!(symbols(), [Some(("battery-charging", false)), None, None]);
         supply(&root, "BAT1", "Battery", &[("capacity", "50")]);
         assert_eq!(badge(), None);
+        assert_eq!(symbols(), [None, None, None, None]);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -503,6 +546,9 @@ mod tests {
                     Action::Control(crate::details::REFRESH)
                 );
                 assert_eq!(i.hit(left + 40., 90.), Action::None);
+                let first_row = if width == 360 { 207. } else { 175. };
+                assert_eq!(i.hit(left + 34., first_row), Action::None);
+                assert_eq!(i.hit(left + 34., first_row + 60.), Action::None);
                 if width == 360 {
                     let pixels = f.pixels.data();
                     let cards = 64 * 360 * 4..174 * 360 * 4;

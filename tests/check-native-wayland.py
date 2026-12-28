@@ -4364,9 +4364,12 @@ esac
         step("interfaces", click(898, 584), inventory, pages="n", rows=4)
         # The third interface is still changing state and has no switch.
         desktop.form_action(click(991, 378))
+        desktop.form_action(click(524, 378))
         pause(.35)
         previous = desktop.still("interfaces-read-only", presented("n", 4))
-        review("initial")
+        # The artwork is part of the existing switch target. The glyph
+        # on the read-only row above must have remained inert.
+        review("initial", click(524, 258))
         step("cancel", key("Enter"), pages="n", rows=4)
         review("keyboard", key("Space"))
         step("escape", key("Escape"), pages="n", rows=4)

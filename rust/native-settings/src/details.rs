@@ -108,6 +108,24 @@ fn paint_summary(f: &mut Frame, summary: &Summary, x: f32, w: f32, labels: Langu
     }
 }
 
+#[cfg(feature = "sdk-preferences")]
+fn icon_text_area(f: &mut Frame, row: &Visible, area: Area, icon: &str, ink: Pair) -> Area {
+    let Area(x, y, w, h) = area;
+    // SettingsRow places the 16 px symbol at x=14 and starts text
+    // 10 px after it. The existing text inset is 10 px. Prefer full
+    // device names, status and addresses if the symbol would cost text.
+    let available = w - 30.;
+    let status = f.measure(&row.state, LABEL);
+    if status > available * 0.45
+        || f.measure(&row.title, BODY) + status + 30. > available
+        || f.measure(&row.detail, LABEL) + 20. > available
+        || !f.status_icon(icon, x + 14., y + (h - 16.) * 0.5, 16., ink)
+    {
+        return area;
+    }
+    Area(x + 30., y, available, h)
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Row<T = Cell> {
     pub title: T,
@@ -873,7 +891,7 @@ impl List {
         (left, width): (f32, f32),
         busy: bool,
         labels: Language,
-        draw: fn(&mut Frame, &Visible, Area),
+        draw_text: fn(&mut Frame, &Visible, Area),
     ) {
         // A release can arrive after the redraw, when the same button ID
         // already refers to a different row. Clear old input before restoring
@@ -951,6 +969,22 @@ impl List {
                     let paint = |f: &mut Frame, i: &mut Input, area: Area| {
                         let Area(x, y, w, _) = area;
                         f.card(area, false);
+                        let draw = |f: &mut Frame, text: &Visible, area| {
+                            // Keep controls and their targets fixed. Never
+                            // infer the link type from a profile or device name.
+                            #[cfg(feature = "sdk-preferences")]
+                            let area = match &row.title {
+                                Cell::Icon { name, alert, .. } => icon_text_area(
+                                    f,
+                                    text,
+                                    area,
+                                    name,
+                                    if *alert { DANGER } else { DIM },
+                                ),
+                                _ => area,
+                            };
+                            draw_text(f, text, area);
+                        };
                         #[cfg(feature = "sdk-preferences")]
                         if let Cell::Interface(device) = &row.detail {
                             let id = FIRST_ITEM + n;
@@ -1204,6 +1238,49 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn row_symbols_leave_room_for_both_lines_and_the_trailing_status() {
+        let mut r = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            let mut f = r.frame(1024, 180, scale, Theme::default()).unwrap();
+            let full = Area(12., 10., 362., ROW_HEIGHT);
+            let row = Visible {
+                title: "wifi0".into(),
+                detail: "02:00:00:00:00:02".into(),
+                state: "Connected".into(),
+            };
+            assert_eq!(icon_text_area(&mut f, &row, full, "missing", DIM), full);
+            for name in ["wifi", "ethernet"] {
+                let narrow = Area(12., 10., 120., ROW_HEIGHT);
+                assert_eq!(icon_text_area(&mut f, &row, narrow, name, DIM), narrow);
+                // Some standalone exports have no shell artwork.
+                if !f.status_icon(name, 0., 0., 16., DIM) {
+                    assert_eq!(icon_text_area(&mut f, &row, full, name, DIM), full);
+                    continue;
+                }
+                assert_eq!(
+                    icon_text_area(&mut f, &row, full, name, DIM),
+                    Area(42., 10., 332., ROW_HEIGHT)
+                );
+                for field in [0, 1, 2] {
+                    let mut long = Visible {
+                        title: "wifi0".into(),
+                        detail: "".into(),
+                        state: "".into(),
+                    };
+                    let value = "W".repeat(44).into();
+                    match field {
+                        0 => long.title = value,
+                        1 => long.detail = value,
+                        _ => long.state = value,
+                    }
+                    assert_eq!(icon_text_area(&mut f, &long, full, name, DIM), full);
+                }
+            }
+        }
+    }
 
     #[test]
     fn overview_actions_cannot_follow_a_new_interface_or_a_pending_refresh() {
