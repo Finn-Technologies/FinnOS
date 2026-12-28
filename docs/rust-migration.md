@@ -999,6 +999,19 @@ which predates the controls and runtime query. That build delegates
 Language & Keyboard, Mouse & Touchpad, Compatibility and FinnIntelligence
 to the existing Settings app.
 
+With the integrated SDK, `--page=keyboard` opens Language & Keyboard
+and `--page=privacy` opens General. Choose Security for auto-lock and
+lock screen wallpaper. Searching for Privacy, Datenschutz or Gizlilik
+in the corresponding language shows Security under General. The shortcuts
+do not add new entries to the sidebar or `--list-native-pages`.
+The pinned SDK lacks the keyboard editor and Security button. That
+build keeps forwarding the original shortcut keys to full Settings.
+
+The Qt Settings application ran offscreen at 800×700 on x86_64 and
+emulated ARM64. Each shortcut showed the same heading and content as
+its corresponding page. Only the sidebar selection differed. The Rust
+preview highlights the destination in both cases.
+
 The About row uses the information glyph from `assets/icons/shell/info.svg`
 on the original blue badge. The pinned standalone SDK lacks the named
 glyph, so that build draws the disc, dot and stem with SDK primitives.
@@ -1021,6 +1034,27 @@ The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
 the missing-app error, keyboard navigation, retry, General links,
 full-settings buttons, two aliases and invalid arguments.
+For each native shortcut, the settled window must match its ordinary
+launch and leave preferences unchanged. Opening it makes no broker
+request. The full Settings button requests `language` or `general`.
+Under load, the recorder can receive a request while the app still
+shows the old frame. Before leaving Wi-Fi or Bluetooth, the test waits
+for the next sidebar row to highlight with the radio controls visible
+and the pending message gone.
+After F5 it checks that the full Settings button responds to a new
+hover before clicking. A previous run clicked during “Reading
+preferences…” and no request arrived.
+
+On x86_64 and emulated ARM64, the English broker runs agreed on both
+shortcut pairs, all arguments and 36 of 37 window captures. About showed
+different processors. In German at 1× and Turkish at 2× dark, the
+localized and English privacy searches led to the same Security result.
+On private Weston seats, 14 pairs of frames matched across the two
+languages and sizes. We opened the keyboard layout picker and pressed
+Escape, then opened Security, selected Never and cancelled. Neither
+action changed the preference file or its modification time. These
+tests do not run an installed session lock.
+
 The test returns from Power to General and forward again by keyboard,
 checking page content and the exact launch list to catch replayed requests.
 In the integrated build it also scrolls to the last sidebar item with End,
@@ -2650,7 +2684,7 @@ entries. A new keyboard layout starts with its standard variant. Settings
 offers variants compiled for that layout by `xkbcli` and checks the pair
 again before saving. It refuses a stale edit if either member changed.
 Missing helpers disable the corresponding controls. Language and layout
-preferences are per user. The `keyboard` alias still opens full Settings.
+preferences are per user. The full Settings button remains available.
 
 **Keyboard brightness** appears next to Refresh when `brightnessctl`
 reports a keyboard light. This page uses the same slider and keyboard

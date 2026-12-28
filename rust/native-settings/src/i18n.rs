@@ -137,6 +137,12 @@ impl Language {
             let mut letters = folded(s);
             query.chars().all(|c| letters.next() == Some(c))
         };
+        // The privacy shortcut leads to General. Show the actual control
+        // name under the result so the next step is clear.
+        #[cfg(feature = "sdk-preferences")]
+        if key == "general" && (starts("Privacy") || starts(self.text("Privacy"))) {
+            return Some("Security");
+        }
         Self::terms(key)
             .iter()
             .copied()
@@ -429,6 +435,25 @@ mod tests {
         assert_eq!(normalized("DİL ve KLAVYE"), normalized("Dil ve Klavye"));
         assert_eq!(normalized("HAKKINDA"), normalized("Hakkında"));
         assert_eq!(normalized("Wi-Fi"), "wifi");
+    }
+
+    #[test]
+    fn privacy_search_names_the_available_security_button() {
+        use Language::{English, German, Turkish};
+        for (language, query) in [
+            (English, "Privacy"),
+            (German, "Datenschutz"),
+            (Turkish, "GİZLİLİK"),
+            (Turkish, "privac"),
+        ] {
+            let results = crate::sidebar::filter(query, language);
+            if cfg!(feature = "sdk-preferences") {
+                assert_eq!(results.pages, [crate::GENERAL], "{query}");
+                assert_eq!(results.captions[crate::GENERAL], Some("Security"));
+            } else {
+                assert!(results.pages.is_empty(), "{query}");
+            }
+        }
     }
 
     #[test]

@@ -470,6 +470,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Previous page", "Vorherige Seite", "Önceki sayfa"),
     ("Primary", "Primär", "Birincil"),
     ("Priority", "Priorität", "Öncelik"),
+    ("Privacy", "Datenschutz", "Gizlilik"),
     ("Profile", "Profil", "Profil"),
     ("Profile  %1", "Profil  %1", "Profil  %1"),
     ("Profile imported. Check its connection status in VPN.", "Profil importiert. Verbindungsstatus unter VPN prüfen.", "Profil içe aktarıldı. Bağlantı durumunu VPN’de kontrol edin."),

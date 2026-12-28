@@ -1201,6 +1201,45 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
     def key(chord):
         return dict(action="key", chord=chord)
 
+    def check_shortcut(alias, page, y):
+        if "language" not in native:
+            # The pinned SDK lacks both the keyboard and Security controls.
+            subprocess.run([client, "--page=" + alias], env=env, timeout=20, check=True)
+            received(alias)
+            return
+
+        def ready(data):
+            # Wait for the full Settings button and Refresh or Security.
+            with Image.open(io.BytesIO(data)) as image:
+                frame = image.convert("L")
+            other = (906, 482, 976, 506) if page == "language" else (940, 580, 1010, 602)
+            for box in ((660, y - 11, 829, y + 11), other):
+                low, high = frame.crop(box).getextrema()
+                if high - low < 85:
+                    return False
+            return True
+
+        prefs = root / ".config/finn/settings"
+        before = prefs.read_bytes()
+        for name in (page, alias):
+            with process([client, "--page=" + name], env) as settings:
+                desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+                desktop.act(dict(action="pointer", x=168, y=130))
+                if name == page:
+                    reference = desktop.still("shortcut-" + page, ready)
+                else:
+                    desktop.still("shortcut-" + alias, lambda data: data == reference)
+                    if [json.loads(line) for line in output.read_text().splitlines()] != expected:
+                        raise RuntimeError(f"Unexpected launch while opening {alias}")
+                    desktop.act(click(720, y))
+                    received(page)
+                desktop.act(click(1020, 186))
+                if settings.wait(timeout=30):
+                    raise RuntimeError(f"Settings failed on {name}")
+                wait_until(lambda: not desktop.windows(), f"Surface leaked on {name}")
+        if prefs.read_bytes() != before:
+            raise RuntimeError(f"Opening {alias} changed preferences")
+
     def check_mouse():
         prefs = root / ".config/finn/settings"
         extra = "# preserve\ncustom=retained\ndark_schedule=0\n"
@@ -1373,12 +1412,26 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         dict(action="type", text="i"), key("Down"), key("Enter"))
             pause(1.3)
             has_message = changed(about, footer, 0.5)
-            desktop.still("route-retry", lambda data: not has_message(data))
+
+            def next_sidebar(before, y, ready):
+                # The recorder can reply before Settings has even presented
+                # the busy frame. Require a new hover on the destination and
+                # the radio controls in the same frame, then click once.
+                hovered = changed(before, (354, y - 8, 458, y + 8), 2)
+                desktop.act(dict(action="pointer", x=320, y=y))
+
+                def interactive():
+                    data = desktop.screenshot()
+                    return hovered(data) and ready(data) and not has_message(data)
+
+                wait_until(interactive, f"Sidebar did not recover at y={y}")
+                desktop.act(click(320, y))
+
+            first_wifi = device_page(4, following=True)
+            wifi = desktop.still("route-retry", lambda data: first_wifi(data) and not has_message(data))
             desktop.act(click(720, 539))
             received("wifi")
-            pause(1.3)
-            desktop.act(click(320, 339))
-            pause(1.3)
+            next_sidebar(wifi, 339, first_wifi)
             desktop.capture("fixture-bluetooth", device_page(3))
             offline.touch()
             desktop.act(key("F5"))
@@ -1389,8 +1442,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             verify_radios()
             desktop.act(click(720, 539))
             received("bluetooth")
-            pause(1.3)
-            desktop.act(click(320, 436))
+            next_sidebar(bluetooth, 436, device_page(3))
             # About is several pages back. A slow client can still be
             # presenting Bluetooth here, which also differs from About.
             heading = (502, 196, 672, 223)
@@ -1398,10 +1450,10 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             general = desktop.still("route-general", changed(bluetooth, heading, 1))
             left_general = changed(general, heading, 1)
 
-            def list_actions(shift=0):
+            def list_actions(shift=0, hovered=None):
                 # Check just the controls, without retaining any local user data.
                 data = desktop.screenshot()
-                if not left_general(data):
+                if not left_general(data) or (hovered is not None and not hovered(data)):
                     return False
                 with Image.open(io.BytesIO(data)) as image:
                     frame = image.convert("L")
@@ -1425,12 +1477,17 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         # uses the short list and delegates Compatibility.
                         shift = 44 if page == "users" and "compat" in native else 0
                         wait_until(lambda: list_actions(shift), f"{page} did not finish loading")
-                        desktop.act(key("F5"))
-                        pause(0.4)
-                        wait_until(lambda: list_actions(shift), f"{page} did not refresh")
+                        # The same controls are present before and after F5.
+                        # A fresh hover must reach the restored button before
+                        # the click. Do not retain account list screenshots.
+                        button_y = 539 + shift
+                        hovered = changed(desktop.screenshot(),
+                                          (529, button_y - 8, 597, button_y + 8), 2)
+                        desktop.act(key("F5"), dict(action="pointer", x=720, y=button_y))
+                        wait_until(lambda: list_actions(shift, hovered), f"{page} did not refresh")
                         if page == "deepsystem":
                             desktop.capture("route-assistant", left_general)
-                        desktop.act(click(720, 539 + shift))
+                        desktop.act(click(720, button_y))
                 received(page)
                 pause(1.3)
                 if page in ("mouse", "users", "language", "compat", "deepsystem") and page in native:
@@ -1509,9 +1566,8 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 if settings.wait(timeout=30):
                     raise RuntimeError(f"Settings failed on {page}")
                 wait_until(lambda: not desktop.windows(), f"Surface leaked on {page}")
-        for page in ("keyboard", "privacy"):
-            subprocess.run([client, "--page=" + page], env=env, timeout=20, check=True)
-            received(page)
+        check_shortcut("keyboard", "language", 539)
+        check_shortcut("privacy", "general", 590)
         if "compat" in native:
             check_compatibility()
         for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"]):

@@ -215,11 +215,18 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
                     Start::Full(PAGES[id].1)
                 }
             } else {
-                let page = ["keyboard", "privacy"]
+                // These keys share a page with their canonical destination
+                // in full Settings. The pinned SDK lacks both the language
+                // editor and General's Security controls.
+                let (alias, target) = [("keyboard", LANGUAGE), ("privacy", GENERAL)]
                     .into_iter()
-                    .find(|&page| page == key)
+                    .find(|&(alias, _)| alias == key)
                     .ok_or("Unknown Settings page")?;
-                Start::Full(page)
+                if cfg!(feature = "sdk-preferences") {
+                    Start::Native(target)
+                } else {
+                    Start::Full(alias)
+                }
             }
         }
     };
@@ -1965,12 +1972,26 @@ mod tests {
             };
             assert_eq!(start(&[&format!("--page={}", page.1)]), Ok(route));
         }
-        assert_eq!(start(&["--page=keyboard"]), Ok(Start::Full("keyboard")));
         assert_eq!(
             start(&["--snapshot", "a.png", "--dark"]),
             Ok(Start::Snapshot("a.png".into(), true))
         );
     }
+    #[test]
+    fn shortcuts_require_the_native_keyboard_and_security_controls() {
+        for (alias, target) in [("keyboard", LANGUAGE), ("privacy", GENERAL)] {
+            let key = format!(" {} ", alias.to_ascii_uppercase());
+            let route = if cfg!(feature = "sdk-preferences") {
+                Ok(Start::Native(target))
+            } else {
+                Ok(Start::Full(alias))
+            };
+            assert_eq!(start(&[&format!("--page={key}")]), route);
+            assert_eq!(start(&["--page", &key]), route);
+            assert_eq!(start(&["-p", &key]), route);
+        }
+    }
+
     #[test]
     fn invalid_options_never_reach_the_session_or_write_a_snapshot() {
         for invalid in [
@@ -1979,6 +2000,8 @@ mod tests {
             &["--page=missing"],
             &["--page=wifi\nsound"],
             &["--page=wifi", "--page=sound"],
+            &["--page=keyboard", "--page=privacy"],
+            &["--page=privacy-extra"],
             &["--dark"],
             &["--snapshot"],
             &["--snapshot", "image", "--page=wifi"],

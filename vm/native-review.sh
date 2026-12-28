@@ -345,6 +345,10 @@ The FinnIntelligence check returns to General after the full-page handoff.
 It does not open the assistant. In an interactive session, each Open button
 asks the installed app for Profile, Models or Providers.
 Run `bin/finn-settings-native --list-native-pages` to see the available pages.
+With the integrated SDK, `--page=keyboard` opens Language & Keyboard and
+`--page=privacy` opens General, where Security is available. These are
+shortcuts to existing pages. The private broker check compares the two
+pairs of windows and checks the requests from their full Settings buttons.
 
 ```sh
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
