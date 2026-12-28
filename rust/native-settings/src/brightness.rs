@@ -7,6 +7,7 @@ use finn_native::{
     Area, Frame,
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Instant;
 
 pub const OPEN: usize = 190;
 pub const CLOSE: usize = OPEN + 1;
@@ -17,6 +18,7 @@ const FIRST: usize = OPEN + 5;
 const LIMIT: usize = 32;
 const BAD: &str = "Invalid backlight response";
 const ABSENT: &str = "Brightness unavailable";
+const INTERRUPTED: &str = "Backlight request interrupted";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Kind {
@@ -194,6 +196,9 @@ pub struct Panel {
     kind: Kind,
     lights: Vec<Light>,
     pending: Option<Receiver<Lights>>,
+    samples: crate::sampling::Sampler<Lights>,
+    incoming: Option<Lights>,
+    retry_required: bool,
     error: Option<&'static str>,
     restore: Option<String>,
     rows: ChoiceList<FIRST, 60, 5>,
@@ -219,6 +224,10 @@ impl Panel {
         self.pending.is_some()
     }
 
+    pub fn work_pending(&self) -> bool {
+        self.pending() || self.samples.pending()
+    }
+
     pub fn available(&self) -> bool {
         self.lights.iter().any(Light::adjustable)
     }
@@ -234,6 +243,9 @@ impl Panel {
     }
 
     fn start(&mut self, action: impl FnOnce() -> Lights + Send + 'static) {
+        self.samples = Default::default();
+        self.incoming = None;
+        self.retry_required = false;
         // A fast reply can arrive before the disabled frame was drawn.
         self.rows.invalidate();
         let (tx, rx) = mpsc::channel();
@@ -244,19 +256,84 @@ impl Panel {
         });
     }
 
-    pub fn poll(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
+    fn watch(&mut self, visible: bool, now: Instant) -> bool {
+        let query: fn() -> Lights = match self.kind {
+            Kind::Display => || read(Kind::Display),
+            Kind::Keyboard => || read(Kind::Keyboard),
+        };
+        let active = visible && self.visible && !self.pending() && !self.retry_required;
+        if !active {
+            self.incoming = None;
+        }
+        let Some(result) = self.samples.poll(active.then_some(query), now) else {
             return false;
+        };
+        self.stage(result.unwrap_or(Err(INTERRUPTED)))
+    }
+
+    fn stage(&mut self, result: Lights) -> bool {
+        let changed = match &result {
+            Ok(lights) => self.error.is_some() || *lights != self.lights,
+            Err(message) => self.error != Some(*message),
+        };
+        self.incoming = changed.then_some(result);
+        changed
+    }
+
+    pub fn poll(&mut self, visible: bool) -> bool {
+        let changed = self.watch(visible, Instant::now());
+        let Some(rx) = &self.pending else {
+            return changed;
         };
         let result = match rx.try_recv() {
             Ok(r) => r,
             Err(TryRecvError::Empty) => return false,
-            Err(_) => Err("Backlight request interrupted"),
+            Err(_) => Err(INTERRUPTED),
         };
         self.pending = None;
+        // Do not let a periodic read erase a failed or unconfirmed edit.
+        self.retry_required = self.restore.is_some() && result.is_err();
+        self.install(result);
+        true
+    }
+
+    fn present(&mut self, input: &mut Input) {
+        let Some(result) = self.incoming.take() else {
+            return;
+        };
+        // Resolve focus against the old list before reusing its row IDs.
+        // An unrelated change need not interrupt another device's drag.
+        let next = result.as_deref().unwrap_or_default();
+        let collapsed = next.len() <= crate::choice_list::PAGE && self.rows.previous();
+        let replaced = |id| {
+            (matches!(id, PREV | NEXT) && next.len() != self.lights.len())
+                || self
+                    .rows
+                    .index(id)
+                    .is_some_and(|n| collapsed || next.get(n) != self.lights.get(n))
+        };
+        let focus = match input.focus {
+            Action::Control(id) if replaced(id) => self.slider(id).map(|l| l.name.clone()),
+            _ => None,
+        };
+        input.forget_buttons(replaced);
+        if collapsed {
+            self.rows.reset();
+        }
+        self.restore = focus;
+        self.install(result);
+    }
+
+    fn install(&mut self, result: Lights) {
         match result {
             Ok(lights) => {
+                self.error = None;
                 self.lights = lights;
+                // When hot-unplug removes the current page, return to
+                // the last available device instead of showing a blank list.
+                if self.rows.whole_rows().start >= self.lights.len() {
+                    self.rows.return_to(self.lights.len().saturating_sub(1));
+                }
                 if let Some(n) = self
                     .restore
                     .as_ref()
@@ -274,7 +351,6 @@ impl Panel {
                 self.rows.reset();
             }
         }
-        true
     }
 
     pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
@@ -286,7 +362,14 @@ impl Panel {
         if !self.visible || self.pending() || !self.rows.fully_visible(n) {
             return None;
         }
-        self.lights.get(n).filter(|light| light.adjustable())
+        let light = self.lights.get(n).filter(|light| light.adjustable())?;
+        // A pointer release may arrive between the query and the paint.
+        if let Some(next) = &self.incoming {
+            if next.as_ref().ok().and_then(|lights| lights.get(n)) != Some(light) {
+                return None;
+            }
+        }
+        Some(light)
     }
 
     fn set(&mut self, id: usize, level: u32) {
@@ -359,6 +442,7 @@ impl Panel {
         busy: bool,
         labels: Language,
     ) {
+        self.present(i);
         let x = left + SP_3;
         let w = width - SP_6;
         let active = !busy && !self.pending();
@@ -607,6 +691,95 @@ mod tests {
     }
 
     #[test]
+    fn external_updates_keep_unchanged_tracks_and_disarm_replaced_ones() {
+        let mut r = Renderer::new().unwrap();
+        for kind in [Kind::Display, Kind::Keyboard] {
+            let mut panel = sample(kind);
+            let mut i = Input::default();
+            draw(&mut panel, &mut i, &mut r, false);
+            assert!(panel.scroll_by((180., 205.), 24.));
+            draw(&mut panel, &mut i, &mut r, false);
+            let id = FIRST + 1;
+            let held = Action::Control(id);
+            i.pressed = held;
+            i.focus = held;
+            let mut lights = panel.lights.clone();
+            assert!(!panel.stage(Ok(lights.clone())));
+            lights[2].value = 45;
+            assert!(panel.stage(Ok(lights.clone())));
+            assert!(panel.slider(id).is_some());
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.pressed, held);
+            assert_eq!(i.focus, held);
+            lights[1].value = 87;
+            assert!(panel.stage(Ok(lights.clone())));
+            // A release before repaint still refers to the previous value.
+            panel.set(id, 100);
+            assert!(!panel.work_pending());
+            assert!(panel.slider(id).is_none());
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.focus, held);
+            assert_eq!(panel.slider(id).unwrap().value, 87);
+            assert_eq!(i.hit(180., 205.), held);
+            assert_eq!(i.hit(180., 140.), Action::None);
+            i.pressed = held;
+            lights.swap(1, 5);
+            assert!(panel.stage(Ok(lights.clone())));
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(panel.rows.offset(), PAGE);
+            assert_eq!(panel.slider(id).unwrap().name, "Device 1");
+            assert_eq!(i.focus, held);
+            lights.truncate(3);
+            assert!(panel.stage(Ok(lights)));
+            draw(&mut panel, &mut i, &mut r, false);
+            assert_eq!(panel.rows.offset(), 0);
+            assert_eq!(i.focus, Action::None);
+            assert_eq!(panel.slider(id).unwrap().name, "Device 5");
+        }
+    }
+
+    #[test]
+    fn passive_recovery_never_hides_a_write_failure_or_overrides_explicit_work() {
+        let mut panel = sample(Kind::Keyboard);
+        let mut i = Input::default();
+        let old = panel.lights.clone();
+        assert!(panel.stage(Err(ABSENT)));
+        assert!(!panel.poll(false));
+        panel.present(&mut i);
+        assert_eq!(panel.lights, old);
+        assert!(panel.stage(Err(ABSENT)));
+        panel.present(&mut i);
+        assert!(!panel.available());
+        assert!(!panel.stage(Err(ABSENT)));
+        assert!(panel.stage(Ok(old.clone())));
+        panel.present(&mut i);
+        assert!(panel.available() && panel.error.is_none());
+        assert!(panel.stage(Err(ABSENT)));
+        panel.restore = Some(old[0].name.clone());
+        let (tx, rx) = mpsc::channel();
+        panel.pending = Some(rx);
+        tx.send(Err("Level unconfirmed. Refresh to check."))
+            .unwrap();
+        assert!(panel.poll(true));
+        panel.present(&mut i);
+        let now = Instant::now();
+        assert!(!panel.watch(true, now));
+        assert!(!panel.watch(true, now + std::time::Duration::from_secs(10)));
+        assert!(!panel.work_pending());
+        assert_eq!(panel.error, Some("Level unconfirmed. Refresh to check."));
+        panel.start(move || Ok(old));
+        assert!(panel.work_pending() && !panel.retry_required);
+        let deadline = now + std::time::Duration::from_secs(5);
+        while !panel.poll(true) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(panel.available() && panel.error.is_none());
+    }
+
+    #[test]
     fn a_visible_track_without_its_device_label_cannot_adjust_a_light() {
         let mut r = Renderer::new().unwrap();
         for kind in [Kind::Display, Kind::Keyboard] {
@@ -670,7 +843,7 @@ mod tests {
             assert!(panel.slider(FIRST + 1).is_none());
             // Simulate readback before the next paint.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !panel.poll() {
+            while !panel.poll(true) {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
@@ -730,7 +903,7 @@ mod tests {
         assert_eq!(input.hit(180., 164.), Action::None);
         assert!(panel.slider(FIRST + PAGE).is_none());
         drop(tx);
-        assert!(panel.poll());
+        assert!(panel.poll(true));
         assert!(!panel.available() && panel.error.is_some());
     }
 }

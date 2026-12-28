@@ -1941,8 +1941,7 @@ x86_64 and emulated AArch64 builds of brightnessctl 0.5.1 with the device
 directory redirected to temporary files. All nine keyboard and click
 captures and six drag captures matched across both architectures.
 Escape kept the previous level. Releasing a second drag saved the
-previewed 81% and left the keyboard LED alone. Each original five-device
-review issued 28 commands. The expanded fixture adds six calls. When
+previewed 81% and left the keyboard LED alone. When
 another device sorts ahead of the selected panel during readback, that
 panel moves to the next page. The test checks that the next Right key
 still adjusts the same device.
@@ -1961,6 +1960,45 @@ English, German and Turkish. The simulated lock and radio indicators
 kept their original values. Wait for all four tracks before recording
 the opening frame. One dark run initially captured the loading message
 on x86_64. The repeated run matched all 22 files across architectures.
+
+While Brightness or Keyboard brightness is open, Settings checks just
+that device class in the background every three seconds. A changed
+reading cancels a drag on that track. Focus follows the same named
+light if present. An unrelated level change leaves the active drag
+alone. A missing or invalid inventory removes the targets. The panel
+can recover as soon as the helper reports valid levels again. After
+a refused, stale or unconfirmed edit the warning stays until Refresh
+or F5. Explicit actions take priority over a pending sample.
+
+In headless Sway, level changes, unplug, insertion, removal of all
+devices and recovery previously left both panels unchanged until F5.
+With automatic readings each change matched the manually refreshed
+frame on x86_64 and emulated ARM64. The four runs used German with a
+display and dark Turkish with keyboard lighting at 360×480. They made
+only list queries. Unchanged readings produced no new Wayland buffer
+attachments. Sampling stopped on the parent page and after a refused
+edit. The focused light went from 87% to 92% with Right. Removing the
+preceding row moved the light and its focus. Left still set the same
+light to 87%. Releasing a displaced or unplugged slider never wrote to
+its replacement. The 72 completed gesture captures from the earlier
+seven-device checks were unchanged.
+
+With brightnessctl 0.5.1 compiled for each architecture against a
+temporary device tree, independent changes to the display (42%, 1%
+and 100%) and keyboard (two, zero and three of three steps) produced
+16 matching capture pairs. The foreground and background helpers
+made only list queries. Verify physical hotplug, brightness keys and
+access permissions on installed hardware.
+
+Both command-line fixtures now change the simulated level, remove the
+lights and restore them without input. They check the first slider
+and the unavailable state. For a successful edit, an extra background
+list query cannot replace the required readback after the write. The
+number of read-only calls varies with timing. In German at 1× and
+dark Turkish at 2× the 88 frame pairs matched across architectures.
+All 19 earlier frames per run were unchanged. The same nine display
+writes and eight keyboard writes ran in order. The extracted x86_64
+package reproduced all 44 Turkish frames.
 
 The integrated build adds **Size of text and apps** to Display. Like the
 existing app, the grid writes one of ten desktop scales, 75% through 300%

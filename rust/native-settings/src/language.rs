@@ -124,7 +124,7 @@ impl Page {
     }
 
     pub fn work_pending(&self) -> bool {
-        self.pending.is_some() || self.keyboard.pending()
+        self.pending.is_some() || self.keyboard.work_pending()
     }
 
     // A slow LED query must not disable typing, block a layout change
@@ -166,8 +166,8 @@ impl Page {
         });
     }
 
-    pub fn poll(&mut self) -> bool {
-        let changed = self.keyboard.poll();
+    pub fn poll(&mut self, visible: bool) -> bool {
+        let changed = self.keyboard.poll(visible);
         let Some(rx) = self.pending.as_ref() else {
             return changed;
         };
@@ -784,7 +784,7 @@ mod tests {
         assert_eq!(input.hit(116., 150.), Action::Control(OPEN + 1));
         page.activate(OPEN + 1, &mut input);
         assert!(page.editing());
-        assert!(page.poll());
+        assert!(page.poll(true));
         assert!(!page.work_pending());
         assert!(page.editing());
     }

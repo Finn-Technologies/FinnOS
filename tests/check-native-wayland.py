@@ -5312,7 +5312,9 @@ elif len(args) == 5 and args[0] == selector and args[2:4] == ["--quiet", "set"]:
         levels[name][0] = int(args[4])
         if mode == "attach":
             levels["panel-0"] = [60, 1200]
-        state.write_text(json.dumps(levels))
+        temp = state.with_suffix(".write")
+        temp.write_text(json.dumps(levels))
+        temp.replace(state)
 else:
     sys.exit(2)
 """)
@@ -5342,9 +5344,46 @@ else:
     def key(chord):
         return dict(action="key", chord=chord)
 
+    def publish(levels):
+        # A read can race with publication of a hardware change.
+        temp = state.with_suffix(".tmp")
+        temp.write_text(json.dumps(levels))
+        temp.replace(state)
+
+    def external_updates(count):
+        device = "kbd_backlight" if keyboard else "panel-1"
+        initial, maximum = expected[device]
+        full = dict(expected)
+        full[device] = [maximum, maximum]
+        absent = {k: v for k, v in expected.items()
+                  if keyboard and k not in ("kbd_backlight", "apple::kbd_backlight", "usb::kbd_backlight")}
+
+        def observed(data):
+            if not visible(data, rows):
+                return False
+            if not rows:
+                return True
+            # The knob obscures the final nine pixels of the colored track.
+            with Image.open(io.BytesIO(data)) as image:
+                line = image.crop((520, 329, 1011, 330)).convert("RGB")
+                blue = sum(n for n, (r, _, b) in line.getcolors(491) if b - r > 50)
+                return abs(blue - (491 * value / maximum - 9)) < 6
+
+        for name, devices, rows, value in (("observed", full, count, maximum),
+                                           ("removed", absent, 0, None),
+                                           ("restored", expected, count, initial)):
+            previous = log.read_text().count("--list")
+            publish(devices)
+            wait_until(lambda: log.read_text().count("--list") > previous,
+                       f"No passive brightness check during {name}")
+            desktop.still("brightness-" + name, observed)
+            if json.loads(state.read_text()) != devices or any(
+                    not s.endswith("--list") for s in log.read_text().splitlines()):
+                raise RuntimeError("Background sampling changed a backlight")
+
     def step(name, action, count, target=None, operation="normal", reads=1):
         mode.write_text(operation)
-        previous = log.read_text().count("--list")
+        previous = len(log.read_text().splitlines())
         desktop.act(action, away)
         if target:
             device, raw = target
@@ -5354,8 +5393,17 @@ else:
                 if operation == "attach":
                     expected["panel-0"] = [60, 1200]
                 reads = 2
-        wait_until(lambda: log.read_text().count("--list") >= previous + reads,
-                   f"Missing backlight query during {name}")
+        def complete():
+            # A passive --list cannot stand in for an edit or its readback.
+            calls = log.read_text().splitlines()[previous:]
+            if target:
+                if commands[-1] not in calls:
+                    return False
+                if reads > 1:
+                    return any(s.endswith("--list") for s in calls[calls.index(commands[-1]) + 1:])
+            return sum(s.endswith("--list") for s in calls) >= reads
+
+        wait_until(complete, lambda: f"Missing brightness result for {name}: {log.read_text()}")
         pause(0.5)
         desktop.still("brightness-" + name, lambda data: visible(data, count))
         actual = [line for line in log.read_text().splitlines() if not line.endswith("--list")]
@@ -5369,6 +5417,7 @@ else:
             desktop.expect(x=240, y=166, width=800, height=500, focused=True)
             desktop.still("language", lambda data: visible(data, -1))
             step("keys", click(630, 493), 3)
+            external_updates(3)
             step("half", click(765, 330), 3, ("kbd_backlight", 2))
             step("off", key("Home"), 3, ("kbd_backlight", 0))
             step("low", key("Right"), 3, ("kbd_backlight", 1))
@@ -5376,7 +5425,7 @@ else:
             step("binary", click(516, 395), 3, ("apple::kbd_backlight", 0))
             step("external", click(765, 460), 3, ("usb::kbd_backlight", 50))
             expected["usb::kbd_backlight"][0] = 42
-            state.write_text(json.dumps(expected))
+            publish(expected)
             step("stale", key("End"), 0)
             step("reload", key("F5"), 3)
             step("denied", click(765, 330), 0, ("kbd_backlight", 2), "denied")
@@ -5384,12 +5433,12 @@ else:
             step("ignored", click(765, 460), 0, ("usb::kbd_backlight", 50), "ignored", 2)
             step("recovery", key("F5"), 3)
             del expected["usb::kbd_backlight"]
-            state.write_text(json.dumps(expected))
+            publish(expected)
             step("unplugged", click(765, 460), 0)
             step("remaining", key("F5"), 2)
             step("back", key("Ctrl+["), -1, reads=0)
             del expected["kbd_backlight"], expected["apple::kbd_backlight"]
-            state.write_text(json.dumps(expected))
+            publish(expected)
             step("indicators", key("F5"), -2)
             step("unavailable", click(630, 493), -2, reads=0)
             if prefs.read_bytes() != original or settings.poll() is not None:
@@ -5403,6 +5452,7 @@ else:
         pause(0.7)
         desktop.capture("brightness-overview", lambda data: visible(data, -1))
         step("initial", click(965, 586), 4)
+        external_updates(4)
         step("half", click(765, 330), 4, ("panel-1", 600))
         step("more", key("Right"), 4, ("panel-1", 660))
         step("minimum", key("Home"), 4, ("panel-1", 12))
@@ -5410,7 +5460,7 @@ else:
         step("second", key("PageDown"), 1, reads=0)
         step("last", click(642, 330), 1, ("panel-5", 300))
         expected["panel-5"][0] = 333
-        state.write_text(json.dumps(expected))
+        publish(expected)
         step("changed", click(765, 330), 0)
         step("reload", key("F5"), 4)
         step("denied", click(765, 395), 0, ("panel-2", 600), "denied")
@@ -5418,7 +5468,7 @@ else:
         step("ignored", click(765, 460), 0, ("panel-3", 600), "ignored", 2)
         step("recovery", key("F5"), 4)
         del expected["panel-4"]
-        state.write_text(json.dumps(expected))
+        publish(expected)
         step("unplugged", click(765, 525), 0)
         step("reconnected", key("F5"), 4)
         # A newly attached device sorts first during the write. Follow the

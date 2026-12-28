@@ -660,7 +660,7 @@ impl Client for Settings {
     fn work_pending(&self) -> bool {
         self.pending.is_some()
             || self.scale.pending()
-            || self.brightness.pending()
+            || self.brightness.work_pending()
             || self.modes.pending()
             || self.language.work_pending()
             || self.form.as_ref().is_some_and(|form| form.pending())
@@ -1422,9 +1422,11 @@ impl Client for Settings {
             device_changed |= self.refresh_language();
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
-            device_changed |= self.brightness.poll() && self.page == DISPLAY;
+            device_changed |=
+                self.brightness.poll(self.page == DISPLAY && !self.menu) && self.page == DISPLAY;
             device_changed |= self.modes.poll() && self.page == DISPLAY;
-            device_changed |= self.language.poll() && self.page == LANGUAGE;
+            device_changed |=
+                self.language.poll(self.page == LANGUAGE && !self.menu) && self.page == LANGUAGE;
             if let Some(editor) = &mut self.form {
                 device_changed |= editor.poll();
             }
