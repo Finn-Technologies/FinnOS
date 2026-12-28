@@ -83,8 +83,9 @@ for Wayland requests and callbacks in this private session.
 In `fullscreen.png` all four Calculator corners should be filled. The
 restore button must then exit fullscreen and return to the floating size.
 The optional Settings argument checks wheel navigation with a private
-Wi-Fi fixture. Holding Scan, pressing Page Up and releasing must leave
-only the initial reads in `wifi-calls.txt`. In the private photo picker,
+Wi-Fi fixture. After holding Scan, pressing Page Up and releasing,
+`wifi-calls.txt` may repeat the status, power and cache reads. Any
+discovery request fails the test. In the private photo picker,
 compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
 click in `gallery-selected.png` should enable Import.
 The test keeps the detail page fixed while scrolling the sidebar
@@ -349,8 +350,10 @@ python3 check-native-wayland.py bin routes --session-broker /path/to/finn-sessio
 
 Exercise Wi-Fi and Bluetooth power and paired Bluetooth connections with
 `python3 check-native-wayland.py bin radios --radio-fixture`.
-This mode uses disposable command helpers and test adapters. It checks
-which device gets a request when several have the same name. Interactive
+This mode uses disposable command helpers and test adapters. Leave each
+radio page idle for the external power changes. The switches and rows
+should update without a click. The test also checks which device gets
+a request when several have the same name. Interactive
 controls operate real radios and may disconnect a network or input device.
 
 Run `python3 check-native-wayland.py bin wifi-devices --wifi-devices`

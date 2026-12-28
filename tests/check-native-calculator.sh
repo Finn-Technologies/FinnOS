@@ -568,9 +568,18 @@ PY
     wtype -k Page_Down
     wait_region wifi-return wifi-second same
     cp "$runtime/fixtures/calls" "$dest/wifi-calls.txt"
-    [[ $(grep -c ' dev status$' "$dest/wifi-calls.txt") == 1 ]]
-    if grep -q 'wifi rescan ifname' "$dest/wifi-calls.txt"; then
-        echo 'Scan fired after a page change' >&2
+    # Sampling can begin another read while the gestures run. Accept the
+    # initial snapshot and only repetitions of the same passive queries.
+    if ! awk '
+        BEGIN {
+            read[0] = "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"
+            read[1] = "nmcli -t -f WIFI-HW,WIFI general"
+            read[2] = "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no"
+        }
+        $0 != read[(NR - 1) % 3] { bad = 1 }
+        END { exit bad || NR < 3 }
+    ' "$dest/wifi-calls.txt"; then
+        echo 'Unexpected Wi-Fi command during page changes' >&2
         exit 1
     fi
     echo 'Verified that a pending Scan press does not follow a page change'

@@ -343,11 +343,42 @@ elif command == "bluetoothctl show":
 
     def verify():
         commands = (directory / "calls").read_text().splitlines()
+        if power:
+            # Ignore only known passive queries, including the legacy
+            # hardware fallback. Every other command must be accounted for.
+            return [c for c in commands if c not in cases and c != "nmcli -t -f WIFI general"]
         if set(commands) != set(cases):
             raise RuntimeError(f"Unexpected radio queries: {commands}")
 
     path = str(directory) if power else str(directory) + os.pathsep + env["PATH"]
     return dict(env, PATH=path), verify
+
+
+def wifi_page_trace(log, expected, snapshot):
+    """Allow only the page's passive read sequence before entering Saved."""
+    commands = log.read_text().splitlines()
+    if commands == expected:
+        return True
+    entering = expected[-1:] == ["saved"]
+    end = len(expected) - int(entering)
+    start = end - len(snapshot)
+    if start < 0 or expected[start:end] != snapshot or commands[:start] != expected[:start]:
+        return False
+    reads = commands[start:]
+    if entering:
+        # A final cache query can finish while the saved list opens.
+        if reads.count("saved") != 1 or reads.index("saved") < len(snapshot):
+            return False
+        reads.remove("saved")
+    if len(reads) < len(snapshot) or any(q != snapshot[i % len(snapshot)]
+                                         for i, q in enumerate(reads)):
+        return False
+    if entering:
+        if len(reads) % len(snapshot):
+            return False
+        # Retain this exact prefix for all the subsequent profile checks.
+        expected[:] = commands
+    return True
 
 
 def wifi_devices(client, desktop, env, root):
@@ -490,8 +521,13 @@ else:
             return True
 
         desktop.still("wifi-" + name, ready)
-        if expected != log.read_text().splitlines() or prefs.read_bytes() != keep:
-            raise RuntimeError(f"Unexpected connection request or preference write in {name}")
+        if name in ("initial", "back-wifi", "saved"):
+            wait_until(lambda: wifi_page_trace(log, expected, ["adapters", "radio", "cache"]),
+                       f"Unexpected Wi-Fi page queries on {name}")
+        elif expected != log.read_text().splitlines():
+            raise RuntimeError(f"Unexpected connection request in {name}")
+        if prefs.read_bytes() != keep:
+            raise RuntimeError(f"Unexpected preference write in {name}")
 
     with process([client, "--page=wifi"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -589,7 +625,7 @@ else:
     prefs = root / ".config/finn/settings"
     keep = prefs.read_bytes()
     private = dict(env, PATH=str(directory), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
-    expected = []
+    expected_requests = []
     first, second = click(960, 317), click(960, 377)
     read = [status, radio]
     snapshot = read + [cached]
@@ -601,8 +637,9 @@ else:
 
     def step(name, scenario, actions, queries, warning=False, networks=True, paged=False):
         nonlocal previous_radio, cached_row
+        start = 0 if name == "initial" else len(log.read_text().splitlines())
         mode.write_text(scenario)
-        expected.extend(queries)
+        expected_requests.extend(q for q in queries if q not in snapshot)
         desktop.form_action(*actions)
 
         def radio_row(frame):
@@ -612,7 +649,10 @@ else:
             return frame.crop((512, 416, 1024, 456)).tobytes()
 
         def visible(data):
-            if len(log.read_text().splitlines()) < len(expected):
+            # A slow screenshot can straddle the next passive read. Require
+            # every foreground query in order in this step's own trace.
+            received = iter(log.read_text().splitlines()[start:])
+            if not all(query in received for query in queries):
                 return False
             with Image.open(io.BytesIO(data)) as frame:
                 # A completed query may precede presentation. Blocked, Off
@@ -658,8 +698,9 @@ else:
             previous_radio = radio_row(frame)
             if name == "restored":
                 cached_row = network_row(frame)
-        if log.read_text().splitlines() != expected or prefs.read_bytes() != keep:
-            raise RuntimeError(f"Unexpected Wi-Fi commands or preferences on {name}")
+        requests = [q for q in log.read_text().splitlines() if q not in snapshot]
+        if requests != expected_requests or prefs.read_bytes() != keep:
+            raise RuntimeError(f"Unexpected Wi-Fi commands or preferences on {name}: {requests}")
 
     with process([client, "--page=wifi"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -696,7 +737,7 @@ def radio_power(client, desktop, env, root, pause):
     """Power changes run only against the two private helpers on the test PATH."""
     from PIL import Image
 
-    clients, _ = radio_fixtures(root, env, power=True)
+    clients, commands = radio_fixtures(root, env, power=True)
     directory = root / "fixtures"
     away = dict(action="pointer", x=168, y=130)
     mode = directory / "mode"
@@ -706,9 +747,6 @@ def radio_power(client, desktop, env, root, pause):
 
     def calls():
         return log.read_text().splitlines()
-
-    def commands():
-        return [line for line in calls() if line.startswith(("nmcli radio ", "bluetoothctl power "))]
 
     def visible(data, rows, warning, switched_on):
         with Image.open(io.BytesIO(data)) as image:
@@ -742,21 +780,52 @@ def radio_power(client, desktop, env, root, pause):
             pause(0.8)
             desktop.capture(page + "-initial", lambda data: visible(data, count, False, True))
 
-            def check(name, scenario, action, rows, value=None, warning=False):
-                mode.write_text(scenario)
+            # Change only the fixture, with no input or refresh request.
+            power = directory / (prefix.split()[0] + ".power")
+            for value, rows in (("off", count - 2), ("on", count)):
                 before = calls().count(query)
+                temporary = power.with_suffix(".next")
+                temporary.write_text(value)
+                temporary.replace(power)
+                desktop.still(page + "-external-" + value,
+                              lambda data: calls().count(query) > before
+                              and visible(data, rows, False, value == "on"))
+                if commands() != expected or power.read_text() != value:
+                    raise RuntimeError(f"Passive {page} read issued a command: {commands()}")
+
+            def check(name, scenario, action, rows, value=None, warning=False, previous=None):
+                mode.write_text(scenario)
+                start = len(calls())
                 desktop.act(action, away)
-                # One initial read or two reads bracketing the explicit request.
-                reads = 1 if action.get("chord") == "F5" else 2
-                wait_until(lambda: calls().count(query) >= before + reads, f"No readback for {name}")
                 if value is not None:
                     expected.append(prefix + value)
-                if commands() != expected:
-                    raise RuntimeError(f"Unexpected radio actions during {name}: {commands()}")
+
+                def readback():
+                    sample = calls()[start:]
+                    if value is None:
+                        return sample.count(query) >= (1 if action.get("chord") == "F5" else 2)
+                    # Two passive reads can both precede a slow click. Check
+                    # the actual request and the queries on either side.
+                    if prefix + value not in sample:
+                        return False
+                    at = sample.index(prefix + value)
+                    return query in sample[:at] and query in sample[at + 1:]
+
+                wait_until(readback, f"No readback for {name}")
                 pause(0.35)
                 switched_on = rows == count and scenario != "legacy"
-                desktop.capture(page + "-" + name,
-                                lambda data: visible(data, rows, warning, switched_on))
+                # Two consecutive failures have identical controls. Wait
+                # for the replacement warning to reach the screen.
+                def caption(data):
+                    with Image.open(io.BytesIO(data)) as image:
+                        return image.crop((505, 564, 866, 596)).tobytes()
+
+                frame = desktop.capture(page + "-" + name, lambda data:
+                                        visible(data, rows, warning, switched_on)
+                                        and (previous is None or caption(data) != caption(previous)))
+                if commands() != expected:
+                    raise RuntimeError(f"Unexpected radio actions during {name}: {commands()}")
+                return frame
 
             toggle = click(988, 257)
             refresh = dict(action="key", chord="F5")
@@ -764,14 +833,13 @@ def radio_power(client, desktop, env, root, pause):
             check("on", "normal", dict(action="key", chord="Space"), count, "on")
             check("denied", "deny", dict(action="key", chord="Enter"), count, "off", True)
             check("refresh", "normal", refresh, count)
-            check("unchanged", "ignored", toggle, count, "off", True)
-            check("replaced", "replaced", toggle, count, warning=True)
+            unchanged = check("unchanged", "ignored", toggle, count, "off", True)
+            check("replaced", "replaced", toggle, count, warning=True, previous=unchanged)
             for state, rows in (("blocked", count - 2), ("legacy", count)):
                 check("inactive-" + state, state, refresh, rows)
-                previous = calls()
                 desktop.act(toggle, away)
                 pause(0.8)
-                if previous != calls():
+                if commands() != expected:
                     raise RuntimeError(f"Inactive {page} switch accepted a click")
             check("restored", "normal", refresh, count)
             desktop.act(click(1020, 186))
@@ -861,10 +929,15 @@ else:
     def calls():
         return log.read_text().splitlines()
 
+    def requests():
+        reads = {"show", "devices Paired", "devices Connected", "devices"}
+        return [line for line in calls() if line not in reads]
+
+    def writes():
+        return [line for line in requests() if line != "info " + address]
+
     def verify():
-        reads = {"show", "devices Paired", "devices Connected", "devices", "info " + address}
-        writes = [line for line in calls() if line not in reads]
-        if writes != expected or state.read_text() != expected_state:
+        if writes() != expected or state.read_text() != expected_state:
             raise RuntimeError(f"Unexpected Bluetooth state or commands: {calls()}")
 
     def visible(data, second=False, warning=False, cached=False):
@@ -888,21 +961,25 @@ else:
         return dict(action="key", chord=chord)
 
     def step(name, action, second, warning=False, read=True, cached=False):
-        before = calls().count("devices Connected")
+        start = len(calls())
+        sent = expected[len(writes()):]
         desktop.form_action(action)
         if read:
-            wait_until(lambda: calls().count("devices Connected") > before,
-                       f"Missing Bluetooth refresh during {name}")
+            def readback():
+                sample = iter(calls()[start:])
+                return all(cmd in sample for cmd in sent) and "devices Connected" in sample
+
+            wait_until(readback, f"Missing Bluetooth refresh during {name}")
         desktop.still("device-" + name, lambda data: visible(data, second, warning, cached))
         verify()
 
     with process([client, "--page=bluetooth"], dict(env, PATH=str(directory))) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         desktop.still("device-first", visible)
-        before = calls()
+        before = requests()
         desktop.form_action(button)
         pause(.4)
-        if calls() != before:
+        if requests() != before:
             raise RuntimeError("An unpaired connection exposed an action")
         step("second", key("PageDown"), True, read=False)
         expected.append("connect " + address)
@@ -922,19 +999,19 @@ else:
             mode.write_text(case)
             step(case + "-first", key("F5"), False)
             step(case + "-last", key("PageDown"), True, read=False, cached=case == "cached")
-            previous = calls()
+            previous = requests()
             desktop.act(click(965, 377))
             pause(.4)
-            if calls() != previous:
+            if requests() != previous:
                 raise RuntimeError("A cache-only device exposed a connection action")
         scan = click(960, 539)
         command = "--timeout 5 scan on"
 
         def inactive():
-            previous = calls()
+            previous = requests()
             desktop.form_action(scan)
             pause(.4)
-            if calls() != previous:
+            if requests() != previous:
                 raise RuntimeError("An inactive controller accepted a discovery request")
 
         inactive()
@@ -3902,8 +3979,13 @@ esac
         # the footer to clear in that case, even if focus has already moved.
         previous = desktop.still(name, lambda data: result(data) and
                                  (not form_error(data) if clear_error else updated(data)))
-        if expected != log.read_text().splitlines() or keep != config.read_bytes():
-            raise RuntimeError(f"Unexpected commands or preference writes on {name}")
+        if name in ("saved", "wifi-refreshed"):
+            wait_until(lambda: wifi_page_trace(log, expected, ["adapters", "power"]),
+                       f"Unexpected Wi-Fi page queries on {name}")
+        elif expected != log.read_text().splitlines():
+            raise RuntimeError(f"Unexpected commands on {name}")
+        if keep != config.read_bytes():
+            raise RuntimeError(f"Unexpected preference writes on {name}")
         return previous
 
     def profile_warning(rgb):

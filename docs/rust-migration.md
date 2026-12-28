@@ -963,6 +963,35 @@ devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Bluetooth pairing, new
 Wi-Fi profiles and credential entry remain outside the native preview.
 
+While the Wi-Fi or Bluetooth page is visible, Settings checks device
+status every three seconds, following the Qt desktop service. It uses
+the existing cache queries. Only an explicit Scan requests discovery.
+The list keeps its page and partial scroll offset where possible. A
+change in nearby networks leaves an unaffected adapter button alone.
+A replaced controller, a different device in the same row or a busy
+discovery service cancels input on the affected controls, even if a
+release arrives before the next paint.
+
+Opening compact navigation or a saved-network panel stops sampling.
+Refresh, a switch change and a device request discard any pending sample.
+An automatic update cannot clear a request warning. F5 starts a fresh
+read and returns to the first page.
+
+In Sway with private command helpers, the previous clients kept the old
+power state until F5. The new clients tracked an external switch change,
+updated the second page, moved back when the list shrank and recovered
+from service loss without input. All 24 German light and Turkish dark
+frame pairs matched on x86_64 and emulated ARM64 at 800×500. The initial
+and manually refreshed states also matched the earlier clients.
+
+At 360×480, 14 pairs matched. During 7.5 seconds with unchanged results,
+the helpers ran without new buffer attachments. During another 7.5 seconds
+in compact navigation, no queries ran. In longer tests with alternating
+signal strength or discovery status, each client made 16 Wayland buffer
+attachments for 16 changes. Thread counts stayed constant. RSS grew by
+24–32 KiB on x86_64 and 40–48 KiB under ARM64 emulation. Check real
+hardware wakeups, latency and memory separately.
+
 The Wi-Fi switch shows the network name when exactly one adapter is
 connected and the cache marks just one named access point in use.
 Otherwise it keeps the NetworkManager description. A second active
@@ -986,11 +1015,11 @@ as the signed-in user. The name comes from device status. A profile
 or cached network with the same name cannot request a scan.
 
 Acceptance does not establish scan completion. Settings waits 1.5 seconds
-and reads the cache once. Use Refresh or F5 for later results. Neither
-requests another scan. If the service refuses the request, the adapter
-list changes or the selected device becomes unavailable, check the warning
-and refresh. Replacing a device with the same name between separate
-queries may go undetected.
+and reads the cache before resuming periodic updates. Use Refresh or F5
+for an immediate read. Neither requests another scan. If the service
+refuses the request, the adapter list changes or the selected device
+becomes unavailable, check the warning and refresh. Replacing a device
+with the same name between separate queries may go undetected.
 
 Run `python3 tests/check-native-wayland.py BIN_DIR build/wifi-scan --wifi-scan`
 in a fresh directory. Repeat with `--dark --scale 2`. The private command
@@ -1015,7 +1044,8 @@ the next input event, even when no scan was sent. The integrated SDK
 now discards hover, press and focus animations when a button ID is
 reused for a different row or wallpaper tile. The Sway seat test holds
 Scan across Page Up and compares the restored page and command log.
-Neither exercise needs a real network.
+The trace can repeat the three status and cache queries. A rescan after
+a page change fails the test. Neither exercise needs a real network.
 
 In the integrated client, use a touchpad over the Wi-Fi or Bluetooth
 list to move by the reported distance. The sidebar, heading and footer
@@ -1265,8 +1295,16 @@ the final check and the service call still needs hardware testing.
 Run `python3 tests/check-native-wayland.py rust/target/release build/radios --radio-fixture`
 as a regular user. The test supplies only private device helpers on
 the client PATH. It checks command arguments, readback, keyboard focus,
-service refusal, stale adapters, blocked radios and older tool output.
-Repeat with a fresh directory and `--dark --scale 2`.
+service refusal, external power changes, stale adapters, blocked radios
+and older tool output. Repeat with a fresh directory and `--dark --scale 2`.
+
+In separate Sway tests, holding a switch across controller replacement
+sent no command. A held device button stayed with the same device when
+only the cache changed. Moving a different paired device into its slot
+canceled the press. External discovery canceled a held Scan even when
+the button became available again before release. All 36 frame pairs
+matched on x86_64 and emulated ARM64. Failed requests kept their
+warnings during a passive read and F5 cleared them.
 
 The same test exercises four identically named paired devices across
 two pages, an unpaired connection, a cached namesake, a malformed or

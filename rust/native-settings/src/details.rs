@@ -1,5 +1,6 @@
 //! Paginated lists. Each page owns its worker and snapshot.
 mod cell;
+mod live_radio;
 use crate::i18n::Language;
 use crate::radio::{Kind, Power, Reading, Request};
 pub use cell::Cell;
@@ -173,6 +174,8 @@ pub struct List {
     #[cfg(feature = "sdk-preferences")]
     items: Vec<Query>,
     power: Option<Power>,
+    radio_samples: crate::sampling::Sampler<crate::radio::Scan>,
+    changed_controls: Vec<usize>,
     warning: Option<&'static str>,
     restore_switch: bool,
     restore_scan: bool,
@@ -274,6 +277,8 @@ impl List {
             #[cfg(feature = "sdk-preferences")]
             items: Vec::new(),
             power: None,
+            radio_samples: Default::default(),
+            changed_controls: Vec::new(),
             warning: None,
             restore_switch: false,
             restore_scan: false,
@@ -288,6 +293,11 @@ impl List {
     }
 
     pub fn stale_action(&self, id: usize) -> bool {
+        if self.changed_controls.contains(&id)
+            || (id == BLUETOOTH_SCAN && self.painted_position.is_none())
+        {
+            return true;
+        }
         if self.painted_position == Some((self.offset, self.shift)) {
             return false;
         }
@@ -426,6 +436,12 @@ impl List {
         {
             return false;
         }
+        self.replace_rows(summary, rows);
+        self.painted_position = None;
+        true
+    }
+
+    fn replace_rows(&mut self, summary: Option<Summary>, rows: Snapshot) {
         let count = rows.as_ref().map_or(0, Vec::len);
         let previous = self
             .data
@@ -444,12 +460,10 @@ impl List {
                 self.shift = 0.;
             }
         }
-        self.painted_position = None;
         #[cfg(feature = "sdk-preferences")]
         {
             self.scroll_bounds = None;
         }
-        true
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -474,6 +488,7 @@ impl List {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.radio_samples = Default::default();
         self.painted_position = None;
         self.data = None;
         self.summary = None;
@@ -826,7 +841,9 @@ impl List {
         // already refers to a different row. Clear old input before restoring
         // any focus by stable device identity below.
         #[cfg(feature = "sdk-preferences")]
-        if self.painted_position != Some((self.offset, self.shift)) {
+        if !self.changed_controls.is_empty()
+            || self.painted_position != Some((self.offset, self.shift))
+        {
             i.forget_buttons(|id| self.stale_action(id));
         }
         #[cfg(not(feature = "sdk-preferences"))]
@@ -835,6 +852,7 @@ impl List {
                 *action = Action::None;
             }
         }
+        self.changed_controls.clear();
         #[cfg(feature = "sdk-preferences")]
         if !busy && self.pending.is_none() {
             self.reveal_row_focus(i);

@@ -680,7 +680,7 @@ impl Client for Settings {
                 .is_some_and(wallpaper::Editor::pending)
             || self.audio.pending()
             || self.power_updates.pending()
-            || self.lists.iter().flatten().any(details::List::pending)
+            || self.lists.iter().flatten().any(details::List::work_pending)
     }
 
     fn wants_clipboard(&self) -> bool {
@@ -1416,7 +1416,8 @@ impl Client for Settings {
         let active = self.lists[POWER]
             .as_mut()
             .filter(|_| self.page == POWER && !self.menu);
-        device_changed |= self.power_updates.poll(active, std::time::Instant::now());
+        let now = std::time::Instant::now();
+        device_changed |= self.power_updates.poll(active, now);
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.refresh_language();
@@ -1443,8 +1444,12 @@ impl Client for Settings {
                 device_changed |= editor.poll();
             }
         }
+        let visible = !self.menu && self.pending.is_none();
+        #[cfg(feature = "sdk-preferences")]
+        let visible = visible && self.network.is_none() && self.form.is_none();
         for (index, list) in self.lists.iter_mut().enumerate() {
             if let Some(list) = list {
+                device_changed |= list.poll_radio(visible && index == self.page, now);
                 device_changed |= list.poll() && index == self.page;
             }
         }

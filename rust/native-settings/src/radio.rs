@@ -29,11 +29,15 @@ pub struct Reading {
 }
 
 impl Kind {
+    pub fn snapshot(self) -> fn() -> Scan {
+        match self {
+            Self::Wifi => wifi::snapshot,
+            Self::Bluetooth => bluetooth::snapshot,
+        }
+    }
+
     pub fn read(self, request: Option<Request>) -> Reading {
-        let scan = || match self {
-            Self::Wifi => wifi::snapshot(),
-            Self::Bluetooth => bluetooth::snapshot(),
-        };
+        let scan = self.snapshot();
         let expected = match request {
             Some(Request::WifiScan(power, name)) if matches!(self, Self::Wifi) => {
                 return wifi::request_scan(power, &name);
