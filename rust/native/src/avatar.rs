@@ -65,7 +65,7 @@ impl Renderer {
         let Ok(tree) = avatar.profile() else {
             return false;
         };
-        self.icons.insert("Profile", tree);
+        self.icons.insert("Profile", super::Icon::new(tree));
         self.avatar = avatar;
         true
     }
@@ -81,7 +81,7 @@ impl Frame<'_> {
         if ![x, y, diameter].into_iter().all(f32::is_finite) || diameter <= 0. {
             return;
         }
-        let tree = &self.renderer.icons["Profile"];
+        let tree = &self.renderer.icons["Profile"].tree;
         let scale = diameter / tree.size().width();
         let t = Transform::from_scale(scale, scale)
             .post_translate(x, y)

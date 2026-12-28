@@ -3603,6 +3603,32 @@ No ownership changes were posted.
 
 ### Performance
 
+- [x] The native renderer keeps the last small, tinted drawing of each
+  bundled icon. It matches the actual SVG scale and the resolved ink,
+  including opacity. This keeps fractional sizes with the same rounded
+  bounds distinct. Changing the profile replaces the artwork and its
+  saved drawing together. A drawing larger than 64 physical pixels on
+  either side is temporary. Each saved drawing uses at most 16 KiB for
+  pixels. Direct full-color SVG rendering is unchanged.
+
+  Across eight pairs of release runs with alternating order at 75%,
+  100%, 125% and 200%, median paint time for a set of 14 mixed icons
+  fell by 29–46% on x86_64 and 21–35% on emulated ARM64. Nine sound
+  and battery symbols took 77–89% and 41–73% less time respectively.
+  These measurements cover the draw calls after six warmups. Changing
+  the tint on every frame had mixed results, including a 12% slowdown
+  at 125% on emulated ARM64. All 36 raw RGBA samples per target
+  matched the previous renderer and each other across architectures.
+
+  All 159 SDK tests passed on each target and in the frozen SDK
+  checkout. The host suite passed 610 tests and skipped 32. In the
+  native Settings review, all eight avatar samples and all 85 accent,
+  contrast, translation and sound frames matched the earlier clients
+  on each target. The 31 folder frames matched on ARM64. One x86_64
+  capture differed in the hover fill under the pointer. Both Sway
+  runs passed after repeating an ARM64 run that captured the floating
+  Calculator during a resize.
+
 - [x] The SDK reuses at most two OpenType plans per renderer for Fixel
   Display Regular. They cover left-to-right Latin and runs without an
   inferred script, such as numbers. A language tag, a different script

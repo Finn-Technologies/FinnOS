@@ -211,10 +211,27 @@ impl OutlineBuilder for Outline {
     }
 }
 
+struct Icon {
+    tree: usvg::Tree,
+    tinted: Option<TintedIcon>,
+}
+
+impl Icon {
+    fn new(tree: usvg::Tree) -> Self {
+        Self { tree, tinted: None }
+    }
+}
+
+struct TintedIcon {
+    scale: f32,
+    ink: ColorU8,
+    pixels: Pixmap,
+}
+
 pub struct Renderer {
     primary: font::Primary,
     avatar: Avatar,
-    icons: HashMap<&'static str, usvg::Tree>,
+    icons: HashMap<&'static str, Icon>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
     emoji: emoji::Cache,
 }
@@ -229,7 +246,7 @@ impl Renderer {
         macro_rules! assets { ($($name:literal),*)=>{$(
             let svg=include_bytes!(concat!("../../ui/assets/",$name,".svg"));
             let tree=usvg::Tree::from_data(svg,&usvg::Options::default()).map_err(|e|format!("{}: {e}",$name))?;
-            icons.insert($name,tree);
+            icons.insert($name,Icon::new(tree));
         )*};}
         assets!(
             "Expand",
@@ -274,7 +291,7 @@ impl Renderer {
         for &(name, svg) in artwork {
             let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
                 .map_err(|e| format!("{name}: {e}"))?;
-            icons.insert(name, tree);
+            icons.insert(name, Icon::new(tree));
         }
         Ok(Self {
             primary: font::Primary::new(face),
@@ -467,7 +484,7 @@ impl Frame<'_> {
         self.renderer.icons.contains_key(name)
     }
     pub fn icon(&mut self, name: &str, x: f32, y: f32) {
-        let tree = &self.renderer.icons[name];
+        let tree = &self.renderer.icons[name].tree;
         let size = tree.size();
         let factor = match name {
             "Language" | "Power" => 21. / size.width(),
@@ -497,7 +514,7 @@ impl Frame<'_> {
     /// Tint the original SVG alpha mask at a logical width, preserving its
     /// proportions. The destination bounds also limit temporary storage.
     pub fn monochrome_icon(&mut self, name: &str, x: f32, y: f32, width: f32, token: Pair) {
-        let Some(tree) = self.renderer.icons.get(name) else {
+        let Some(Icon { tree, tinted }) = self.renderer.icons.get_mut(name) else {
             return;
         };
         let size = tree.size();
@@ -507,6 +524,25 @@ impl Frame<'_> {
         if w > self.pixels.width() || h > self.pixels.height() || !x.is_finite() || !y.is_finite() {
             return;
         }
+        let ink = self.theme.color(token).to_color_u8();
+        let mut draw = |glyph: &Pixmap| {
+            self.pixels.draw_pixmap(
+                (x * self.scale).round() as i32,
+                (y * self.scale).round() as i32,
+                glyph.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        };
+        // Fractional widths can round to the same pixel bounds yet have
+        // different edge coverage. Match the exact SVG transform.
+        if let Some(hit) = tinted.as_ref() {
+            if hit.scale == scale && hit.ink == ink {
+                draw(&hit.pixels);
+                return;
+            }
+        }
         let Some(mut glyph) = Pixmap::new(w, h) else {
             return;
         };
@@ -515,19 +551,20 @@ impl Frame<'_> {
             Transform::from_scale(scale, scale),
             &mut glyph.as_mut(),
         );
-        let ink = self.theme.color(token).to_color_u8();
         for px in glyph.pixels_mut() {
             let alpha = ((u16::from(ink.alpha()) * u16::from(px.alpha()) + 127) / 255) as u8;
             *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), alpha).premultiply();
         }
-        self.pixels.draw_pixmap(
-            (x * self.scale).round() as i32,
-            (y * self.scale).round() as i32,
-            glyph.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
+        draw(&glyph);
+        // Keep one small rendering per embedded symbol. Larger requests
+        // must not pin a window-sized surface after the draw completes.
+        if w <= 64 && h <= 64 {
+            *tinted = Some(TintedIcon {
+                scale,
+                ink,
+                pixels: glyph,
+            });
+        }
     }
     pub fn measure(&self, text: &str, size: f32) -> f32 {
         font::shape(&self.renderer.primary, text).width(size)
@@ -685,6 +722,63 @@ mod tests {
     }
 
     #[test]
+    fn tinted_icons_follow_exact_scale_color_and_clipping_on_repaint() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut reference = Renderer::new().unwrap();
+        let render = |r: &mut Renderer, scale, dark, width, x, opacity| {
+            let mut frame = r
+                .frame(
+                    60,
+                    48,
+                    scale,
+                    Theme {
+                        dark,
+                        ..Theme::default()
+                    },
+                )
+                .unwrap();
+            frame.pixels.fill(Color::from_rgba8(17, 33, 49, 223));
+            frame.monochrome_icon("Search2", x, 4.25, width, WINDOW_INK.scale_alpha(opacity));
+            frame.pixels
+        };
+        // The first two source rasters are both 17×17 but have different
+        // coverage. Moving the glyph must only change the destination.
+        for (scale, dark, width, x, opacity) in [
+            (1., false, 16.25, 2., 1.),
+            (1., false, 16.75, 2., 1.),
+            (1., false, 16.75, -6.5, 1.),
+            (1., true, 16.75, 2., 1.),
+            (1., true, 16.75, 2., 0.5),
+            (1.25, true, 16.75, 2., 0.5),
+            (1.25, true, 16.75, 43., 0.5),
+            (2., false, 16.25, 2., 1.),
+        ] {
+            reference.icons.get_mut("Search2").unwrap().tinted = None;
+            let expected = render(&mut reference, scale, dark, width, x, opacity);
+            assert_eq!(
+                render(&mut renderer, scale, dark, width, x, opacity),
+                expected
+            );
+            assert!(renderer.icons["Search2"].tinted.is_some());
+        }
+    }
+
+    #[test]
+    fn tinted_icons_only_keep_small_current_artwork() {
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(160, 160, 2., Theme::default()).unwrap();
+        f.monochrome_icon("Power", 0., 0., 50., FILL);
+        assert!(f.pixels.pixels().iter().any(|p| p.alpha() != 0));
+        assert!(f.renderer.icons["Power"].tinted.is_none());
+        f.monochrome_icon("Profile", 0., 0., 26., FILL);
+        f.monochrome_icon("Power", 0., 0., 21., FILL);
+        assert!(r.icons["Profile"].tinted.is_some());
+        assert!(r.set_avatar(Avatar::CHOICES[1]));
+        assert!(r.icons["Profile"].tinted.is_none());
+        assert!(r.icons["Power"].tinted.is_some());
+    }
+
+    #[test]
     fn gradients_respect_the_start_position_radius_and_scale() {
         let mut renderer = Renderer::new().unwrap();
         for scale in [1., 1.25, 2.] {
@@ -743,7 +837,7 @@ mod tests {
     fn figma_assets_and_colors_are_present() {
         let r = Renderer::new().unwrap();
         assert_eq!(r.icons.len(), 19 + usize::from(cfg!(has_folder_icon)));
-        for (&name, tree) in &r.icons {
+        for (&name, Icon { tree, .. }) in &r.icons {
             let expected = match name {
                 "Info" => 15.,
                 "Language" => 46.,

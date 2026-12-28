@@ -17,7 +17,7 @@ impl Frame<'_> {
             let Ok(tree) = usvg::Tree::from_data(svg, &usvg::Options::default()) else {
                 return false;
             };
-            entry.insert(tree);
+            entry.insert(crate::Icon::new(tree));
         }
         self.monochrome_icon(key, x, y, width, ink);
         true
