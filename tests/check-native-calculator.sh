@@ -746,6 +746,12 @@ import time
 from PIL import Image
 
 folder, state = Path(sys.argv[1]), sys.argv[2]
+previous = None
+if state == "drag-held":
+    # Sway can report the new window title before presenting the new
+    # percentage. English, German and Turkish format 300% differently.
+    with Image.open(folder / "drag-conflict.png") as prior:
+        previous = prior.convert("RGB").tobytes()
 until = time.monotonic() + 20
 while time.monotonic() < until:
     data = subprocess.check_output(["grim", "-g", "502,230 526x90", "-"], timeout=5)
@@ -774,7 +780,8 @@ while time.monotonic() < until:
             ready = middle[2] - middle[0] > 90 and end[2] - end[0] > 90
         value = card.crop((476, 45, 518, 67))
         low, high = value.convert("L").getextrema()
-        if start[2] - start[0] > 90 and ready and high - low > 85:
+        if (start[2] - start[0] > 90 and ready and high - low > 85
+                and value.tobytes() != previous):
             value.save(folder / f"{state}.png")
             break
         time.sleep(0.12)
@@ -930,7 +937,7 @@ with Image.open(sys.argv[1]) as frame:
         x, y = light.width // 4, light.height // 2
         delta = light.getpixel((x, y)) - light.getpixel((3 * x, y))
         sys.exit(delta < 80 if sys.argv[2] == "switch-off" else delta > -80)
-    if sys.argv[2] in ("typed-left", "typed-right", "undo-word"):
+    if sys.argv[2] in ("typed-left", "typed-right", "inner-word"):
         # Check the top of the highlight, above the glyphs. A previous
         # selection can remain stable well after Copy reaches the reader.
         line = frame.convert("RGB")
@@ -941,9 +948,11 @@ with Image.open(sys.argv[1]) as frame:
             return any(max(line.getpixel((x, y))) < 140
                        for x in range(start, end) for y in range(8, 23))
 
-        if sys.argv[2] == "undo-word":
-            # Only Bird is selected. Both a and Z must remain outside.
-            sys.exit(not (len(blue) >= 18 and ink(35, blue[0]) and ink(blue[-1] + 1, 194)))
+        if sys.argv[2] == "inner-word":
+            # The word is one span with unselected text on both sides.
+            # A stable split highlight can still be the previous Shift+Home.
+            sys.exit(not (len(blue) >= 18 and blue[-1] - blue[0] + 1 == len(blue)
+                          and ink(35, blue[0]) and ink(blue[-1] + 1, 194)))
         # Only the caret should remain blue. Arabic and Hebrew
         # start on the right, CJK and Latin on the left.
         start = ink(35, 51) if sys.argv[2] == "typed-left" else ink(172, 190)
@@ -1070,7 +1079,7 @@ PY
             # Verify the new word highlight is on screen before sending
             # the copy shortcut from a separate virtual input device.
             swaymsg -q seat seat0 cursor set 1 1
-            capture_change mixed-word mixed-selection
+            capture_change mixed-word mixed-selection inner-word
             expect_copy 'אבג'
             wtype -M ctrl -k a -m ctrl -s 250 'אבג ABC 12'
             capture_change mixed-rtl mixed-word typed-right
@@ -1176,7 +1185,7 @@ PY
         expect_copy 'Xcafé 86ZQ'
         region="252,230 226x30"
         wtype 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift
-        capture_change undo-before line undo-word
+        capture_change undo-before line inner-word
         wtype 'sea' -s 200 -M ctrl -k z -m ctrl
         expect_copy Bird
         wait_region undo-selection undo-before same

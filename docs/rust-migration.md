@@ -3057,7 +3057,9 @@ external change to all of them, a subsequent single-field save and
 the link to full Settings. The optional Settings stage in
 `check-native-calculator.sh` uses Sway's virtual pointer to test a
 conflicting edit during an actual drag. It keeps the button down
-until a language change reaches the window title. Release must show
+until a language change reaches the window title and the held
+percentage. On emulated AArch64 the title had already switched to
+Turkish while the value still used German spacing. Release must show
 the conflict and F5 must read 65%. The external restoration to 100%
 must appear without another F5. The same run verifies no write during
 a drag or after Escape, then a clamped save on release.
@@ -3278,7 +3280,11 @@ devices with the installed compositor.
   taking the reference. With `FINN_TEST_NOTO=1`, also wait for a caret
   and text at the expected paragraph edge before clicking. Earlier
   timed captures sometimes still showed selected CJK text in the Arabic
-  step and selected Arabic text in the Hebrew step.
+  step and selected Arabic text in the Hebrew step. On emulated AArch64,
+  the previous split selection in `ABC אבג XYZ` also survived long enough
+  to pass a stability check after double-clicking the Hebrew word.
+  Require one highlighted span with unselected text on both sides
+  before copying the word. Keep the separate logical clipboard check.
 
 - [x] Settings keeps up to 32 native page visits in each window. Back and
   Forward appear beside the window controls after the first page change.
