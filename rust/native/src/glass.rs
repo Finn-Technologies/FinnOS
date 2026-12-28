@@ -22,6 +22,34 @@ struct Geometry {
     contrast: bool,
 }
 
+impl Geometry {
+    // At 1× and 2× the standard glass has vertical sides between
+    // the two corner bands. Shorten those sides by whole pixels.
+    // Fractional transforms can change the antialiasing at the foot
+    // of a curve. Keep them and large or unusual shapes on the full path.
+    fn strip(self) -> Option<Self> {
+        if !matches!(self.scale, 1. | 2.)
+            || !matches!(self.radius, 0. | R_LG)
+            || self.width > 4096
+            || self.height > 4096
+        {
+            return None;
+        }
+        let width = self.width as f32 / self.scale;
+        if width <= 2. * self.radius {
+            return None;
+        }
+        if let Some(x) = self.detail {
+            if x != 0. && (x.fract() != 0. || !(self.radius..=width - self.radius).contains(&x)) {
+                return None;
+            }
+        }
+        // Leave three middle rows so capture can check the repetition.
+        let height = 2 * (self.radius * self.scale).ceil() as u32 + 5;
+        (self.height > height).then_some(Self { height, ..self })
+    }
+}
+
 // The middle normally consists of a single scanline repeated many
 // times. Keep the original corner pixels at both ends, including their
 // antialiasing. Never infer missing rows from the radius alone.
@@ -72,6 +100,23 @@ impl Glass {
 }
 
 impl Frame<'_> {
+    fn draw_strip(&mut self, geometry: Geometry) -> Option<Glass> {
+        let strip = geometry.strip()?;
+        let mut frame = self
+            .renderer
+            .frame(strip.width, strip.height, strip.scale, self.theme)?;
+        frame.window_radius = strip.radius;
+        frame.prepare_canvas(strip.canvas);
+        frame.window_glass(
+            strip.width as f32 / strip.scale,
+            strip.height as f32 / strip.scale,
+            strip.detail,
+        );
+        let mut glass = Glass::capture(strip, frame.pixels.data())?;
+        glass.geometry = geometry;
+        Some(glass)
+    }
+
     pub(super) fn prepare_canvas(&mut self, canvas: Canvas) {
         self.canvas_kind = Some(canvas);
         let width = self.pixels.width() as f32 / self.scale;
@@ -112,12 +157,15 @@ impl Frame<'_> {
         let full = width == geometry.width as f32 / self.scale
             && height == geometry.height as f32 / self.scale;
         if full {
-            if let Some(saved) = self
+            if self
                 .renderer
                 .glass
                 .as_ref()
-                .filter(|g| g.geometry == geometry)
+                .is_none_or(|g| g.geometry != geometry)
             {
+                self.renderer.glass = self.draw_strip(geometry);
+            }
+            if let Some(saved) = &self.renderer.glass {
                 saved.restore(self.pixels.data_mut());
                 return;
             }
@@ -137,6 +185,53 @@ impl Frame<'_> {
 mod tests {
     use super::*;
     use crate::{Renderer, Theme};
+
+    #[test]
+    fn shorten_only_standard_surfaces_with_whole_pixel_sides() {
+        let g = Geometry {
+            width: 800,
+            height: 540,
+            scale: 1.,
+            radius: R_LG,
+            detail: Some(250.),
+            canvas: Canvas::Rounded,
+            dark: false,
+            contrast: false,
+        };
+        let height = g.strip().unwrap().height;
+        assert_eq!(height, 2 * R_LG as u32 + 5);
+        assert_eq!(
+            Geometry { scale: 2., ..g }.strip().unwrap().height,
+            4 * R_LG as u32 + 5
+        );
+        assert_eq!(Geometry { radius: 0., ..g }.strip().unwrap().height, 5);
+        for full in [
+            Geometry { height, ..g },
+            Geometry { width: 4097, ..g },
+            Geometry { height: 4097, ..g },
+            Geometry {
+                width: 24,
+                detail: None,
+                ..g
+            },
+            Geometry { scale: 1.5, ..g },
+            Geometry { radius: 3., ..g },
+            Geometry {
+                detail: Some(0.5),
+                ..g
+            },
+            Geometry {
+                detail: Some(250.25),
+                ..g
+            },
+            Geometry {
+                detail: Some(795.),
+                ..g
+            },
+        ] {
+            assert!(full.strip().is_none());
+        }
+    }
 
     #[test]
     fn saved_surface_matches_both_glass_layers_after_reconfiguration() {
@@ -171,6 +266,20 @@ mod tests {
                 false,
             ),
             (172, 131, 2., R_LG, Canvas::Solid, Some(0.), false, false),
+            (221, 133, 2., R_LG, Canvas::Rounded, Some(52.), false, false),
+            (221, 133, 2., R_LG, Canvas::Rounded, None, true, false),
+            (221, 133, 2., R_LG, Canvas::Clear, Some(52.), false, false),
+            // A shortened fractional path changes the bottom corner here.
+            (
+                172,
+                350,
+                1.253,
+                R_LG,
+                Canvas::Rounded,
+                Some(0.),
+                false,
+                false,
+            ),
             (185, 127, 0.75, R_LG, Canvas::Rounded, None, false, false),
         ] {
             let theme = Theme {

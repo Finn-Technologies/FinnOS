@@ -3749,9 +3749,135 @@ Rust run had a slightly lower median but a higher 95th percentile and
 higher CPU time. Repeat on installed systems at feature parity before
 drawing conclusions about responsiveness or the whole desktop.
 
+#### First Settings frame
+
+On a full native window at 1× or 2×, the SDK can draw the rounded
+corners and divider on a shorter surface, then repeat the middle
+scanline. It uses the same canvas, path renderer and color tokens as
+the full draw. The temporary frame has room for the corner bands
+and three middle rows. All three have to agree byte for byte. This
+also works with square corners, a compact menu or a full-width detail.
+It retains the previous limit of one MiB per renderer.
+
+Keep the full draw for fractional scales. An initial experiment
+changed a few pixels on the lower curves at 1.253× and 1.5×. The
+SDK also takes the full path for fractional dividers, other radii,
+partially covered surfaces, very small windows and dimensions above
+4096 physical pixels. Offscreen clients retain their own backgrounds.
+
+In an x86_64 release experiment we varied the physical height from
+54 to 4096 at each of 1× and 2× on narrow surfaces. All 8,086 draws
+matched. A second sweep varied width over the same range, with
+different canvases, dividers, colors and corner styles. Both the
+initial draw and the cache hit matched the full frame in every case.
+These were separate sweeps of each dimension. On x86_64 and emulated
+ARM64 the guarded path matched the full draw in 864 comparisons per
+target, covering nine scales including the fractional failures.
+Sixteen isolated images with glass, rounded or square corners and
+fractional scaling also matched the previous reference on both targets.
+
+The x86_64 release test timed an uncached draw of the canvas,
+glass and sidebar divider on a preallocated 800×540 logical surface.
+After three warmups it rotated the order of three methods in 42 sets
+at each scale and canvas type. Every draw matched the original pixels.
+The table compares the original full draw and the new path, including
+the SDK's initial canvas draw. The third method deferred that initial
+draw and was only an experiment. These numbers exclude text, controls,
+process launch and presentation.
+
+| Surface | Scale | Full draw, median | Shortened draw, median |
+| --- | --- | ---: | ---: |
+| Rounded canvas | 1× | 14.46 ms | 1.10 ms |
+| Rounded canvas | 2× | 59.09 ms | 5.54 ms |
+| Clear canvas | 1× | 15.80 ms | 0.90 ms |
+| Clear canvas | 2× | 55.71 ms | 3.56 ms |
+
+For an end-to-end check, a Weston 14.0.2 observer read the Linux
+monotonic clock at the end of a Pixman repaint, before copying any
+pixels. We timed from just before process launch to the first repaint
+with the expected surface size under the center of the virtual display.
+The full-size RGBA buffer had to equal the reference. A control run
+using a different hover state as the reference failed as intended.
+
+The test opened Appearance in German with light colors and reduced
+motion at 800×540 logical pixels. Each round launched all three Rust
+releases on x86_64 with a new process, home and private headless
+compositor for each client. Three warmup rounds preceded 30 measured
+rounds per scale. Each of the six launch orders ran five times.
+The 95th percentile is the 29th sorted sample.
+
+| Scale | Rust release | Median to full size | 95th percentile |
+| --- | --- | ---: | ---: |
+| 1× | `8a55da3` | 63.3 ms | 113.9 ms |
+| 1× | `5a902ab` | 61.4 ms | 73.9 ms |
+| 1× | Shortened draw | 38.6 ms | 51.0 ms |
+| 2× | `8a55da3` | 254.2 ms | 372.2 ms |
+| 2× | `5a902ab` | 262.3 ms | 385.1 ms |
+| 2× | Shortened draw | 176.1 ms | 320.9 ms |
+
+The new version reached full size sooner than `5a902ab` in 29 of
+30 rounds at 1× and 25 at 2×. All 198 trials including warmups
+matched the references. Every measured 2× trial showed a smaller
+surface first. For example, with the new build the median time
+to any client surface was 116.3 ms at 2×. Keep these software
+repaint times separate from Sway window events, physical display
+latency and readiness to accept input.
+
+A separate x86_64 comparison repeated the pointer test below
+with `8a55da3` and the new build. Both builds produced the expected
+RGBA buffers on all 768 movements. The median client CPU cost per
+checked update fell from 35.9 to 14.8 ms at 1× and from 119.6 to
+35.8 ms at 2×. It fell in all eight pairs at each scale. This comparison
+includes the earlier background reuse change. It cannot isolate the
+effect of the first draw on later paints.
+
+A shorter comparison between `5a902ab` and the new release on
+emulated ARM64 matched 48 movements. It used only two pairs per
+scale. The median CPU cost fell at 1× and rose at 2×. Do not
+extrapolate the emulated times to hardware.
+
+In the Sway comparison, the two releases from the pointer test
+opened Appearance in English using default preferences. We ran two
+warmups and 30 measured launches per client at each scale, alternating
+order. The table gives medians except for the window event's 95th
+percentile. Process CPU and proportional set size (PSS) were sampled
+1.5 seconds after that event. Every measured screenshot matched the
+original release at its scale.
+
+| Scale | Release | Window event | 95th percentile | Process CPU | PSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | `8a55da3` | 42.5 ms | 67.1 ms | 70 ms | 8.91 MiB |
+| 1× | Shortened draw | 29.4 ms | 49.2 ms | 40 ms | 9.19 MiB |
+| 2× | `8a55da3` | 41.1 ms | 64.0 ms | 140 ms | 18.81 MiB |
+| 2× | Shortened draw | 27.1 ms | 46.1 ms | 60 ms | 19.53 MiB |
+
+The new window event arrived sooner in 27 of 30 pairs at 1× and
+28 at 2×. Memory use increased in every pair. Median PSS rose by
+282 KiB at 1× and 732 KiB at 2×. A window event alone does not
+establish when the full-size frame reached the display.
+
+Both architectures passed 163 SDK tests and 317 Settings tests.
+The frozen SDK passed all 163 tests. Both the default Settings build
+and the one using the previous SDK pin passed 129. The host suite
+passed 610 and skipped 32. All 123 images for accents, contrast,
+translations, sound and interfaces matched the earlier release on
+each target and matched across targets. Avatar samples, interface
+requests and 14 audio actions matched. The number of passive audio
+reads varied. Eight RGBA images of compact navigation and appearance
+changes also matched the previous release on each target.
+
+The packaged x86_64 release passed the Qt 6.8.2 check at all ten
+live scales from 75% to 300% with Settings and Calculator. On emulated
+ARM64 the first run timed out under build and test load before the
+first Settings submission and Calculator callback. With the builds
+finished, the same clients passed all ten scales within the unchanged
+timeout. A fresh client received a callback after six paired disconnects
+on x86_64 and four on emulated ARM64. This leaves installed compositor
+behavior and GPU presentation open.
+
 #### Renderer and earlier window checks
 
-- [x] Integrated Settings reuses the last plain window background.
+- [x] At `5a902ab`, integrated Settings reuses the last plain window background.
   The SDK keeps the corner rows and one interior row only when every
   interior row matches byte for byte. It allows at most 1 MiB of saved
   pixels per renderer. At 800×540 with rounded corners this took
