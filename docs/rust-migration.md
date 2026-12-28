@@ -4366,6 +4366,42 @@ presentation latency and sustained frame rate still need measurement.
   serializers checked 26 saved settings files from the mixed gallery,
   compact windows and WebP reviews. The packaged x86_64 review passed
   the mixed gallery test.
+
+- [x] Settings waits for input or output on the helper pipes when neither
+  can make progress. It used to sleep for 10 ms, sometimes repeatedly
+  during a single transfer. Once the output closes, finish sending any
+  pending input and check the exit status. A helper can close its output
+  and still fail. The original deadline and byte limits apply throughout
+  the exchange.
+
+  Run the Settings tests filtered to `probe::` with and without
+  `sdk-preferences`. The integrated tests cover a helper that fills
+  stdout before reading, one that reads everything before answering,
+  and one that closes stdout first. Both builds check failed commands,
+  excess output, invalid data and timeouts.
+
+  In four alternating pairs of optimized builds on Linux, a 1 MiB
+  read from `head` took a median 82.8 ms before and 3.9 ms after on
+  x86_64. A 1 MiB round trip through `cat` went from 49.7 to 5.8 ms.
+  With the Settings code under AArch64 user emulation and the same
+  host utilities, these medians went from 40.7 to 10.9 ms and 31.6 to
+  13.9 ms. These samples include starting the child. Each revision ran
+  32 times on x86_64 and 16 times on emulated AArch64.
+
+  Resizing the three bundled WebP images with each architecture's
+  dwebp 1.5.0 produced identical PNG bytes before and after on that CPU.
+  The x86_64 medians fell by 8–15%. The emulated AArch64 medians were
+  up to 2% slower. These results do not explain the gallery timeouts
+  under heavy load or predict installed performance.
+
+  On the private Wayland output, 24 x86_64 scenarios covered device
+  changes, network edits and photos. The packaged client matched the
+  development build across 58 frames and eight saved files for wired
+  networking, the wallpaper editor and photo formats. On both x86_64
+  and emulated AArch64 the 23 editor frames and five saved files matched
+  the previous build on the same architecture. This uses fixture devices
+  and temporary homes.
+
 - [x] For Windows bitmaps run
   `python3 tests/check-native-wayland.py BIN_DIR build/bitmaps --bitmap-formats`
   with Pillow. Repeat in a fresh directory with `--dark --scale 2`.

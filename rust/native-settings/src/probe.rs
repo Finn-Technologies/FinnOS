@@ -1,6 +1,9 @@
 //! Run short device helpers off the UI thread. Drain output while the
 //! helper is running so a full pipe cannot stall a large device list.
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::{
+    event::{poll, PollFd, PollFlags, Timespec},
+    fs::{fcntl_getfl, fcntl_setfl, OFlags},
+};
 use std::{
     io::{self, Read, Write},
     process::{Child, Command, Stdio},
@@ -91,6 +94,7 @@ fn collect(child: &mut Child, deadline: Instant, mut input: &[u8]) -> io::Result
     }
     let mut data = Vec::new();
     let mut chunk = [0; 8192];
+    let mut exit_delay = Duration::from_micros(250);
     while Instant::now() < deadline {
         let before = input.len();
         if let Some(w) = &mut writer {
@@ -113,7 +117,7 @@ fn collect(child: &mut Child, deadline: Instant, mut input: &[u8]) -> io::Result
                 writer = None;
             }
         }
-        match pipe.read(&mut chunk) {
+        let output = match pipe.read(&mut chunk) {
             Ok(0) => {
                 if let Some(status) = child.try_wait()? {
                     // Some posix_spawn implementations report an exec
@@ -126,6 +130,9 @@ fn collect(child: &mut Child, deadline: Instant, mut input: &[u8]) -> io::Result
                     }
                     return Ok(data);
                 }
+                // An open stdin may still need to drain. Never wait on
+                // stdout again after EOF, as it stays readable.
+                None
             }
             Ok(n) => {
                 if data.len() + n > OUTPUT_LIMIT {
@@ -135,11 +142,36 @@ fn collect(child: &mut Child, deadline: Instant, mut input: &[u8]) -> io::Result
                 continue;
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                Some(PollFd::new(&pipe, PollFlags::IN))
+            }
             Err(e) => return Err(e),
+        };
+        if before != input.len() {
+            continue;
         }
-        if before == input.len() {
-            std::thread::sleep(Duration::from_millis(10));
+
+        // A decoder can wait for the rest of its input before writing
+        // its first bytes. Wake on either pipe and keep the same deadline
+        // even when a signal interrupts the wait.
+        let send = writer.as_ref().map(|w| PollFd::new(w, PollFlags::OUT));
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = Timespec::try_from(left).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let ready = match (output, send) {
+            (Some(r), Some(w)) => poll(&mut [r, w], Some(&timeout)),
+            (Some(fd), None) | (None, Some(fd)) => poll(&mut [fd], Some(&timeout)),
+            (None, None) => {
+                // The exit status often follows EOF by a fraction of a
+                // millisecond. Back off if the helper keeps running.
+                std::thread::sleep(left.min(exit_delay));
+                exit_delay = (exit_delay * 4).min(Duration::from_millis(10));
+                continue;
+            }
+        };
+        match ready {
+            Ok(0) => break,
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(e.into()),
         }
     }
     Err(io::ErrorKind::TimedOut.into())
@@ -184,6 +216,47 @@ mod tests {
         );
         assert_eq!(long.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
+    #[test]
+    fn a_closed_output_pipe_does_not_stand_in_for_the_exit_status() {
+        let result = bytes(
+            Command::new("sh").args(["-c", "printf answer; exec 1>&-; sleep .05; exit 9"]),
+            Duration::from_secs(3),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
+        let stalled = bytes(
+            Command::new("sh").args(["-c", "exec 1>&-; exec sleep 5"]),
+            Duration::from_millis(100),
+        );
+        assert_eq!(stalled.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn a_helper_can_fill_its_output_before_consuming_the_input() {
+        let input = vec![0x43; OUTPUT_LIMIT / 2];
+        let result = bytes_with_data(
+            Command::new("sh").args(["-c", "head -c 524288 /dev/zero; cat"]),
+            &input,
+            Duration::from_secs(6),
+        )
+        .unwrap();
+        assert_eq!(result.len(), OUTPUT_LIMIT);
+        assert!(result[..input.len()].iter().all(|&byte| byte == 0));
+        assert_eq!(&result[input.len()..], input.as_slice());
+        // No output until the helper has read the entire pipe.
+        let count =
+            bytes_with_data(Command::new("wc").arg("-c"), &input, Duration::from_secs(6)).unwrap();
+        assert_eq!(std::str::from_utf8(&count).unwrap().trim(), "524288");
+        // stdout may close before the reader starts consuming data.
+        let silent = bytes_with_data(
+            Command::new("sh").args(["-c", "exec 1>&-; sleep .05; exec cat >/dev/null"]),
+            &input,
+            Duration::from_secs(6),
+        )
+        .unwrap();
+        assert!(silent.is_empty());
+    }
+
     #[test]
     fn drains_large_output_and_rejects_timeouts_overflow_and_invalid_data() {
         let output = run("head", &["-c", "131072", "/dev/zero"], "head unavailable").unwrap();
