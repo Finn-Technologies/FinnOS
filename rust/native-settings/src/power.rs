@@ -1,7 +1,12 @@
 //! A missing battery is not evidence of an AC connection.
-use crate::details::{Cell, Overview, Reader, Row, Source, Stat, Summary};
+use crate::details::{Cell, List, Overview, Reader, Row, Source, Stat, Summary};
 use finn_system::telemetry::{self, BatteryInfo};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
 
 pub const SOURCE: Source = Source {
     read: Reader::Summary(|| overview(Path::new("/sys/class/power_supply"))),
@@ -10,6 +15,55 @@ pub const SOURCE: Source = Source {
     empty: "",
     more: "Open full power settings",
 };
+
+// Match FinnDesktopServices while the page is open. A background read
+// leaves the last complete view interactive, including manual Refresh.
+const INTERVAL: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+pub struct Updates {
+    due: Option<Instant>,
+    pending: Option<Receiver<Overview>>,
+}
+
+impl Updates {
+    #[cfg(feature = "sdk-preferences")]
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn poll(&mut self, active: Option<&mut List>, now: Instant) -> bool {
+        let Some(list) = active else {
+            *self = Self::default();
+            return false;
+        };
+        let Some(read) = list.summary_reader() else {
+            self.pending = None;
+            self.due = Some(now + INTERVAL);
+            return false;
+        };
+        let Some(rx) = &self.pending else {
+            if now >= *self.due.get_or_insert(now + INTERVAL) {
+                self.due = Some(now + INTERVAL);
+                let (tx, rx) = mpsc::channel();
+                self.pending = Some(rx);
+                // A failed spawn also drops the sender. Treat it like
+                // any other interrupted reading and retry next time.
+                let _ = std::thread::Builder::new().spawn(move || {
+                    let _ = tx.send(read());
+                });
+            }
+            return false;
+        };
+        let overview = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => (None, Err("Could not finish reading this list")),
+            Ok(overview) => overview,
+        };
+        self.pending = None;
+        list.replace_overview(overview)
+    }
+}
 
 fn field(dir: &Path, key: &str) -> Option<String> {
     fs::read_to_string(dir.join(key))
@@ -333,6 +387,69 @@ mod tests {
 
     fn panel_root() -> std::path::PathBuf {
         std::env::temp_dir().join(format!("settings-power-panel-{}", std::process::id()))
+    }
+
+    #[test]
+    fn visible_samples_skip_unchanged_readings_and_yield_to_manual_refresh() {
+        let mut list = List::new(Source {
+            read: Reader::Summary(|| (None, Ok(Vec::new()))),
+            ..SOURCE
+        });
+        let mut updates = Updates::default();
+        let start = Instant::now();
+        list.refresh();
+        assert!(!updates.poll(Some(&mut list), start));
+        let deadline = start + Duration::from_secs(5);
+        while !list.poll() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(!updates.poll(Some(&mut list), start + INTERVAL / 2));
+        assert!(updates.pending.is_none());
+        let due = start + INTERVAL;
+        assert!(!updates.poll(Some(&mut list), due));
+        assert!(updates.pending.is_some());
+        while updates.pending.is_some() {
+            assert!(Instant::now() < deadline);
+            assert!(!updates.poll(Some(&mut list), due));
+            std::thread::yield_now();
+        }
+        // Simulate a slow sample, loss of the worker, then recovery.
+        let (tx, rx) = mpsc::channel();
+        updates.pending = Some(rx);
+        assert!(!updates.poll(Some(&mut list), due));
+        drop(tx);
+        assert!(updates.poll(Some(&mut list), due));
+        let (tx, rx) = mpsc::channel();
+        updates.pending = Some(rx);
+        tx.send((None, Ok(Vec::new()))).unwrap();
+        assert!(updates.poll(Some(&mut list), due));
+
+        let (tx, rx) = mpsc::channel();
+        updates.pending = Some(rx);
+        tx.send((None, Err("Old reading"))).unwrap();
+        list.key(NamedKey::F5);
+        assert!(!updates.poll(Some(&mut list), due));
+        assert!(updates.pending.is_none());
+        assert!(list.summary_reader().is_none());
+        while !list.poll() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(!list.replace_overview((None, Ok(Vec::new()))));
+    }
+
+    #[test]
+    fn closing_power_discards_an_unfinished_reading() {
+        let mut app = crate::Settings::new();
+        let (tx, rx) = mpsc::channel();
+        app.power_updates.pending = Some(rx);
+        app.power_updates.due = Some(Instant::now());
+        app.page = crate::POWER;
+        app.menu = true;
+        app.poll();
+        assert!(app.power_updates.due.is_none());
+        assert!(tx.send((None, Err("Old reading"))).is_err());
     }
 
     #[test]

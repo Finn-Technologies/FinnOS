@@ -32,6 +32,7 @@ const END_SCAN: usize = SCAN + SLOTS;
 const BLUETOOTH_SCAN: usize = END_SCAN;
 pub type Snapshot = Result<Vec<Row>, &'static str>;
 
+#[derive(Debug, PartialEq)]
 pub struct Stat {
     pub label: &'static str,
     pub value: Cell,
@@ -408,6 +409,47 @@ impl List {
 
     pub fn refresh(&mut self) {
         self.start(None);
+    }
+
+    // An explicit refresh owns the next result. Never let a background
+    // sample replace the loading state or a newer foreground reading.
+    pub fn summary_reader(&self) -> Option<fn() -> Overview> {
+        match self.source.read {
+            Reader::Summary(read) if self.pending.is_none() && self.data.is_some() => Some(read),
+            _ => None,
+        }
+    }
+
+    pub fn replace_overview(&mut self, (summary, rows): Overview) -> bool {
+        if self.summary_reader().is_none()
+            || (self.summary == summary && self.data.as_ref() == Some(&rows))
+        {
+            return false;
+        }
+        let count = rows.as_ref().map_or(0, Vec::len);
+        let previous = self
+            .data
+            .as_ref()
+            .and_then(|v| v.as_ref().ok())
+            .map_or(0, Vec::len);
+        let size = self.page_size();
+        self.summary = summary;
+        self.data = Some(rows);
+        // Keep partial scroll positions, even on the way back from a
+        // short final page. Only retreat if the available space changed.
+        if count < previous || self.page_size() != size {
+            let size = self.page_size();
+            self.offset = self.offset.min(count.saturating_sub(1) / size * size);
+            if self.offset + size >= count {
+                self.shift = 0.;
+            }
+        }
+        self.painted_position = None;
+        #[cfg(feature = "sdk-preferences")]
+        {
+            self.scroll_bounds = None;
+        }
+        true
     }
 
     #[cfg(feature = "sdk-preferences")]
@@ -1202,6 +1244,44 @@ mod tests {
             },
             Language::English,
         )
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn changing_power_readings_keep_the_view_until_the_page_disappears() {
+        let mut list = sample_list(crate::power::SOURCE);
+        list.set_summary(Some(cards()));
+        for _ in 0..3 {
+            list.key(NamedKey::PageDown);
+        }
+        assert_eq!(list.offset, 6);
+        let readings = |count: usize, alert| {
+            let mut summary = cards();
+            summary[0].alert = alert;
+            let mut rows = sample_list(crate::power::SOURCE).data.unwrap().unwrap();
+            rows.truncate(count);
+            (Some(summary), Ok(rows))
+        };
+        list.painted_position = Some((6, 0.));
+        assert!(!list.replace_overview(readings(7, false)));
+        assert_eq!(list.painted_position, Some((6, 0.)));
+        assert!(list.replace_overview(readings(7, true)));
+        assert_eq!(list.painted_position, None);
+        assert_eq!(list.offset, 6);
+
+        // Return partway from the short last page with a touchpad.
+        list.scroll_bounds = Some(Area(0., 0., 200., 120.));
+        assert!(list.scroll_by((50., 50.), -24.));
+        assert_eq!((list.offset, list.shift), (5, 36.));
+        assert!(list.replace_overview(readings(7, false)));
+        assert_eq!((list.offset, list.shift), (5, 36.));
+        assert!(!list.scroll_by((50., 50.), -24.));
+        assert!(list.replace_overview(readings(5, false)));
+        assert_eq!((list.offset, list.shift), (4, 0.));
+        assert!(list.replace_overview(readings(1, false)));
+        assert_eq!((list.offset, list.shift), (0, 0.));
+        assert!(list.replace_overview(readings(0, false)));
+        assert!(!list.has_next());
     }
 
     #[cfg(feature = "sdk-preferences")]

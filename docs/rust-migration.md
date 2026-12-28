@@ -2227,10 +2227,19 @@ never imply a connection. The Linux review host has no supply data.
 The Qt 6.8.2 reference showed AC power there. The native page reports
 an unknown source and missing battery information.
 
-Use Page Up and Page Down for two readings at a time. Refresh with F5
-or the button to reload both cards and return to the first pair. List
-pages restore focus to Refresh after a slow read unless another control
-has taken focus. The button cannot be activated while the read is pending.
+While Power is active, Settings samples the supplies in the background
+at three-second intervals, using the same cadence as the Qt desktop
+service. A change updates both cards, the device rows and the integrated
+sidebar icon together. Unchanged readings need no redraw. Paging and
+partial scroll positions survive a level change. If a battery or
+adapter disappears, the view moves back only as far as needed.
+Opening compact navigation or pressing Ctrl+F pauses sampling until
+the page is active again.
+
+Use Page Up and Page Down for two readings at a time. F5 or Refresh
+discards an older sample and returns to the first pair. The button
+stays available during background reads. A manual refresh disables it
+until the read finishes and restores focus unless it moved elsewhere.
 The broker test checks both cards, refresh, history and direct navigation.
 To review fixture captures, set `FINN_TEST_POWER_CAPTURES` to a new
 directory and run
@@ -2241,6 +2250,28 @@ German 1× and Turkish 2× frames. On Sway with no supplies, ten German
 light and Turkish dark captures also matched, including Refresh focus
 after a click, F5 and a change from 360×480 to 800×500. Verify charging,
 unplugging, real adapter names, battery swaps and suspend on hardware.
+
+For the live test, two disposable builds read a temporary supply tree.
+On Sway the previous builds kept showing a low, discharging pack until
+F5. The new builds showed charging on page two, moved back after removal
+of both batteries and detected the adapter going offline. Each automatic
+update matched the subsequent manual refresh on the same page. All 18
+German light and Turkish dark frame pairs matched across x86_64 and
+emulated ARM64 at 800×500 and 360×480 respectively. In a separate
+360×480 run, Refresh kept focus across a change. A file watch saw
+reads about three seconds apart and none during 7.4 seconds in compact
+navigation. The Wayland traces showed no new buffer attachments during
+any unchanged interval.
+
+In a longer run, a watch for completed read-only opens counted 24
+samples per client. Twelve level changes produced twelve attachments
+alternating between two buffers on each architecture. After the first
+change both clients held 17 descriptors. The first implementation
+created a thread for every sample. Its RSS settled at 9,180 KiB on
+x86_64, while the emulated ARM64 process grew from 38,624 to 39,648 KiB.
+In a separate Rust program without Wayland, 200 thread creations raised
+the emulated process from 14,256 to 22,336 KiB. Reusing one worker kept
+it near 13,704 KiB. Check memory separately on real ARM64.
 
 ### Language & Keyboard
 

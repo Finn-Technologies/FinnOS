@@ -261,6 +261,7 @@ struct Settings {
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
+    power_updates: power::Updates,
     #[cfg(feature = "sdk-preferences")]
     assistant: assistant::Page,
     #[cfg(feature = "sdk-preferences")]
@@ -304,6 +305,7 @@ impl Settings {
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
+            power_updates: power::Updates::default(),
             #[cfg(feature = "sdk-preferences")]
             assistant: assistant::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -676,6 +678,7 @@ impl Client for Settings {
                 .as_ref()
                 .is_some_and(wallpaper::Editor::pending)
             || self.audio.pending()
+            || self.power_updates.pending()
             || self.lists.iter().flatten().any(details::List::pending)
     }
 
@@ -1403,6 +1406,12 @@ impl Client for Settings {
     }
     fn poll(&mut self) -> bool {
         let mut device_changed = self.audio.poll(self.page == SOUND && !self.menu);
+        // Check before List::poll consumes a manual refresh, even if its
+        // worker has already finished.
+        let active = self.lists[POWER]
+            .as_mut()
+            .filter(|_| self.page == POWER && !self.menu);
+        device_changed |= self.power_updates.poll(active, std::time::Instant::now());
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.refresh_language();
