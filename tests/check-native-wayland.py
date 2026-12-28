@@ -1601,7 +1601,9 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
 
 
 def sound_mute_caption(image):
-    return image.crop((782, 462, 884, 484)).convert("L")
+    # The speaker changes with gain even while the output is unmuted.
+    # Compare the localized action to the right of every speaker state.
+    return image.crop((818, 462, 878, 484)).convert("L")
 
 
 def sound_buttons_ready(image, target, unmuted):
@@ -1824,7 +1826,7 @@ if mode == "denied" and args[0].startswith("set-"):
         print("Verified external volume, mute, output removal and recovery without input")
         choose("outputs")
         steps = [("headphones", 725, 332), ("limit", 700, 473),
-                 ("mute", 832, 473), ("lower", 570, 473)]
+                 ("mute", 800, 473), ("lower", 570, 473)]
         for (name, x, y), command in zip(steps, expected):
             before = count()
             desktop.act(click(x, y), away)

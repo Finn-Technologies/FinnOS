@@ -42,6 +42,8 @@ pub enum Cell {
     #[cfg(feature = "sdk-preferences")]
     Interface(Box<crate::network::Interface>),
     #[cfg(feature = "sdk-preferences")]
+    InterfaceState(&'static str),
+    #[cfg(feature = "sdk-preferences")]
     Link(Box<crate::network::Link>),
     #[cfg(feature = "sdk-preferences")]
     Tunnel(Box<crate::network::Tunnel>),
@@ -88,6 +90,8 @@ impl Cell {
             #[cfg(feature = "sdk-preferences")]
             Self::Icon { label, .. } => label.render(lang),
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
+            #[cfg(feature = "sdk-preferences")]
+            Self::InterfaceState(key) => Cow::Borrowed(lang.text(key)),
             Self::CurrentUser => Cow::Borrowed(lang.text("You")),
             Self::Account(account) => Cow::Owned(account.summary(lang)),
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),

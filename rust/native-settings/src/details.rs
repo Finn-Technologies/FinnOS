@@ -126,6 +126,48 @@ fn icon_text_area(f: &mut Frame, row: &Visible, area: Area, icon: &str, ink: Pai
     Area(x + 30., y, available, h)
 }
 
+#[cfg(feature = "sdk-preferences")]
+fn paint_adapter_state(
+    f: &mut Frame,
+    row: &Visible,
+    Area(x, y, w, h): Area,
+    connected: bool,
+) -> bool {
+    let text = f.measure(&row.state, LABEL_SM).ceil();
+    let badge = text + 18.;
+    let title_width = w - badge - 30.;
+    // Preserve the original text layout for long translations. A MAC
+    // address can use the full second line below a raised badge.
+    if row.state.is_empty() || f.measure(&row.title, BODY) > title_width || badge > w * 0.45 {
+        return false;
+    }
+    let compact = f.measure(&row.detail, LABEL) > title_width;
+    let center = y + if compact { 15. } else { h * 0.5 };
+    let left = x + w - 10. - badge;
+    // High contrast uses the opaque SDK input surface and its outline.
+    let (fill, border, ink) = if connected && !f.theme.high_contrast {
+        (
+            SUCCESS.scale_alpha(if f.theme.dark { 0.20 } else { 0.11 }),
+            None,
+            SUCCESS,
+        )
+    } else {
+        (SURFACE_INPUT, Some(HAIR_SOFT), DIM)
+    };
+    f.rect(Area(left, center - 11., badge, 22.), R_PILL, fill, border);
+    f.label(&row.state, left + 9., center, LABEL_SM, text, ink);
+    f.label(&row.title, x + 10., y + 15., BODY, title_width, WINDOW_INK);
+    f.label(
+        &row.detail,
+        x + 10.,
+        y + 38.,
+        LABEL,
+        if compact { w - 20. } else { title_width },
+        WINDOW_HINT,
+    );
+    true
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Row<T = Cell> {
     pub title: T,
@@ -983,6 +1025,12 @@ impl List {
                                 ),
                                 _ => area,
                             };
+                            #[cfg(feature = "sdk-preferences")]
+                            if let Cell::InterfaceState(key) = row.state {
+                                if paint_adapter_state(f, text, area, key == "connected") {
+                                    return;
+                                }
+                            }
                             draw_text(f, text, area);
                         };
                         #[cfg(feature = "sdk-preferences")]
@@ -1238,6 +1286,52 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn adapter_state_uses_the_reported_connection_and_fits_the_row() {
+        let mut r = Renderer::new().unwrap();
+        let row = Visible {
+            title: "wifi1".into(),
+            detail: "02:00:00:00:00:01".into(),
+            state: "Bağlı".into(),
+        };
+        let area = Area(6., 4., 244., ROW_HEIGHT);
+        for (scale, dark, high_contrast) in [
+            (1., false, false),
+            (1.25, true, false),
+            (2., true, true),
+            (1., false, true),
+        ] {
+            let theme = Theme {
+                dark,
+                high_contrast,
+                ..Theme::default()
+            };
+            let mut draw = |connected| {
+                let mut f = r.frame(540, 136, scale, theme).unwrap();
+                let narrow = Area(6., 4., 52., ROW_HEIGHT);
+                assert!(!paint_adapter_state(&mut f, &row, narrow, connected));
+                let long = Visible {
+                    title: "W".repeat(36).into(),
+                    detail: row.detail.clone(),
+                    state: row.state.clone(),
+                };
+                assert!(!paint_adapter_state(&mut f, &long, area, connected));
+                let long = Visible {
+                    state: "W".repeat(32).into(),
+                    title: row.title.clone(),
+                    detail: row.detail.clone(),
+                };
+                assert!(!paint_adapter_state(&mut f, &long, area, connected));
+                assert!(f.pixels.pixels().iter().all(|p| p.alpha() == 0));
+                assert!(paint_adapter_state(&mut f, &row, area, connected));
+                assert!(f.pixels.pixels().iter().any(|p| p.alpha() != 0));
+                f.pixels
+            };
+            assert_eq!(draw(true) == draw(false), high_contrast);
+        }
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

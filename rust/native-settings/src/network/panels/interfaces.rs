@@ -156,7 +156,7 @@ impl Interface {
     fn row(self) -> Row {
         Row {
             title: Cell::Literal(self.name.clone()).with_icon("wifi", false),
-            state: self.status().into(),
+            state: Cell::InterfaceState(self.status()),
             detail: if self.editable() {
                 Cell::Interface(Box::new(self))
             } else if self.mac.is_empty() {
@@ -323,6 +323,8 @@ mod tests {
         let mut adapter = wifi();
         adapter.name = "Display".into();
         let row = adapter.clone().row();
+        assert!(matches!(row.state, Cell::InterfaceState("disconnected")));
+        assert_eq!(row.visible(Language::German).state, "Getrennt");
         assert_eq!(row.visible(Language::German).title, "Display");
         assert!(matches!(
             row.title,
@@ -334,7 +336,17 @@ mod tests {
         ));
         assert!(matches!(row.detail, Cell::Interface(_)));
         adapter.mac.clear();
+        adapter.name = "connected".into();
+        adapter.state = 70;
+        let connecting = adapter.clone().row();
+        assert!(matches!(
+            connecting.state,
+            Cell::InterfaceState("Connecting…")
+        ));
+        adapter.state = 100;
         let row = adapter.row();
+        assert!(matches!(row.state, Cell::InterfaceState("connected")));
+        assert_eq!(row.visible(Language::Turkish).state, "Bağlı");
         assert!(matches!(row.title, Cell::Icon { name: "wifi", .. }));
         assert!(!matches!(row.detail, Cell::Interface(_)));
         assert_eq!(row.english().detail, "Wi-Fi adapter");

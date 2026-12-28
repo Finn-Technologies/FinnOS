@@ -424,6 +424,42 @@ impl Sound {
             false,
         );
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn mute_button(&self, f: &mut Frame, i: &mut Input, area: Area, caption: &str) {
+        let Area(x, y, w, h) = area;
+        let width = f.measure(caption, BODY);
+        let icon_width = 16.;
+        let extra = icon_width + 6.;
+        // Retain the localized action and its size even when the speaker
+        // would crowd it. The symbol shows the current output state.
+        let Some(name) = self.icon().filter(|_| width + extra + 8. <= w) else {
+            i.button(f, area, MUTE, caption, false);
+            return;
+        };
+        let ink = i.button_surface(f, area, MUTE, false, true);
+        // Zero gain uses the same artwork as mute, but only an explicit
+        // mute should use the warning color.
+        let tint = if matches!(self.output, Some(Ok((_, true)))) {
+            DANGER
+        } else {
+            ink
+        };
+        let left = x + (w - width) * 0.5;
+        let center = y + h * 0.5;
+        let offset = if f.status_icon(
+            name,
+            left - extra * 0.5,
+            center - icon_width * 0.5,
+            icon_width,
+            tint,
+        ) {
+            extra * 0.5
+        } else {
+            0.
+        };
+        f.label(caption, left + offset, center, BODY, width, ink);
+    }
+
     fn output_card(
         &mut self,
         f: &mut Frame,
@@ -586,6 +622,11 @@ impl Sound {
             let a = Area(x + 12. + n as f32 * (cell + 6.), 289., cell, 36.);
             let label = labels.text(label);
             if !broker_busy && self.enabled(id) {
+                #[cfg(feature = "sdk-preferences")]
+                if id == MUTE {
+                    self.mute_button(f, i, a, label);
+                    continue;
+                }
                 i.button(f, a, id, label, false)
             } else {
                 f.rect(a, R_SM, WINDOW_DIVIDER, None);
@@ -629,6 +670,102 @@ mod tests {
             volume: Ok((level, muted)),
             sinks: vec![device(name)],
             message: None,
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn speaker_keeps_one_mute_target_and_the_localized_caption() {
+        let captures = std::env::var_os("FINN_TEST_VOLUME_CAPTURES").map(std::path::PathBuf::from);
+        let mut renderer = Renderer::new().unwrap();
+        let mut sound = Sound::default();
+        for (scale, dark) in [(1., false), (1.25, true), (2., true)] {
+            let theme = Theme {
+                dark,
+                ..Theme::default()
+            };
+            for (step, (gain, muted)) in [
+                (0., false),
+                (22., false),
+                (50., false),
+                (93., false),
+                (50., true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                sound.output = Some(Ok((gain, muted)));
+                let caption = if muted { "Unmute" } else { "Mute" };
+                for (width, lang) in [
+                    (126., Language::English),
+                    (68., Language::German),
+                    (68., Language::Turkish),
+                ] {
+                    let label = lang.text(caption);
+                    let a = Area(6., 6., width, 36.);
+                    let mut i = Input::default();
+                    let mut f = renderer.frame(288, 96, scale, theme).unwrap();
+                    sound.mute_button(&mut f, &mut i, a, label);
+                    for x in [7., 26., width, width + 5.] {
+                        assert_eq!(i.hit(x, 24.), Action::Control(MUTE));
+                    }
+                    assert_eq!(i.hit(width + 7., 24.), Action::None);
+                    if width > 100. {
+                        if let Some(path) = &captures {
+                            f.pixels
+                                .save_png(path.join(format!("{step}-{scale}.png")))
+                                .unwrap();
+                        }
+                    }
+                    let pixels = f.pixels;
+                    let mut f = renderer.frame(288, 96, scale, theme).unwrap();
+                    Input::default().button(&mut f, a, MUTE, label, false);
+                    let plain = f.pixels;
+                    let mut f = renderer.frame(64, 64, scale, theme).unwrap();
+                    let available = f.status_icon(sound.icon().unwrap(), 0., 0., 16., WINDOW_INK);
+                    if width > 100. && available {
+                        assert!(pixels != plain);
+                        let warning = pixels
+                            .pixels()
+                            .iter()
+                            .any(|p| p.red().saturating_sub(p.green()) > 110);
+                        assert_eq!(warning, muted);
+                    } else if !available || f.measure(label, BODY) + 30. > width {
+                        assert!(pixels == plain);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn disabled_output_never_exposes_a_speaker_target() {
+        let mut renderer = Renderer::new().unwrap();
+        for mode in 0..4 {
+            let mut sound = Sound::default();
+            if mode != 0 {
+                sound.output = Some(Ok((22., false)));
+            }
+            if mode == 1 {
+                sound.pending = Some(mpsc::channel().1);
+            }
+            if mode == 2 {
+                assert!(sound.stage(sample("Display", 22., true)));
+            }
+            let mut i = Input::default();
+            let mut f = renderer.frame(600, 480, 1., Theme::default()).unwrap();
+            sound.paint(
+                &mut f,
+                &mut i,
+                (0., 600.),
+                mode == 3,
+                false,
+                Language::English,
+            );
+            for x in [306., 344., 410.] {
+                assert_eq!(i.hit(x, 307.), Action::None);
+            }
         }
     }
 

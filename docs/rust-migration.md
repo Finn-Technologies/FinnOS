@@ -1790,6 +1790,20 @@ previous client, 169 frames stayed identical. Changes in the other
 The x86_64 package reproduced the 38 English adapter frames. The
 tests used private fixtures and did not change a physical link.
 
+The Wi-Fi management list uses the Qt badge height of 22 px. Only a
+managed device reporting a connected state gets the success color.
+High contrast keeps an outlined surface and readable text for every
+state. On narrow rows the badge can sit above a long address. It
+falls back to the previous plain label if the name or translation
+would be crowded. The switch still controls management, so it can be
+on when a device is disconnected. A connecting device has no switch.
+
+The English 1× and Turkish dark 2× adapter reviews matched across
+x86_64 and emulated ARM64. Each ran 38 captures and 105 recorded
+commands. Compared with the previous client, 20 frames in each
+language changed only in the status area. Moving the first device
+off the page left the next connecting row read-only.
+
 To check scrolling on the private seat, run the Calculator seat test
 with integrated Settings as its third argument. It supplies nine saved
 Wi-Fi profiles. A single finger step must move the list by 24 pixels
@@ -3137,6 +3151,34 @@ host Sway. Verify speed, scrolling direction and tapping on actual
 devices with the installed compositor.
 
 ### Sound
+
+The integrated Mute button shows the speaker for the last confirmed
+output. At zero gain it still offers Mute. Only an explicit mute shows
+the warning color and offers Unmute. The caption stays centered alone
+when space or artwork is missing. During a read or output change the
+disabled control has no target. The existing step buttons and keyboard
+order are unchanged.
+
+The Qt 6.8.2 reference used the output row with six sample readings.
+On x86_64 and emulated ARM64 its four layouts differed only by one
+channel level on the disabled glyph. The 15 native control images at
+1×, 1.25× and 2× matched across targets. Set
+`FINN_TEST_VOLUME_CAPTURES` to an empty directory and run the
+`speaker_keeps_one_mute_target_and_the_localized_caption` test with
+`sdk-preferences` enabled to collect them.
+
+The private Wayland fixture selects Mute beside the caption. It checks
+the text separately so a gain change cannot pass as a mute change.
+Replaying the 212 older output frames still rejected only the stale
+95% reading. The standalone client against the earlier SDK passed
+the German dark check with the original text control.
+
+The English 1× and Turkish dark 2× reviews each matched on 30 frames
+and 14 audio actions across x86_64 and emulated ARM64. Passive reads
+varied. On x86_64, the previous English, Turkish and German runs
+differed only within the Mute button. The release package matched
+the 68 English Sound and adapter frames. These checks exercised
+private devices and did not test playback.
 
 - [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five system sound rows in frame 71:54 are unavailable until an interface sound service and sound set ship. No preference writes are made by these rows.
 - [x] When WirePlumber reports other audio sinks, Change opens the output
