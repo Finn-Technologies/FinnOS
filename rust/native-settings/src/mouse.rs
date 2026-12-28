@@ -31,16 +31,9 @@ const SWITCHES: [(usize, f32, &str, &str); 2] = [
     ),
 ];
 
-// Keep both titles the same size even when only one description wraps.
 fn switch_sizes(f: &Frame, labels: crate::i18n::Language, width: f32) -> (f32, f32) {
-    if SWITCHES
-        .iter()
-        .all(|&(_, _, _, detail)| f.measure(labels.text(detail), LABEL) <= width)
-    {
-        (BODY, LABEL)
-    } else {
-        (LABEL, LABEL_SM)
-    }
+    let rows = SWITCHES.map(|(_, _, title, detail)| (labels.text(title), labels.text(detail)));
+    crate::i18n::switch_sizes(f, width, &rows)
 }
 
 // Match the installed slider's logarithmic scale on each side of 100%.
@@ -282,29 +275,19 @@ impl Page {
                 WINDOW_DIVIDER,
                 None,
             );
-            let width = w - 86.;
-            let (title_size, size) = switch_sizes(f, labels, width);
+            let sizes = switch_sizes(f, labels, w - 86.);
             for (id, y, label, description) in SWITCHES {
                 // The title, description and knob share the original row target.
                 let on = if id == TAP { prefs.tap } else { prefs.natural };
-                i.switch(f, Area(x, y - 21., w, 42.), id, "", on, active);
-                let (first, last) = crate::i18n::lines(f, labels.text(description), size, width);
-                let x = x + SP_3;
-                let offset = if last.is_some() { 14. } else { 9. };
-                f.label(
+                let row = Area(x, y - 21., w, 42.);
+                i.switch(f, row, id, "", on, active);
+                crate::i18n::switch_labels(
+                    f,
+                    row,
                     labels.text(label),
-                    x,
-                    y - offset,
-                    title_size,
-                    width,
-                    WINDOW_INK,
+                    labels.text(description),
+                    sizes,
                 );
-                if let Some(second) = last {
-                    f.label(first, x, y, size, width, WINDOW_CAPTION);
-                    f.label(second, x, y + 13., size, width, WINDOW_CAPTION);
-                } else {
-                    f.label(first, x, y + 9., size, width, WINDOW_CAPTION);
-                }
             }
         } else if let Some(error) = self.error.as_deref() {
             f.label(

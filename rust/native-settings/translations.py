@@ -102,6 +102,7 @@ Desktop
 Lock Screen
 FinnOS Default
 Dim wallpaper in Dark Mode
+The wallpaper follows the appearance of the system.
 Current
 Alert sound
 Alert volume
@@ -204,6 +205,7 @@ Content moves in the same direction as your fingers.
 Output device
 Mute
 Eye Care
+Give the screen a warmer tint.
 System language
 """.strip().splitlines()
 

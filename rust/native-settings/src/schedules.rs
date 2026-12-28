@@ -217,14 +217,12 @@ impl Editor {
             let active = values.unwrap_or(draft.next).eye.active();
             self.last_eye = Some(active);
             f.card(Area(x, 92., w, 74.), false);
-            i.switch(
-                f,
-                Area(x, 94., w, 42.),
-                EYE,
-                labels.text("Eye Care"),
-                active,
-                !busy,
-            );
+            let row = Area(x, 94., w, 42.);
+            let title = labels.text("Eye Care");
+            let detail = labels.text("Give the screen a warmer tint.");
+            let sizes = i18n::switch_sizes(f, w - 86., &[(title, detail)]);
+            i.switch(f, row, EYE, "", active, !busy);
+            i18n::switch_labels(f, row, title, detail, sizes);
             i18n::wrapped(
                 f,
                 labels.text("Manual selection turns off its schedule."),

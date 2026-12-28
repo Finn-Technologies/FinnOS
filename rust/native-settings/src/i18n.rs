@@ -298,6 +298,54 @@ pub fn wrapped(
     }
 }
 
+/// Align the titles of adjacent switches, including a row whose
+/// description still fits on one line in the compact layout.
+#[cfg(feature = "sdk-preferences")]
+pub fn switch_sizes(frame: &finn_native::Frame, width: f32, labels: &[(&str, &str)]) -> (f32, f32) {
+    use finn_native::tokens::{BODY, LABEL, LABEL_SM};
+    let (title, detail) = if labels
+        .iter()
+        .all(|&(_, text)| frame.measure(text, LABEL) <= width)
+    {
+        (BODY, LABEL)
+    } else {
+        (LABEL, LABEL_SM)
+    };
+    // The long German wallpaper title needs the small label at 360 px.
+    if labels
+        .iter()
+        .all(|&(text, _)| frame.measure(text, title) <= width)
+    {
+        (title, detail)
+    } else {
+        (LABEL_SM, detail)
+    }
+}
+
+/// Draw the copy inside the same row as the switch, clear of its knob.
+#[cfg(feature = "sdk-preferences")]
+pub fn switch_labels(
+    frame: &mut finn_native::Frame,
+    row: finn_native::Area,
+    title: &str,
+    detail: &str,
+    sizes: (f32, f32),
+) {
+    use finn_native::tokens::*;
+    let finn_native::Area(x, top, w, h) = row;
+    let (x, y, width) = (x + SP_3, top + h * 0.5, w - 86.);
+    let (title_size, size) = sizes;
+    let (first, last) = lines(frame, detail, size, width);
+    if let Some(second) = last {
+        frame.label(title, x, y - 14., title_size, width, WINDOW_INK);
+        frame.label(first, x, y, size, width, WINDOW_CAPTION);
+        frame.label(second, x, y + 13., size, width, WINDOW_CAPTION);
+    } else {
+        frame.label(title, x, y - 9., title_size, width, WINDOW_INK);
+        frame.label(first, x, y + 9., size, width, WINDOW_CAPTION);
+    }
+}
+
 /// Preserve all components of a reviewed path, splitting only between
 /// graphemes. Prefer a nearby slash or space to a mid-word break.
 #[cfg(feature = "sdk-preferences")]
@@ -329,6 +377,51 @@ pub fn path_lines<'a>(f: &finn_native::Frame, text: &'a str, width: f32) -> Vec<
 mod tests {
     use super::*;
     use crate::PAGES;
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn appearance_switches_fit_above_their_footers() {
+        use finn_native::{tokens::*, Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        for (width, scale) in [(360., 1.), (360., 2.), (404., 1.25), (550., 1.)] {
+            let frame = renderer
+                .frame(
+                    (width * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            let available = width - SP_6 - 86.;
+            for lang in [Language::English, Language::German, Language::Turkish] {
+                for (label, source) in [
+                    ("Eye Care", "Give the screen a warmer tint."),
+                    (
+                        "Dim wallpaper in Dark Mode",
+                        "The wallpaper follows the appearance of the system.",
+                    ),
+                ] {
+                    let title = lang.text(label);
+                    let detail = lang.text(source);
+                    if lang != Language::English {
+                        assert_ne!(detail, source);
+                    }
+                    let (title_size, size) = switch_sizes(&frame, available, &[(title, detail)]);
+                    assert!(frame.measure(title, title_size) <= available);
+                    let (first, second) = lines(&frame, detail, size, available);
+                    assert!(frame.measure(first, size) <= available);
+                    if let Some(last) = second {
+                        assert!(frame.measure(last, size) <= available);
+                        assert_eq!(format!("{first} {last}"), detail);
+                    }
+                    if width == 550. {
+                        assert_eq!((title_size, size), (BODY, LABEL));
+                        assert!(second.is_none());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn regional_codes_use_existing_finnui_titles_and_unknown_languages_fall_back() {

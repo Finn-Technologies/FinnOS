@@ -144,6 +144,16 @@ def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
 
 
+def check_switch_descriptions(data, *centers):
+    """Check below the title and clear of the knob in a normal Settings window."""
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as image:
+        for y in centers:
+            lo, hi = image.crop((533, y + 9, 663, y + 18)).convert("L").getextrema()
+            if hi - lo < 55:
+                raise RuntimeError(f"Missing switch description at y={y}")
+
+
 def form_error(data):
     """A busy caption in the same footer is not a failed save."""
     from PIL import Image
@@ -1258,13 +1268,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             return True
 
         start = desktop.capture("pointer-settings", loaded)
-        # The existing FinnOS page explains each switch. Check for text
-        # below the title and beyond its right edge, clear of the knob.
-        with Image.open(io.BytesIO(start)) as image:
-            for y in (487, 534):
-                lo, hi = image.crop((661, y + 4, 766, y + 18)).convert("L").getextrema()
-                if hi - lo < 55:
-                    raise RuntimeError(f"Missing switch description at y={y}")
+        check_switch_descriptions(start, 487, 534)
         pending = changed(start, (502, 233, 706, 251), 1)
         rows = dict(pointer_speed=286, trackpad_speed=334, scroll_speed=382,
                     finger_speed=430, tap_to_click=487, natural_scroll=534)
@@ -1969,6 +1973,7 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         pause(0.5)
         desktop.act(click(732, 596))
         initial = desktop.still("editor", fields)
+        check_switch_descriptions(initial, 281)
         desktop.act(click(980, 364), click(714, 406), type_time("2460"))
         warning = (505, 542, 812, 564)
         invalid = desktop.still("editor-invalid", changed(initial, warning, 1))
@@ -2517,6 +2522,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(0.5)
         first = open_gallery("gallery")
+        check_switch_descriptions(first, 508)
         desktop.act(dict(action="key", chord="PageDown"))
         gone = changed(first, (854, 323, 1018, 398), 55)
         def unreadable(frame):

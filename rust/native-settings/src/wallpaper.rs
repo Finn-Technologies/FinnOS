@@ -897,12 +897,10 @@ impl Editor {
             let row = Area(x, 320., w, 44.);
             f.card(row, false);
             let dim = labels.text("Dim wallpaper in Dark Mode");
-            if f.measure(dim, BODY) <= w - 86. {
-                input.switch(f, row, DIM, dim, g.dim, !busy);
-            } else {
-                input.switch(f, row, DIM, "", g.dim, !busy);
-                i18n::wrapped(f, dim, x + SP_3, 342., BODY, w - 86., WINDOW_INK);
-            }
+            let detail = labels.text("The wallpaper follows the appearance of the system.");
+            let sizes = i18n::switch_sizes(f, w - 86., &[(dim, detail)]);
+            input.switch(f, row, DIM, "", g.dim, !busy);
+            i18n::switch_labels(f, row, dim, detail, sizes);
         }
         let status = match g.target {
             _ if g.reusing() => "Apply uses the original without copying it.",

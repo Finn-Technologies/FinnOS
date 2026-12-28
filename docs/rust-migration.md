@@ -767,12 +767,16 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
 
 - [x] Build independent Settings and Calculator executables with shared Fixel Display shaping, vector assets, generated colour pairs, hit targets, window buttons, focus traversal and live theme polling. From `rust/` run `cargo run --locked -p finn-settings-native` or `cargo run --locked -p finn-calculator-native` on Wayland.
 - [x] Test About at 800×500 logical pixels and scales 1, 1.25 and 2, compact search at 360×480, dark window buttons, hardware parsing and calculator input. The Settings option `--snapshot PATH [--dark]` writes an isolated client render for diagnostics.
-- [x] Wi-Fi, Bluetooth, Network, General, Appearance, Display, Sound,
-  About, Users and Power open natively with `--page=KEY`,
-  `--page KEY` or `-p KEY`. For other known destinations the review client
-  asks the session to launch the registered Settings with a single normalized
-  argument. Unknown pages and extra arguments fail before dispatch. Snapshot
-  mode stays isolated from the session.
+- [x] The standalone and integrated Settings builds open Wi-Fi, Bluetooth,
+  Network, General, Appearance, Display, Sound, About, Users and Power
+  natively with `--page=KEY`, `--page KEY` or `-p KEY`. The integrated
+  review adds four pages, for 14 of 15 sidebar destinations. Software
+  Update and individual actions such as account changes still open full
+  Settings. For any known page the build cannot open itself, the client
+  asks the session to launch the registered Settings with a single
+  normalized argument. Unknown pages and extra arguments fail before
+  dispatch. Snapshot mode stays isolated from the session.
+  See [Settings routing](#settings-routing) for the SDK requirements.
 - [ ] The installed ARM64 Display handoff passed earlier. Recheck the other
   pages in a real session. Keep the existing app registered while any route
   delegates to it. Additional pages, full translation coverage, assistive
@@ -4384,6 +4388,36 @@ presentation latency and sustained frame rate still need measurement.
   successfully. Neither listed AVIF as supported. Leave that import
   disabled until the installed desktop and lock screen can display it.
   Check colour profiles and physical outputs separately.
+- [x] The Eye Care and Dim wallpaper in Dark Mode switches now include
+  the explanations from the existing Settings page. Both labels share
+  one target with the switch. Use the same sizing as Mouse & Touchpad.
+  At 360 px the German wallpaper title uses the small label and the
+  explanation occupies two lines above the lock screen note.
+  The Linux Qt 6.8.2 reference showed both descriptions in English,
+  German and Turkish on x86_64 and emulated AArch64. The native editors
+  open separately. Compare those with their previous native frames
+  at 800×500 and 360×480. The schedule, wallpaper and session broker
+  reviews check for description text below the switch titles.
+
+  For each of the three languages, Sway showed the same native Appearance
+  page, both editors at both sizes and the focus ring after Escape on
+  x86_64 and emulated AArch64. Outside the label areas, each editor
+  matched its earlier capture. In Weston, tap the description, cancel
+  with Escape and verify that the file did not change. Reopen, click the
+  description, tap the title to undo the pending choice, then tap the
+  description again. Save and reopen. At 360×480, the two clients agreed
+  on all 21 frames per language, including Turkish at 2× in dark mode.
+  The English run used separate desktop and lock screen pictures. Both
+  paths and both files stayed intact when dimming changed.
+
+  Two emulated ARM64 wallpaper runs under build and test load timed
+  out waiting for all three previews after visiting an unreadable
+  image. A diagnostic run and the unchanged German test passed at lower
+  load. With dwebp 1.5.0 at 1×, 12 of 31 paired German schedule and
+  wallpaper JPEGs differed by one channel level in the same thumbnail
+  region as before. At 2×, 20 of 31 Turkish pairs differed by up to four
+  levels inside the previews. The caption areas matched in every pair.
+  Recheck preview latency on hardware.
 - [ ] Verify live wallpaper and dimming across installed outputs and
   the lock screen. The virtual compositor checks the editor and the
   settings files only. Run
