@@ -1,7 +1,10 @@
 //! Keep the kernel interface snapshot independent of the NetworkManager
 //! and VPN subpages. Neither link nor profile activity proves Internet access.
 use crate::details::{Cell, Overview, Row, Snapshot, Stat, Summary};
-use std::{collections::BTreeSet, net::IpAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
 #[cfg(feature = "sdk-preferences")]
 mod apple;
 #[cfg(feature = "sdk-preferences")]
@@ -73,12 +76,15 @@ fn stat<T: ToString>(
     }
 }
 
-fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
+struct InterfaceStatus<'a> {
+    name: &'a str,
+    state: &'a str,
+    addresses: Vec<(IpAddr, u8)>,
+}
+
+fn interfaces(text: &str) -> Result<Vec<InterfaceStatus<'_>>, &'static str> {
     let bad = "Cannot read interface details";
-    let mut rows = Vec::new();
-    let mut active = BTreeSet::new();
-    let mut ipv4 = BTreeSet::new();
-    let mut uncertain = false;
+    let mut links = Vec::new();
     for line in text.lines().filter(|s| !s.trim().is_empty()) {
         let mut fields = line.split_whitespace();
         let name = fields.next().ok_or(bad)?;
@@ -86,6 +92,70 @@ fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
         if name == "lo" {
             continue;
         }
+        let mut addresses = Vec::new();
+        // ip may print route metrics between addresses.
+        while let Some(field) = fields.next() {
+            if field == "metric" {
+                fields.next().ok_or(bad)?.parse::<u32>().map_err(|_| bad)?;
+                continue;
+            }
+            let (ip, bits) = field.split_once('/').ok_or(bad)?;
+            let ip = ip.parse::<IpAddr>().map_err(|_| bad)?;
+            let bits = bits.parse::<u8>().map_err(|_| bad)?;
+            if bits > if ip.is_ipv4() { 32 } else { 128 } {
+                return Err(bad);
+            }
+            addresses.push((ip, bits));
+        }
+        links.push(InterfaceStatus {
+            name,
+            state,
+            addresses,
+        });
+    }
+    Ok(links)
+}
+
+pub(super) fn read_interfaces() -> Result<String, &'static str> {
+    crate::probe::run(
+        "ip",
+        &["-brief", "address", "show"],
+        "Cannot list network interfaces",
+    )
+}
+
+// Keep inactive names too. When NetworkManager is unavailable, a wireless
+// device can exist even while it has no address. Do not infer a route.
+pub(super) fn addressed_links(text: &str) -> Result<BTreeMap<&str, bool>, &'static str> {
+    let mut links = BTreeMap::new();
+    for link in interfaces(text)? {
+        let active = link.state == "UP"
+            && link.addresses.iter().any(|(ip, _)| {
+                !ip.is_loopback()
+                    && !ip.is_unspecified()
+                    && !ip.is_multicast()
+                    && match ip {
+                        IpAddr::V4(v4) => !v4.is_broadcast(),
+                        IpAddr::V6(v6) => {
+                            !v6.is_unicast_link_local() && v6.to_ipv4_mapped().is_none()
+                        }
+                    }
+            });
+        links
+            .entry(link.name)
+            .and_modify(|old| *old = false)
+            .or_insert(active);
+    }
+    Ok(links)
+}
+
+fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
+    let mut rows = Vec::new();
+    let mut active = BTreeSet::new();
+    let mut ipv4 = BTreeSet::new();
+    let mut uncertain = false;
+    for link in interfaces(text)? {
+        let (name, state) = (link.name, link.state);
         match state {
             "UP" => {
                 active.insert(name);
@@ -103,19 +173,10 @@ fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
             },
             detail: address.map_or_else(|| "No address assigned".into(), Into::into),
         };
-        let before = rows.len();
-        // ip may print route metrics between addresses.
-        while let Some(field) = fields.next() {
-            if field == "metric" {
-                fields.next().ok_or(bad)?.parse::<u32>().map_err(|_| bad)?;
-                continue;
-            }
-            let (ip, bits) = field.split_once('/').ok_or(bad)?;
-            let ip = ip.parse::<IpAddr>().map_err(|_| bad)?;
-            let bits = bits.parse::<u8>().map_err(|_| bad)?;
-            if bits > if ip.is_ipv4() { 32 } else { 128 } {
-                return Err(bad);
-            }
+        if link.addresses.is_empty() {
+            rows.push(row(None));
+        }
+        for (ip, bits) in link.addresses {
             if let IpAddr::V4(addr) = ip {
                 if state == "UP"
                     && !addr.is_loopback()
@@ -126,9 +187,6 @@ fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
                 }
             }
             rows.push(row(Some(format!("{ip}/{bits}"))));
-        }
-        if rows.len() == before {
-            rows.push(row(None));
         }
     }
     Ok((
@@ -141,12 +199,7 @@ fn parse(text: &str) -> Result<(Summary, Vec<Row>), &'static str> {
 }
 
 fn snapshot() -> Overview {
-    let reading = crate::probe::run(
-        "ip",
-        &["-brief", "address", "show"],
-        "Cannot list network interfaces",
-    )
-    .and_then(|text| parse(&text));
+    let reading = read_interfaces().and_then(|text| parse(&text));
     #[cfg(feature = "sdk-preferences")]
     let notices = |rows| apple::prepend(rows).map(portal::prepend);
     #[cfg(not(feature = "sdk-preferences"))]
@@ -173,6 +226,38 @@ fn overview(
 mod tests {
     use super::*;
     use crate::i18n::Language;
+
+    #[test]
+    fn addressed_links_require_operational_state_and_a_usable_local_address() {
+        let links = addressed_links(concat!(
+            "lo UNKNOWN 127.0.0.1/8 ::1/128\n",
+            "wifi0 UNKNOWN 192.0.2.3/24\n",
+            "off DOWN 192.0.2.4/24\n",
+            "empty UP\n",
+            "lan UP 192.0.2.4/24 metric 10 fe80::1/64\n",
+            "self UP 169.254.55.1/16\n",
+            "local UP 127.0.0.1/8 0.0.0.0/8 224.0.0.1/32 255.255.255.255/32\n",
+            "v6local UP fe80::1/64 ::1/128 ::/128 ff02::1/128 ::ffff:127.0.0.1/128\n",
+            "v6 UP 2001:db8::42/64\n",
+            "ambiguous UP 192.0.2.8/24\nambiguous DOWN",
+        ))
+        .unwrap();
+        assert!(!links.contains_key("lo"));
+        for name in ["lan", "self", "v6"] {
+            assert!(links[name], "{name}");
+        }
+        for name in ["wifi0", "off", "empty", "local", "v6local", "ambiguous"] {
+            assert!(!links[name], "{name}");
+        }
+        for bad in [
+            "eth0 UP ::1/129",
+            "en0 UP 192.0.2.1/33",
+            "en0 UP 192.0.2.1/24 metric bad",
+        ] {
+            assert!(addressed_links(bad).is_err());
+            assert!(parse(bad).is_err());
+        }
+    }
 
     #[test]
     fn overview_counts_distinct_active_links_and_addresses_without_picking_a_route() {

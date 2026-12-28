@@ -15,6 +15,9 @@ pub const SOURCE: Source = Source {
     more: "Open full Wi-Fi settings",
 };
 
+mod wired;
+
+const UNAVAILABLE: &str = "NetworkManager unavailable";
 const INVALID: &str = "Invalid Wi-Fi response";
 pub const OPEN_NETWORK: usize = 376;
 
@@ -24,21 +27,16 @@ fn fields<const N: usize>(line: &str) -> Result<[String; N], &'static str> {
 
 enum Devices {
     Wifi(Vec<Row>),
-    NoWifi(Vec<Row>),
+    NoWifi(wired::Links),
 }
 
 fn devices(text: &str) -> Result<Devices, &'static str> {
     let mut rows = Vec::new();
-    let mut wired = BTreeMap::new();
+    let mut wired = wired::Links::default();
     for line in text.lines().filter(|s| !s.is_empty()) {
         let [title, kind, state, profile] = fields(line)?;
-        if kind == "ethernet" && !matches!(title.as_str(), "" | "--") {
-            // Conflicting reports for one interface cannot establish a link.
-            let active = matches!(state.as_str(), "connected" | "connected (externally)");
-            wired
-                .entry(title)
-                .and_modify(|link| *link = None)
-                .or_insert(active.then_some(profile));
+        if kind == "ethernet" {
+            wired.insert(title, &state, profile);
             continue;
         }
         if kind != "wifi" {
@@ -63,36 +61,11 @@ fn devices(text: &str) -> Result<Devices, &'static str> {
             },
         });
     }
-    if !rows.is_empty() {
-        return Ok(Devices::Wifi(rows));
+    if rows.is_empty() {
+        Ok(Devices::NoWifi(wired))
+    } else {
+        Ok(Devices::Wifi(rows))
     }
-    // A wired connection is useful on machines without Wi-Fi. Keep it
-    // separate from radio controls, including when a radio is powered off.
-    for (name, profile) in wired {
-        let Some(profile) = profile else { continue };
-        if rows.is_empty() {
-            rows.push(Row {
-                title: "Wi-Fi".into(),
-                state: "".into(),
-                detail: SOURCE.empty.into(),
-            });
-        }
-        let title = if rows.len() == 1 {
-            Cell::Button("Ethernet", OPEN_NETWORK, "Network")
-        } else {
-            Cell::Label("Ethernet")
-        };
-        rows.push(Row {
-            title,
-            state: "connected".into(),
-            detail: if matches!(profile.as_str(), "" | "--") || profile == name {
-                name.into()
-            } else {
-                format!("{name}  ·  {profile}").into()
-            },
-        });
-    }
-    Ok(Devices::NoWifi(rows))
 }
 
 struct Networks {
@@ -196,7 +169,7 @@ pub fn paint_connected(f: &mut Frame, row: &Visible, Area(x, y, w, h): Area) {
 }
 
 fn nm(args: &[&str]) -> Result<String, &'static str> {
-    probe::run("nmcli", args, "NetworkManager unavailable")
+    probe::run("nmcli", args, UNAVAILABLE)
 }
 
 fn status(rows: &[Row], response: &str) -> (&'static str, Option<Power>) {
@@ -220,12 +193,21 @@ fn status(rows: &[Row], response: &str) -> (&'static str, Option<Power>) {
     (if on { "On" } else { "Off" }, Some(Power { adapters, on }))
 }
 
-fn radio() -> Scan {
+fn inventory() -> Result<Devices, &'static str> {
     let report = nm(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"])?;
-    let mut rows = match devices(&report)? {
-        Devices::Wifi(rows) => rows,
-        Devices::NoWifi(rows) => return Ok((rows, None)),
-    };
+    devices(&report)
+}
+
+// A power or scan preflight needs only the radio itself. A kernel
+// address cannot authorize either operation.
+fn radio() -> Scan {
+    match inventory()? {
+        Devices::Wifi(rows) => Ok(with_power(rows)),
+        Devices::NoWifi(_) => Ok((Vec::new(), None)),
+    }
+}
+
+fn with_power(mut rows: Vec<Row>) -> (Vec<Row>, Option<Power>) {
     let response = nm(&["-t", "-f", "WIFI-HW,WIFI", "general"]);
     let (enabled, power) = match response {
         Ok(value) => status(&rows, &value),
@@ -248,7 +230,7 @@ fn radio() -> Scan {
             detail: "NetworkManager radio".into(),
         },
     );
-    Ok((rows, power))
+    (rows, power)
 }
 
 pub fn current() -> Option<Power> {
@@ -309,7 +291,22 @@ pub fn request_scan(expected: Power, device: &str) -> Reading {
 }
 
 pub fn snapshot() -> Scan {
-    let (mut rows, power) = radio()?;
+    page(inventory(), crate::network::read_interfaces)
+}
+
+fn page(
+    inventory: Result<Devices, &'static str>,
+    interfaces: impl FnOnce() -> Result<String, &'static str>,
+) -> Scan {
+    let (mut rows, power) = match inventory {
+        Ok(Devices::Wifi(rows)) => with_power(rows),
+        Ok(Devices::NoWifi(links)) => return Ok((links.rows(interfaces), None)),
+        Err(UNAVAILABLE) => {
+            let output = interfaces().map_err(|_| UNAVAILABLE)?;
+            return Ok((wired::without_service(&output)?, None));
+        }
+        Err(error) => return Err(error),
+    };
     if rows
         .first()
         .is_some_and(|row| row.state == Cell::Label("On"))
@@ -343,8 +340,106 @@ mod tests {
 
     fn adapters(text: &str) -> crate::details::Snapshot {
         match devices(text)? {
-            Devices::Wifi(rows) | Devices::NoWifi(rows) => Ok(rows),
+            Devices::Wifi(rows) => Ok(rows),
+            Devices::NoWifi(links) => Ok(links.rows(|| panic!("unexpected address query"))),
         }
+    }
+
+    fn fallback(text: Result<&str, &'static str>, kernel: &str) -> crate::details::Snapshot {
+        let (rows, power) = page(text.and_then(devices), || Ok(kernel.to_owned()))?;
+        assert!(power.is_none());
+        assert!(rows.iter().all(|row| scan_target(row, None).is_none()));
+        Ok(rows)
+    }
+
+    #[test]
+    fn unmanaged_ethernet_requires_an_exact_running_interface_with_an_address() {
+        let unmanaged = Ok("dock0:ethernet:unmanaged:Old profile");
+        for kernel in [
+            "dock0 UP 192.0.2.11/24 metric 30 fe80::1234/64",
+            "dock0 UP 2001:db8::1/64",
+        ] {
+            let rows = fallback(unmanaged, kernel).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].english().detail, SOURCE.empty);
+            assert_eq!(
+                rows[1].title,
+                Cell::Button("Ethernet", OPEN_NETWORK, "Network")
+            );
+            assert_eq!(rows[1].english().state, "UP");
+            assert_eq!(rows[1].english().detail, "dock0");
+        }
+        for kernel in [
+            "en0 UP 192.0.2.11/24",
+            "dock0 DOWN 192.0.2.11/24",
+            "dock0 UP",
+            "dock0 UP fe80::1/64",
+            "dock0 UP 192.0.2.11/24\ndock0 DOWN",
+            "dock0 UP 192.0.2.11/24 broken",
+        ] {
+            assert!(fallback(unmanaged, kernel).unwrap().is_empty(), "{kernel}");
+        }
+        let rows = fallback(
+            Ok("dock0:ethernet:unmanaged:\ndesk0:ethernet:unmanaged:\neth0:ethernet:disconnected:"),
+            "dock0 UP 192.0.2.11/24\ndesk0 UP 2001:db8::1/64\neth0 UP 192.0.2.12/24",
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].english().detail, "desk0");
+        assert_eq!(rows[2].english().detail, "dock0");
+        assert_eq!(rows[2].title, Cell::Label("Ethernet"));
+    }
+
+    #[test]
+    fn a_missing_service_keeps_the_error_and_does_not_guess_interface_type() {
+        use crate::i18n::Language::{German, Turkish};
+        for name in ["enp2s0", "eth0", "ens18", "eno1", "enxabcdef012345"] {
+            let rows = fallback(Err(UNAVAILABLE), &format!("{name} UP 192.0.2.8/24")).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].english().detail, UNAVAILABLE);
+            assert_eq!(
+                rows[1].title,
+                Cell::Button("Active interface", OPEN_NETWORK, "Network")
+            );
+            assert_eq!(rows[1].visible(German).detail, name);
+            assert_eq!(rows[1].visible(Turkish).state, "Etkin");
+        }
+        for kernel in [
+            "wlan0 DOWN\nenp2s0 UP 192.0.2.8/24",
+            "lo UNKNOWN 127.0.0.1/8\nveth7@if11 UP 192.0.2.8/24",
+            "tun0 UP 192.0.2.8/24\nbr0 UP 2001:db8::1/64",
+            "enigma UP 192.0.2.8/24",
+            "eth0 DOWN 192.0.2.8/24",
+            "en1 UP broken",
+        ] {
+            assert_eq!(fallback(Err(UNAVAILABLE), kernel).unwrap_err(), UNAVAILABLE);
+        }
+    }
+
+    #[test]
+    fn only_unmanaged_or_unavailable_inventory_can_trigger_an_address_read() {
+        for text in [
+            "en0:ethernet:disconnected:",
+            "en0:ethernet:unavailable:",
+            "en0:ethernet:unmanaged:\nen0:ethernet:connected:Conflicting",
+            "en0:ethernet:unmanaged:\nen2:ethernet:connected:Active",
+            "en0:ethernet:unmanaged:\nwlan0:wifi:unavailable:",
+        ] {
+            let rows = adapters(text).unwrap();
+            assert!(!rows.iter().any(|row| row.english().detail == "en0"));
+        }
+        for error in [INVALID, "Device query timed out", "Invalid device response"] {
+            assert_eq!(
+                page(Err(error), || panic!("unexpected query")).unwrap_err(),
+                error
+            );
+        }
+        let (rows, power) = page(devices("en0:ethernet:unmanaged:"), || Err("no ip")).unwrap();
+        assert!(rows.is_empty() && power.is_none());
+        assert_eq!(
+            page(Err(UNAVAILABLE), || Err("no ip")).unwrap_err(),
+            UNAVAILABLE
+        );
     }
 
     #[test]

@@ -356,6 +356,12 @@ should update without a click. The test also checks which device gets
 a request when several have the same name. Interactive
 controls operate real radios and may disconnect a network or input device.
 
+Run `python3 check-native-wayland.py bin wired --wired-only` for the
+wired portion alone. It uses private network helpers to check the link
+to Network, Back, cable removal, unmanaged Ethernet, service loss and
+an interface with just a link-local IPv6 address. It also works with a
+standalone Settings client that uses text buttons for radio power.
+
 Run `python3 check-native-wayland.py bin wifi-devices --wifi-devices`
 as a regular user to exercise saved Wi-Fi connection requests with
 private command fixtures. Interactive Devices buttons use the system

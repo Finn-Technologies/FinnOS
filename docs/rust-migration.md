@@ -1078,6 +1078,20 @@ links appear in device order, without inferring the default route or
 Internet access. A Wi-Fi adapter takes precedence even if powered off.
 This follows the wired shortcut in the Qt Settings page.
 
+With unmanaged Ethernet and no active profile, the page checks the kernel
+for an exact interface name, an UP link and an assigned unicast address.
+An IPv6 link-local address alone is insufficient. A disconnected device,
+a duplicate or a missing address gets no shortcut. The address parser is
+shared with Network. Power and scan requests still require a fresh radio
+reading from NetworkManager.
+
+When NetworkManager is unavailable, the page keeps the error visible.
+It can also show **Active interface** for a conventional Ethernet name
+such as `enp2s0` or `eth0` if the same link checks pass and no `wl`
+interface is present. The name does not establish the transport type.
+Use the Network page for custom names. Invalid readings and timeouts
+do not trigger this fallback.
+
 The `--radio-fixture` check below includes a machine with only a wired
 connection. Expect a device status read, no wireless queries and no
 power control. Open Network, go back and unplug the simulated cable.
@@ -1099,7 +1113,17 @@ can still be 800×500. The standalone export against SDK `ccb9753`
 passed with pointer and keyboard. It received touch down and up but did
 not open Network on a tap. That SDK predates native touch dispatch and
 uses text buttons for radio power. The switch checks need the integrated
-client. These are simulated inputs and interfaces.
+client. Use `--wired-only` to repeat the wired portion on either build.
+It also covers unmanaged Ethernet, loss of NetworkManager and loss of
+the last usable address. These are simulated inputs and interfaces.
+
+The previous release client stayed on the empty message for unmanaged
+Ethernet. In a separate Weston comparison at 800×500, seven of 29 states
+changed. Missing addresses, wrong device names, conflicting reports,
+down links and wireless adapters kept their previous appearance. All
+29 states matched between x86_64 and emulated ARM64, as did 16 touch
+frames covering loss and return of the service, address and profile.
+The standalone export also passed the seven-stage wired check.
 
 While the Wi-Fi or Bluetooth page is visible, Settings checks device
 status every three seconds, following the Qt desktop service. It uses

@@ -279,6 +279,9 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False, pairs=1)
 def radio_fixtures(root, env, power=False, many=False):
     """Use named, disposable samples. No radio service or network access."""
     cases = {
+        # A failed NetworkManager query can now read local addresses.
+        # Keep the offline broker review on its own private helper too.
+        "ip -brief address show": "enp2s0 UP 192.0.2.8/24",
         "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status": "wlan0:wifi:connected:Example",
         "nmcli -t -f WIFI-HW,WIFI general": "enabled:enabled",
         "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no":
@@ -291,7 +294,6 @@ def radio_fixtures(root, env, power=False, many=False):
             "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
     }
     if power:
-        cases["ip -brief address show"] = "enp2s0 UP 192.0.2.8/24"
         cases["nmcli -t networking connectivity"] = "unknown"
     if many:
         cases["nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"] = "\n".join(
@@ -313,7 +315,13 @@ if command in ("nmcli radio wifi off", "nmcli radio wifi on", "bluetoothctl powe
     if mode != "ignored":
         state.write_text(sys.argv[-1])
     sys.exit(0)
-if command.endswith(" dev status") and mode in ("wired", "unplugged"):
+if command == "ip -brief address show" and mode == "link-local":
+    cases[command] = "enp2s0 UP fe80::1234/64"
+elif command.endswith(" dev status") and mode in ("no-service", "link-local"):
+    sys.exit(1)
+elif command.endswith(" dev status") and mode == "unmanaged":
+    cases[command] = "enp2s0:ethernet:unmanaged:"
+elif command.endswith(" dev status") and mode in ("wired", "unplugged"):
     cases[command] = "enp2s0:ethernet:" + ("connected:Library" if mode == "wired" else "disconnected:")
 elif command.endswith(" dev status"):
     device = "wlan7" if mode == "replaced" else "wlan0"
@@ -905,11 +913,30 @@ def wired_only(client, desktop, env, root):
         desktop.still("wifi-open-network", overview)
         desktop.act(click(890, 186), away)
         desktop.still("wifi-back-wired", lambda data: status(data, True))
-        # Removing the cable must retire the button without a manual refresh.
-        changed = mode.with_suffix(".next")
-        changed.write_text("unplugged")
-        changed.replace(mode)
-        desktop.still("wifi-unplugged", lambda data: status(data, False))
+        # No manual refresh. Removing the cable must retire the button.
+        # The unmanaged and no-service cases need a new kernel reading.
+        def sample(name, connected, previous=None):
+            before = len(calls())
+            changed = mode.with_suffix(".next")
+            changed.write_text(name)
+            changed.replace(mode)
+
+            def ready(data):
+                reads = calls()[before:]
+                return (devices in reads and (name == "unplugged" or addresses in reads)
+                        and status(data, connected)
+                        and (previous is None or detail(data) != detail(previous)))
+
+            return desktop.still("wifi-" + name, ready)
+
+        def detail(data):
+            with Image.open(io.BytesIO(data)) as image:
+                return image.crop((513, 263, 767, 287)).tobytes()
+
+        sample("unplugged", False)
+        unmanaged = sample("unmanaged", True)
+        sample("no-service", True, unmanaged)
+        sample("link-local", False)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Wired review exited abnormally")
@@ -917,7 +944,7 @@ def wired_only(client, desktop, env, root):
     (desktop.destination / "wired-commands.txt").write_text(log.read_text())
     if set(calls()) - {devices, addresses, "nmcli -t networking connectivity"}:
         raise RuntimeError(f"Unexpected wired commands: {calls()}")
-    print("Verified wired-only Wi-Fi status, Network, Back and passive cable removal")
+    print("Verified Network, Back, passive cable removal, unmanaged Ethernet and service loss")
 
 
 def bluetooth_devices(client, desktop, env, root, pause):
@@ -5919,7 +5946,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False, interfaces=False, sign_in=None):
+           forget=False, interfaces=False, sign_in=None, wired=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -5986,6 +6013,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return wifi_scan(bin_dir / "finn-settings-native", desktop, env, root)
         if devices:
             return wifi_devices(bin_dir / "finn-settings-native", desktop, env, root)
+        if wired:
+            return wired_only(bin_dir / "finn-settings-native", desktop, env, root)
         if radios:
             return radio_power(bin_dir / "finn-settings-native", desktop, env, root, pause)
         if contrast:
@@ -6214,6 +6243,8 @@ if __name__ == "__main__":
                         help="exercise output switching with simulated WirePlumber devices")
     parser.add_argument("--radio-fixture", action="store_true",
                         help="exercise power controls with simulated Wi-Fi and Bluetooth adapters")
+    parser.add_argument("--wired-only", action="store_true",
+                        help="check the wired shortcut and kernel fallback without radio switches")
     parser.add_argument("--brightness-fixture", action="store_true",
                         help="exercise brightness controls with simulated backlights")
     parser.add_argument("--display-modes", action="store_true",
@@ -6292,7 +6323,7 @@ if __name__ == "__main__":
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
-                     args.session_broker, args.radio_fixture, args.brightness_fixture,
+                     args.session_broker, args.radio_fixture, args.wired_only, args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
@@ -6320,4 +6351,4 @@ if __name__ == "__main__":
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
-                   args.network_sign_in.resolve() if args.network_sign_in else None)
+                   args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only)
