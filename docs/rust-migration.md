@@ -3117,6 +3117,14 @@ devices with the installed compositor.
   logical window at 2×. The app sends no surrounding text. Winit 0.30
   does not forward surrounding-text deletions. Verify installed services,
   candidate popups, reconversion and physical input on FinnOS.
+- The headless input check waits for the seat to acknowledge focus
+  changes before sending the next sample. On a busy emulated ARM64 run,
+  Ctrl+F and Copy succeeded while the seat still reported an inactive
+  input method. Only the status request repeats. A missing transition
+  must still fail. In separate x86_64 and emulated ARM64 traces, three
+  Tab and Ctrl+F cycles produced four activations including initial
+  focus, three deactivations and one committed string per client.
+  Keeping focus outside Search failed the readiness check on x86_64.
 - [x] On a seat with a clipboard, Ctrl+C and Ctrl+X offer the selected
   search text. Without one, Cut preserves it. The clipboard test uses an
   independent Wayland reader to check both the cut suffix and the remaining

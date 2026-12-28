@@ -46,6 +46,20 @@ input_step() {
     read -r -t 5 -u "${POINTER[0]}" status
     [[ $status == "$2" ]] || { echo "Input method $1 returned $status" >&2; exit 1; }
 }
+wait_for_input_method() {
+    local status
+    # A focus change reaches the seat after the next Settings paint.
+    # Query readiness without sending any previews or commits twice.
+    for _ in {1..100}; do
+        echo 'ime status' >&"${POINTER[1]}"
+        read -r -t 5 -u "${POINTER[0]}" status
+        if [[ $status == "$1" ]]; then return 0; fi
+        [[ $status == ACTIVE || $status == INACTIVE ]] || break
+        sleep .05
+    done
+    echo "Input method stayed $status, expected $1" >&2
+    exit 1
+}
 if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Input test needs Settings' >&2; exit 1; }
     # Bind before any client enables its first text input on this seat.
@@ -1101,6 +1115,7 @@ PY
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
             expect_copy Bird
             capture_change ime-selected line
+            wait_for_input_method ACTIVE
             input_step preview ACTIVE
             wait_region ime-preview ime-selected different
             input_step clear ACTIVE
@@ -1114,11 +1129,13 @@ PY
             input_step preview ACTIVE
             wait_region ime-before-menu ime-preview same
             edit_popup edit-composing pointer
+            wait_for_input_method INACTIVE
             input_step commit INACTIVE
             wtype -k Escape
             wait_region edit-closed edit-composing-base same
             region="252,230 226x30"
             wait_region ime-after-menu ime-selected same
+            wait_for_input_method ACTIVE
             input_step preview ACTIVE
             wait_region ime-retry ime-preview same
             input_step commit ACTIVE
@@ -1135,9 +1152,11 @@ PY
             wtype -s 400 -k End -M shift -k Left -k Left -k Left -m shift
             expect_copy '東京Z'
             input_step preview ACTIVE
-            wtype -s 450 -k Tab -s 900
+            wtype -s 450 -k Tab
+            wait_for_input_method INACTIVE
             input_step commit INACTIVE
-            wtype -M ctrl -k f -m ctrl -s 650
+            wtype -M ctrl -k f -m ctrl
+            wait_for_input_method ACTIVE
             expect_copy 'a東京Z'
             echo 'Verified input method preview, cancellation, replacement, validation and focus loss'
             input_step clusters ACTIVE
