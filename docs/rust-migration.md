@@ -2615,7 +2615,8 @@ descriptor counts when the test stopped sampling.
 
 In integrated Settings, General shows the saved keyboard layout beside
 Language & Keyboard. Click anywhere on the row to open the editor.
-Returning to General or pressing F5 rereads the preference. Changing
+General and the idle editor check for a new saved layout or variant
+every half second while visible. F5 still reloads the page. Changing
 the display language translates the saved names. A missing choice shows
 “No preference set”. The summary does not query the seat, compile keymaps
 or indicate that the compositor has applied a layout.
@@ -2634,6 +2635,26 @@ captures matched across x86_64 and emulated AArch64. The language
 fixture verifies that clicking the caption opens the editor, saving
 Turkish F updates General on Back and F5 reads a different saved
 layout without rewriting either preference file.
+
+In private Sway sessions, Qt 6.8.2 picked up a change from German
+without dead keys to Turkish F while General stayed open. Native
+Settings used to keep the old caption until F5. Now only the caption
+changes on both x86_64 and emulated AArch64. In Weston a change from
+US Dvorak to German without dead keys matched a manual refresh in both
+General and the editor. Neither changed the files. A failed read kept
+the last good value. Both pages handled removing the layout, an
+unknown layout and restoring the original.
+
+The editor keeps the typing sample and reuses the verified choices
+when only the variant changes. For a new layout it checks the variants
+off the UI thread. It discards the result if the saved pair changed,
+the page closed or an edit started. To test this, delay the first
+French keymap check and switch to Turkish F before it returns.
+Then repeat from US Dvorak and open the variant picker during the
+delay. Saving Standard must report a conflict and leave the French
+preference intact. After Escape, the editor must agree with F5.
+These tests cover saved preferences. Verify the active keymap
+separately on an installed desktop.
 
 Use General → Language & Keyboard or `--page=language` with the integrated
 SDK preferences. Filter by translated name, English name, code, native

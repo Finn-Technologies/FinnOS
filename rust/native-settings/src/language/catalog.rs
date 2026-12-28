@@ -207,6 +207,18 @@ fn variants(layout: &str, mut available: impl FnMut(&str, &str) -> bool) -> Vec<
         .collect()
 }
 
+pub(super) enum KeyboardChange {
+    Unchanged,
+    Applied,
+    Check(Keyboard),
+}
+
+pub(super) fn checked_variants(keyboard: &Keyboard) -> Vec<Choice> {
+    keyboard.layout().map_or_else(Vec::new, |layout| {
+        variants(layout, |map, variant| check_keymap(map, variant).is_ok())
+    })
+}
+
 #[derive(Clone)]
 pub struct Snapshot {
     pub(super) locale: Result<Locale, &'static str>,
@@ -233,9 +245,31 @@ impl Snapshot {
     }
 
     fn probe_variants(&mut self) {
-        if let Ok(Some(layout)) = self.code(Field::Layout) {
-            self.variants = variants(layout, |map, variant| check_keymap(map, variant).is_ok());
+        self.variants = self
+            .keyboard
+            .as_ref()
+            .map_or_else(|_| Vec::new(), checked_variants);
+    }
+
+    pub(super) fn observe_keyboard(&mut self, saved: Keyboard) -> KeyboardChange {
+        let old = self.keyboard.as_ref().ok();
+        if old == Some(&saved) {
+            return KeyboardChange::Unchanged;
         }
+        // A different variant of the same layout reuses the verified list.
+        if old.and_then(Keyboard::layout) != saved.layout() {
+            if self.xkb && saved.layout().is_some() {
+                return KeyboardChange::Check(saved);
+            }
+            self.variants.clear();
+        }
+        self.keyboard = Ok(saved);
+        KeyboardChange::Applied
+    }
+
+    pub(super) fn apply_keyboard(&mut self, saved: Keyboard, choices: Vec<Choice>) {
+        self.keyboard = Ok(saved);
+        self.variants = choices;
     }
 
     pub fn code(&self, field: Field) -> Result<Option<&str>, &'static str> {
@@ -336,6 +370,23 @@ pub fn fixture(available: bool) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unavailable_keyboard_can_recover_without_reloading_languages() {
+        let mut data = fixture(true);
+        data.keyboard = Err("Cannot read keyboard preferences");
+        let languages = data.options(Field::Language).unwrap().to_owned();
+        assert!(matches!(
+            data.observe_keyboard(Keyboard::default()),
+            KeyboardChange::Applied
+        ));
+        assert!(matches!(
+            data.observe_keyboard(Keyboard::default()),
+            KeyboardChange::Unchanged
+        ));
+        assert_eq!(data.code(Field::Layout), Ok(None));
+        assert_eq!(data.options(Field::Language).unwrap(), languages);
+    }
 
     #[test]
     fn incompatible_keymaps_are_not_offered() {

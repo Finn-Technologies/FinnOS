@@ -24,6 +24,20 @@ pub struct Overview {
     keyboard: Option<finn_native::preferences::language::Keyboard>,
 }
 
+#[cfg(feature = "sdk-preferences")]
+impl Overview {
+    pub fn observe_keyboard(
+        &mut self,
+        saved: finn_native::preferences::language::Keyboard,
+    ) -> bool {
+        if self.keyboard.as_ref() == Some(&saved) {
+            return false;
+        }
+        self.keyboard = Some(saved);
+        true
+    }
+}
+
 pub fn read() -> Overview {
     Overview {
         product: std::fs::read_to_string(finn_system::hardware::DMI_PRODUCT_NAME)
@@ -266,6 +280,14 @@ mod tests {
             }
             assert!(changed);
         }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn observing_the_same_saved_keyboard_does_not_request_another_paint() {
+        let mut overview = Overview::default();
+        assert!(overview.observe_keyboard(Default::default()));
+        assert!(!overview.observe_keyboard(Default::default()));
     }
 
     #[cfg(feature = "sdk-preferences")]

@@ -6,9 +6,9 @@ use crate::brightness;
 use crate::choice_list::{ChoiceList, PAGE};
 use crate::i18n::{normalized, Language};
 pub(crate) use catalog::keyboard_summary;
-use catalog::{Choice, Field, Snapshot};
+use catalog::{Choice, Field, KeyboardChange, Snapshot};
 use finn_native::{
-    preferences::language::Locale,
+    preferences::language::{Keyboard, Locale},
     tokens::*,
     window::{Action, Input, Key, NamedKey},
     Area, Frame,
@@ -91,6 +91,7 @@ pub struct Page {
     picker: Option<Picker>,
     pane: Option<(f32, f32)>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
+    variants: Option<Receiver<(Keyboard, Vec<Choice>)>>,
     sample: Search,
     error: Option<String>,
     keyboard: brightness::Panel,
@@ -104,6 +105,7 @@ impl Default for Page {
             picker: None,
             pane: None,
             pending: None,
+            variants: None,
             sample: Search::default(),
             error: None,
             keyboard: brightness::Panel::keyboard(),
@@ -112,6 +114,61 @@ impl Default for Page {
 }
 
 impl Page {
+    pub fn check_keyboard(&mut self) -> bool {
+        if self.editing() || self.pending() || self.variants.is_some() {
+            return false;
+        }
+        let Some(current) = self.current.as_mut() else {
+            return false;
+        };
+        let Ok(saved) = Keyboard::load() else {
+            return false;
+        };
+        match current.observe_keyboard(saved) {
+            KeyboardChange::Unchanged => false,
+            KeyboardChange::Applied => true,
+            KeyboardChange::Check(saved) => {
+                // A new layout can require several XKB probes. Keep the
+                // sample, choices and window responsive until they finish.
+                let (tx, rx) = mpsc::channel();
+                self.variants = Some(rx);
+                std::thread::spawn(move || {
+                    let choices = catalog::checked_variants(&saved);
+                    let _ = tx.send((saved, choices));
+                });
+                false
+            }
+        }
+    }
+
+    fn poll_variants(&mut self, visible: bool) -> bool {
+        let Some(rx) = &self.variants else {
+            return false;
+        };
+        let result = rx.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return false;
+        }
+        self.variants = None;
+        let Ok((saved, choices)) = result else {
+            return false;
+        };
+        // Don't rebase a picker, accept an obsolete layout, or replace
+        // unrelated locale changes that arrived while XKB was running.
+        if !visible
+            || self.editing()
+            || self.pending()
+            || Keyboard::load().ok().as_ref() != Some(&saved)
+        {
+            return false;
+        }
+        let Some(current) = &mut self.current else {
+            return false;
+        };
+        current.apply_keyboard(saved, choices);
+        true
+    }
+
     pub fn observe_locale(&mut self, locale: Locale) -> bool {
         // A picker must keep the file version it opened with. Replacing
         // it here would let a stale Save overwrite an external edit.
@@ -160,7 +217,7 @@ impl Page {
     }
 
     pub fn work_pending(&self) -> bool {
-        self.pending.is_some() || self.keyboard.work_pending()
+        self.pending.is_some() || self.variants.is_some() || self.keyboard.work_pending()
     }
 
     // A slow LED query must not disable typing, block a layout change
@@ -178,6 +235,7 @@ impl Page {
     }
 
     pub fn leave(&mut self) {
+        self.variants = None;
         self.sample.clear();
         self.picker = None;
         self.pane = None;
@@ -203,7 +261,8 @@ impl Page {
     }
 
     pub fn poll(&mut self, visible: bool) -> bool {
-        let changed = self.keyboard.poll(visible);
+        let mut changed = self.keyboard.poll(visible);
+        changed |= self.poll_variants(visible);
         let Some(rx) = self.pending.as_ref() else {
             return changed;
         };
@@ -1188,6 +1247,52 @@ mod tests {
             [("de", "German")]
         );
         assert!(!page.pending());
+    }
+
+    #[test]
+    fn variant_probe_preserves_typing_and_cannot_rebase_a_picker() {
+        let (sender, receiver) = mpsc::channel();
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            variants: Some(receiver),
+            ..Page::default()
+        };
+        assert!(page.work_pending() && !page.pending());
+        page.paste(TEST, "zwy");
+        assert!(!page.poll(true));
+        assert_eq!(page.sample.text(), "zwy");
+        let mut input = Input::default();
+        page.activate(OPEN + 1, &mut input);
+        page.paste(FILTER, "turk");
+        page.activate(FILTER, &mut input);
+        sender.send((Keyboard::default(), vec![])).unwrap();
+        assert!(!page.poll(true));
+        assert!(!page.work_pending());
+        let picker = page.picker.as_ref().unwrap();
+        assert_eq!(picker.query.text(), "turk");
+        assert_eq!(
+            picker.choice(page.current.as_ref().unwrap()).unwrap().code,
+            "tr"
+        );
+        assert_eq!(input.focus, Action::Control(SAVE));
+    }
+
+    #[test]
+    fn a_hidden_page_drops_late_keyboard_readings() {
+        let (sender, receiver) = mpsc::channel();
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            variants: Some(receiver),
+            ..Page::default()
+        };
+        sender.send((Keyboard::default(), vec![])).unwrap();
+        assert!(!page.poll(false));
+        assert!(!page.work_pending());
+        let (sender, receiver) = mpsc::channel();
+        page.variants = Some(receiver);
+        page.leave();
+        assert!(!page.work_pending());
+        assert!(sender.send((Keyboard::default(), vec![])).is_err());
     }
 
     #[test]

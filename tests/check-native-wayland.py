@@ -2358,6 +2358,20 @@ def language_editor(client, desktop, env, root, dark, changed):
         if locale.read_text() != region or prefs.read_text() != base:
             raise RuntimeError("Observing the language changed a preference")
 
+        # Replace both saved keyboard fields while the typing sample has
+        # focus. The active seat remains available throughout the probe.
+        layout = changed(typed, (514, 318, 731, 339), 2)
+        variant = changed(typed, (514, 378, 731, 399), 2)
+        alternate = keep + "kb_layout=tr\nkb_variant=f\n"
+        prefs.write_text(alternate)
+        desktop.still("keyboard-live", lambda frame: overview(frame) and
+                      has_sample(frame) and layout(frame) and variant(frame))
+        if prefs.read_text() != alternate or locale.read_text() != region:
+            raise RuntimeError("Observing a keyboard changed a preference")
+        prefs.write_text(base)
+        desktop.still("keyboard-returned", lambda frame: overview(frame) and
+                      has_sample(frame) and not layout(frame) and not variant(frame))
+
         # Wait for a watcher tick during an edit. A fresh title must
         # not authorize the old picker to overwrite the new locale.
         draft = choose("language-stale", 257, "deutsch")
@@ -2394,6 +2408,12 @@ def language_editor(client, desktop, env, root, dark, changed):
         draft = choose("variant", 377, "turk")
         external = standard.replace("kb_layout=tr", "kb_layout=de")
         prefs.write_text(external)
+        # Prove two preference checks have run with the picker open.
+        # The layout must still be compared to the one we started on.
+        locale.write_text(original)
+        desktop.expect(title="Settings", app="finn-settings-native", focused=True)
+        locale.write_text(expected_locale)
+        desktop.expect(title="Einstellungen", app="finn-settings-native", focused=True)
         conflict("layout-conflict", draft)
         if prefs.read_text() != external:
             raise RuntimeError("A stale variant replaced a newer layout")
@@ -2407,6 +2427,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.form_action(click(890, 186))
         before = desktop.still("keyboard-back", lambda data: general(data, long=False))
         prefs.write_text(base)
+        desktop.still("keyboard-caption", lambda data: general(data, long=True))
         desktop.act(key("F5"))
         desktop.still("keyboard-reload", lambda data: general(data, long=True))
         if prefs.read_text() != base:

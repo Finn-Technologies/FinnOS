@@ -263,7 +263,7 @@ enum Operation {
 struct Settings {
     labels: i18n::Language,
     #[cfg(feature = "sdk-preferences")]
-    next_language_check: Option<std::time::Instant>,
+    next_preference_check: Option<std::time::Instant>,
     facts: Facts,
     about_report: Option<String>,
     page: usize,
@@ -308,7 +308,7 @@ impl Settings {
         Self {
             labels: i18n::Language::English,
             #[cfg(feature = "sdk-preferences")]
-            next_language_check: None,
+            next_preference_check: None,
             facts: Facts::read(),
             about_report: None,
             page: ABOUT,
@@ -355,22 +355,33 @@ impl Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             settings.language.set_language(settings.labels);
-            settings.next_language_check = Some(std::time::Instant::now());
-            settings.refresh_language();
+            settings.next_preference_check = Some(std::time::Instant::now());
+            settings.refresh_preferences();
         }
         settings
     }
 
     #[cfg(feature = "sdk-preferences")]
-    fn refresh_language(&mut self) -> bool {
+    fn refresh_preferences(&mut self) -> bool {
+        use finn_native::preferences::language::{Keyboard, Locale};
+
         let now = std::time::Instant::now();
-        if self.next_language_check.is_none_or(|next| next > now) {
+        if self.next_preference_check.is_none_or(|next| next > now) {
             return false;
         }
-        self.next_language_check = Some(now + std::time::Duration::from_millis(500));
-        let Ok(locale) = finn_native::preferences::language::Locale::load() else {
+        self.next_preference_check = Some(now + std::time::Duration::from_millis(500));
+        // These are independent files. A bad locale must not prevent a
+        // fresh keyboard summary or vice versa.
+        let keyboard_changed = match self.page {
+            GENERAL if !self.menu => {
+                Keyboard::load().is_ok_and(|saved| self.general.observe_keyboard(saved))
+            }
+            LANGUAGE if !self.menu => self.language.check_keyboard(),
+            _ => false,
+        };
+        let Ok(locale) = Locale::load() else {
             // Retain the last good locale while a file is unreadable.
-            return false;
+            return keyboard_changed;
         };
         let labels = i18n::Language::desktop(&locale);
         let changed = labels != self.labels;
@@ -382,7 +393,7 @@ impl Settings {
         // Different preferences can share one translation, including
         // both English regions. Refresh the value even in that case.
         let preference_changed = self.page == LANGUAGE && self.language.observe_locale(locale);
-        changed || preference_changed
+        changed || preference_changed || keyboard_changed
     }
 
     fn results(&self) -> sidebar::Results {
@@ -1450,7 +1461,7 @@ impl Client for Settings {
         device_changed |= self.power_updates.poll(active, now);
         #[cfg(feature = "sdk-preferences")]
         {
-            device_changed |= self.refresh_language();
+            device_changed |= self.refresh_preferences();
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |=
