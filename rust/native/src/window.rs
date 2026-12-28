@@ -8,7 +8,7 @@ mod text;
 mod touch;
 #[cfg(target_os = "linux")]
 use super::wayland::Source;
-use super::{tokens::*, Area, Frame, Renderer, Theme};
+use super::{glass::Canvas, tokens::*, Area, Frame, Renderer, Theme};
 pub use ime::Preedit;
 use resvg::tiny_skia::{Paint, Pixmap, Stroke};
 #[cfg(not(target_os = "linux"))]
@@ -1238,19 +1238,14 @@ impl<C: Client> App<C> {
         f.window_radius = window_radius;
         // An unblurred desktop under small text makes the content unreadable.
         #[cfg(target_os = "linux")]
-        if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
-            f.pixels.data_mut().fill(0);
+        let canvas = if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
+            Canvas::Clear
         } else {
-            f.pixels.data_mut().fill(0);
-            f.rect(
-                Area(0., 0., w.get() as f32 / scale, h.get() as f32 / scale),
-                window_radius,
-                SURFACE_CANVAS,
-                None,
-            );
-        }
+            Canvas::Rounded
+        };
         #[cfg(not(target_os = "linux"))]
-        f.pixels.fill(self.theme.color(SURFACE_CANVAS));
+        let canvas = Canvas::Solid;
+        f.prepare_canvas(canvas);
         self.input.ime.requested = None;
         self.input.resize_bounds = (self.input.mode == WindowMode::Normal && win.is_resizable())
             .then_some((

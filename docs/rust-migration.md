@@ -3751,6 +3751,78 @@ drawing conclusions about responsiveness or the whole desktop.
 
 #### Renderer and earlier window checks
 
+- [x] Integrated Settings reuses the last plain window background.
+  The SDK keeps the corner rows and one interior row only when every
+  interior row matches byte for byte. It allows at most 1 MiB of saved
+  pixels per renderer. At 800×540 with rounded corners this took
+  86,400 bytes at 1× and 326,400 bytes at 2×. A different size, scale,
+  radius, backing surface, color scheme, contrast setting or sidebar
+  boundary requires a new drawing. Compact navigation has a single
+  layer and the compact detail view has two. On a miss the renderer
+  rebuilds the background from the SDK canvas, so earlier application
+  content cannot enter the saved rows. Offscreen frames and clients
+  that use `window_glass` still paint over the caller's artwork.
+
+  A release test painted the canvas, both glass layers, four cards
+  with labels and eight sidebar rows. With the fallback canvas at
+  800×540 the median time per sample fell from 24.0 to 9.4 ms at 1×
+  and 68.6 to 17.0 ms at 2× on x86_64. On emulated ARM64 it fell from
+  116.3 to 60.0 ms and 308.1 to 102.4 ms respectively. Each case had
+  two warmups, then 30 x86_64 or 12 emulated pairs in alternating
+  order. Every draw matched its control. Sixteen reference images
+  also matched between targets, including fractional scales and
+  square corners. This test excludes presentation and application
+  startup.
+
+  In the running x86_64 Settings client, a private Weston 14.0.2
+  seat moved the pointer between the expand and minimize controls
+  on Appearance. Reduced motion was on. Each trial checked both
+  hover images, warmed up with four more moves and measured 24 moves.
+  Each move had to produce the matching RGBA buffer before the next.
+  Across eight pairs of release processes with alternating order,
+  median client CPU time per update fell from 39.8 to 18.7 ms at 1×
+  and from 124.7 to 39.8 ms at 2×. These are per-process CPU times
+  divided by the number of checked updates. Capture and display time
+  are excluded. A shorter emulated ARM64 check matched the pixels but
+  varied too widely to estimate device performance.
+
+  The repaint test compared the integrated release from `8a55da3`
+  with the updated client. We also repeated the launch check above
+  with those two Rust builds, 30 launches per client and scale after
+  warmups. All of the measured English screenshots matched the earlier
+  Rust output at each scale.
+  At 1× the median window event rose from 44.6 to 48.5 ms and
+  the 95th percentile from 58.8 to 71.2 ms. At 2× the median rose
+  from 42.0 to 44.2 ms and the 95th percentile from 57.7 to 91.2 ms.
+  The updated client was slower in 18 of 30 pairs at 1× and 19
+  at 2×. Median PSS rose by 78 and 356 KiB respectively. Reuse
+  reduces CPU cost on repeated paints. This run shows no startup
+  improvement. Across 42 sets of three isolated x86_64
+  draws per case, the first uncached fallback draw added a median
+  1.5 ms at 1× and 1.1 ms at 2× within each set. We rotated the
+  order of the three paths. Skipping the first rounded canvas
+  draw had mixed results. These measurements alone
+  cannot explain the slower launches.
+
+  Both targets passed all 162 SDK and 317 integrated Settings tests.
+  The SDK also passed its 162 tests in a separate frozen checkout.
+  Default and pinned Settings builds passed 129 tests each. The host
+  suite passed 610 and skipped 32. All 123 images for accents, contrast,
+  language changes, audio controls and network interfaces matched the
+  earlier client on each target and matched across architectures.
+  The avatar samples, 14 audio actions and interface requests matched.
+  The count of passive audio reads varied.
+
+  On private Weston seats, both targets matched the previous eight
+  RGBA images for 2× compact navigation and 1× scheme and contrast
+  changes. Wait for the expected image before sending input. Fixed
+  delays on the previous ARM64 client could still show the initial
+  1× buffer or a pending change. With the packaged x86_64 clients
+  and with the emulated ARM64 releases, Qt 6.8.2 delivered callbacks
+  to both Settings and Calculator at all ten live scales. A new client
+  also drew after six and four paired disconnects respectively. These
+  software tests leave GPU presentation and the installed crash open.
+
 - [x] The native renderer keeps the last small, tinted drawing of each
   bundled icon. It matches the actual SVG scale and the resolved ink,
   including opacity. This keeps fractional sizes with the same rounded

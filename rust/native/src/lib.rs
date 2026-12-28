@@ -7,6 +7,7 @@ pub mod compatibility;
 mod contrast;
 mod emoji;
 mod font;
+mod glass;
 pub mod grapheme;
 pub mod preferences;
 mod thumbnail;
@@ -234,6 +235,7 @@ pub struct Renderer {
     icons: HashMap<&'static str, Icon>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
     emoji: emoji::Cache,
+    glass: Option<glass::Glass>,
 }
 impl Renderer {
     pub fn new() -> Result<Self, String> {
@@ -299,6 +301,7 @@ impl Renderer {
             icons,
             glyphs: HashMap::new(),
             emoji: emoji::Cache::default(),
+            glass: None,
         })
     }
     pub fn frame(
@@ -320,6 +323,7 @@ impl Renderer {
             theme,
             scale,
             window_radius: R_LG,
+            canvas_kind: None,
         })
     }
 }
@@ -329,6 +333,7 @@ pub struct Frame<'a> {
     pub theme: Theme,
     scale: f32,
     window_radius: f32,
+    canvas_kind: Option<glass::Canvas>,
 }
 impl Frame<'_> {
     fn transform(&self) -> Transform {

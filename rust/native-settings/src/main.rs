@@ -808,7 +808,11 @@ impl Client for Settings {
             (w * 0.3125).round().min(250.)
         };
         let show_nav = !compact || self.menu;
-        f.window_glass(w, h, (!compact || !self.menu).then_some(sidebar));
+        let detail = (!compact || !self.menu).then_some(sidebar);
+        #[cfg(feature = "sdk-preferences")]
+        f.window_background(w, h, detail);
+        #[cfg(not(feature = "sdk-preferences"))]
+        f.window_glass(w, h, detail);
         i.chrome(f, w);
         #[cfg(feature = "sdk-preferences")]
         i.edit_labels(window::EditLabels {
