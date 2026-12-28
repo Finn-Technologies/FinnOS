@@ -3694,6 +3694,63 @@ No ownership changes were posted.
 
 ### Performance
 
+#### Settings launch and memory
+
+Use two release builds on the same Linux machine. The following run
+opens the Appearance page with fresh clients and warm caches. It needs
+Sway, swaymsg, grim, Python 3 with Pillow and access to the test
+processes' Linux memory accounting. Run as a regular user from the
+source root so the Qt client can find the bundled fonts.
+
+```sh
+for scale in 1 2; do
+    python3 rust/native-settings/bench_launch.py \
+        build/apps/settings/finn-settings \
+        rust/target/release/finn-settings-native \
+        "build/settings-launch-${scale}x" --scale "$scale" || break
+done
+```
+
+Use new output directories. Each run records the executable hashes,
+launch order and samples, including warmups. It stores one PNG per
+distinct RGB image per build. Inspect the images and local log before
+using the summary. Early 2× captures under load could show the first
+shorter frame even after the compositor reported the final geometry.
+
+The timer starts before process creation and ends when the private
+Sway connection receives the new window event for that process.
+After 1.5 seconds the runner samples the main process. Proportional
+set size (PSS) counts private resident memory and a share of ordinary
+shared pages. CPU time includes the interval from startup through that
+sample. The runner measures another 1.5 seconds of idle time, takes a
+screenshot, closes the window and checks that the process exited.
+A zero idle reading can be below the clock's resolution.
+
+On the x86_64 Linux review machine, each scale used 30 measured
+launches per client after two warmups. Qt 6.8.2 and the integrated
+Rust release came from `8a55da3`. The Qt sources still matched
+`8a72b4c`. Sway 1.10.1 used a headless 800×540 logical output and
+software rendering. The CPU quota was four cores. The 95th percentile
+is the 29th time in ascending order. The other columns are medians.
+
+| Settings | Scale | Window | Window p95 | PSS | CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qt | 1× | 901.9 ms | 1,192.9 ms | 210.6 MiB | 1,290 ms |
+| Rust | 1× | 44.4 ms | 96.7 ms | 8.9 MiB | 70 ms |
+| Qt | 2× | 1,125.8 ms | 1,696.3 ms | 370.3 MiB | 1,480 ms |
+| Rust | 2× | 39.9 ms | 127.4 ms | 18.8 MiB | 130 ms |
+
+Each build produced one consistent English image at each scale.
+Qt warned about missing Devanagari support in Fixel Display and Noto
+Sans. The two pages differ. Qt displays the schedule rows immediately
+and starts several service probes. Rust opens schedules separately.
+A window event can precede the final layout. The higher resolution
+Rust run had a slightly lower median but a higher 95th percentile and
+higher CPU time. Repeat on installed systems at feature parity before
+drawing conclusions about responsiveness or the whole desktop.
+
+#### Renderer and earlier window checks
+
 - [x] The native renderer keeps the last small, tinted drawing of each
   bundled icon. It matches the actual SVG scale and the resolved ink,
   including opacity. This keeps fractional sizes with the same rounded
