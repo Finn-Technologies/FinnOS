@@ -42,7 +42,7 @@ impl TextLine {
     /// for its graphemes, never inside a mark or joined sequence.
     pub fn new(frame: &Frame, x: f32, size: f32, text: &str, visible: Range<usize>) -> Self {
         let shown = &text[visible.clone()];
-        let line = crate::font::shape(&frame.renderer.face, shown);
+        let line = crate::font::shape(&frame.renderer.primary, shown);
         let rtl = line.layout.as_ref().is_some_and(|layout| layout.rtl);
         let mut advances = vec![None; shown.len()];
         for (at, advance) in line.advances(size) {

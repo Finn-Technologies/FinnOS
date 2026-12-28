@@ -3465,6 +3465,37 @@ No ownership changes were posted.
 
 ### Performance
 
+- [x] The SDK reuses at most two OpenType plans per renderer for Fixel
+  Display Regular. They cover left-to-right Latin and runs without an
+  inferred script, such as numbers. A language tag, a different script
+  or direction, or a fallback face still gets an independent plan.
+  These slots retain no input text. They add 496 bytes to the renderer
+  on both review targets before the plans allocate their own tables.
+
+  Compared with `47e7702`, measuring 32 English, German, Turkish and
+  numeric labels took a median of 0.084–0.085 ms instead of 0.217–0.218 ms
+  on x86_64 and 1.03–1.17 ms instead of 3.09–3.28 ms on emulated AArch64.
+  Two Linux release runs alternated build order over four pairs each.
+  At each scale, each build had three warm-ups followed by 33 samples
+  per pair in the first run and 41 in the second on x86_64. Under
+  emulation the corresponding counts were 9 and 11.
+  Widths were pooled across scales. A second batch used 16 mixed-script
+  and emoji labels. Both batches kept identical width totals and RGBA
+  output at 1×, 1.25× and 2×, including truncation. Results for clearing
+  the surface, measuring and painting varied. For example, the first
+  2× emulated UI batch took 6% longer and the repeat took 7% less time.
+  These timings do not measure hardware frame latency.
+
+  On each target all 157 SDK tests passed, including the optional font
+  and Unicode suites. The 23 translation captures and 14 Keyboard and
+  Privacy touch captures matched their earlier versions. Qt 6.8.2
+  delivered callbacks at ten scales and after four pairs of clients
+  disconnected. The independent clipboard and Sway checks passed on
+  repeat. Under emulation an earlier clipboard check exceeded the focus
+  cancellation deadline. One Sway run compared Undo with a stale search
+  selection. Another captured the intermediate `7×` while the independent
+  reader already had the result `21`. Do not use those frames as references.
+
 - [x] Compared the new pixel copy paths with `de5666f` using Settings
   `--page=appearance`, light colors and reduced motion on the private
   Rust compositor (ARGB). Each release had one warm-up and 30 measured

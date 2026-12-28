@@ -1,9 +1,41 @@
 //! Keep the embedded face and its metrics for supported text. When shaping
 //! produces .notdef, retry whole clusters with the image's Noto fonts.
-use rustybuzz::{script, Direction, Face, GlyphBuffer, UnicodeBuffer};
+use rustybuzz::{script, Direction, Face, GlyphBuffer, ShapePlan, UnicodeBuffer};
 use std::{fs, io::Read, path::Path, sync::OnceLock};
 
 pub(crate) const EMOJI: &str = "NotoColorEmoji.ttf";
+
+// Measurement, editing and painting use the same immutable Fixel face.
+// Keep only the OpenType plans for the two common UI cases. No label
+// text, user input, glyph buffers or pixel sizes belong in these slots.
+pub(super) struct Primary {
+    pub face: Face<'static>,
+    latin: OnceLock<ShapePlan>,
+    neutral: OnceLock<ShapePlan>,
+}
+
+impl Primary {
+    pub(super) fn new(face: Face<'static>) -> Self {
+        Self {
+            face,
+            latin: OnceLock::new(),
+            neutral: OnceLock::new(),
+        }
+    }
+
+    fn shape(&self, buf: UnicodeBuffer) -> GlyphBuffer {
+        // buffer() guesses the script and leaves it unset for punctuation
+        // and digits. UnicodeBuffer reports that case as UNKNOWN.
+        let (slot, script) = match (buf.direction(), buf.script(), buf.language()) {
+            (Direction::LeftToRight, script::LATIN, None) => (&self.latin, Some(script::LATIN)),
+            (Direction::LeftToRight, script::UNKNOWN, None) => (&self.neutral, None),
+            _ => return rustybuzz::shape(&self.face, &[], buf),
+        };
+        let plan =
+            slot.get_or_init(|| ShapePlan::new(&self.face, buf.direction(), script, None, &[]));
+        rustybuzz::shape_with_plan(&self.face, plan, buf)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Font<'a> {
@@ -166,13 +198,13 @@ fn color_emoji(text: &str) -> Option<Font<'static>> {
     visible.then_some(font)
 }
 
-pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
+pub(super) fn shape<'a>(primary: &'a Primary, text: &str) -> Line<'a> {
     let layout = crate::bidi::layout(text);
     let mut runs = Vec::with_capacity(layout.as_ref().map_or(1, |l| l.spans.len()));
     if let Some(layout) = &layout {
         for span in &layout.spans {
             shape_span(
-                face,
+                primary,
                 &text[span.bytes.clone()],
                 span.bytes.start,
                 span.level & 1 != 0,
@@ -180,13 +212,13 @@ pub(crate) fn shape<'a>(face: &'a Face<'static>, text: &str) -> Line<'a> {
             );
         }
     } else {
-        shape_span(face, text, 0, false, &mut runs);
+        shape_span(primary, text, 0, false, &mut runs);
     }
     Line { runs, layout }
 }
 
 fn shape_span<'a>(
-    face: &'a Face<'static>,
+    primary: &'a Primary,
     text: &str,
     base: usize,
     rtl: bool,
@@ -194,7 +226,7 @@ fn shape_span<'a>(
 ) {
     let font = Font {
         name: "Fixel",
-        face,
+        face: &primary.face,
     };
     // Neutral characters and fallback clusters must use the direction of
     // the enclosing run, even if the substring contains no strong letters.
@@ -207,7 +239,7 @@ fn shape_span<'a>(
         });
         buf
     };
-    let glyphs = rustybuzz::shape(face, &[], directed(text));
+    let glyphs = primary.shape(directed(text));
     let infos = glyphs.glyph_infos();
     if infos.iter().all(|g| g.glyph_id != 0) && !crate::grapheme::may_have_emoji(text) {
         runs.push(Run {
@@ -265,7 +297,11 @@ fn shape_span<'a>(
     for pair in spans.windows(2) {
         let (start, font) = pair[0];
         let buf = directed(&text[start..pair[1].0]);
-        let glyphs = rustybuzz::shape(font.face, &[], buf);
+        let glyphs = if std::ptr::eq(font.face, &primary.face) {
+            primary.shape(buf)
+        } else {
+            rustybuzz::shape(font.face, &[], buf)
+        };
         runs.push(Run {
             font,
             glyphs,
@@ -328,14 +364,67 @@ mod tests {
     use crate::{tokens::WINDOW_INK, Renderer, Theme};
 
     #[test]
+    fn only_matching_fixel_runs_reuse_plans() {
+        let renderer = Renderer::new().unwrap();
+        let primary = &renderer.primary;
+        let compare = |text: &str, direction: Direction, language: Option<&str>| {
+            let input = || {
+                let mut buf = buffer(text);
+                buf.set_direction(direction);
+                if let Some(lang) = language {
+                    buf.set_language(lang.parse().unwrap());
+                }
+                buf
+            };
+            let metrics = |glyphs: GlyphBuffer| {
+                glyphs
+                    .glyph_infos()
+                    .iter()
+                    .zip(glyphs.glyph_positions())
+                    .map(|(g, p)| {
+                        (
+                            g.glyph_id,
+                            g.cluster,
+                            p.x_advance,
+                            p.y_advance,
+                            p.x_offset,
+                            p.y_offset,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                metrics(primary.shape(input())),
+                metrics(rustybuzz::shape(&primary.face, &[], input())),
+                "{text}"
+            );
+        };
+        use Direction::{LeftToRight, RightToLeft};
+        compare("Αθήνα", LeftToRight, None);
+        compare("Wi-Fi", RightToLeft, None);
+        compare("123", RightToLeft, None);
+        compare("İstanbul", LeftToRight, Some("tr"));
+        assert!(primary.latin.get().is_none() && primary.neutral.get().is_none());
+        compare("AV office", LeftToRight, None);
+        assert!(primary.latin.get().is_some() && primary.neutral.get().is_none());
+        for text in ["", "1,234.56", "…", "A\u{301}V", "Ölçü", "Größe", "52%"] {
+            compare(text, LeftToRight, None);
+        }
+        assert!(primary.neutral.get().is_some());
+        compare("אב 12", RightToLeft, None);
+        compare("ffi", LeftToRight, Some("de"));
+        compare("123.4", LeftToRight, None);
+    }
+
+    #[test]
     fn fixel_kerning_and_cluster_metrics_are_unchanged() {
         let renderer = Renderer::new().unwrap();
         for text in ["", "Wi-Fi", "Ömer", "office A\u{301}V", "45.25%"] {
-            let line = shape(&renderer.face, text);
+            let line = shape(&renderer.primary, text);
             assert_eq!(line.runs.len(), 1);
             assert_eq!(line.runs[0].font.name, "Fixel");
-            let reference = rustybuzz::shape(&renderer.face, &[], buffer(text));
-            let scale = 12. / renderer.face.units_per_em() as f32;
+            let reference = rustybuzz::shape(&renderer.primary.face, &[], buffer(text));
+            let scale = 12. / renderer.primary.face.units_per_em() as f32;
             assert!(line.advances(12.).eq(reference
                 .glyph_infos()
                 .iter()
@@ -374,7 +463,7 @@ mod tests {
     fn clusters_keep_logical_byte_indices_and_mirrored_glyphs() {
         let renderer = Renderer::new().unwrap();
         let text = "aאב12b";
-        let line = shape(&renderer.face, text);
+        let line = shape(&renderer.primary, text);
         let order: Vec<_> = line.advances(14.).map(|(at, _)| at).collect();
         assert_eq!(order, [0, 5, 6, 3, 1, 7]);
         let mut logical: Vec<_> = line.advances(14.).collect();
@@ -385,13 +474,13 @@ mod tests {
             width += advance;
         }
 
-        let line = shape(&renderer.face, "אב (X)");
+        let line = shape(&renderer.primary, "אב (X)");
         let left = &line.runs[0];
         let first = left.glyphs.glyph_infos()[0];
         assert_eq!(left.start + first.cluster as usize, "אב (X".len());
         assert_eq!(
             first.glyph_id,
-            u32::from(renderer.face.glyph_index('(').unwrap().0)
+            u32::from(renderer.primary.face.glyph_index('(').unwrap().0)
         );
     }
 
@@ -399,14 +488,14 @@ mod tests {
     fn missing_faces_leave_a_visible_placeholder_and_valid_offsets() {
         let renderer = Renderer::new().unwrap();
         let text = "Ö\u{10ffff}me";
-        let line = shape(&renderer.face, text);
+        let line = shape(&renderer.primary, text);
         assert_eq!(line.runs.len(), 1);
         assert!(line.runs[0]
             .glyphs
             .glyph_infos()
             .iter()
             .any(|g| g.glyph_id == 0));
-        assert!(line.width(14.) > shape(&renderer.face, "Öme").width(14.));
+        assert!(line.width(14.) > shape(&renderer.primary, "Öme").width(14.));
         for width in 0..45 {
             assert!(text.is_char_boundary(line.prefix(14., width as f32)));
         }
@@ -442,7 +531,7 @@ mod tests {
             "ქართული",
             "∫∮⌘ℂℝ",
         ] {
-            let line = shape(&renderer.face, text);
+            let line = shape(&renderer.primary, text);
             assert!(line.runs.iter().any(|r| r.font.name != "Fixel"), "{text}");
             for run in &line.runs {
                 for g in run.glyphs.glyph_infos() {

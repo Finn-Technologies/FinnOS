@@ -182,7 +182,7 @@ mod tests {
                 .split_whitespace()
                 .map(|hex| char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap())
                 .collect();
-            let line = font::shape(&renderer.face, &text);
+            let line = font::shape(&renderer.primary, &text);
             if line.runs.len() != 1
                 || line.runs[0].font.name != font::EMOJI
                 || line.runs[0].glyphs.len() != 1
@@ -207,7 +207,7 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let text = "Hi 🇹🇷👩🏽‍💻 Café";
         {
-            let line = font::shape(&renderer.face, text);
+            let line = font::shape(&renderer.primary, text);
             let names: Vec<_> = line.runs.iter().map(|run| run.font.name).collect();
             assert_eq!(names, ["Fixel", font::EMOJI, "Fixel"]);
             assert_eq!(line.runs[1].glyphs.len(), 2);
@@ -234,7 +234,7 @@ mod tests {
     fn bitmap_emoji_have_color_correct_advances_and_visible_bounds() {
         let mut renderer = Renderer::new().unwrap();
         for text in ["🇹🇷", "👩🏽‍💻", "❤️", "1️⃣", "🙂"] {
-            let line = font::shape(&renderer.face, text);
+            let line = font::shape(&renderer.primary, text);
             assert_eq!(line.runs.len(), 1, "{text}");
             assert_eq!(line.runs[0].font.name, font::EMOJI, "{text}");
             assert_eq!(line.runs[0].glyphs.len(), 1, "{text}");
@@ -260,7 +260,7 @@ mod tests {
         }
         assert!(renderer.emoji.0.len() >= 10);
         for text in ["©\u{fe0e}", "♌\u{fe0e}", "a12#*", "Einstellungen"] {
-            assert!(font::shape(&renderer.face, text)
+            assert!(font::shape(&renderer.primary, text)
                 .runs
                 .iter()
                 .all(|r| r.font.name != font::EMOJI));

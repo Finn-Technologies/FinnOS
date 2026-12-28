@@ -212,7 +212,7 @@ impl OutlineBuilder for Outline {
 }
 
 pub struct Renderer {
-    face: Face<'static>,
+    primary: font::Primary,
     avatar: Avatar,
     icons: HashMap<&'static str, usvg::Tree>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
@@ -277,7 +277,7 @@ impl Renderer {
             icons.insert(name, tree);
         }
         Ok(Self {
-            face,
+            primary: font::Primary::new(face),
             avatar: Avatar::default(),
             icons,
             glyphs: HashMap::new(),
@@ -530,7 +530,7 @@ impl Frame<'_> {
         );
     }
     pub fn measure(&self, text: &str, size: f32) -> f32 {
-        font::shape(&self.renderer.face, text).width(size)
+        font::shape(&self.renderer.primary, text).width(size)
     }
     // Text is aligned by cap height rather than the font's full ascender box.
     pub fn label(
@@ -542,13 +542,13 @@ impl Frame<'_> {
         max_width: f32,
         color: Pair,
     ) -> f32 {
-        let face = &self.renderer.face;
+        let face = &self.renderer.primary.face;
         let factor = size / face.units_per_em() as f32;
         let base = center
             + face
                 .capital_height()
                 .map_or(size * 0.35, |h| f32::from(h) * factor * 0.5);
-        let mut line = font::shape(face, text);
+        let mut line = font::shape(&self.renderer.primary, text);
         let truncated = line.width(size) > max_width;
         if truncated {
             if max_width < size {
@@ -559,7 +559,7 @@ impl Frame<'_> {
                 .take_while(|&at| at <= prefix)
                 .last()
                 .unwrap_or(0);
-            line = font::shape(face, &format!("{}…", &text[..end]));
+            line = font::shape(&self.renderer.primary, &format!("{}…", &text[..end]));
         }
         let mut paint = Paint::default();
         paint.set_color(self.theme.color(color));
@@ -592,7 +592,7 @@ impl Frame<'_> {
                         continue;
                     }
                     // Even a corrupt bitmap leaves a visible placeholder.
-                    let primary = &self.renderer.face;
+                    let primary = &self.renderer.primary.face;
                     ("Fixel", primary, 0, size / primary.units_per_em() as f32)
                 } else {
                     (run.font.name, face, id, factor)
