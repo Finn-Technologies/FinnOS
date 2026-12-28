@@ -20,6 +20,13 @@ use std::{
 
 type Terminal = *mut gtk::ffi::GtkWidget;
 type SelectedText = unsafe extern "C" fn(Terminal, c_int) -> *mut c_char;
+type WriteContents = unsafe extern "C" fn(
+    Terminal,
+    *mut gtk::gio::ffi::GOutputStream,
+    c_int,
+    *mut gtk::gio::ffi::GCancellable,
+    *mut *mut glib::ffi::GError,
+) -> glib::ffi::gboolean;
 type PasteText = unsafe extern "C" fn(Terminal, *const c_char);
 const VTE_FORMAT_TEXT: c_int = 1;
 type Completion = unsafe extern "C" fn(Terminal, c_int, *mut glib::ffi::GError, *mut c_void);
@@ -652,6 +659,7 @@ struct Api {
     spawn: Spawn,
     copy: unsafe extern "C" fn(Terminal, c_int),
     selected_text: Option<SelectedText>,
+    write_contents: Option<WriteContents>,
     paste: unsafe extern "C" fn(Terminal),
     paste_text: Option<PasteText>,
     set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
@@ -679,6 +687,10 @@ impl Api {
                     .get(b"vte_terminal_get_text_selected\0")
                     .ok()
                     .map(|f| *f),
+                write_contents: lib
+                    .get(b"vte_terminal_write_contents_sync\0")
+                    .ok()
+                    .map(|f| *f),
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
                 paste_text: lib.get(b"vte_terminal_paste_text\0").ok().map(|f| *f),
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
@@ -702,6 +714,167 @@ impl Api {
         }
         let text: glib::GString = unsafe { from_glib_full(raw) };
         offer_text(text)
+    }
+}
+
+const OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
+
+// VTE writes the retained rows of the current screen, including scrollback.
+// Keep the selection, PRIMARY and the scroll position untouched.
+unsafe fn snapshot(
+    terminal: Terminal,
+    write: WriteContents,
+) -> Result<glib::GString, &'static str> {
+    use gtk::gio::{self, prelude::MemoryOutputStreamExt};
+
+    // Fixed storage limits both work on the GTK thread and the clipboard
+    // offer. An overfull stream must never replace the clipboard with a prefix.
+    let mut bytes = vec![0u8; OUTPUT_LIMIT];
+    let length = {
+        // VTE writes synchronously and borrows the stream. No reallocator or
+        // destructor is passed. Drop the stream before reading our buffer.
+        let stream: gio::MemoryOutputStream = unsafe {
+            from_glib_full(
+                gio::ffi::g_memory_output_stream_new(
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len(),
+                    None,
+                    None,
+                )
+                .cast(),
+            )
+        };
+        let success = unsafe {
+            write(
+                terminal,
+                stream.as_ptr().cast(),
+                0, // VTE_WRITE_DEFAULT
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        if success == 0 || stream.close(gio::Cancellable::NONE).is_err() {
+            return Err("Could not copy all output (4 MiB limit)");
+        }
+        stream.data_size()
+    };
+    output_text(&mut bytes[..length])
+}
+
+fn output_text(bytes: &mut [u8]) -> Result<glib::GString, &'static str> {
+    // VTE stores skipped columns as zeroes. Selection turns them into
+    // spaces, and passing them directly to GTK would truncate the text.
+    for byte in bytes.iter_mut() {
+        if *byte == 0 {
+            *byte = b' ';
+        }
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Could not read terminal text")?
+        .trim_end();
+    if text.is_empty() {
+        return Err("No output to copy");
+    }
+    let mut result = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index != 0 {
+            result.push('\n');
+        }
+        result.push_str(line.trim_end());
+    }
+    Ok(result.into())
+}
+
+#[test]
+fn copy_all_preserves_columns_and_blank_lines_without_end_padding() {
+    let mut bytes = "  Öykü\t↗  \n\nA\0\0文  \n   \n".as_bytes().to_vec();
+    assert_eq!(
+        output_text(&mut bytes).unwrap().as_str(),
+        "  Öykü\t↗\n\nA  文"
+    );
+    assert!(output_text(&mut [b'\n', b' ', 0]).is_err());
+    assert!(output_text(&mut []).is_err());
+    assert!(output_text(&mut [b'X', 0xff]).is_err());
+}
+
+#[test]
+fn an_overfull_snapshot_never_offers_partial_output() {
+    unsafe extern "C" fn overfill(
+        _: Terminal,
+        stream: *mut gtk::gio::ffi::GOutputStream,
+        _: c_int,
+        _: *mut gtk::gio::ffi::GCancellable,
+        _: *mut *mut glib::ffi::GError,
+    ) -> glib::ffi::gboolean {
+        let mut bytes = vec![b'x'; OUTPUT_LIMIT + 1];
+        unsafe {
+            gtk::gio::ffi::g_output_stream_write_all(
+                stream,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        }
+    }
+
+    // The test writer uses only the stream and ignores the widget.
+    let result = unsafe { snapshot(ptr::null_mut(), overfill) };
+    assert_eq!(
+        result.unwrap_err(),
+        "Could not copy all output (4 MiB limit)"
+    );
+}
+
+// Showing an error in the shell status line would resize the running
+// application and could replace the exit status of a closed shell.
+struct CopyNotice {
+    label: Label,
+    expiry: Cell<Option<glib::SourceId>>,
+}
+
+impl CopyNotice {
+    fn wrap(terminal: &Widget) -> (gtk::Overlay, Rc<Self>) {
+        let screen = gtk::Overlay::new();
+        screen.add(terminal);
+        let label = Label::new(None);
+        label.set_halign(gtk::Align::Center);
+        label.set_valign(gtk::Align::Center);
+        label.set_line_wrap(true);
+        label.set_max_width_chars(25);
+        label.set_no_show_all(true);
+        finn_ui::style(&label, "card");
+        screen.add_overlay(&label);
+        screen.set_overlay_pass_through(&label, true);
+        (
+            screen,
+            Rc::new(Self {
+                label,
+                expiry: Cell::new(None),
+            }),
+        )
+    }
+
+    fn clear(&self) {
+        if let Some(timer) = self.expiry.take() {
+            timer.remove();
+        }
+        self.label.hide();
+    }
+
+    fn show(self: &Rc<Self>, message: &str) {
+        self.clear();
+        self.label.set_text(message);
+        self.label.show();
+        let notice = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
+            if let Some(notice) = notice.upgrade() {
+                notice.expiry.take();
+                notice.label.hide();
+            }
+        });
+        self.expiry.set(Some(timer));
     }
 }
 
@@ -928,6 +1101,7 @@ fn start(
         }
         from_glib_none(raw)
     };
+    let (screen, notice) = CopyNotice::wrap(&terminal);
     let copy = Button::with_label("Copy");
     let paste = Button::with_label("Paste");
     let select_all = Button::with_label("Select All");
@@ -953,7 +1127,7 @@ fn start(
         button.set_tooltip_text(Some(shortcut));
         bar.add(button);
         let widget = terminal.downgrade();
-        let label = status.clone();
+        let notice = notice.clone();
         button.connect_clicked(move |button| {
             let Some(widget) = widget.upgrade().filter(|_| button.is_sensitive()) else {
                 return;
@@ -964,8 +1138,9 @@ fn start(
             unsafe {
                 match action {
                     ClipboardAction::Copy => {
+                        notice.clear();
                         if !api.offer_selection(widget.as_ptr()) {
-                            label.set_text("Cannot offer the selected terminal text");
+                            notice.show("Cannot offer the selected terminal text");
                         }
                     }
                     ClipboardAction::Paste => (api.paste)(widget.as_ptr()),
@@ -976,14 +1151,13 @@ fn start(
     }
     let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size);
     panel.add(&toolbar);
-    panel.pack_start(&terminal, true, true, 0);
+    panel.pack_start(&screen, true, true, 0);
     context_actions(
+        api,
         &terminal,
         tabs,
-        &copy,
-        &paste,
-        &select_all,
-        &clear,
+        [&copy, &paste, &select_all, &clear],
+        notice,
         title.clone(),
     );
     // Share sensitivity and behavior with the toolbar. Ctrl+C belongs to the job.
@@ -1434,12 +1608,11 @@ fn navigate_menu(
 }
 
 fn context_actions(
+    api: &'static Api,
     terminal: &Widget,
     tabs: &Rc<Tabs>,
-    copy: &Button,
-    paste: &Button,
-    select_all: &Button,
-    clear: &Button,
+    [copy, paste, select_all, clear]: [&Button; 4],
+    notice: Rc<CopyNotice>,
     title: Rc<TabTitle>,
 ) {
     // A GtkPopover uses a Wayland subsurface. Keep the actions in
@@ -1484,6 +1657,30 @@ fn context_actions(
     action(copy, "Ctrl+Shift+C");
     action(paste, "Ctrl+Shift+V");
     action(select_all, "Ctrl+Shift+A");
+    if let Some(write) = api.write_contents {
+        let (all, _) = item("Copy All Output", "");
+        let target = terminal.downgrade();
+        all.connect_clicked(move |_| {
+            // The menu's first handler restores focus. Never retarget a
+            // request to another tab or to a now-hidden split.
+            let Some(widget) = target
+                .upgrade()
+                .filter(|w| w.is_mapped() && w.has_focus() && w.is_sensitive())
+            else {
+                return;
+            };
+            notice.clear();
+            // The weak reference points to this pane's VTE widget.
+            match unsafe { snapshot(widget.as_ptr(), write) } {
+                Ok(text) => {
+                    if !offer_text(text) {
+                        notice.show("Could not copy terminal output");
+                    }
+                }
+                Err(message) => notice.show(message),
+            }
+        });
+    }
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
     let (new_tab, _) = item("New Tab", "Ctrl+Shift+T");
     let owner = Rc::downgrade(tabs);
@@ -1508,7 +1705,7 @@ fn context_actions(
     });
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
     action(clear, "Ctrl+Shift+K");
-    if let Some(api) = VTE.get().and_then(|v| v.as_ref().ok()).and_then(|v| v.find) {
+    if let Some(api) = api.find {
         let (search, _) = item("Search", "Ctrl+Shift+F");
         let owner = Rc::downgrade(tabs);
         let target = terminal.downgrade();

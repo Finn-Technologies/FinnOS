@@ -187,6 +187,11 @@ Escape with a raw foreground reader, verifies plain F10, then uses a
 secondary click and keyboard navigation to start another shell.
 It also opens Rename Tab from the menu, cancels an edit and checks
 Copy and Cut in the name and search fields in all three text formats.
+Copy All Output must include scrollback, preserve the selection and
+send no input to the running job. The split repeats the copy without
+a selection. For a manual check, print a test marker, then run a
+full-screen text editor. Copy its alternate screen and confirm the
+marker is absent. Close the editor and check the normal screen again.
 The test also checks the active shell directory across tabs, splits
 and a rename. With VTE 0.80 or newer, set `FINN_TEST_VTE_PROGRESS=1`
 for the same command to verify OSC 9;4 tab progress, reduced motion,

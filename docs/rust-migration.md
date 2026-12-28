@@ -437,6 +437,37 @@ multi-output moves, touch input and hardware presentation separately.
   also passed a secondary-button press and release through to a program
   that requested SGR mouse reporting. Both architectures produced the
   same event bytes and copied the selected output to `wl-paste`.
+- [x] In the GTK preview, open the pane menu and choose **Copy All
+  Output** to copy the active screen and its retained scrollback.
+  This works without selecting first. Switching to the alternate
+  screen limits the copy to that screen. History that a program
+  already erased or that VTE discarded is unavailable.
+
+  The action uses VTE's synchronous text writer when present. It
+  offers plain UTF-8 with soft wraps joined, cursor gaps filled with
+  spaces and interior blank lines preserved. It trims padding on
+  each line and empty lines at the end. The 4 MiB limit applies to
+  VTE's output before trimming. Empty text and failed or oversized
+  writes leave the current clipboard in place. An in-window message
+  disappears after four seconds without resizing the terminal.
+
+  Run `--terminal-controls` with a separate clipboard reader. The
+  first example selects a word in scrollback, checks the full copy
+  on all three text targets, then copies the original selection.
+  The split pane repeats the full copy without a selection. A raw
+  foreground reader should receive only the final test character.
+  In separate Linux tests VTE 0.80.1 on x86_64 and emulated ARM64
+  wrote a 541-byte sample into an exact fit and reported failure
+  with one byte less. Both VTE libraries reported no SIXEL support.
+  Image output needs a suitable runtime and separate verification.
+
+  On Sway at 800×500 light and 360×260 dark, both builds kept the
+  scrolled view and primary selection intact. A separate reader
+  received the alternate screen alone, kept it after an empty copy
+  and received the original rows again after leaving that screen.
+  The PTYs stayed at 19×95 and 5×40 throughout. The fixture clears
+  history only before the initial output. Clearing scrollback from
+  the alternate screen also erased earlier normal rows in VTE 0.80.1.
 - [x] GTK Terminal displays command progress on individual tab labels.
   The strip follows the existing Rust Terminal's two-pixel tab track.
   The GTK preview uses the live FinnUI accent and GTK warning and error

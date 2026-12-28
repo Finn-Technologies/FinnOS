@@ -617,6 +617,45 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
         raise RuntimeError("Search affected PTY input or size")
     print("Verified literal search, wrapped navigation, match copy and foreground Ctrl+F")
 
+    def copy_output(name, grid, select):
+        # The first line scrolls out of view. Include a soft wrap, cursor
+        # movement, empty lines, colors and padding before the last row.
+        rows, columns = grid
+        marker = "Keeper" if select else "Split"
+        lines = [marker, *(str(i) for i in range(rows + 2)), "ß" * (columns + 8), ""]
+        shown = "\n".join([*lines, "Öykü     end  ", "\033[31mVisible\033[0m   "])
+        expected = "\n".join([*lines, "Öykü     end", "Visible"]).encode()
+        (root / f"{name}-data").write_bytes(
+            b"\033[H\033[2J\033[3J" + shown.replace("     end", "\033[5Cend").encode())
+        (root / f"{name}-script").write_text(
+            f"set -e\ncat {name}-data\nstty raw -echo\ntouch {name}-ready\n"
+            f"dd bs=1 count=1 of={name}-key 2>/dev/null\nstty sane\ntouch {name}-done\n")
+        command(f"sh ./{name}-script")
+        wait_checked(lambda: (root / f"{name}-ready").exists(), "Output reader did not start")
+        if select:
+            shortcut("Ctrl+Shift+F")
+            desktop.act(dict(action="type", text=marker))
+            shortcut("Enter")
+            shortcut("Escape")
+            check_copy(marker.encode())
+        capture(name + "-before")
+        shortcut("Shift+F10")
+        # Copy is skipped without a selection. Paste has an existing offer.
+        desktop.act(*(dict(action="key", chord="Down") for _ in range(3 if select else 2)))
+        pause(0.4)
+        capture(name + "-menu")
+        check_copy(expected, "Enter")
+        capture(name + "-after")
+        if select:
+            check_copy(marker.encode())
+        desktop.act(dict(action="type", text="z"))
+        wait_checked(lambda: (root / f"{name}-done").exists(), "Output reader did not finish")
+        if (root / f"{name}-key").read_bytes() != b"z":
+            raise RuntimeError("Copy All Output sent input to the foreground job")
+
+    copy_output("full-output", normal, True)
+    print("Verified whole scrollback copy, soft wraps, Unicode, selection and raw PTY input")
+
     if os.environ.get("FINN_TEST_VTE_PROMPTS") == "1":
         # Overflow VTE's default 512-line history before three OSC 133
         # prompts. Similar unmarked output between them is not a stop.
@@ -752,6 +791,8 @@ touch prompts-done
         raise RuntimeError("Split did not start an independent shell")
     side_grid = size("split-side")
     capture("split")
+    copy_output("side-output", side_grid, False)
+    print("Verified Copy All Output on the split pane without a selection")
     desktop.act(click(x + 120, y + 180))
     directory("left-still-here", "split project")
     directory("left-home", ".", "cd && ")
@@ -796,10 +837,10 @@ touch prompts-done
     (root / "tab project").rename(root / "renamed project")
     directory("menu-renamed", "renamed project", r"printf '\033]7;file://localhost/\007' && ")
     # Without a selection the first active row is Paste. Move through
-    # Select All to New Tab, skipping the separator.
+    # Select All and Copy All Output to New Tab, skipping the separator.
     desktop.act(dict(action="pointer", x=x + 134, y=y + 234, button="right"))
     pause(0.6)
-    desktop.act(dict(action="key", chord="Down"), dict(action="key", chord="Down"))
+    desktop.act(*(dict(action="key", chord="Down") for _ in range(3)))
     pause(0.3)
     capture("menu-new-tab")
     shortcut("Enter")
@@ -1765,7 +1806,8 @@ def parse_args(argv=None):
         "--terminal-controls",
         type=Path,
         metavar="DIR",
-        help="check Terminal colors, zoom, Clear, tab and split directories and menu, saving evidence in a new directory",
+        help="check Terminal colors, zoom, Clear, Copy All Output, tab and split directories "
+             "and menu, saving evidence in a new directory",
     )
     parser.add_argument(
         "--no-terminal",
