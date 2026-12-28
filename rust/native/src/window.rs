@@ -727,6 +727,13 @@ impl Input {
         }
         None
     }
+    fn cancel_displaced_press(&mut self, previous: Action) {
+        // A press takes focus on release. After keyboard navigation that
+        // release must not move focus back and activate the old control.
+        if self.focus != previous && matches!(self.pressed, Action::Control(_)) {
+            self.pressed = Action::None;
+        }
+    }
     pub fn traverse(&mut self, back: bool) {
         let actions: Vec<_> = self
             .targets
@@ -1734,7 +1741,8 @@ impl<C: Client> ApplicationHandler for App<C> {
                     )
                 );
                 let cancelled = !modifier && i.ime.cancel_draft(&win);
-                match event.logical_key {
+                let previous = i.focus;
+                let redraw = match event.logical_key {
                     Key::Named(NamedKey::Escape) if cancelled => true,
                     Key::Named(NamedKey::Escape) if i.sliding.is_some() => {
                         i.sliding = None;
@@ -1744,9 +1752,8 @@ impl<C: Client> ApplicationHandler for App<C> {
                     }
                     _ if i.sliding.is_some() => return,
                     Key::Named(NamedKey::Tab) => {
-                        let prev = i.focus;
                         i.traverse(i.shift);
-                        i.focus != prev || cancelled
+                        i.focus != previous || cancelled
                     }
                     ref key => {
                         if let Some(index) = alternate {
@@ -1756,7 +1763,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                         }
                         true
                     }
-                }
+                };
+                i.cancel_displaced_press(previous);
+                redraw
             }
             _ => return,
         };
@@ -2429,6 +2438,28 @@ mod tests {
         let b_after = input.highlight(b).map_or(0, |p| p.0);
         assert!(a_after < a_peak);
         assert!(b_after > 0);
+    }
+
+    #[test]
+    fn keyboard_navigation_discards_only_a_displaced_control_press() {
+        let mut i = Input::default();
+        for n in 1..=3 {
+            i.register(Area(n as f32, 0., 1., 1.), Action::Control(n));
+        }
+        for back in [false, true] {
+            i.focus = Action::Control(2);
+            let previous = i.focus;
+            i.pressed = Action::Control(1);
+            i.cancel_displaced_press(previous);
+            assert_eq!(i.pressed, Action::Control(1));
+            i.traverse(back);
+            i.cancel_displaced_press(previous);
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.focus, Action::Control(if back { 1 } else { 3 }));
+        }
+        i.pressed = Action::Drag;
+        i.cancel_displaced_press(Action::None);
+        assert_eq!(i.pressed, Action::Drag);
     }
 
     #[test]

@@ -329,7 +329,7 @@ from PIL import Image
 home = Path(sys.argv[1])
 prefs = home / ".config" / "finn"
 prefs.mkdir(parents=True)
-(prefs / "settings").write_text("dark=0\nreduced_motion=1\ncustom=retained\n")
+(prefs / "settings").write_text("reduced_motion=1\ncustom=retained\ndark=0\ndark_schedule=0\n")
 (home / ".config/user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Pictures"\n')
 pictures = home / "Pictures"
 pictures.mkdir()
@@ -384,6 +384,17 @@ def ink(image, x, y):
     return high - low > 85
 
 frame("appearance", lambda image: ink(image, 648, 418) and image.getpixel((305, 120))[0] < 60)
+# Give Light focus, then hold Standard while navigating between schemes.
+# Releasing over Standard must not change the saved motion preference.
+click(555, 286)
+light = frame("light", lambda image: image.getpixel((272, 121))[0] < 60 and ink(image, 648, 418))
+cursor("set 550 386", "press button1")
+frame("motion-held", lambda image: image.getpixel((290, 220)) != light.getpixel((290, 220)))
+key("Right")
+frame("dark-focus", lambda image: image.getpixel((527, 121))[0] < 60)
+cursor("release button1", "set 1 1")
+key("Left")
+frame("motion-kept", lambda image: image.tobytes() == light.tobytes())
 click(934, 596)
 frame("library", lambda image: ink(image, 588, 65) and image.getpixel((305, 120))[0] > 200)
 click(861, 244)
@@ -397,14 +408,18 @@ def thumb(image, slot):
     return image.crop((left, 168, left + 172, 266)).tobytes()
 
 clean = frame("focus", lambda image: thumb(image, 1) != thumb(page, 1))
-# Focus stays in this row and moving it cancels a conflicting press.
-cursor("set 585 360", "press button1")
-frame("held-first", lambda image: thumb(image, 0) != thumb(clean, 0) and thumb(image, 1) == thumb(clean, 1))
-key("Right")
-frame("right", lambda image: thumb(image, 1) == thumb(page, 1) and thumb(image, 2) != thumb(page, 2))
-cursor("release button1", "set 1 1")
-key("Left")
-frame("left", lambda image: image.tobytes() == clean.tobytes())
+# Arrow navigation belongs to the gallery. Tab is handled by the SDK.
+# Both cancel a held press before it can change the draft.
+for movement, prefix in [("Right", ""), ("Tab", "tab-")]:
+    cursor("set 585 360", "press button1")
+    frame(prefix + "held-first", lambda image: thumb(image, 0) != thumb(clean, 0) and
+          thumb(image, 1) == thumb(clean, 1))
+    key(movement)
+    frame(prefix + "right", lambda image: thumb(image, 1) == thumb(page, 1) and
+          thumb(image, 2) != thumb(page, 2))
+    cursor("release button1", "set 1 1")
+    key("Left")
+    frame(prefix + "left", lambda image: image.tobytes() == clean.tobytes())
 key("space")
 by_key = frame("space", lambda image: preview("green")(image) and
                image.crop((540, 416, 575, 440)).tobytes() != clean.crop((540, 416, 575, 440)).tobytes())

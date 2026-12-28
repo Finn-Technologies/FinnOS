@@ -3245,6 +3245,27 @@ presentation latency and sustained frame rate still need measurement.
 
 ### Window focus
 
+- [x] In the native SDK, moving keyboard focus while holding a control
+  cancels its pending click. This covers Tab and Shift+Tab as well as
+  navigation handled by an application. Key events that leave focus in
+  place do not by themselves cancel a click. The window drag and slider
+  handlers keep their own release and cancellation rules.
+
+  In Settings under Sway, holding Standard motion while moving from
+  Light to Dark with Right used to save Standard on release. Holding
+  the first photo in the picker while pressing Tab also enabled Import
+  for that photo. Both reproduced on x86_64 and emulated AArch64.
+  The regression in `tests/check-native-calculator.sh` checks that
+  navigating back restores the original frame and that the private
+  preferences are unchanged.
+
+  In the release build both targets kept the motion setting. With a
+  held photo, Right, Tab, Down, Up and Shift+Tab all moved focus without
+  selecting a thumbnail on release. Returning to the middle thumbnail
+  restored the same pixels. Space and a new click still selected it.
+  In a separate check all 144 SDK tests passed against the pinned
+  standalone tree.
+
 - [x] Share a single layer, focus and stack ordering between hit testing
   and drawing. Restore the most recently focused visible client after a
   workspace switch, minimize or close. Test a 1,600-surface stack and an
