@@ -267,6 +267,47 @@ The test seat and its surface captures were virtual. Physical
 touchscreens, installed seat support, on-screen keyboards and
 multi-output moves still need separate checks.
 
+#### Editing by touch
+
+In the integrated client, hold a field with an edit menu for 550 ms.
+The existing selection stays in place. Lift, then tap a command.
+The finger that opened the menu cannot trigger Cut or place a caret
+on release. Tapping outside dismisses the menu, even over Close.
+Leaving a row, moving more than eight logical units or adding another
+finger cancels a command. A field that moves or loses editing support
+also loses its held press.
+
+Test Search with a private clipboard. Type `at` and hold the field.
+Tap the dimmed Cut, Copy and Paste rows. None should execute. Use
+Select All, open the menu again, copy, type `f`, select it and paste.
+Check for `at`. Select All again, cut, and paste into the empty field.
+In a Wayland trace expect two clipboard offers and two reads. Opening
+the menu alone should make no transfer. Repeat with a second contact
+and compositor cancellation while pressing Select All.
+
+If drawing takes longer than the hold delay, a short tap can appear
+to be a hold. The SDK now waits for an input dispatch that started
+at or after the deadline. On a private Weston seat, pausing just the
+x86_64 client after touch down and sending up or cancel before resuming
+used to open the menu in two of six trials. All six replays kept the
+query and left the menu closed. An overlapping touch or a cancellation
+before the opening finger lifts also dismisses the menu.
+
+An emulated ARM64 debug run missed the final paste. The owner replied
+in under two milliseconds but the next buffer took 2.06 seconds to
+attach. The field stayed empty. With less CPU contention the same two
+transfers and all 25 captured states matched the mouse reference. Keep
+the two-second deadline and check latency on installed devices.
+
+On the release builds, the x86_64 and emulated ARM64 Weston captures
+matched in all 160 comparisons. These included light 1× and dark 2×
+clipboard transfers, cancellation, dismissal, timing and a 320×420
+window. In that window the right edge constrained the menu. Select All
+and typing `f` still replaced the entire query. The 56 light clipboard
+and cancellation comparisons passed with and without motion. With motion,
+holding a stationary finger opened the menu without another input.
+Lifting it caused no extra buffer attachment. These were virtual seats.
+
 ## Virtual seat and clipboard
 
 - [x] On ARM64 the GTK preview now binds a keyboard after the compositor
@@ -3092,8 +3133,9 @@ devices with the installed compositor.
   keyboard editing only. Word boundaries use letters, numbers and
   underscores. The integrated selection and input method checks above
   use private seats.
-- [x] With `sdk-preferences`, right-click an editable field, or focus
-  it and use Shift+F10 or Menu. Cut and Copy require a selection and an
+- [x] With `sdk-preferences`, right-click an editable field,
+  [hold it on a touchscreen](#editing-by-touch), or focus it and
+  use Shift+F10 or Menu. Cut and Copy require a selection and an
   available clipboard. Select All requires content. Paste follows the
   plain text types offered on the seat, even while the menu is open.
   Up and Down skip disabled rows. Return or Space invokes a highlighted

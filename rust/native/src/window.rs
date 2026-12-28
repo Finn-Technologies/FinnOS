@@ -1051,6 +1051,7 @@ impl PageScroll {
 }
 #[derive(Debug)]
 struct FrameScheduler {
+    dispatch_start: Instant,
     next_check: Instant,
     next_frame: Option<Instant>,
     redraw_pending: bool,
@@ -1058,6 +1059,7 @@ struct FrameScheduler {
 impl FrameScheduler {
     fn new(now: Instant) -> Self {
         Self {
+            dispatch_start: now,
             next_check: now,
             next_frame: None,
             redraw_pending: false,
@@ -1330,6 +1332,10 @@ impl<C: Client> App<C> {
     }
 }
 impl<C: Client> ApplicationHandler for App<C> {
+    fn new_events(&mut self, _: &ActiveEventLoop, _: winit::event::StartCause) {
+        self.scheduler.dispatch_start = Instant::now();
+    }
+
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_none() {
             if let Err(e) = self.open(events) {
@@ -1422,7 +1428,20 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
             }
         }
-        let wake = self.scheduler.next_wakeup();
+        let mut wake = self.scheduler.next_wakeup();
+        // A slow paint can cross the deadline while a release or
+        // cancellation is waiting in the compositor queue. Require a
+        // dispatch that started at or after the deadline. WaitUntil
+        // with a past deadline lets winit drain that input first.
+        if let Some((deadline, at)) = self.input.touch_menu() {
+            if self.scheduler.dispatch_start < deadline {
+                wake = wake.min(deadline);
+            } else if let Some(win) = self.window.clone() {
+                self.open_touch_menu(&win, at);
+                self.input.sync_transitions(now, self.theme);
+                self.request_redraw(&win);
+            }
+        }
         events.set_control_flow(ControlFlow::WaitUntil(
             if self.client.work_pending() || paste_pending {
                 wake.min(now + FRAME_STEP)
@@ -1631,7 +1650,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 if t.phase == TouchPhase::Started {
                     self.scroll = PageScroll::default();
                 }
-                let change = i.touch_event(&t, win.scale_factor(), self.fit, true);
+                let change = i.touch_event(&t, win.scale_factor(), self.fit, now);
                 if change != touch::Change::Ignore {
                     i.sync_transitions(now, theme);
                 }

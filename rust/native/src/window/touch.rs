@@ -1,11 +1,17 @@
 //! Direct touch uses the current frame's controls, independently of the mouse.
-use super::{content_point, Action, Input, TouchPhase, WindowEvent};
+use super::{content_point, Action, Area, Input, TouchPhase, WindowEvent};
+use std::time::{Duration, Instant};
 use winit::event::{DeviceId, Touch};
 
 type Point = (f32, f32);
 
 // Allow a little motion while tapping, measured in logical surface units.
 const TAP_SLOP: f32 = 8.;
+const HOLD: Duration = Duration::from_millis(550);
+
+pub(super) fn within_tap(origin: Point, at: Point, fit: f32) -> bool {
+    (at.0 - origin.0).abs().max((at.1 - origin.1).abs()) * fit <= TAP_SLOP
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Contacts {
@@ -18,6 +24,7 @@ struct Gesture {
     origin: Point,
     target: Action,
     field: bool,
+    hold: Option<(Instant, Area)>,
     mode: Mode,
 }
 
@@ -56,22 +63,34 @@ impl Contacts {
         single && t.phase != TouchPhase::Cancelled
     }
 
-    pub(super) fn interrupted(&self, event: &WindowEvent) -> bool {
-        self.active.is_some()
-            && (matches!(
-                event,
-                WindowEvent::Focused(false)
-                    | WindowEvent::Resized(_)
-                    | WindowEvent::ScaleFactorChanged { .. }
-                    | WindowEvent::MouseInput { .. }
-                    | WindowEvent::MouseWheel { .. }
-                    | WindowEvent::CursorLeft { .. }
-                    | WindowEvent::CursorMoved { .. }
-                    | WindowEvent::Ime(
-                        winit::event::Ime::Preedit(..) | winit::event::Ime::Commit(_)
-                    )
-            ) || matches!(event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed()))
+    // Menus and the controls behind them share one contact sequence.
+    // Count all downs and releases even if the target has disappeared.
+    pub(super) fn position(&mut self, t: &Touch, scale: f64, fit: f32) -> Option<Point> {
+        if !self.single(t) || !scale.is_finite() || scale <= 0. || !fit.is_finite() || fit <= 0. {
+            return None;
+        }
+        let p = t.location.to_logical::<f32>(scale);
+        let at = content_point((p.x, p.y), fit);
+        (at.0.is_finite() && at.1.is_finite()).then_some(at)
     }
+
+    pub(super) fn interrupted(&self, event: &WindowEvent) -> bool {
+        self.active.is_some() && interrupts(event)
+    }
+}
+
+pub(super) fn interrupts(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Focused(false)
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::Ime(winit::event::Ime::Preedit(..) | winit::event::Ime::Commit(_))
+    ) || matches!(event, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
 }
 
 impl Input {
@@ -81,13 +100,18 @@ impl Input {
                 || self.touch.active.is_some_and(|g| g.target == self.pressed))
     }
 
+    fn same_touch_target(&self, g: &Gesture) -> bool {
+        self.pressed == g.target
+            && self.hit(g.origin.0, g.origin.1) == g.target
+            && self.fields.contains(g.target) == g.field
+            && (!g.field || self.fields.editor(g.target).map(|f| f.area) == g.hold.map(|(_, a)| a))
+    }
+
     pub(super) fn prune_touch(&mut self) {
         let Some(g) = self.touch.active else { return };
         if g.target.is_interactive()
             && !matches!(g.mode, Mode::Scroll(_))
-            && (self.hit(g.origin.0, g.origin.1) != g.target
-                || self.fields.contains(g.target) != g.field
-                || self.pressed != g.target)
+            && !self.same_touch_target(&g)
         {
             self.cancel_touch();
         }
@@ -102,20 +126,20 @@ impl Input {
         Change::Redraw
     }
 
-    pub(super) fn touch_event(&mut self, t: &Touch, scale: f64, fit: f32, enabled: bool) -> Change {
-        if !self.touch.single(t)
-            || !enabled
-            || self.inactive
-            || !scale.is_finite()
-            || scale <= 0.
-            || !fit.is_finite()
-            || fit <= 0.
-        {
-            return self.cancel_touch();
+    pub(super) fn touch_menu(&self) -> Option<(Instant, Point)> {
+        let g = self.touch.active?;
+        let (deadline, _) = g.hold?;
+        if self.inactive || !matches!(g.mode, Mode::Tap) || !self.same_touch_target(&g) {
+            return None;
         }
-        let p = t.location.to_logical::<f32>(scale);
-        let at = content_point((p.x, p.y), fit);
-        if !at.0.is_finite() || !at.1.is_finite() {
+        Some((deadline, g.origin))
+    }
+
+    pub(super) fn touch_event(&mut self, t: &Touch, scale: f64, fit: f32, now: Instant) -> Change {
+        let Some(at) = self.touch.position(t, scale, fit) else {
+            return self.cancel_touch();
+        };
+        if self.inactive {
             return self.cancel_touch();
         }
         if t.phase == TouchPhase::Started {
@@ -135,6 +159,7 @@ impl Input {
                 origin: at,
                 target,
                 field: self.fields.contains(target),
+                hold: self.fields.editor(target).map(|f| (now + HOLD, f.area)),
                 mode: Mode::Tap,
             });
             self.pressed = target;
@@ -159,7 +184,7 @@ impl Input {
             }
             let dx = (at.0 - g.origin.0).abs();
             let dy = (at.1 - g.origin.1).abs();
-            if dx.max(dy) * fit > TAP_SLOP {
+            if !within_tap(g.origin, at, fit) {
                 if dy > dx && g.origin.1 >= 54. {
                     self.pressed = Action::None;
                     self.sliding = None;
@@ -229,7 +254,6 @@ mod tests {
     use super::super::{TextLine, LABEL, SURFACE_PRESSED};
     use super::*;
     use crate::{Area, Renderer, Theme};
-    use std::time::Instant;
     use TouchPhase::*;
 
     const BUTTON: Action = Action::Control(7);
@@ -251,7 +275,7 @@ mod tests {
     }
 
     fn send(i: &mut Input, phase: TouchPhase, x: f64, y: f64) -> Change {
-        i.touch_event(&finger(1, phase, x, y), 1., 1., true)
+        i.touch_event(&finger(1, phase, x, y), 1., 1., Instant::now())
     }
 
     #[test]
@@ -261,10 +285,10 @@ mod tests {
             i.hover = Action::Close;
             let f = scale * f64::from(fit);
             let p = |phase| finger(1, phase, 75. * f, 115. * f);
-            assert_eq!(i.touch_event(&p(Started), scale, fit, true), Change::Redraw);
+            let now = Instant::now();
+            assert_eq!(i.touch_event(&p(Started), scale, fit, now), Change::Redraw);
             assert_eq!(i.pressed, BUTTON);
             assert_eq!(i.highlight(BUTTON), Some(SURFACE_PRESSED));
-            let now = Instant::now();
             let theme = Theme {
                 reduced: true,
                 ..Theme::default()
@@ -272,10 +296,10 @@ mod tests {
             i.sync_transitions(now, theme);
             assert_eq!(i.highlight(BUTTON), Some(SURFACE_PRESSED));
             assert_eq!(
-                i.touch_event(&p(Ended), scale, fit, true),
+                i.touch_event(&p(Ended), scale, fit, now),
                 Change::Activate(BUTTON)
             );
-            assert_eq!(i.touch_event(&p(Ended), scale, fit, true), Change::Ignore);
+            assert_eq!(i.touch_event(&p(Ended), scale, fit, now), Change::Ignore);
             i.sync_transitions(now, theme);
             assert_eq!((i.hover, i.pressed), (Action::Close, Action::None));
             assert!(i.highlight(BUTTON).is_none());
@@ -286,7 +310,8 @@ mod tests {
     fn second_contact_cancels_until_all_fingers_lift() {
         for lift in [[1, 2], [2, 1]] {
             let mut i = input();
-            let mut event = |id, phase| i.touch_event(&finger(id, phase, 72., 115.), 1., 1., true);
+            let mut event =
+                |id, phase| i.touch_event(&finger(id, phase, 72., 115.), 1., 1., Instant::now());
             assert_eq!(event(1, Started), Change::Redraw);
             assert_eq!(event(2, Started), Change::Redraw);
             assert_eq!(event(lift[0], Ended), Change::Ignore);
@@ -387,6 +412,75 @@ mod tests {
         i.forget_buttons(|id| id == 7);
         assert_eq!(send(&mut i, Ended, 165., 115.), Change::Redraw);
         assert!(i.slider_fraction(7).is_none());
+    }
+
+    #[test]
+    fn only_a_stationary_editable_field_arms_one_hold_deadline() {
+        let mut i = Input::default();
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let area = Area(30., 100., 160., 36.);
+        let line = || TextLine::new(&frame, 40., LABEL, "abc", 0..3);
+        i.edit_labels(super::super::EditLabels {
+            cut: "Cut",
+            copy: "Copy",
+            paste: "Paste",
+            select_all: "Select All",
+        });
+        i.register_editor(area, 7, line(), true);
+        let start = Instant::now();
+        let hold = Some((start + HOLD, (64., 115.)));
+        let down = finger(1, Started, 128., 230.);
+        assert_eq!(i.touch_event(&down, 2., 1., start), Change::Redraw);
+        assert_eq!(i.touch_menu(), hold);
+        send(&mut i, Moved, 70., 119.);
+        assert_eq!(i.touch_menu(), hold);
+        i.cancel_touch();
+        assert_eq!(i.touch_menu(), None);
+        assert_eq!(send(&mut i, Ended, 64., 115.), Change::Ignore);
+
+        i.touch_event(&down, 2., 1., start);
+        assert_eq!(
+            send(&mut i, Moved, 64., 105.),
+            Change::Scroll((64., 115.), 10.)
+        );
+        assert_eq!(i.touch_menu(), None);
+        send(&mut i, Ended, 64., 115.);
+        i.touch_event(&down, 2., 1., start);
+        i.fields.clear();
+        i.register_text(area, 7, line());
+        assert_eq!(i.touch_menu(), None);
+        i.prune_missing_targets();
+        assert_eq!(send(&mut i, Ended, 64., 115.), Change::Ignore);
+        i.touch_event(&down, 2., 1., start);
+        assert_eq!(i.touch_menu(), None);
+        send(&mut i, Cancelled, 64., 115.);
+
+        // The same id may still be under the finger after the row
+        // moves. Neither the hold nor its release belongs there.
+        i.fields.clear();
+        i.register_editor(area, 7, line(), true);
+        i.touch_event(&down, 2., 1., start);
+        i.fields.clear();
+        i.targets.clear();
+        i.register_editor(Area(45., 100., 160., 36.), 7, line(), true);
+        i.prune_missing_targets();
+        assert_eq!(i.touch_menu(), None);
+        assert_eq!(send(&mut i, Ended, 64., 115.), Change::Ignore);
+    }
+
+    #[test]
+    fn lifting_a_hold_over_the_menu_cannot_restart_the_same_contact() {
+        let mut c = Contacts::default();
+        let mut at = |id, phase| c.position(&finger(id, phase, 75., 30.), 2., 0.75);
+        let p = Some((50., 20.));
+        assert_eq!(at(1, Started), p);
+        assert_eq!(at(2, Started), None);
+        assert_eq!(at(1, Ended), None);
+        assert_eq!(at(2, Ended), p);
+        assert_eq!(at(2, Started), p);
+        assert_eq!(at(2, Cancelled), None);
+        assert_eq!(at(2, Ended), None);
     }
 
     #[test]

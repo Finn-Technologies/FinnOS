@@ -150,6 +150,8 @@ pub(super) struct Menu {
     enabled: [bool; 4],
     pointer: Option<(f32, f32)>,
     pressed: Option<usize>,
+    holding: bool,
+    tap: Option<(usize, (f32, f32))>,
     keyboard: Option<usize>,
 }
 
@@ -164,6 +166,8 @@ impl Menu {
             enabled: [selection, selection, offer, field.state != EditState::Empty],
             pointer: None,
             pressed: None,
+            holding: false,
+            tap: None,
             keyboard: None,
         }
     }
@@ -178,6 +182,9 @@ impl Menu {
         }
         self.enabled[PASTE] = available;
         if !available {
+            if matches!(self.tap, Some((PASTE, _))) {
+                self.tap = None;
+            }
             for current in [&mut self.pressed, &mut self.keyboard] {
                 if *current == Some(PASTE) {
                     *current = None;
@@ -240,6 +247,9 @@ impl Menu {
     }
 
     fn highlight(&self) -> Option<(usize, bool)> {
+        if let Some((row, _)) = self.tap {
+            return Some((row, true));
+        }
         self.activate().map(|row| (row, self.pressed == Some(row)))
     }
 
@@ -267,6 +277,11 @@ impl Menu {
         let area = Area(x, y, w, HEIGHT);
         self.bounds = (visual.opacity > 0.).then_some(area);
         self.zoom = visual.zoom;
+        if let Some((row, origin)) = self.tap {
+            if self.at(origin) != Some(row) {
+                self.tap = None;
+            }
+        }
         visual.render(f, area, |f, area| self.draw(f, area, names, hints));
     }
 
@@ -363,6 +378,43 @@ impl Menu {
         Response::Stay
     }
 
+    fn touch(&mut self, phase: TouchPhase, at: Option<(f32, f32)>, fit: f32) -> Response {
+        // Until the opening contact lifts, another finger or a
+        // compositor cancellation dismisses the entire gesture.
+        if self.holding {
+            if at.is_none() {
+                return Response::Close;
+            }
+            self.holding = phase != TouchPhase::Ended;
+            return Response::Stay;
+        }
+        let (Some(bounds), Some(at)) = (self.bounds, at) else {
+            self.tap = None;
+            return Response::Stay;
+        };
+        if phase == TouchPhase::Started {
+            if self.pressed.is_some() {
+                return Response::Stay;
+            }
+            self.pointer = None;
+            self.keyboard = None;
+            let (x, y) = self.unscaled(bounds, at);
+            if !bounds.contains(x, y) {
+                return Response::Close;
+            }
+            // A touch highlight is never a keyboard or mouse target.
+            self.tap = self.at(at).map(|row| (row, at));
+        } else if let Some((row, origin)) = self.tap {
+            if !touch::within_tap(origin, at, fit) || self.at(at) != Some(row) {
+                self.tap = None;
+            } else if phase == TouchPhase::Ended {
+                self.tap = None;
+                return Response::Invoke(row);
+            }
+        }
+        Response::Stay
+    }
+
     fn key(&mut self, key: &Key, shortcut: bool, repeat: bool) -> Response {
         let selected = match key {
             Key::Named(NamedKey::Escape | NamedKey::Tab | NamedKey::ContextMenu) => {
@@ -401,6 +453,15 @@ impl<C: Client> App<C> {
         }
         let can_paste = self.text_offered();
         self.menu.as_mut().is_some_and(|m| m.offer(can_paste))
+    }
+
+    pub(super) fn open_touch_menu(&mut self, win: &Window, at: (f32, f32)) {
+        // Drop the caret tap, but keep tracking its finger until lift.
+        self.input.cancel_touch();
+        self.open_menu(win, Some(at));
+        if let Some(menu) = self.menu.as_mut() {
+            menu.holding = true;
+        }
     }
 
     fn open_menu(&mut self, win: &Window, cursor: Option<(f32, f32)>) -> Route {
@@ -478,6 +539,9 @@ impl<C: Client> App<C> {
         };
         let previous_cursor = menu.cursor();
         let previous_highlight = menu.highlight();
+        if touch::interrupts(event) {
+            menu.tap = None;
+        }
         let response = match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(win.scale_factor());
@@ -506,15 +570,8 @@ impl<C: Client> App<C> {
             }
             WindowEvent::MouseWheel { .. } => Response::Close,
             WindowEvent::Touch(t) => {
-                // A touch that dismisses a menu cannot also reach the
-                // editor or a button behind it. Track it until lift.
-                self.input
-                    .touch_event(t, win.scale_factor(), self.fit, false);
-                if t.phase == TouchPhase::Started {
-                    Response::Close
-                } else {
-                    Response::Stay
-                }
+                let at = self.input.touch.position(t, win.scale_factor(), self.fit);
+                menu.touch(t.phase, at, self.fit)
             }
             // The IME is disconnected for the duration of the menu.
             WindowEvent::Ime(_) => Response::Stay,
@@ -582,7 +639,9 @@ impl Menu {
         {
             return false;
         }
+        let holding = self.holding;
         *self = Self::new(field, self.anchor, self.enabled[PASTE], input.can_copy());
+        self.holding = holding;
         true
     }
 }
@@ -695,6 +754,70 @@ mod tests {
         m.offer(false);
         m.offer(true);
         assert_eq!(m.activate(), None);
+    }
+
+    #[test]
+    fn opening_finger_cannot_trigger_a_command_and_cancellation_dismisses_the_menu() {
+        use TouchPhase::*;
+        let mut m = menu(true, true);
+        m.holding = true;
+        let cut = Some((70., 21.));
+        assert_eq!(m.touch(Moved, cut, 1.), Stay);
+        assert_eq!(m.highlight(), None);
+        assert_eq!(m.touch(Ended, cut, 1.), Stay);
+        assert!(!m.holding);
+        assert_eq!(m.touch(Started, cut, 1.), Stay);
+        assert_eq!(m.touch(Ended, cut, 1.), Invoke(CUT));
+        for phase in [Started, Cancelled] {
+            m.holding = true;
+            assert_eq!(m.touch(phase, None, 1.), Close);
+        }
+    }
+
+    #[test]
+    fn touch_only_invokes_the_same_enabled_row_on_release() {
+        use TouchPhase::*;
+        let mut m = menu(false, true);
+        let cut = Some((70., 21.));
+        assert_eq!(m.touch(Ended, cut, 1.), Stay);
+        m.step(false);
+        assert_eq!(m.touch(Started, cut, 1.), Stay);
+        assert_eq!(m.highlight(), Some((CUT, true)));
+        assert_eq!(m.activate(), None);
+        assert_eq!(m.cursor(), CursorIcon::Default);
+        assert_eq!(m.touch(Ended, Some((74., 25.)), 1.), Invoke(CUT));
+        assert_eq!(m.touch(Ended, cut, 1.), Stay);
+        for y in [84., 106., 3.] {
+            let at = Some((70., y));
+            assert_eq!(m.touch(Started, at, 1.), Stay);
+            assert_eq!(m.highlight(), None);
+            assert_eq!(m.touch(Ended, at, 1.), Stay);
+        }
+        assert_eq!(m.touch(Started, Some((200., 15.)), 1.), Close);
+    }
+
+    #[test]
+    fn interrupted_or_replaced_menu_rows_do_not_rearm() {
+        use TouchPhase::*;
+        let mut m = menu(true, true);
+        let row = Some((40., 35.));
+        for next in [None, Some((40., 39.)), Some((55., 35.))] {
+            assert_eq!(m.touch(Started, row, 1.), Stay);
+            assert_eq!(m.highlight(), Some((CUT, true)));
+            assert_eq!(m.touch(Moved, next, 1.), Stay);
+            assert_eq!(m.highlight(), None);
+            assert_eq!(m.touch(Ended, row, 1.), Stay);
+        }
+        let paste = Some((50., 84.));
+        assert_eq!(m.touch(Started, paste, 1.), Stay);
+        assert_eq!(m.highlight(), Some((PASTE, true)));
+        assert!(m.offer(false));
+        assert!(m.offer(true));
+        assert_eq!(m.touch(Ended, paste, 1.), Stay);
+        assert_eq!(m.highlight(), None);
+        m.zoom = 0.96;
+        assert_eq!(m.touch(Started, Some((41., 34.)), 0.75), Stay);
+        assert_eq!(m.touch(Ended, Some((51., 34.)), 0.75), Invoke(CUT));
     }
 
     #[test]
