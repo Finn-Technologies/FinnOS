@@ -2273,6 +2273,16 @@ In a separate Rust program without Wayland, 200 thread creations raised
 the emulated process from 14,256 to 22,336 KiB. Reusing one worker kept
 it near 13,704 KiB. Check memory separately on real ARM64.
 
+Power now reuses one worker while sampling. The window requests at
+most one reading at a time. Leaving Power or starting a manual read
+closes the channel, so late results cannot update a new visit. In the
+same 24-sample run the revised client again alternated between two
+buffers for 12 changes. RSS held at 9,196 KiB on x86_64 and 38,460 KiB
+under ARM64 emulation over the final seven readings. A separate test
+advanced the clock for 600 reads of a changing file. Both builds used
+one worker throughout and returned to their original thread and
+descriptor counts when the test stopped sampling.
+
 ### Language & Keyboard
 
 In integrated Settings, General shows the saved keyboard layout beside

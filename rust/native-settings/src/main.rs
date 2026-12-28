@@ -31,6 +31,7 @@ mod probe;
 #[cfg(feature = "sdk-preferences")]
 mod proxy;
 mod radio;
+mod sampling;
 #[cfg(feature = "sdk-preferences")]
 mod scale;
 #[cfg(feature = "sdk-preferences")]
