@@ -218,9 +218,14 @@ client receives a frame callback. It does not connect to an installed seat.
 python3 check-native-wayland.py bin --qt-compositor /path/to/finn-comp --cycles 30
 ```
 
-Add `--live-scale` when the Qt build supports fractional scaling. The first
-pair of clients must receive scale updates and frame callbacks at each of
-the ten display presets. The test writes only temporary user preferences.
+Use `--qt-pairs 6 --cycles 2` for twelve simultaneous clients. Each pair
+opens the same Settings and Calculator binaries on a private display.
+This checks concurrent surfaces and teardown. The installed application
+sweep, Xwayland and hardware drivers require a separate review.
+Add `--live-scale` when the Qt build supports fractional scaling. Every
+client in the first cycle must receive scale updates and frame callbacks
+at each of the ten display presets. The test writes only temporary user
+preferences.
 Check the picker itself with `python3 check-native-wayland.py bin scales --scale-editor`.
 The virtual output stays fixed while the test checks each selection, the
 saved preferences and recovery from another writer's edit.

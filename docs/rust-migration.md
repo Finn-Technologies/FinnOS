@@ -102,6 +102,41 @@ on both targets (46 on x86_64 and 69 including the AArch64 compositor
 tests). A symbolized trace from an installed ARM64 session is still
 needed to investigate the separate server failure.
 
+### Concurrent Qt clients
+
+For a larger teardown test, append `--qt-pairs 6 --live-scale` and
+use `--cycles 2` in the Qt command above. Each cycle starts six
+Settings and six Calculator processes on the same private socket.
+The default remains one pair. Each process has its own trace.
+On timeout the report identifies which clients are still missing
+a fractional scale preference or a frame. With two silent stand-ins
+and two real Settings windows, it identified both missing Calculator
+frames and neither Settings window.
+
+An early run passed, but under concurrent emulation the original
+45-second group deadline expired on the last submission of cycle two.
+Other runs timed out before the first group of callbacks or at 175%.
+None recorded a server exit. The test now tracks each client's scale,
+submission and callback separately. For multiple pairs it allows 45
+seconds for the next client to finish each phase. A change in the log
+alone cannot extend the deadline. The single-pair deadline is unchanged.
+One loaded AArch64 run took 49.3 seconds to deliver the first twelve
+frames. These are test timeouts and software timings. Measure display
+latency on hardware.
+
+On Linux x86_64 and QEMU user-mode AArch64, Qt 6.8.2 delivered all
+120 callbacks following the ten scale changes in the first cycle.
+All twelve clients repainted after the theme change. The second
+cycle disconnected after submission, and a new Settings window
+still received its first frame. Both targets also passed the default
+pair count for two cycles. The extracted x86_64 review bundle passed
+three twelve-client cycles with live scaling.
+
+This covers concurrent surfaces from two native applications. The
+installed crash involved a different mix of applications. Repeat
+with the full registry, Xwayland, hardware rendering and a symbolized
+compositor on the affected system.
+
 ### Wayland pixel order
 
 The renderer supplies premultiplied RGBA bytes. An advertised

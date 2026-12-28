@@ -38,7 +38,7 @@ def wait_until(check, message):
         if check():
             return
         time.sleep(0.08)
-    raise RuntimeError(message)
+    raise RuntimeError(message() if callable(message) else message)
 
 
 def connected(path):
@@ -153,23 +153,23 @@ def form_error(data):
         return any(r - max(g, b) > 65 for r, g, b in pixels)
 
 
-def submitted(trace, wait_for_frame, start=0):
+def missing_surface_event(trace, wait_for_frame, start=0):
     # Decoration subsurfaces can commit before the application does.
     role = re.search(r"\.get_xdg_surface\(new id xdg_surface[#@]\d+, (wl_surface[#@]\d+)\)", trace)
     if not role:
-        return False
+        return "submission"
     surface = role[1]
     _, attach, after = trace[start:].partition(surface + ".attach(wl_buffer")
     requests, commit, events = after.partition(surface + ".commit()")
     if not attach or not commit:
-        return False
+        return "submission"
     if not wait_for_frame:
-        return True
+        return None
     frame = re.search(re.escape(surface) + r"\.frame\(new id (wl_callback[#@]\d+)\)", requests)
-    return bool(frame and frame[1] + ".done(" in events)
+    return None if frame and frame[1] + ".done(" in events else "callback"
 
 
-def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
+def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False, pairs=1):
     """Stress queued Qt teardown on a disposable socket, without an installed session."""
     path = root / "wayland"
     env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root),
@@ -191,24 +191,29 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
             return True
 
         wait_until(lambda: alive() and path.is_socket(), "No private Qt compositor socket")
+        print(f"Testing {2 * pairs} concurrent Qt clients per cycle", flush=True)
         # Alternate disconnects just after commit with disconnects after a
         # frame callback. A final fresh client checks that Qt still dispatches.
         for n in range(cycles + 1):
             final = n == cycles
-            names = ["finn-settings-native"]
-            if not final:
-                names.append("finn-calculator-native")
+            names = ["finn-settings-native"] if final else [
+                "finn-settings-native", "finn-calculator-native"
+            ] * pairs
             with contextlib.ExitStack() as group:
                 running = []
                 offsets = {}
-                for name in names:
-                    trace = root / (name + ".log")
+                for index, name in enumerate(names):
+                    # Concurrent copies must not share their protocol trace.
+                    trace = root / f"{name}-{index // 2 + 1}.log"
                     log = group.enter_context(trace.open("w"))
                     child = group.enter_context(process([bin_dir / name], clients, stderr=log))
                     running.append((child, trace))
 
-                def ready(preferred=None):
+                waiting = []
+
+                def pending_count(preferred, callback):
                     alive()
+                    waiting.clear()
                     for child, trace in running:
                         events = trace.read_text(errors="replace")
                         if child.poll() is not None or re.search(r"wl_display[#@]1\.error\(", events):
@@ -220,12 +225,33 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
                             # this client's new fractional preference.
                             start = events.find(f".preferred_scale({preferred})", start)
                             if start < 0:
-                                return False
-                        if not submitted(events, final or n % 2 == 0, start):
-                            return False
-                    return True
+                                waiting.append(trace.stem + " (scale)")
+                                continue
+                        missing = missing_surface_event(events, callback, start)
+                        if missing:
+                            waiting.append(f"{trace.stem} ({missing})")
+                    return len(waiting)
 
-                wait_until(ready, f"No Qt client frame in cycle {n + 1}")
+                def wait_frames(stage, preferred=None):
+                    # Software rendering can serialize work across windows.
+                    # Count submissions separately from returned callbacks,
+                    # and renew the deadline only when more clients finish.
+                    # A single pair retains its original 45s deadline.
+                    started = time.monotonic()
+                    multiple = len(running) > 2
+                    need_frame = final or n % 2 == 0
+                    phases = (False, True) if multiple and need_frame else (need_frame,)
+                    for callback in phases:
+                        remaining = len(running) if multiple else 1
+                        while remaining:
+                            wait_until(lambda: pending_count(preferred, callback) < remaining,
+                                       lambda: f"Qt cycle {n + 1} waiting for {stage} from {', '.join(waiting)}")
+                            remaining = len(waiting)
+                    elapsed = time.monotonic() - started
+                    if elapsed >= 30:
+                        print(f"Qt cycle {n + 1} took {elapsed:.1f}s for {stage}", flush=True)
+
+                wait_frames("first frame" if final or n % 2 == 0 else "submission")
                 if live_scale and n == 0:
                     for percent in (125, 150, 175, 200, 225, 250, 275, 300, 75, 100):
                         for _, trace in running:
@@ -234,8 +260,7 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
                         temp.write_text(f"dark={int(dark)}\nscale={percent / 100:.2f}\n")
                         temp.replace(prefs)
                         # wp_fractional_scale_v1 uses units of 1/120.
-                        wait_until(lambda: ready(percent * 120 // 100),
-                                   f"No paired Qt callbacks at {percent}%")
+                        wait_frames(f"callbacks at {percent}%", percent * 120 // 100)
                         print(f"Settings and Calculator frame callbacks at {percent}%", flush=True)
                 if not final and n % 2 == 0:
                     # A single frame may never exercise the next shared-memory
@@ -244,11 +269,11 @@ def qt_disconnects(compositor, bin_dir, root, cycles, live_scale=False):
                         offsets[trace] = len(trace.read_text(errors="replace"))
                     dark = not dark
                     prefs.write_text(f"dark={int(dark)}\n")
-                    wait_until(ready, f"No Qt client repaint in cycle {n + 1}")
+                    wait_frames("theme repaint")
                 for child, _ in (running if n % 2 else reversed(running)):
                     child.terminate()
             alive()
-        print(f"Qt survived {cycles} paired client disconnects and delivered a fresh frame")
+        print(f"Qt survived {cycles * pairs} paired client disconnects and delivered a fresh frame")
 
 
 def radio_fixtures(root, env, power=False, many=False):
@@ -5957,7 +5982,9 @@ if __name__ == "__main__":
                         help="check Users colors against a FinnOS checkout without saving account images")
     parser.add_argument("--accent-fixture", type=Path, metavar="FINNOS",
                         help="check the Settings and FinnUI swatches in a temporary home using a source checkout")
-    parser.add_argument("--cycles", type=int, help="number of paired Qt disconnects (default 10)")
+    parser.add_argument("--cycles", type=int, help="number of Qt disconnect cycles (default 10)")
+    parser.add_argument("--qt-pairs", type=int, choices=range(1, 7),
+                        help="concurrent Settings and Calculator pairs per Qt cycle (default 1)")
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
@@ -5967,6 +5994,8 @@ if __name__ == "__main__":
         parser.error("Use an unprivileged Linux review account")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
+    if args.qt_pairs is not None and not args.qt_compositor:
+        parser.error("--qt-pairs requires --qt-compositor")
     if args.live_scale and not args.qt_compositor:
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
@@ -5984,7 +6013,7 @@ if __name__ == "__main__":
             if args.output or args.dark or args.scale != 1 or args.settle or args.session_broker:
                 parser.error("Capture options cannot be combined with --qt-compositor")
             qt_disconnects(args.qt_compositor.resolve(), args.bin_dir.resolve(),
-                           Path(runtime), args.cycles or 10, args.live_scale)
+                           Path(runtime), args.cycles or 10, args.live_scale, args.qt_pairs or 1)
         else:
             if not args.output:
                 parser.error("Specify a capture directory or --qt-compositor")
