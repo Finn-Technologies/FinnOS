@@ -2775,9 +2775,46 @@ devices with the installed compositor.
   returned success on writes but retained 100%. Both clients showed
   the actual value and a warning. All 15 compact captures matched,
   including German and Turkish. No physical output was exercised.
+- [x] Follow changes from volume keys or another client while Sound is
+  visible. Like the desktop service, Settings checks about every three
+  seconds. A background read leaves controls usable. A changed output,
+  volume or mute state updates the sidebar and controls in the same
+  frame. A held volume or mute control cannot apply to the new reading.
+  Keyboard focus can stay on an enabled control of the same named
+  device. An explicit action takes priority. Opening the output picker
+  or leaving Sound stops sampling. Selection still checks the listed
+  device before switching.
+
+  In private Sway sessions, six external changes on each architecture
+  used to leave the old frame up until F5. All six now match the
+  refreshed frame, including loss of the default output, a query failure
+  and recovery. Holding mute, the slider or the decrease button across
+  changes sent no commands on release. Two unchanged samples in each
+  active interval attached no new buffers. The picker and compact
+  navigation made no background reads. All 33 capture pairs matched
+  between x86_64 and emulated ARM64.
+
+  Independent `wpctl` commands on the private PipeWire outputs above
+  changed the volume to 39% and 88%, muted it and switched the default.
+  With the x86_64 helper, both Settings binaries showed the same five
+  states before and after F5, including the initial muted output.
+  Six of twelve separate emulated ARM64 helper calls under build load
+  exceeded the three-second device timeout. The UI can show a missing
+  device list or a read error when that happens. With less contention,
+  all twelve finished in under one second. A second run with the helper
+  native to each target reproduced all ten frames and made only status
+  and volume queries from Settings.
+
+  The sound fixture now publishes simulated device changes atomically
+  and waits for readback after each expected write. An unrelated status
+  update cannot satisfy that check. The integrated builds matched in
+  all 90 captures across English and German at 1× and dark Turkish at
+  2×. The previous 26 frames per run were unchanged and all
+  14 writes retained their original order. The x86_64 review package matched all
+  30 Turkish frames. Both frozen SDK runs retained buttons and matched
+  the earlier 16-frame English and Turkish sequences.
 - [ ] Check installed WirePlumber versions, hotplug during a change, physical
-  output levels and the installed handoff. The client reads on entry,
-  after a change and on explicit refresh. Devices can change between
+  output levels and the installed handoff. Devices can change between
   calls. The ID and name check cannot identify a replacement with the
   exact same name and ID or make the sequence atomic.
 

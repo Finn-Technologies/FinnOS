@@ -10,6 +10,7 @@ use finn_native::{
 };
 use outputs::{Change, Reading, Sink};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Instant;
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 const LOWER: usize = 50;
@@ -69,9 +70,19 @@ fn caption(f: &Frame, labels: Language, level: f32, silent: bool, width: f32) ->
     }
 }
 
+fn interrupted() -> Reading {
+    Reading {
+        volume: Err("Audio request interrupted"),
+        sinks: Vec::new(),
+        message: None,
+    }
+}
+
 #[derive(Default)]
 pub struct Sound {
     speakers: speakers::Guard,
+    samples: crate::sampling::Sampler<Reading>,
+    incoming: Option<Reading>,
     output: Option<Output>,
     devices: Vec<Sink>,
     pending: Option<Receiver<Reading>>,
@@ -103,7 +114,7 @@ impl Sound {
 
     #[cfg(feature = "sdk-preferences")]
     pub fn pending(&self) -> bool {
-        self.pending.is_some() || self.speakers.pending()
+        self.pending.is_some() || self.speakers.pending() || self.samples.pending()
     }
 
     pub fn refresh(&mut self) {
@@ -118,6 +129,11 @@ impl Sound {
         }
         if id == REFRESH {
             return true;
+        }
+        // The last paint still represents the old output. A release can
+        // arrive before the redraw that retires its targets.
+        if self.incoming.is_some() {
+            return false;
         }
         if self.choosing {
             return match id {
@@ -234,6 +250,9 @@ impl Sound {
         }
         match id {
             SELECT | BACK => {
+                // Keep the picker stable. Selection checks the original
+                // device against a fresh inventory before switching.
+                self.samples = Default::default();
                 self.choosing = id == SELECT;
                 self.picker.reset();
             }
@@ -265,6 +284,8 @@ impl Sound {
     }
 
     fn start(&mut self, operation: impl FnOnce() -> Reading + Send + 'static) {
+        self.samples = Default::default();
+        self.incoming = None;
         self.picker = picker::Picker::default();
         self.message = None;
         let (tx, rx) = mpsc::channel();
@@ -273,18 +294,77 @@ impl Sound {
             let _ = tx.send(operation());
         });
     }
+
+    // A background read leaves the current controls usable. A foreground
+    // operation takes precedence even if both replies are already queued.
+    fn watch(&mut self, visible: bool, now: Instant) -> bool {
+        let active = visible && !self.choosing && self.output.is_some() && self.pending.is_none();
+        if !active {
+            self.incoming = None;
+        }
+        let Some(result) = self.samples.poll(active.then_some(outputs::read), now) else {
+            return false;
+        };
+        self.stage(result.unwrap_or_else(|_| interrupted()))
+    }
+
+    fn stage(&mut self, reading: Reading) -> bool {
+        let changed = self.output != Some(reading.volume) || self.devices != reading.sinks;
+        self.incoming = changed.then_some(reading);
+        changed
+    }
+
+    pub fn present(&mut self, input: &mut Input) {
+        let Some(reading) = self.incoming.take() else {
+            return;
+        };
+        let current = self.devices.iter().find(|s| s.selected);
+        let same_device = current.is_some() && current == reading.sinks.iter().find(|s| s.selected);
+        self.output = Some(reading.volume);
+        self.devices = reading.sinks;
+        self.message = reading.message;
+        let replaced = |id| {
+            #[cfg(feature = "sdk-preferences")]
+            if id == LEVEL {
+                return true;
+            }
+            matches!(id, LOWER | RAISE | MUTE | SELECT)
+        };
+        // A press or drag started against the previous level, mute
+        // state or track width. A hardware key shouldn't move focus
+        // away from a still-available control on the same device.
+        let focus = input.focus;
+        if !same_device || matches!(input.pressed, Action::Control(id) if replaced(id)) {
+            #[cfg(feature = "sdk-preferences")]
+            input.forget_buttons(replaced);
+            #[cfg(not(feature = "sdk-preferences"))]
+            for action in [&mut input.hover, &mut input.pressed, &mut input.focus] {
+                if matches!(*action, Action::Control(id) if replaced(id)) {
+                    *action = Action::None;
+                }
+            }
+            if same_device
+                && matches!(focus, Action::Control(id) if replaced(id) && self.enabled(id))
+            {
+                input.focus = focus;
+            }
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if !same_device {
+            self.restore = None;
+        }
+    }
+
     pub fn poll(&mut self, visible: bool) -> bool {
-        let changed = self.speakers.poll(visible, std::time::Instant::now());
+        let now = Instant::now();
+        let mut changed = self.speakers.poll(visible, now);
+        changed |= self.watch(visible, now);
         let Some(rx) = &self.pending else {
             return changed;
         };
         let reading = match rx.try_recv() {
             Err(TryRecvError::Empty) => return changed,
-            Err(_) => Reading {
-                volume: Err("Audio request interrupted"),
-                sinks: Vec::new(),
-                message: None,
-            },
+            Err(_) => interrupted(),
             Ok(result) => result,
         };
         self.output = Some(reading.volume);
@@ -535,6 +615,90 @@ impl Sound {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    fn device(name: &str) -> Sink {
+        Sink {
+            id: 11,
+            label: name.into(),
+            selected: true,
+        }
+    }
+
+    fn sample(name: &str, level: f32, muted: bool) -> Reading {
+        Reading {
+            volume: Ok((level, muted)),
+            sinks: vec![device(name)],
+            message: None,
+        }
+    }
+
+    #[test]
+    fn passive_volume_changes_preserve_focus_but_never_a_held_action() {
+        let mut sound = Sound {
+            devices: vec![device("Display")],
+            output: Some(Ok((70., false))),
+            ..Default::default()
+        };
+        let mut input = Input::default();
+        let mute = Action::Control(MUTE);
+        input.focus = mute;
+        input.pressed = mute;
+        assert!(!sound.stage(sample("Display", 70., false)));
+        sound.present(&mut input);
+        assert_eq!(input.pressed, mute);
+        assert!(sound.stage(sample("Display", 30., true)));
+        assert!(sound.enabled(REFRESH));
+        assert!(!sound.enabled(MUTE));
+        sound.control(MUTE, &input);
+        assert!(sound.pending.is_none());
+        assert_eq!(sound.output, Some(Ok((70., false))));
+        sound.present(&mut input);
+        assert_eq!(sound.output, Some(Ok((30., true))));
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(input.focus, mute);
+        assert!(sound.enabled(MUTE));
+
+        input.pressed = mute;
+        assert!(sound.stage(sample("Headphones", 30., true)));
+        sound.present(&mut input);
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(input.focus, Action::None);
+        assert_eq!(sound.devices, [device("Headphones")]);
+        input.focus = Action::Control(REFRESH);
+        assert!(sound.stage(interrupted()));
+        sound.present(&mut input);
+        assert_eq!(input.focus, Action::Control(REFRESH));
+        assert!(!sound.enabled(MUTE));
+        assert!(sound.devices.is_empty());
+    }
+
+    #[test]
+    fn foreground_reads_and_the_picker_discard_queued_output_changes() {
+        let mut sound = Sound {
+            devices: vec![device("Display")],
+            output: Some(Ok((70., false))),
+            ..Default::default()
+        };
+        let mut input = Input::default();
+        let now = Instant::now();
+        for (visible, choosing) in [(false, false), (true, true)] {
+            sound.choosing = choosing;
+            assert!(sound.stage(sample("Retired", 10., true)));
+            assert!(!sound.watch(visible, now));
+            sound.present(&mut input);
+            assert_eq!(sound.devices, [device("Display")]);
+        }
+        sound.choosing = false;
+        assert!(sound.stage(sample("Retired", 10., true)));
+        let (tx, rx) = mpsc::channel();
+        sound.pending = Some(rx);
+        tx.send(sample("New device", 90., false)).unwrap();
+        assert!(sound.poll(true));
+        sound.present(&mut input);
+        assert_eq!(sound.devices, [device("New device")]);
+        assert_eq!(sound.output, Some(Ok((90., false))));
+    }
+
     #[test]
     #[cfg(feature = "sdk-preferences")]
     fn status_uses_the_rounded_level_and_never_reuses_a_pending_reading() {

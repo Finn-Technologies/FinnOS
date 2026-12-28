@@ -756,6 +756,10 @@ impl Client for Settings {
         self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
+        // The sidebar badge and Sound controls must use the same reading.
+        if self.page == SOUND && !self.menu {
+            self.audio.present(i);
+        }
         let compact = w < 620.;
         // The SDK clears focus when a pending save removes its targets.
         // Restore the control on completion unless focus has moved away.

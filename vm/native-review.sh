@@ -377,6 +377,9 @@ results. Use a physical adapter to check real coverage and timing.
 Exercise the output picker, mute, volume slider and hotplug handling against
 temporary test devices with `python3 check-native-wayland.py bin audio --sound-fixture`.
 That command supplies an isolated substitute for wpctl and records its calls.
+Before sending input it changes the simulated level and mute state,
+removes an output and restores it. Settings should follow these changes
+on its own without issuing a command to modify the devices.
 It waits for the output, slider and picker to reflect the requested state.
 Repeat in another directory with `--dark --scale 2` to cover the larger
 buffers. Wait for the result before comparing the captured frames.

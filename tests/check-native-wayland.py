@@ -1354,6 +1354,20 @@ def sound_buttons_ready(image, target, unmuted):
     return (sum(delta.histogram()[61:]) > 30) == target["muted"]
 
 
+def sound_readback(lines, commands):
+    """Ignore passive samples until the last expected write has a readback."""
+    completed = 0
+    confirmed = False
+    for line in lines:
+        if line.startswith("get-volume "):
+            confirmed = completed == len(commands)
+        elif line != "status":
+            if completed == len(commands) or line != commands[completed]:
+                raise RuntimeError(f"Unexpected audio command {line!r} for {commands}")
+            completed += 1
+    return confirmed
+
+
 def sound_fixture(client, desktop, env, root, pause):
     """Test routing and mutations with a private wpctl fixture, never the host service."""
     from PIL import Image
@@ -1400,7 +1414,9 @@ else:
         print("unexpected", *args, file=log)
     sys.exit(1)
 if args[0].startswith("set-"):
-    path.write_text(json.dumps(data))
+    updated = path.with_suffix(".write")
+    updated.write_text(json.dumps(data))
+    updated.replace(path)
 with (root / "calls").open("a") as log:
     print(*args, file=log)
 if mode == "denied" and args[0].startswith("set-"):
@@ -1411,7 +1427,14 @@ if mode == "denied" and args[0].startswith("set-"):
                     PIPEWIRE_REMOTE="private-test", PULSE_SERVER="unix:" + str(root / "no-pulse"))
 
     def count():
-        return calls.read_text().count("get-volume ")
+        return len(calls.read_text().splitlines())
+
+    def replace_devices(devices):
+        # A passive read can start between two actions. Never expose
+        # a partial JSON document to the private helper.
+        temporary = state.with_suffix(".tmp")
+        temporary.write_text(json.dumps(devices))
+        temporary.replace(state)
 
     def has_ink(image, rect):
         low, high = image.crop(rect).convert("L").getextrema()
@@ -1433,9 +1456,10 @@ if mode == "denied" and args[0].startswith("set-"):
             return area.tobytes()
         return None
 
-    def ready(name, before, can_change=True, reads=1, warning=False):
+    def ready(name, before, can_change=True, commands=(), warning=False):
         nonlocal previous, unmuted
-        wait_until(lambda: count() >= before + reads, f"No fixture readback for {name}")
+        wait_until(lambda: sound_readback(calls.read_text().splitlines()[before:], commands),
+                   lambda: f"No fixture readback for {name} after {commands}: {calls.read_text()}")
         pause(0.1)
         target = json.loads(state.read_text())
         volume = 0 if target["muted"] else target["volume"]
@@ -1498,10 +1522,10 @@ if mode == "denied" and args[0].startswith("set-"):
     def level(name, action, value, muted, *commands, mode="normal", warning=False):
         original = json.loads(state.read_text())
         original["mode"] = mode
-        state.write_text(json.dumps(original))
+        replace_devices(original)
         before = count()
         desktop.act(action, away)
-        ready(name, before, reads=1 + len(commands), warning=warning)
+        ready(name, before, commands=commands, warning=warning)
         data = json.loads(state.read_text())
         expected.extend(commands)
         if (data["volume"], data["muted"]) != (value, muted):
@@ -1510,12 +1534,30 @@ if mode == "denied" and args[0].startswith("set-"):
     with process([client, "--page=sound"], isolated) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         ready("audio", 0)
+        # Simulate a hardware key, a second client and a hot-unplug.
+        # No input to Settings here. The 0% and 100% limits are visible
+        # even in a standalone build without a slider.
+        original = json.loads(state.read_text())
+        for name, updates in [
+            ("external-zero", dict(volume=0)),
+            ("external-max", dict(volume=100, muted=True)),
+            ("external-alone", dict(volume=35, names={"11": "Test speakers"})),
+            ("external-restored", {}),
+        ]:
+            changed = dict(original, **updates)
+            before = count()
+            replace_devices(changed)
+            ready(name, before, can_change=len(changed["names"]) > 1)
+        if any(line.startswith("set-") for line in calls.read_text().splitlines()):
+            raise RuntimeError("Background updates changed audio settings")
+        print("Verified external volume, mute, output removal and recovery without input")
         choose("outputs")
-        for name, x, y in (("headphones", 725, 332), ("limit", 700, 473),
-                           ("mute", 832, 473), ("lower", 570, 473)):
+        steps = [("headphones", 725, 332), ("limit", 700, 473),
+                 ("mute", 832, 473), ("lower", 570, 473)]
+        for (name, x, y), command in zip(steps, expected):
             before = count()
             desktop.act(click(x, y), away)
-            ready(name, before, reads=1 if name == "headphones" else 2)
+            ready(name, before, commands=(command,))
         data = json.loads(state.read_text())
         if (data["active"], data["volume"], data["muted"]) != (22, 95, True):
             raise RuntimeError("Unexpected fixture output, volume or mute")
@@ -1528,10 +1570,10 @@ if mode == "denied" and args[0].startswith("set-"):
             level("denied", half, 95, True, gain + "0.50", mode="denied", warning=True)
             level("ignored", half, 95, True, gain + "0.50", mode="ignored", warning=True)
             data["volume"] = 69
-            state.write_text(json.dumps(data))
+            replace_devices(data)
             level("external", half, 69, True, warning=True)
             data["names"]["22"] = "Display"
-            state.write_text(json.dumps(data))
+            replace_devices(data)
             level("replaced", half, 69, True, warning=True)
             level("half", half, 50, False, gain + "0.50", "set-mute 22 0")
             for chord, value in (("Right", 55), ("Left", 50), ("Home", 0), ("End", 100)):
@@ -1542,12 +1584,12 @@ if mode == "denied" and args[0].startswith("set-"):
         choose("new-default")
         # Simulate unplug and id reuse after the picker was drawn.
         data["names"]["11"] = "Replacement output"
-        state.write_text(json.dumps(data))
+        replace_devices(data)
         before = count()
         desktop.act(click(725, 288), away)
         ready("stale-output", before, warning=True)
         del data["names"]["11"]
-        state.write_text(json.dumps(data))
+        replace_devices(data)
         before = count()
         desktop.act(dict(action="key", chord="F5"))
         ready("unplug", before, can_change=False)
