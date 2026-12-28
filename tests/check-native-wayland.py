@@ -2833,11 +2833,14 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         content = sample(selected, moss)
         sample(root / "Home.webp", gold)
 
-        def folder(data, x):
+        def blue_pixels(data, bounds):
             with Image.open(io.BytesIO(data)) as frame:
-                crop = frame.crop((x - 14, 355, x + 14, 385)).convert("RGB")
+                crop = frame.crop(bounds).convert("RGB")
                 pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
-                return sum(b > r + 58 and b > g + 20 for r, g, b in pixels) > 24
+                return sum(b > r + 58 and b > g + 20 for r, g, b in pixels)
+
+        def folder(data, x):
+            return blue_pixels(data, (x - 14, 355, x + 14, 385)) > 24
 
         def mixed(data):
             return folder(data, 587) and folder(data, 765) and tile(data, red, 940)
@@ -2845,11 +2848,17 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         def last(data):
             return folder(data, 587) and tile(data, violet, 765) and not enabled(data)
 
+        def focused_folder(data):
+            # Look along the top edge, clear of the folder glyph.
+            return last(data) and blue_pixels(data, (515, 332, 659, 339)) > 180
+
         def visit(name):
-            desktop.act(click(585, 366))
+            # Keep the pointer off the first tile while End restores
+            # keyboard focus. A hover fill can outlast the old page.
+            desktop.form_action(click(585, 366))
             desktop.still(name + "-albums", lambda d: all(folder(d, x) for x in (587, 765, 943)))
             desktop.act(dict(action="key", chord="End"))
-            desktop.still(name + "-last", last)
+            desktop.still(name + "-last", focused_folder)
             # Loading may clear all tile targets for one frame. The first
             # available entry should regain keyboard focus after paging.
             desktop.act(dict(action="key", chord="Enter") if name == "draft" else click(585, 366))
@@ -2873,7 +2882,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.act(click(943, 312))
         pause(0.3)
         desktop.still("home-boundary", lambda d: tile(d, gold, 940))
-        desktop.act(click(765, 312))
+        desktop.form_action(click(765, 312))
         desktop.still("mine", lambda d: tile(d, sea) and not enabled(d))
         desktop.act(click(943, 312))
         pause(0.3)

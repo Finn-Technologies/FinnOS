@@ -213,6 +213,16 @@ Require the focus ring around that key and the restored fill in the
 same 800×700 capture. Replaying 47 saved frames rejected the intermediate
 operation and accepted the 46 completed captures.
 
+Sway can report the tiled width before it presents the fitted keys.
+One ARM64 run still showed a clipped equals sign at the edge of the
+reference area after a second. Wait for both horizontal bars in the
+center of the idle key, then keep the exact fill comparison and the
+focus check after the result. Five resizes per architecture returned
+21 with identical idle and restored fills. Four of the ten immediate
+captures after the width change showed the wrong key. The check also
+accepted the 63 saved completed references and rejected the clipped
+sample and 645 earlier Settings frames.
+
 ### Touchscreens
 
 On a seat that delivers direct touch events, the native SDK uses the
@@ -4239,6 +4249,15 @@ presentation latency and sustained frame rate still need measurement.
   The keyboard test reopens a folder with Enter after paging and after
   Backspace. Focus must survive a loading frame without moving away
   from a control the user selected in the meantime.
+
+  Park the pointer over the heading after opening the album and
+  returning to Your Photos. After End, check the focus ring along
+  the top of the folder, outside the artwork. Otherwise a hover fill
+  can outlast the page it belongs to. The 31 captures and two saved
+  preference files matched across the old and new icon renderers in
+  German at 1× on both targets and in Turkish at 2× on x86_64.
+  The new clients matched each other on both targets in both runs.
+  The packaged x86_64 German check also matched the direct run.
 
   German 1× and Turkish 2× reviews of the folder picker matched across
   x86_64 and emulated ARM64 for all 62 screenshots and four preference

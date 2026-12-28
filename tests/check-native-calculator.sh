@@ -139,7 +139,31 @@ import time
 from PIL import Image
 
 
+def centered_equals(fill):
+    # The 2× light fixture has two centered horizontal bars. A floating
+    # frame can still show the right edge of a different button here.
+    ink = fill.convert("L").point(lambda v: 255 if v < 128 else 0)
+    bounds = ink.getbbox()
+    if not bounds:
+        return False
+    left, top, right, bottom = bounds
+    if abs(left + right - fill.width) > 4 or abs(top + bottom - fill.height) > 4:
+        return False
+    center = fill.width // 2
+    bars = [y for y in range(top, bottom)
+            if all(ink.getpixel((x, y)) for x in range(center - 4, center + 5))]
+    return sum(y - 1 not in bars for y in bars) == 2
+
+
 def presented(frame, state, x, y):
+    if state == "fitted-idle":
+        if frame.size != (800, 700):
+            return False
+        fill = frame.crop((498, 630, 536, 666)).convert("RGB")
+        if not centered_equals(fill):
+            return False
+        fill.save(Path(folder) / "fitted-equals-idle.png")
+        return True
     if state == "fitted-calculator":
         # At 2× an idle equals key can also mean Sway is still showing
         # the previous operation. Require focus on equals and the idle
@@ -1349,12 +1373,9 @@ PY
         wait_for_size 380
         swaymsg -q 'floating disable'
         wait_for_size 400
-        sleep 1
-        # Compare the equals key fill with its idle state, excluding the
-        # focus ring that remains after activation. On an emulated CPU even
-        # a second after pointer leave can be too early.
-        region="249,315 19x18"
-        grim -g "$region" "$dest/fitted-equals-idle.png"
+        # The tree can report the tiled width while Sway still displays
+        # the floating frame. Wait for the key itself before sampling it.
+        capture_calculation fitted-idle
         # Click 7 × 3 = using surface coordinates and read the result back.
         for xy in '141 206' '259 206' '220 285' '259 324'; do
             read -r key_x key_y <<< "$xy"
