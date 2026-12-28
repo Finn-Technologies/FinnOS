@@ -5,6 +5,7 @@ mod ime;
 mod shortcut;
 pub use edit::{EditLabels, EditState};
 mod text;
+mod touch;
 #[cfg(target_os = "linux")]
 use super::wayland::Source;
 use super::{tokens::*, Area, Frame, Renderer, Theme};
@@ -291,6 +292,7 @@ pub struct Input {
     buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
+    touch: touch::Contacts,
     edit_labels: Option<EditLabels>,
     ime: ime::Composition,
     sliding: Option<(usize, f32)>,
@@ -509,7 +511,7 @@ impl Input {
         }
         // Direct field edits outside the transition loop fall back to immediate highlights.
         if self.tracked_hover != self.hover || self.tracked_pressed != self.pressed {
-            return if self.hover == action && self.pressed == action {
+            return if self.pressed == action && self.press_visible() {
                 Some(SURFACE_PRESSED)
             } else if self.hover == action {
                 Some(SURFACE_HOVER)
@@ -567,8 +569,7 @@ impl Input {
         let mut visual_changed = self.step_transitions(now, theme);
         self.dark = theme.dark;
         let active_hover = self.hover.is_interactive().then_some(self.hover);
-        let active_press =
-            (self.hover.is_interactive() && self.pressed == self.hover).then_some(self.pressed);
+        let active_press = self.press_visible().then_some(self.pressed);
 
         let active_focus = self.visible_focus();
         let ring = self.buttons.contains(&active_focus).then_some(active_focus);
@@ -673,6 +674,7 @@ impl Input {
         }
     }
     fn prune_missing_targets(&mut self) {
+        self.prune_touch();
         if self
             .fields
             .dragging
@@ -893,6 +895,27 @@ impl Input {
             }
             f.icon(icon, left + 4., 10.);
         }
+    }
+
+    fn activate_target(
+        &mut self,
+        action: Action,
+        client: &mut impl Client,
+        events: &ActiveEventLoop,
+        win: &Window,
+    ) -> bool {
+        match action {
+            Action::Close => events.exit(),
+            Action::Minimize => win.set_minimized(true),
+            Action::Maximize => WindowMode::toggle(win),
+            Action::Control(id) => {
+                self.ime.cancel_draft(win);
+                self.focus = action;
+                client.activate(id, self);
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -1433,6 +1456,12 @@ impl<C: Client> ApplicationHandler for App<C> {
             None
         };
         let stamp = gesture::Stamp(now, press_time);
+        if self.input.touch.interrupted(&event) {
+            self.input.cancel_touch();
+            self.scroll = PageScroll::default();
+            self.input.sync_transitions(now, theme);
+            self.request_redraw(&win);
+        }
         let alternate = match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 let command = self.input.alternate(&event.logical_key, self.modifiers);
@@ -1450,6 +1479,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             event,
             WindowEvent::Focused(false)
                 | WindowEvent::Ime(winit::event::Ime::Preedit(..) | winit::event::Ime::Commit(_))
+                | WindowEvent::Touch(_)
                 | WindowEvent::MouseInput { .. }
                 | WindowEvent::MouseWheel { .. }
                 | WindowEvent::ScaleFactorChanged { .. }
@@ -1476,6 +1506,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             event,
             WindowEvent::Focused(false)
                 | WindowEvent::CursorLeft { .. }
+                | WindowEvent::Touch(_)
                 | WindowEvent::MouseWheel { .. }
                 | WindowEvent::KeyboardInput { .. }
                 | WindowEvent::ScaleFactorChanged { .. }
@@ -1596,6 +1627,48 @@ impl<C: Client> ApplicationHandler for App<C> {
                 let cancelled = i.sliding.take().is_some();
                 i.sync_transitions(now, theme) || cancelled
             }
+            WindowEvent::Touch(t) => {
+                if t.phase == TouchPhase::Started {
+                    self.scroll = PageScroll::default();
+                }
+                let change = i.touch_event(&t, win.scale_factor(), self.fit, true);
+                if change != touch::Change::Ignore {
+                    i.sync_transitions(now, theme);
+                }
+                match change {
+                    touch::Change::Activate(action) => {
+                        i.activate_target(action, &mut self.client, events, &win);
+                        i.sliding = None;
+                    }
+                    touch::Change::Place(id, pos) => {
+                        i.ime.cancel_draft(&win);
+                        i.focus = Action::Control(id);
+                        self.client.select_text(id, TextSelection::Place(pos));
+                    }
+                    touch::Change::Scroll(at, distance) => {
+                        i.ime.cancel_draft(&win);
+                        if self.client.scroll_pixels(at, distance, i) {
+                            self.scroll = PageScroll::default();
+                        } else {
+                            let delta =
+                                MouseScrollDelta::PixelDelta((0., -f64::from(distance)).into());
+                            if let Some(key) = self.scroll.update(now, delta, TouchPhase::Moved, 1.)
+                            {
+                                self.client.scroll_page(at, key, i);
+                            }
+                        }
+                    }
+                    touch::Change::Ignore | touch::Change::Redraw => {}
+                }
+                if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    // Wheel input must not inherit a partial touch page.
+                    self.scroll = PageScroll::default();
+                }
+                if change == touch::Change::Ignore {
+                    return;
+                }
+                true
+            }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 if !self.modifiers.is_empty()
                     || i.pressed != Action::None
@@ -1688,27 +1761,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 if i.fields.dragging.take().is_some() {
                     changed = true;
                 } else if pressed == i.hover || i.sliding.is_some() {
-                    match pressed {
-                        Action::Close => {
-                            events.exit();
-                            return;
-                        }
-                        Action::Minimize => {
-                            win.set_minimized(true);
-                            changed = true;
-                        }
-                        Action::Maximize => {
-                            WindowMode::toggle(&win);
-                            changed = true;
-                        }
-                        Action::Control(id) => {
-                            i.ime.cancel_draft(&win);
-                            i.focus = pressed;
-                            self.client.activate(id, i);
-                            changed = true;
-                        }
-                        _ => {}
-                    }
+                    changed |= i.activate_target(pressed, &mut self.client, events, &win);
                 }
                 i.sliding = None;
                 changed

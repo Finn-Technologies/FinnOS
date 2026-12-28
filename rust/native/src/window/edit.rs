@@ -505,6 +505,17 @@ impl<C: Client> App<C> {
                 }
             }
             WindowEvent::MouseWheel { .. } => Response::Close,
+            WindowEvent::Touch(t) => {
+                // A touch that dismisses a menu cannot also reach the
+                // editor or a button behind it. Track it until lift.
+                self.input
+                    .touch_event(t, win.scale_factor(), self.fit, false);
+                if t.phase == TouchPhase::Started {
+                    Response::Close
+                } else {
+                    Response::Stay
+                }
+            }
             // The IME is disconnected for the duration of the menu.
             WindowEvent::Ime(_) => Response::Stay,
             _ => return Route::Forward,

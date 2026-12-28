@@ -311,6 +311,11 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    pub(super) fn tap(&self, id: usize, x: f32) -> Option<usize> {
+        let (_, _, line) = self.rows.iter().find(|(target, _, _)| *target == id)?;
+        Some(line.hit(x, false))
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) fn insertion(&self, id: usize, x: f32) -> Option<usize> {
         let (_, _, line) = self.rows.iter().find(|(target, _, _)| *target == id)?;

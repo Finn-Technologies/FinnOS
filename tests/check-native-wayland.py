@@ -3084,6 +3084,16 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
     print("Verified independent lock, sync, stale image and preferences, reset, undo and recovery")
 
 
+def focus_ring(frame, rect):
+    """Look for the default blue accent along a button edge in an isolated profile."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(frame)) as image:
+        crop = image.crop(rect).convert("RGB")
+        pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
+        return sum(b - r > 55 and b - g > 18 for r, g, b in pixels) >= crop.width
+
+
 def wallpaper_trash(client, desktop, env, root, dark, pause, changed):
     """Exercise only files created here, including a real move to a private Trash."""
     import fcntl
@@ -3168,16 +3178,8 @@ esac
         return (color(frame, 765, expected) and color(frame, 765, expected, 417)
                 and not gallery(frame))
 
-    def ring(frame, rect):
-        # The isolated profile uses the default blue accent. A matching
-        # thumbnail alone can also describe the frame before a refresh.
-        with Image.open(io.BytesIO(frame)) as image:
-            crop = image.crop(rect).convert("RGB")
-            pixels = (crop.getpixel((x, y)) for y in range(crop.height) for x in range(crop.width))
-            return sum(b - r > 55 and b - g > 18 for r, g, b in pixels) >= crop.width
-
     def cancel_focus(frame):
-        return ring(frame, (510, 576, 750, 581))
+        return focus_ring(frame, (510, 576, 750, 581))
 
     def ready(frame):
         return reviewing(frame) and cancel_focus(frame)
@@ -3205,12 +3207,12 @@ esac
         refresh_ring = (930, 226, 1010, 230)
 
         def selected(frame):
-            return gallery(frame) and enabled(frame) and not ring(frame, refresh_ring)
+            return gallery(frame) and enabled(frame) and not focus_ring(frame, refresh_ring)
 
         def refresh(name):
             desktop.act(key("F5"), park())
             desktop.still(name + "-gallery", lambda d: gallery(d) and not remove(d)
-                          and not enabled(d) and ring(d, refresh_ring))
+                          and not enabled(d) and focus_ring(d, refresh_ring))
 
         def choose(name):
             desktop.act(dict(action="pointer", x=585, y=360))
@@ -3311,7 +3313,7 @@ esac
         desktop.act(click(585, 360), key("Delete"), park())
         pause(0.3)
         desktop.still("alias-no-reset", lambda d: gallery(d) and not remove(d)
-                      and not ring(d, refresh_ring))
+                      and not focus_ring(d, refresh_ring))
         verify(linked)
         alias.unlink()
 
@@ -3345,7 +3347,7 @@ esac
         desktop.still("last-review", lambda d: reviewing(d, blue) and cancel_focus(d))
         desktop.act(key("Tab"))
         desktop.still("last-focused", lambda d: reviewing(d, blue)
-                      and ring(d, (790, 576, 1000, 581)))
+                      and focus_ring(d, (790, 576, 1000, 581)))
         desktop.act(key("Enter"))
         desktop.still("last-reset", lambda d: gallery(d) and not enabled(d) and not cancel_focus(d))
         released = "".join(s + "\n" for s in initial.splitlines()
@@ -5990,21 +5992,42 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop.expect(**normal, focused=True)
         wid = desktop.windows()[0]["id"]
         pause(0.8)
-        about = desktop.capture("about")
+        page = (502, 195, 756, 390)
+        about = desktop.still("about", changed(rest, page, 4))
         desktop.act(dict(action="pointer", x=320, y=558))
         pause(0.4)
-        desktop.capture("hover", changed(about, (352, 546, 470, 570), 4))
+        hover = desktop.still("hover", changed(about, (352, 546, 470, 570), 4))
         desktop.act(click(320, 558))
         pause(1.3)
         detail = (502, 230, 1028, 390)
-        sound = desktop.capture("sound", changed(about, detail, 2))
+        # On a slow 2x output the initial About buffer can be resampled
+        # before the hover arrives. A pressed sidebar row then looks
+        # different from the first frame while still showing About.
+        # Require both the heading and rows to replace the hovered page.
+        heading_changed = changed(hover, (502, 194, 755, 224), 4)
+        rows_changed = changed(hover, detail, 2)
+
+        def refresh_enabled(frame, rect):
+            # During the first read Sound dims Refresh and Network omits
+            # it. In both themes the enabled label spans over 220 levels
+            # of luminance in the JPEG, the dimmed label under 180.
+            with Image.open(io.BytesIO(frame)) as image:
+                low, high = image.crop(rect).convert("L").getextrema()
+                return high - low > 200
+
+        def sound_ready(frame):
+            return (heading_changed(frame) and rows_changed(frame)
+                    and refresh_enabled(frame, (920, 460, 996, 485)))
+
+        sound = desktop.capture("sound", sound_ready)
         # The title and left column identify the page. About refreshes
         # available RAM and disk space on the right every time it opens.
-        for x, label, reference in ((890, "back", about), (922, "forward", sound)):
-            differs = changed(reference, (502, 195, 756, 390), 1)
+        for x, label, reference in ((890, "back", hover), (922, "forward", sound)):
+            differs = changed(reference, page, 1)
             desktop.act(click(x, 186))
             pause(1.3)
-            desktop.capture(label, lambda frame: not differs(frame))
+            desktop.capture(label, lambda frame: not differs(frame)
+                            and (label == "back" or sound_ready(frame)))
         desktop.act(click(330, 247), dict(action="type", text="abo"))
         pause(0.6)
         # A focused search box alone also changes the JPEG. Wait for the
@@ -6019,15 +6042,27 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop.act(click(1200, 20))
         desktop.expect(**normal)
         pause(0.8)
-        restored = desktop.capture("restored")
+        # Restore can commit before the old Maximize highlight fades.
+        # Use the unhighlighted title buttons as the reference for the
+        # next round trip, without moving the pointer to clear them.
+        highlighted = changed(hover, (940, 170, 1035, 202), 1)
+        restored = desktop.still("restored", lambda frame: not highlighted(frame))
         # Compare the sidebar and heading, excluding changing free memory.
         title_round_trip(settings, "settings", normal, restored, (254, 226, 486, 642))
         desktop.act(click(320, 380))
         pause(1.5)
-        desktop.capture("network", changed(restored, detail, 2))
+        network_rows = changed(restored, detail, 2)
+
+        def network_ready(frame):
+            return network_rows(frame) and refresh_enabled(frame, (905, 481, 977, 506))
+
+        desktop.still("network", network_ready)
         desktop.act(click(950, 493))
         pause(1.5)
-        desktop.capture("network-refresh")
+        # An unchanged list can be the frame before the click. Check
+        # that Refresh has returned with focus after the read.
+        desktop.still("network-refresh", lambda frame: network_ready(frame)
+                      and focus_ring(frame, (873, 472, 1008, 478)))
         desktop.act(click(320, 478))
         pause(1.5)
         original = desktop.capture("appearance")

@@ -205,7 +205,67 @@ change. Separately, the Sway
 review with Settings tiles each app at 400×350. It clicks Natural
 scrolling in a temporary profile, then clicks 7 × 3 = and reads back
 21 from the clipboard. Both targets passed with host Sway. Check real
-multi-output moves, touch input and hardware presentation separately.
+multi-output moves, physical touch input and hardware presentation separately.
+
+### Touchscreens
+
+On a seat that delivers direct touch events, the native SDK uses the
+same painted targets as the mouse. A tap activates on release. The
+pointer stays where it was. A second finger, compositor cancellation,
+focus loss, resize or intervening mouse or keyboard input cancels the
+gesture. After multiple contacts, lift every finger before trying again.
+Changes to the active list can still invalidate a held control.
+
+The first eight logical surface units allow for small movements. Drag
+vertically to scroll the pane where the gesture began. A short first
+step across the edge of a button must still let the list move. Drag a
+slider horizontally to preview and release to apply. Moving vertically
+instead drops the preview. On a registered text field a tap places the
+caret at a grapheme boundary. Calculator has its own keyboard caret and
+does not register its display as a pointer editor.
+
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native window::touch::`
+for scaling, clipping, cancellation, field and slider checks.
+For an end-to-end review, use a disposable preferences directory
+and a Wayland compositor with touch support. Confirm `wl_touch` events
+in the client trace. A touchpad sending pointer axis events exercises a
+different path.
+
+* Open Settings at 800×500 on General. Tap Language & Keyboard and
+  wait for the rows. In Search, tap before and after typed letters,
+  insert text and check both the caret and the new query.
+* On Mouse & Touchpad, drag a sidebar row up 24 units and back.
+  Search and the detail pane should stay fixed. Cancel a mouse-speed
+  preview, then repeat with a second finger on Tap to click. Neither
+  gesture should save. Apply one change, wait for the saved state
+  and then tap the switch. Check both values and unrelated preferences.
+* At 400×500 tap 7, +, 2 and = in Calculator. Check for 9. Repeat
+  with a second contact, a sideways drag or cancellation while pressing
+  7. The canceled press should leave the display unchanged.
+
+Headless Weston 14.0.2 delivered touch down and up to both older Linux
+clients, which left General and the Calculator display unchanged.
+The new x86_64 and emulated ARM64 clients matched the mouse reference
+after opening Language & Keyboard at both scales, editing Search and
+calculating 9. At 400×350, tapping 7 × 3 = produced 21 in light mode at
+1× and dark mode at 2×. All 40 release frame pairs matched, including
+the alpha channel. Each trace set contained 36 touch presses and no
+mouse button events.
+
+Nine more pairs matched with a private Wi-Fi service. Holding Scan
+across an adapter replacement and return, scrolling from the button
+and pressing F5 while holding it all left discovery idle. One deliberate
+tap made one scan request. With motion enabled, Calculator reached the
+same five frames on both targets. Its surface stopped attaching new
+buffers after the press, cancellation and calculation settled.
+
+During a slower ARM64 debug run the preference file changed while
+Settings was still drawing the slider preview. A tap during the save
+did nothing. Waiting for the enabled controls and the focus ring
+before tapping produced the two expected changes on both targets.
+The test seat and its surface captures were virtual. Physical
+touchscreens, installed seat support, on-screen keyboards and
+multi-output moves still need separate checks.
 
 ## Virtual seat and clipboard
 
@@ -927,6 +987,13 @@ opens Power from the newly visible rows with the pointer and checks that
 the same full-settings argument reaches the recorder.
 The separate About and Sound history check compares the page title and
 left column. Available memory and disk space can change between visits.
+At 2× under emulation the first About buffer could be resampled before
+the Sound click arrived. Compare the new heading and rows with the
+hovered page. Wait for the enabled Refresh label on Sound and Network,
+then check that Refresh regains focus after reading the interfaces.
+A loading screen can otherwise pass as an unchanged list. For the title
+double-click check, let the previous Maximize highlight clear before
+saving the restored reference.
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
