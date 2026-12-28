@@ -9,7 +9,6 @@ pub enum Cell {
     Label(&'static str),
     CurrentUser,
     Account(crate::users::Identity),
-    #[cfg(feature = "sdk-preferences")]
     Button(&'static str, usize, &'static str),
     #[cfg(feature = "sdk-preferences")]
     AppleWifi {
@@ -74,7 +73,6 @@ impl Cell {
             Self::Label(key) => Cow::Borrowed(lang.text(key)),
             Self::CurrentUser => Cow::Borrowed(lang.text("You")),
             Self::Account(account) => Cow::Owned(account.summary(lang)),
-            #[cfg(feature = "sdk-preferences")]
             Self::Button(key, _, _) => Cow::Borrowed(lang.text(key)),
             #[cfg(feature = "sdk-preferences")]
             Self::AppleWifi { chip, .. } => Cow::Borrowed(chip),

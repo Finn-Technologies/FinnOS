@@ -1071,6 +1071,36 @@ devices. Unknown, off and unavailable states are distinct. Both pages use
 the same Refresh and paging controls as Display. Bluetooth pairing, new
 Wi-Fi profiles and credential entry remain outside the native preview.
 
+If NetworkManager reports no Wi-Fi adapter and an active Ethernet link,
+the Wi-Fi page shows the interface and its profile. **Network** opens
+the existing interface overview. Back returns to Wi-Fi. Multiple active
+links appear in device order, without inferring the default route or
+Internet access. A Wi-Fi adapter takes precedence even if powered off.
+This follows the wired shortcut in the Qt Settings page.
+
+The `--radio-fixture` check below includes a machine with only a wired
+connection. Expect a device status read, no wireless queries and no
+power control. Open Network, go back and unplug the simulated cable.
+The link and button should disappear on the next passive update.
+On a touch seat also hold the button while replacing the interface.
+Releasing it should leave Wi-Fi open even if the first interface returns.
+
+The wired check uses its own helpers and command log. A Bluetooth
+sample from a closing window can finish after the next window opens.
+With a deliberately delayed Bluetooth read, the wired client still
+issued only the expected device, address and cached connectivity reads.
+The four stages matched across x86_64 and emulated ARM64 in German
+light mode at 1× and Turkish dark mode at 2× in the headless compositor.
+
+On a private Weston seat, 53 frame pairs matched across those targets
+for touch, Tab and Enter, history and device changes. At 2× wait for
+the 1600×1000 buffer before comparing the return trip. The first buffer
+can still be 800×500. The standalone export against SDK `ccb9753`
+passed with pointer and keyboard. It received touch down and up but did
+not open Network on a tap. That SDK predates native touch dispatch and
+uses text buttons for radio power. The switch checks need the integrated
+client. These are simulated inputs and interfaces.
+
 While the Wi-Fi or Bluetooth page is visible, Settings checks device
 status every three seconds, following the Qt desktop service. It uses
 the existing cache queries. Only an explicit Scan requests discovery.
@@ -1403,8 +1433,9 @@ the final check and the service call still needs hardware testing.
 Run `python3 tests/check-native-wayland.py rust/target/release build/radios --radio-fixture`
 as a regular user. The test supplies only private device helpers on
 the client PATH. It checks command arguments, readback, keyboard focus,
-service refusal, external power changes, stale adapters, blocked radios
-and older tool output. Repeat with a fresh directory and `--dark --scale 2`.
+service refusal, external power changes, stale adapters, blocked radios,
+wired navigation and older tool output. Repeat with a fresh directory
+and `--dark --scale 2`.
 
 In separate Sway tests, holding a switch across controller replacement
 sent no command. A held device button stayed with the same device when

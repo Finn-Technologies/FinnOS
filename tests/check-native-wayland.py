@@ -290,6 +290,9 @@ def radio_fixtures(root, env, power=False, many=False):
         "bluetoothctl devices":
             "Device 02:00:00:00:00:01 Test keyboard\nDevice 02:00:00:00:00:02 Test mouse",
     }
+    if power:
+        cases["ip -brief address show"] = "enp2s0 UP 192.0.2.8/24"
+        cases["nmcli -t networking connectivity"] = "unknown"
     if many:
         cases["nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"] = "\n".join(
             f"wlan{i}:wifi:disconnected:" for i in range(7))
@@ -310,7 +313,9 @@ if command in ("nmcli radio wifi off", "nmcli radio wifi on", "bluetoothctl powe
     if mode != "ignored":
         state.write_text(sys.argv[-1])
     sys.exit(0)
-if command.endswith(" dev status"):
+if command.endswith(" dev status") and mode in ("wired", "unplugged"):
+    cases[command] = "enp2s0:ethernet:" + ("connected:Library" if mode == "wired" else "disconnected:")
+elif command.endswith(" dev status"):
     device = "wlan7" if mode == "replaced" else "wlan0"
     cases[command] = device + (":wifi:connected:Example" if on else ":wifi:unavailable:")
 elif command.endswith(" WIFI-HW,WIFI general"):
@@ -734,7 +739,7 @@ else:
 
 
 def radio_power(client, desktop, env, root, pause):
-    """Power changes run only against the two private helpers on the test PATH."""
+    """Power changes run only against private helpers on the test PATH."""
     from PIL import Image
 
     clients, commands = radio_fixtures(root, env, power=True)
@@ -848,7 +853,71 @@ def radio_power(client, desktop, env, root, pause):
             wait_until(lambda: not desktop.windows(), f"{page} window leaked")
     (desktop.destination / "radio-commands.txt").write_text(log.read_text())
     print("Verified both radio switches, keyboard, rejection, missing changes, replacement and disabled targets")
+    wired_only(client, desktop, env, root)
     bluetooth_devices(client, desktop, env, root, pause)
+
+
+def wired_only(client, desktop, env, root):
+    """A wired-only machine can reach Network without querying the radio."""
+    from PIL import Image
+
+    # A passive sample from the preceding client may finish after its
+    # window closes. Keep the strict command check on a separate PATH.
+    directory = root / "wired"
+    directory.mkdir()
+    clients, _ = radio_fixtures(directory, env, power=True)
+    mode = directory / "fixtures/mode"
+    log = directory / "fixtures/calls"
+    away = dict(action="pointer", x=168, y=130)
+    mode.write_text("wired")
+    devices = "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status"
+    addresses = "ip -brief address show"
+
+    def calls():
+        return log.read_text().splitlines()
+
+    def ink(frame, rect):
+        low, high = frame.crop(rect).getextrema()
+        return high - low > 90
+
+    def status(data, connected):
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+        return (ink(frame, (513, 234, 759, 258)) and not ink(frame, (939, 245, 1009, 270))
+                and ink(frame, (513, 294, 759, 318)) == connected
+                and ink(frame, (939, 306, 1009, 329)) == connected
+                and not ink(frame, (513, 354, 759, 378)) and ink(frame, (889, 479, 990, 505)))
+
+    def overview(data):
+        if addresses not in calls():
+            return False
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("L")
+        return ink(frame, (513, 262, 709, 291)) and ink(frame, (513, 317, 709, 350))
+
+    with process([client, "--page=wifi"], clients) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.act(away)
+        desktop.still("wifi-wired", lambda data: status(data, True))
+        if set(calls()) != {devices}:
+            raise RuntimeError(f"Unexpected queries before opening Network: {calls()}")
+        desktop.act(click(973, 317), away)
+        desktop.still("wifi-open-network", overview)
+        desktop.act(click(890, 186), away)
+        desktop.still("wifi-back-wired", lambda data: status(data, True))
+        # Removing the cable must retire the button without a manual refresh.
+        changed = mode.with_suffix(".next")
+        changed.write_text("unplugged")
+        changed.replace(mode)
+        desktop.still("wifi-unplugged", lambda data: status(data, False))
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Wired review exited abnormally")
+        wait_until(lambda: not desktop.windows(), "Wired review window leaked")
+    (desktop.destination / "wired-commands.txt").write_text(log.read_text())
+    if set(calls()) - {devices, addresses, "nmcli -t networking connectivity"}:
+        raise RuntimeError(f"Unexpected wired commands: {calls()}")
+    print("Verified wired-only Wi-Fi status, Network, Back and passive cable removal")
 
 
 def bluetooth_devices(client, desktop, env, root, pause):

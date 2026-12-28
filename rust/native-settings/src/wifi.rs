@@ -1,7 +1,7 @@
 //! NetworkManager adapters and cached observations. Only an explicit Scan
 //! asks a specific adapter to refresh. Never request credentials.
 use crate::{
-    details::{Cell, Reader, Row, Snapshot, Source, Visible},
+    details::{Cell, Reader, Row, Source, Visible},
     probe,
     radio::{Kind, Power, Reading, Scan},
 };
@@ -16,15 +16,31 @@ pub const SOURCE: Source = Source {
 };
 
 const INVALID: &str = "Invalid Wi-Fi response";
+pub const OPEN_NETWORK: usize = 376;
 
 fn fields<const N: usize>(line: &str) -> Result<[String; N], &'static str> {
     crate::network::terse(line, INVALID)
 }
 
-fn adapters(text: &str) -> Snapshot {
+enum Devices {
+    Wifi(Vec<Row>),
+    NoWifi(Vec<Row>),
+}
+
+fn devices(text: &str) -> Result<Devices, &'static str> {
     let mut rows = Vec::new();
+    let mut wired = BTreeMap::new();
     for line in text.lines().filter(|s| !s.is_empty()) {
         let [title, kind, state, profile] = fields(line)?;
+        if kind == "ethernet" && !matches!(title.as_str(), "" | "--") {
+            // Conflicting reports for one interface cannot establish a link.
+            let active = matches!(state.as_str(), "connected" | "connected (externally)");
+            wired
+                .entry(title)
+                .and_modify(|link| *link = None)
+                .or_insert(active.then_some(profile));
+            continue;
+        }
         if kind != "wifi" {
             continue;
         }
@@ -47,7 +63,36 @@ fn adapters(text: &str) -> Snapshot {
             },
         });
     }
-    Ok(rows)
+    if !rows.is_empty() {
+        return Ok(Devices::Wifi(rows));
+    }
+    // A wired connection is useful on machines without Wi-Fi. Keep it
+    // separate from radio controls, including when a radio is powered off.
+    for (name, profile) in wired {
+        let Some(profile) = profile else { continue };
+        if rows.is_empty() {
+            rows.push(Row {
+                title: "Wi-Fi".into(),
+                state: "".into(),
+                detail: SOURCE.empty.into(),
+            });
+        }
+        let title = if rows.len() == 1 {
+            Cell::Button("Ethernet", OPEN_NETWORK, "Network")
+        } else {
+            Cell::Label("Ethernet")
+        };
+        rows.push(Row {
+            title,
+            state: "connected".into(),
+            detail: if matches!(profile.as_str(), "" | "--") || profile == name {
+                name.into()
+            } else {
+                format!("{name}  ·  {profile}").into()
+            },
+        });
+    }
+    Ok(Devices::NoWifi(rows))
 }
 
 struct Networks {
@@ -176,16 +221,11 @@ fn status(rows: &[Row], response: &str) -> (&'static str, Option<Power>) {
 }
 
 fn radio() -> Scan {
-    let mut rows = adapters(&nm(&[
-        "-t",
-        "-f",
-        "DEVICE,TYPE,STATE,CONNECTION",
-        "dev",
-        "status",
-    ])?)?;
-    if rows.is_empty() {
-        return Ok((rows, None));
-    }
+    let report = nm(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"])?;
+    let mut rows = match devices(&report)? {
+        Devices::Wifi(rows) => rows,
+        Devices::NoWifi(rows) => return Ok((rows, None)),
+    };
     let response = nm(&["-t", "-f", "WIFI-HW,WIFI", "general"]);
     let (enabled, power) = match response {
         Ok(value) => status(&rows, &value),
@@ -300,6 +340,70 @@ pub fn snapshot() -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn adapters(text: &str) -> crate::details::Snapshot {
+        match devices(text)? {
+            Devices::Wifi(rows) | Devices::NoWifi(rows) => Ok(rows),
+        }
+    }
+
+    #[test]
+    fn ethernet_is_only_an_alternative_when_no_wifi_adapter_is_reported() {
+        let wired = r"enp2s0:ethernet:connected:Lab\:A\\B";
+        let rows = adapters(wired).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].english().detail, SOURCE.empty);
+        assert_eq!(rows[1].english().title, "Ethernet");
+        assert_eq!(rows[1].english().state, "connected");
+        assert_eq!(rows[1].english().detail, r"enp2s0  ·  Lab:A\B");
+        assert!(scan_target(&rows[1], None).is_none());
+        assert!(status(&rows, "enabled:enabled").1.is_none());
+        for state in ["unavailable", "disconnected", "unmanaged", "connected"] {
+            let rows = adapters(&format!("{wired}\nwlan0:wifi:{state}:")).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].english().title, "wlan0");
+        }
+    }
+
+    #[test]
+    fn wired_profiles_have_one_route_and_keep_their_names_across_languages() {
+        use crate::i18n::Language::{German, Turkish};
+        let rows = adapters(concat!(
+            "en2:ethernet:connected (externally):--\n",
+            "en1:ethernet:connected:Network %1\n",
+            "lo:loopback:connected (externally):lo\n",
+            "br0:bridge:connected:Lab\n",
+        ))
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].visible(German).detail, "en1  ·  Network %1");
+        assert_eq!(rows[1].visible(Turkish).detail, "en1  ·  Network %1");
+        assert_eq!(rows[1].visible(German).state, "Verbunden");
+        assert_eq!(rows[2].visible(Turkish).state, "Bağlı");
+        assert_eq!(rows[2].english().detail, "en2");
+        assert_eq!(
+            rows[1].title,
+            Cell::Button("Ethernet", OPEN_NETWORK, "Network")
+        );
+        assert_eq!(rows[2].title, Cell::Label("Ethernet"));
+    }
+
+    #[test]
+    fn inactive_or_ambiguous_links_never_offer_an_ethernet_action() {
+        for report in [
+            "en1:ethernet:connecting:Lab",
+            "en1:ethernet:connected?:Lab",
+            "en1:ethernet:unavailable:",
+            "en1:ethernet:disconnected:",
+            ":ethernet:connected:Lab",
+            "--:ethernet:connected:Lab",
+            "en1:ethernet:connected:Lab\nen1:ethernet:connected:Other",
+            "en1:ethernet:disconnected:\nen1:ethernet:connected:Lab",
+        ] {
+            assert!(adapters(report).unwrap().is_empty(), "{report}");
+        }
+        assert!(adapters("en1:ethernet:connected:Lab:Other").is_err());
+    }
 
     #[test]
     fn escapes_profiles_and_ignores_other_interfaces() {

@@ -189,7 +189,6 @@ pub struct List {
 }
 
 impl List {
-    #[cfg(feature = "sdk-preferences")]
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -230,14 +229,12 @@ impl List {
         Some(&self.data.as_ref()?.as_ref().ok()?.first()?.detail)
     }
 
-    #[cfg(feature = "sdk-preferences")]
     fn edit_row(&self, id: usize) -> Option<usize> {
         let rows = self.data.as_ref()?.as_ref().ok()?;
         rows.iter()
             .position(|row| matches!(row.title,Cell::Button(_,item,_) if item==id))
     }
 
-    #[cfg(feature = "sdk-preferences")]
     pub fn editable(&self, id: usize) -> bool {
         self.edit_row(id)
             .and_then(|row| row.checked_sub(self.offset))
@@ -293,6 +290,9 @@ impl List {
     }
 
     pub fn stale_action(&self, id: usize) -> bool {
+        if id == crate::wifi::OPEN_NETWORK && self.painted_position.is_none() {
+            return true;
+        }
         if self.changed_controls.contains(&id)
             || (id == BLUETOOTH_SCAN && self.painted_position.is_none())
         {
@@ -304,7 +304,6 @@ impl List {
         // Saved-profile and address buttons have stable IDs, but a press
         // still belongs to its original position. A fresh read can request
         // focus on a specific edit button before the first paint.
-        #[cfg(feature = "sdk-preferences")]
         if self.painted_position.is_some() && self.edit_row(id).is_some() {
             return true;
         }
@@ -936,7 +935,6 @@ impl List {
                             return;
                         }
                         if !busy {
-                            #[cfg(feature = "sdk-preferences")]
                             if let Cell::Button(_, id, caption) = row.title {
                                 let mut cell = row.visible(labels);
                                 let width = w - 100.;

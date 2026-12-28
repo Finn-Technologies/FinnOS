@@ -411,6 +411,12 @@ impl Settings {
             self.language.paste_into(control, insert);
         }
     }
+    fn visit(&mut self, page: usize, i: &mut Input) {
+        self.error = None;
+        self.history.visit(self.page, page);
+        self.open(page);
+        i.focus = Action::None;
+    }
     fn open(&mut self, page: usize) {
         self.appearance_focus = None;
         self.about_report = None;
@@ -1001,6 +1007,18 @@ impl Client for Settings {
         if self.list().is_some_and(|list| list.stale_action(id)) {
             return;
         }
+        if id == wifi::OPEN_NETWORK {
+            if self.page == WIFI
+                && !self.menu
+                && self.pending.is_none()
+                && self
+                    .list()
+                    .is_some_and(|list| !list.pending() && list.editable(id))
+            {
+                self.visit(NETWORK, i);
+            }
+            return;
+        }
         if id == COPY_DETAILS {
             if self.page == ABOUT && !self.menu && self.pending.is_none() {
                 if let Some(text) = self.about_report.as_deref() {
@@ -1394,13 +1412,11 @@ impl Client for Settings {
             return;
         }
         let id = link.unwrap_or(id);
-        self.error = None;
         if is_native(id) && !more {
-            self.history.visit(self.page, id);
-            self.open(id);
-            i.focus = Action::None;
+            self.visit(id, i);
             return;
         }
+        self.error = None;
         let (tx, rx) = mpsc::channel();
         self.operation = Operation::OpenSettings;
         self.pending = Some(rx);

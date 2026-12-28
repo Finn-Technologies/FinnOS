@@ -33,6 +33,11 @@ impl List {
         }
 
         let scanning_available = self.scan_controller().is_some();
+        // The Network link belongs to the Ethernet reading on screen.
+        // The next sample can replace it without changing radio power.
+        if self.edit_row(crate::wifi::OPEN_NETWORK).is_some() {
+            self.changed_controls.push(crate::wifi::OPEN_NETWORK);
+        }
         if self.power != power {
             // A switch, device or discovery request still refers to the
             // previous controller, even if the visible labels are identical.
@@ -198,6 +203,49 @@ mod tests {
         paint(&mut list, &mut input);
         assert_eq!(input.pressed, Action::None);
         assert_eq!(input.focus, Action::Control(TURN_OFF));
+    }
+
+    #[test]
+    fn a_held_network_link_cannot_follow_a_different_ethernet_reading() {
+        use wifi::OPEN_NETWORK;
+        let wired = |device: &str| {
+            Ok((
+                vec![Row {
+                    title: Cell::Button("Ethernet", OPEN_NETWORK, "Network"),
+                    state: "connected".into(),
+                    detail: device.to_owned().into(),
+                }],
+                None,
+            ))
+        };
+        let mut list = loaded();
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        let mut paint = |list: &mut List, i: &mut Input| {
+            let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            i.chrome(&mut f, 360.);
+            list.paint(&mut f, i, 0., 360., false, Language::German);
+        };
+        assert!(list.replace_radio(wired("en1")));
+        assert!(list.stale_action(OPEN_NETWORK));
+        paint(&mut list, &mut input);
+        let action = Action::Control(OPEN_NETWORK);
+        assert_eq!(input.hit(285., 91.), action);
+        assert!(!list.stale_action(OPEN_NETWORK));
+        input.pressed = action;
+        input.focus = action;
+        assert!(!list.replace_radio(wired("en1")));
+        assert!(!list.stale_action(OPEN_NETWORK));
+        assert!(list.replace_radio(wired("en2")));
+        assert!(list.replace_radio(wired("en1")));
+        assert!(list.stale_action(OPEN_NETWORK));
+        paint(&mut list, &mut input);
+        assert_eq!((input.pressed, input.focus), (Action::None, Action::None));
+        assert_eq!(input.hit(285., 91.), action);
+        assert!(!list.stale_action(OPEN_NETWORK));
+        assert!(list.replace_radio(readings("wlan0", 0)));
+        assert!(list.stale_action(OPEN_NETWORK));
+        assert!(!list.editable(OPEN_NETWORK));
     }
 
     #[test]
