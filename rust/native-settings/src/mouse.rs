@@ -16,6 +16,33 @@ const NATURAL: usize = TAP + 1;
 const REFRESH: usize = NATURAL + 1;
 pub const MORE: usize = REFRESH + 1;
 
+const SWITCHES: [(usize, f32, &str, &str); 2] = [
+    (
+        TAP,
+        321.,
+        "Tap to click",
+        "Turn off to require a physical press on the trackpad.",
+    ),
+    (
+        NATURAL,
+        368.,
+        "Natural scrolling",
+        "Content moves in the same direction as your fingers.",
+    ),
+];
+
+// Keep both titles the same size even when only one description wraps.
+fn switch_sizes(f: &Frame, labels: crate::i18n::Language, width: f32) -> (f32, f32) {
+    if SWITCHES
+        .iter()
+        .all(|&(_, _, _, detail)| f.measure(labels.text(detail), LABEL) <= width)
+    {
+        (BODY, LABEL)
+    } else {
+        (LABEL, LABEL_SM)
+    }
+}
+
 // Match the installed slider's logarithmic scale on each side of 100%.
 fn fraction(percent: u16) -> f32 {
     let speed = f32::from(percent) / 100.;
@@ -255,18 +282,29 @@ impl Page {
                 WINDOW_DIVIDER,
                 None,
             );
-            for (id, y, label, on) in [
-                (TAP, 321., "Tap to click", prefs.tap),
-                (NATURAL, 368., "Natural scrolling", prefs.natural),
-            ] {
-                i.switch(
-                    f,
-                    Area(x, y - 21., w, 42.),
-                    id,
+            let width = w - 86.;
+            let (title_size, size) = switch_sizes(f, labels, width);
+            for (id, y, label, description) in SWITCHES {
+                // The title, description and knob share the original row target.
+                let on = if id == TAP { prefs.tap } else { prefs.natural };
+                i.switch(f, Area(x, y - 21., w, 42.), id, "", on, active);
+                let (first, last) = crate::i18n::lines(f, labels.text(description), size, width);
+                let x = x + SP_3;
+                let offset = if last.is_some() { 14. } else { 9. };
+                f.label(
                     labels.text(label),
-                    on,
-                    active,
+                    x,
+                    y - offset,
+                    title_size,
+                    width,
+                    WINDOW_INK,
                 );
+                if let Some(second) = last {
+                    f.label(first, x, y, size, width, WINDOW_CAPTION);
+                    f.label(second, x, y + 13., size, width, WINDOW_CAPTION);
+                } else {
+                    f.label(first, x, y + 9., size, width, WINDOW_CAPTION);
+                }
             }
         } else if let Some(error) = self.error.as_deref() {
             f.label(
@@ -277,7 +315,7 @@ impl Page {
                 w,
                 DANGER,
             );
-            f.label(labels.text(error), x, 145., LABEL, w, WINDOW_CAPTION);
+            crate::i18n::wrapped(f, labels.text(error), x, 151., LABEL, w, WINDOW_CAPTION);
         }
         if active {
             i.button(
@@ -304,10 +342,10 @@ mod tests {
     use finn_native::{Renderer, Theme};
 
     #[test]
-    fn speed_labels_fit_to_the_left_of_each_slider() {
+    fn pointer_labels_and_messages_fit_each_card() {
         use crate::i18n::{lines, Language::*};
         let mut renderer = Renderer::new().unwrap();
-        for (width, scale) in [(360., 1.), (404., 1.25), (550., 2.)] {
+        for (width, scale) in [(360., 1.), (360., 2.), (404., 1.25), (550., 2.)] {
             let frame = renderer
                 .frame(
                     (width * scale) as u32,
@@ -325,6 +363,39 @@ mod tests {
                     let (a, b) = lines(&frame, text, size, available);
                     for part in [Some(a), b].into_iter().flatten() {
                         assert!(frame.measure(part, size) <= available, "{part} at {width}");
+                    }
+                }
+                let space = w - 86.;
+                let (title_size, size) = switch_sizes(&frame, labels, space);
+                if width == 550. {
+                    assert_eq!((title_size, size), (BODY, LABEL));
+                }
+                for (_, _, title, detail) in SWITCHES {
+                    assert!(frame.measure(labels.text(title), title_size) <= space);
+                    let text = labels.text(detail);
+                    if labels != English {
+                        assert_ne!(text, detail);
+                    }
+                    let (first, second) = lines(&frame, text, size, space);
+                    assert!(frame.measure(first, size) <= space, "{first}");
+                    if let Some(last) = second {
+                        assert!(width < 550. && frame.measure(last, size) <= space, "{last}");
+                        assert_eq!(format!("{first} {last}"), text);
+                    }
+                }
+                for error in [
+                    "Pointer setting changed. Refresh and try again.",
+                    "Pointer setting changed during save",
+                    "Missing pointer settings",
+                    "Speed out of range",
+                ] {
+                    let text = labels.text(error);
+                    if labels != English {
+                        assert_ne!(text, error);
+                    }
+                    let (first, second) = lines(&frame, text, LABEL, w);
+                    for part in [Some(first), second].into_iter().flatten() {
+                        assert!(frame.measure(part, LABEL) <= w, "{part} at {width}");
                     }
                 }
             }

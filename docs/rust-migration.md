@@ -3026,6 +3026,23 @@ reference for that edit. Cancellation shows the latest values. Saving
 uses the SDK readback and discards any observation from before the save.
 A conflict or failed manual reload still requires Refresh or F5.
 
+Tap to click and Natural scrolling include the descriptions from
+the FinnOS Settings rows. Both rows use the same type sizes. On
+narrow cards the descriptions can wrap onto a second line inside
+the existing switch targets. German and Turkish use the shared
+translations. Pointer save conflicts and validation errors use
+the native catalog and can also wrap. Refresh leaves the other
+preferences intact.
+
+At 800×584, the Linux Qt 6.8.2 and native pages showed both
+descriptions in English, German and Turkish. The native client also
+showed them at 360×480. All six native window pairs matched between
+x86_64 and emulated AArch64. Only the text regions changed from
+the earlier native captures. A touch on the German Tap to click
+description and a click on the Natural scrolling description each
+changed only that switch. Both values survived a reload. The 2×
+dark review also covered German and Turkish save conflicts.
+
 In a private Sway session the existing Linux Qt 6.8.2 app followed all
 six changed values without reloading. On emulated AArch64 the first
 capture was early. The next three showed the same controls as x86_64.

@@ -1258,6 +1258,13 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             return True
 
         start = desktop.capture("pointer-settings", loaded)
+        # The existing FinnOS page explains each switch. Check for text
+        # below the title and beyond its right edge, clear of the knob.
+        with Image.open(io.BytesIO(start)) as image:
+            for y in (487, 534):
+                lo, hi = image.crop((661, y + 4, 766, y + 18)).convert("L").getextrema()
+                if hi - lo < 55:
+                    raise RuntimeError(f"Missing switch description at y={y}")
         pending = changed(start, (502, 233, 706, 251), 1)
         rows = dict(pointer_speed=286, trackpad_speed=334, scroll_speed=382,
                     finger_speed=430, tap_to_click=487, natural_scroll=534)

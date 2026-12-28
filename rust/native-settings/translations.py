@@ -150,6 +150,7 @@ Trackpad speed
 Wheel scroll speed
 Two-finger scroll speed
 Tap to click
+Turn off to require a physical press on the trackpad.
 Settings
 About
 About this device
@@ -199,6 +200,7 @@ Storage
 Size of text and apps
 Mouse speed
 Natural scrolling
+Content moves in the same direction as your fingers.
 Output device
 Mute
 Eye Care
@@ -659,6 +661,10 @@ NATIVE = {
     "Reading pointer settings…": ("Zeigereinstellungen werden gelesen…", "İşaretçi ayarları okunuyor…"),
     "Saving pointer settings…": ("Zeigereinstellungen werden gespeichert…", "İşaretçi ayarları kaydediliyor…"),
     "Pointer request interrupted": ("Zeigeranfrage unterbrochen", "İşaretçi isteği kesildi"),
+    "Pointer setting changed. Refresh and try again.": ("Zeigereinstellung geändert. Aktualisieren und erneut versuchen.", "İşaretçi ayarı değişti. Yenileyip tekrar deneyin."),
+    "Pointer setting changed during save": ("Zeigereinstellung beim Sichern geändert", "İşaretçi ayarı kaydedilirken değişti"),
+    "Missing pointer settings": ("Zeigereinstellungen fehlen", "İşaretçi ayarları eksik"),
+    "Speed out of range": ("Geschwindigkeit außerhalb des zulässigen Bereichs", "Hız izin verilen aralığın dışında"),
     "Type to test the active keyboard": ("Aktive Tastatur hier testen", "Etkin klavyeyi burada deneyin"),
     "Checking and saving…": ("Wird geprüft und gespeichert…", "Denetleniyor ve kaydediliyor…"),
     "Reading preferences…": ("Einstellungen werden gelesen…", "Tercihler okunuyor…"),
