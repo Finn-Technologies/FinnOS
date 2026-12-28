@@ -148,7 +148,7 @@ impl Language {
             .find(|term| starts(term) || self != Self::English && starts(self.text(term)))
     }
 
-    fn terms(key: &str) -> &'static [&'static str] {
+    pub(super) fn terms(key: &str) -> &'static [&'static str] {
         match key {
             "sound" => &[
                 "Output device",
@@ -264,8 +264,17 @@ pub fn lines<'a>(
     size: f32,
     width: f32,
 ) -> (&'a str, Option<&'a str>) {
+    try_lines(frame, text, size, width).unwrap_or((text, None))
+}
+
+pub(super) fn try_lines<'a>(
+    frame: &finn_native::Frame,
+    text: &'a str,
+    size: f32,
+    width: f32,
+) -> Option<(&'a str, Option<&'a str>)> {
     if frame.measure(text, size) <= width {
-        return (text, None);
+        return Some((text, None));
     }
     text.match_indices([' ', '-'])
         .map(|(at, _)| text.split_at(at + 1))
@@ -274,7 +283,7 @@ pub fn lines<'a>(
         .map(|(a, b)| (a, b, frame.measure(a, size).max(frame.measure(b, size))))
         .filter(|(_, _, w)| *w <= width)
         .min_by(|a, b| a.2.total_cmp(&b.2))
-        .map_or((text, None), |(left, right, _)| (left, Some(right)))
+        .map(|(left, right, _)| (left, Some(right)))
 }
 
 /// Use at most two lines inside a fixed-height row. Short translations

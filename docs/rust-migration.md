@@ -2430,6 +2430,34 @@ resizing recompute the visible range, including in the compact navigation
 view. The pinned SDK lacks separate wheel routing and keeps
 the original eight unfiltered destinations.
 
+At the narrowest split width (620 logical pixels), the 194-pixel
+sidebar leaves 120 pixels of text beside the badge. A page name can
+use two lines and a matching setting can use three. The client tries
+spaces and hyphens at the usual SDK text size before trying the next
+smaller label size. Current English, German and Turkish labels fit.
+A future word too long to fit still gets the SDK ellipsis. The row
+stays 36 pixels high for up to two lines and grows by 16 per extra
+line. Keyboard reveal, clipping and hit testing use that same height.
+Only the static translated phrases and the available text width
+determine the cached line breaks.
+
+For a narrow check, open Compatibility at 620×480 in German. Search
+for `two`, press Down twice and check that both **Maus & Touchpad**
+and **Zwei-Finger-Scrollgeschwindigkeit** are readable. Press Enter or
+click the last line to open the mouse controls. Repeat with `playf`
+and one Down to open Sound. The Linux Qt 6.8.2 reference uses icons
+alone below 700 pixels on desktop. The native window keeps its existing
+search field and captions at this width.
+
+On private Weston seats the 40 frames from these searches matched
+between x86_64 and emulated ARM64. The runs covered English, German
+and Turkish at 620×480 and 800×540, in light at 1× and dark at 2×.
+Against the previous x86_64 build, 27 frames changed only inside
+the sidebar and 13 stayed identical. On each architecture three
+clicks and two simulated taps landed 57 pixels below the top of a
+wrapped row. Each opened the same detail pane as Enter. Real
+touchscreens and the installed compositor still need testing.
+
 Use the seat test with both native clients to check sidebar navigation
 while the Wi-Fi fixture stays on page two. The Linux reference was the
 Qt Settings sidebar at 800×500 and 360×480. The native view preserves

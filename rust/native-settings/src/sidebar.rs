@@ -7,8 +7,9 @@ use super::{
 use finn_native::{tokens::*, window::Action, Area, Frame};
 
 const TOP: f32 = 114.;
-const HEIGHT: f32 = 36.;
-const STEP: f32 = 41.;
+pub(super) const HEIGHT: f32 = 36.;
+const STEP: f32 = HEIGHT + 5.;
+const LEADING: f32 = BODY + 2.;
 
 pub struct Results {
     pub pages: Vec<usize>,
@@ -81,6 +82,84 @@ pub fn filter(text: &str, labels: Language) -> Results {
     results
 }
 
+// Only static, translated phrases reach the sidebar. Keep their original
+// word and hyphen boundaries even when a search result needs a third line.
+#[derive(Default)]
+struct Lines {
+    text: [&'static str; 3],
+    size: f32,
+}
+
+impl Lines {
+    fn fit(f: &Frame, text: &'static str, width: f32, caption: bool) -> Self {
+        let sizes = if caption {
+            [LABEL, LABEL_SM]
+        } else {
+            [BODY, LABEL]
+        };
+        for size in sizes {
+            if let Some((a, b)) = super::i18n::try_lines(f, text, size, width) {
+                return Self {
+                    text: [a, b.unwrap_or_default(), ""],
+                    size,
+                };
+            }
+            if caption {
+                // Use the longest prefix that leaves a two-line suffix.
+                for (at, _) in text.rmatch_indices([' ', '-']) {
+                    let (first, rest) = text.split_at(at + 1);
+                    let first = first.trim_end();
+                    if first.is_empty() || f.measure(first, size) > width {
+                        continue;
+                    }
+                    if let Some((b, Some(c))) =
+                        super::i18n::try_lines(f, rest.trim_start(), size, width)
+                    {
+                        return Self {
+                            text: [first, b, c],
+                            size,
+                        };
+                    }
+                }
+            }
+        }
+        // Future unbreakable translations still get the SDK ellipsis.
+        Self {
+            text: [text, "", ""],
+            size: sizes[1],
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.text.iter().take_while(|line| !line.is_empty()).count()
+    }
+}
+
+#[derive(Default)]
+struct RowText {
+    source: (&'static str, Option<&'static str>),
+    width: f32,
+    title: Lines,
+    caption: Lines,
+}
+
+impl RowText {
+    fn height(&self) -> f32 {
+        HEIGHT + (self.title.count() + self.caption.count()).saturating_sub(2) as f32 * LEADING
+    }
+
+    fn paint(&self, f: &mut Frame, top: f32) {
+        let count = self.title.count() + self.caption.count();
+        let mut y = top + (self.height() - count.saturating_sub(1) as f32 * LEADING) * 0.5;
+        for (lines, ink) in [(&self.title, WINDOW_INK), (&self.caption, WINDOW_CAPTION)] {
+            for text in &lines.text[..lines.count()] {
+                f.label(text, 53., y, lines.size, self.width, ink);
+                y += LEADING;
+            }
+        }
+    }
+}
+
 pub struct Row {
     pub id: usize,
     pub area: Area,
@@ -90,6 +169,7 @@ pub struct Row {
 #[derive(Default)]
 pub struct Sidebar {
     rows: Vec<usize>,
+    text: [RowText; PAGES.len()],
     offset: f32,
     grouped: bool,
     bounds: Option<Area>,
@@ -97,6 +177,35 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
+    pub fn measure(&mut self, f: &Frame, labels: Language, results: &Results, width: f32) {
+        // Scrolling and hover redraw the same labels many times. Shape
+        // line breaks again only when a translation, match or width changes.
+        for &id in &results.pages {
+            let title = labels.text(PAGES[id].0);
+            let caption = results.captions[id].map(|text| labels.text(text));
+            let source = (title, caption);
+            let old = &mut self.text[id];
+            if old.source != source || old.width != width {
+                let next = RowText {
+                    source,
+                    width,
+                    title: Lines::fit(f, title, width, false),
+                    caption: caption
+                        .map(|s| Lines::fit(f, s, width, true))
+                        .unwrap_or_default(),
+                };
+                if old.height() != next.height() {
+                    self.offset = 0.;
+                }
+                *old = next;
+            }
+        }
+    }
+
+    pub fn paint_text(&self, f: &mut Frame, id: usize, y: f32) {
+        self.text[id].paint(f, y);
+    }
+
     pub fn hide(&mut self) {
         self.bounds = None;
     }
@@ -107,7 +216,7 @@ impl Sidebar {
                 *next += 15.;
             }
             let y = *next;
-            *next += STEP;
+            *next += STEP + self.text[id].height() - HEIGHT;
             Some((id, y))
         })
     }
@@ -117,14 +226,14 @@ impl Sidebar {
         // Keep the original whole-row layout at the top. The first
         // hidden badge enters gradually as the content moves.
         self.positions()
-            .find(|&(_, y)| y + HEIGHT > available)
+            .find(|&(id, y)| y + self.text[id].height() > available)
             .map_or(available, |(_, y)| y.min(available))
     }
 
     fn limit(&self) -> f32 {
-        self.positions()
-            .last()
-            .map_or(0., |(_, y)| (y + HEIGHT - self.bottom()).max(0.))
+        self.positions().last().map_or(0., |(id, y)| {
+            (y + self.text[id].height() - self.bottom()).max(0.)
+        })
     }
 
     pub fn layout(
@@ -158,11 +267,12 @@ impl Sidebar {
             _ => return,
         };
         let row = self.positions().find(|&(id, _)| id == target);
-        if let Some((_, y)) = row {
+        if let Some((id, y)) = row {
+            let end = y + self.text[id].height();
             if y - self.offset < TOP {
                 self.offset = y - TOP;
-            } else if y + HEIGHT - self.offset > self.bottom() {
-                self.offset = y + HEIGHT - self.bottom();
+            } else if end - self.offset > self.bottom() {
+                self.offset = end - self.bottom();
             }
         }
     }
@@ -178,10 +288,11 @@ impl Sidebar {
         self.positions().filter_map(move |(id, y)| {
             let y = y - self.offset;
             let top = y.max(TOP);
-            let end = (y + HEIGHT).min(bottom);
+            let height = self.text[id].height();
+            let end = (y + height).min(bottom);
             (end > top).then(|| {
-                let row = Area(SP_3, y, w - SP_6, HEIGHT);
-                let hit = if top == y && end == y + HEIGHT {
+                let row = Area(SP_3, y, w - SP_6, height);
+                let hit = if top == y && end == y + height {
                     row
                 } else {
                     Area(row.0, top, row.2, end - top)
@@ -206,7 +317,7 @@ impl Sidebar {
             let bottom = self.bottom();
             let count = self
                 .positions()
-                .take_while(|&(_, y)| y + HEIGHT <= bottom)
+                .take_while(|&(id, y)| y + self.text[id].height() <= bottom)
                 .count();
             let length = track / self.rows.len() as f32 * count as f32;
             let top = TOP + self.offset / limit * (track - length);
@@ -252,6 +363,86 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_translated_sidebar_labels_fit_the_narrowest_split_view() {
+        use finn_native::{Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        let f = renderer.frame(620, 480, 1., Theme::default()).unwrap();
+        for language in [Language::English, Language::German, Language::Turkish] {
+            for &(title, key, ..) in &PAGES {
+                let check = |source: &'static str, caption| {
+                    let text = language.text(source);
+                    let fitted = Lines::fit(&f, text, 120., caption);
+                    assert!((1..=if caption { 3 } else { 2 }).contains(&fitted.count()));
+                    let mut rest = text;
+                    for line in &fitted.text[..fitted.count()] {
+                        assert!(f.measure(line, fitted.size) <= 120., "{line}");
+                        rest = rest.strip_prefix(line).unwrap().trim_start();
+                    }
+                    assert!(rest.is_empty(), "{text}");
+                };
+                check(title, false);
+                for &caption in Language::terms(key) {
+                    check(caption, true);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn tall_results_reveal_and_clip_their_full_target_even_after_reflow() {
+        use crate::{COMPAT, MOUSE, SEARCH, SOUND};
+        use finn_native::{Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        let f = renderer.frame(620, 480, 1., Theme::default()).unwrap();
+        let mut view = Sidebar::default();
+        let mut results = Results {
+            pages: (0..=COMPAT).collect(),
+            captions: [None; PAGES.len()],
+        };
+        results.captions[SOUND] = Some("Play feedback when volume is changed");
+        results.captions[MOUSE] = Some("Two-finger scroll speed");
+        view.measure(&f, Language::German, &results, 120.);
+        let mut focus = Action::Control(MOUSE);
+        view.layout(results.pages.clone(), false, 194., 480., 0, focus);
+        assert!(view.visible(MOUSE));
+        let target = |view: &Sidebar, wanted| view.rows().find(|row| row.id == wanted).unwrap();
+        let result = target(&view, MOUSE);
+        assert_eq!(result.area.3, HEIGHT + 2. * LEADING);
+        assert_eq!(result.area.1 + result.area.3, view.bottom());
+        assert_eq!(target(&view, SOUND).area.3, HEIGHT + 2. * LEADING);
+        assert!(view.scroll_by((90., 182.), -8., &mut focus));
+        assert_eq!(focus, Action::None);
+        assert_eq!(target(&view, MOUSE).hit.3, result.area.3 - 8.);
+        view.layout(
+            results.pages.clone(),
+            false,
+            194.,
+            480.,
+            0,
+            Action::Control(MOUSE),
+        );
+        assert!(view.visible(MOUSE));
+        view.measure(&f, Language::English, &results, 286.);
+        view.layout(
+            results.pages.clone(),
+            false,
+            360.,
+            480.,
+            0,
+            Action::Control(SEARCH),
+        );
+        assert_eq!(view.offset, 0.);
+        assert!(view.rows().all(|row| row.area.3 == HEIGHT));
+        results.pages = vec![MOUSE];
+        results.captions[MOUSE] = None;
+        view.measure(&f, Language::Turkish, &results, 120.);
+        view.layout(results.pages, false, 194., 480., 0, Action::Control(MOUSE));
+        assert_eq!(target(&view, MOUSE).area.3, HEIGHT);
+        assert_eq!(view.text[MOUSE].title.count(), 2);
+    }
 
     #[test]
     fn search_keeps_exact_titles_and_shortcuts_on_one_line() {

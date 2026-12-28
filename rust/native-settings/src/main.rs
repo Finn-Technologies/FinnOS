@@ -492,7 +492,8 @@ impl Settings {
     fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32) {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
-        let sidebar::Results { pages, captions } = self.results();
+        let results = self.results();
+        self.sidebar.measure(f, self.labels, &results, width - 50.);
         let grouped = self.search.text().trim().is_empty();
         // The pinned SDK has only the first eight sidebar rows. General
         // is the parent of the extra destinations in that build.
@@ -502,10 +503,9 @@ impl Settings {
             self.page
         };
         self.sidebar
-            .layout(pages, grouped, sidebar, height, active, i.focus);
+            .layout(results.pages, grouped, sidebar, height, active, i.focus);
         self.sidebar.indicator(f);
         for sidebar::Row { id, area, hit } in self.sidebar.rows() {
-            let name = PAGES[id].0;
             let action = Action::Control(id);
             let paint = |f: &mut Frame, area: Area| {
                 let y = area.1;
@@ -516,28 +516,8 @@ impl Settings {
                 if fill.is_some() || focus.is_some() {
                     f.rect(area, R_NAV, fill.unwrap_or(SURFACE_HOVER), focus)
                 }
-                self.badge(f, id, y);
-                let center = if let Some(caption) = captions[id] {
-                    f.label(
-                        self.labels.text(caption),
-                        53.,
-                        y + 26.,
-                        LABEL,
-                        width - 50.,
-                        WINDOW_CAPTION,
-                    );
-                    y + 10.
-                } else {
-                    y + 18.
-                };
-                f.label(
-                    self.labels.text(name),
-                    53.,
-                    center,
-                    BODY,
-                    width - 50.,
-                    WINDOW_INK,
-                );
+                self.badge(f, id, y + (area.3 - sidebar::HEIGHT) * 0.5);
+                self.sidebar.paint_text(f, id, y);
             };
             #[cfg(feature = "sdk-preferences")]
             if area != hit {
@@ -2361,6 +2341,27 @@ mod tests {
                 Action::Control(*expected.last().unwrap_or(&SEARCH))
             );
             assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn a_wrapped_result_keeps_one_hit_target_and_releases_its_extra_lines() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        s.labels = i18n::Language::German;
+        let mut input = Input::default();
+        s.activate(MENU, &mut input);
+        s.key(&Key::Character("two-f".into()), &mut input);
+        assert_eq!(s.results().pages, [MOUSE]);
+        for (sidebar_width, height) in [(194., 68.), (360., 36.), (194., 68.)] {
+            let mut f = renderer.frame(800, 600, 1.25, Theme::default()).unwrap();
+            let mut i = Input::default();
+            s.sidebar(&mut f, &mut i, sidebar_width, 480.);
+            for y in [114.5, 124., 140., 114. + height - 1.] {
+                assert_eq!(i.hit(74., y), Action::Control(MOUSE));
+            }
+            assert_eq!(i.hit(74., 114. + height + 1.), Action::None);
+            assert_eq!(i.hit(74., 78.), Action::Control(SEARCH));
         }
     }
 
