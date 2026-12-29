@@ -242,6 +242,61 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
     print("Verified double-click rename and restoring the latest shell title after a drag")
 
 
+def verify_terminal_links(root, output, run, rect, settle, check):
+    """The shell is a raw reader. Both possible URL launchers are private recorders."""
+    cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
+    launches = root / "opened"
+    url = "https://example.invalid/catalogue?item=42&lang=en#art"
+
+    def menu(row):
+        run(*cursor, "set", str(rect["x"] + 64), str(rect["y"] + 152 + row * 17))
+        run(*cursor, "press", "button3")
+        run(*cursor, "release", "button3")
+        run(*cursor, "set", "1", "1")
+        time.sleep(max(.4, settle))
+
+    def copy(row, expected, name):
+        menu(row)
+        run("wtype", "-k", "Return")
+        check(f"link-{name}-copied", b"")
+        wait_until(lambda: run("wl-paste", "-n") == expected.encode(), "Missing link address")
+        for mime in (UTF8_MIME, "UTF8_STRING", "text/plain"):
+            if run("wl-paste", "-n", "-t", mime) != expected.encode():
+                raise RuntimeError(f"Unexpected link on {mime}")
+
+    (root / "links").write_text(url)
+    wait_until((root / "shown").exists, "No test links")
+    check("link-sample", b"")
+    copy(0, url, "target")
+    copy(1, "https://docs.invalid/read(v2)?p=1,2;x=3", "plain")
+    menu(0)
+    run("wtype", "-k", "Down", "-k", "Return")
+    check("link-review", b"")
+    run("wtype", "-k", "Return")
+    check("link-cancel", b"")
+    if launches.exists():
+        raise RuntimeError("A link opened without confirmation")
+    menu(0)
+    run("wtype", "-k", "Down", "-k", "Return")
+    check("link-pending", b"")
+    (root / "change").touch()
+    wait_until((root / "changed").exists, "Link target did not change")
+    check("link-changed", b"")
+    run("wtype", "-k", "Tab", "-k", "Return")
+    wait_until(launches.exists, "No link passed to the recorder")
+    check("link-sent", b"")
+    copy(0, "https://changed.invalid", "updated")
+    result = launches.read_bytes()
+    (output / "link.txt").write_bytes(result)
+    if result != f"finn-open\n1\n{url}\n".encode():
+        raise RuntimeError(f"Unexpected link launch {result!r}")
+    if run("wl-paste", "-n", "-p") != b"primary\nsecond\n":
+        raise RuntimeError("Copy Link changed PRIMARY")
+    (root / "reset-links").touch()
+    wait_until((root / "restored").exists, "Terminal screen did not return")
+    print("Verified link targets, copy, cancellation and one confirmed request to a private opener")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -271,6 +326,17 @@ os.write(1, b'\x1b[?2004h')
 with open("received", "wb", buffering=0) as out:
     Path("ready").touch()
     while True:
+        if Path("links").exists() and not Path("shown").exists():
+            url = Path("links").read_bytes()
+            os.write(1, b"\x1b[?1049h\x1b[H\x1b]8;;" + url + b"\x1b\\Catalogue\x1b]8;;\x1b\\"
+                        b"\r\n(https://docs.invalid/read(v2)?p=1,2;x=3).")
+            Path("shown").touch()
+        if Path("change").exists() and not Path("changed").exists():
+            os.write(1, b"\x1b[H\x1b]8;;https://changed.invalid\x1b\\Updated  \x1b]8;;\x1b\\")
+            Path("changed").touch()
+        if Path("reset-links").exists() and not Path("restored").exists():
+            os.write(1, b"\x1b[?1049l")
+            Path("restored").touch()
         if Path("track").exists() and not Path("tracking").exists():
             os.write(1, b'history\r\n' * 100 + b'\x1b[?1000h\x1b[?1006h')
             Path("tracking").touch()
@@ -298,6 +364,16 @@ with open("received", "wb", buffering=0) as out:
         seat = ClipboardReader(device, lambda: "Private Sway pointer failed")
         start("wtype", "-s", "180000")
         term_env = dict(env, G_DEBUG="fatal-criticals")
+        links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
+        if links:
+            # No desktop opener or network access for this test.
+            handlers = root / "handlers"
+            handlers.mkdir()
+            for name in ("finn-open", "xdg-open"):
+                stub = handlers / name
+                stub.write_text("#!/bin/sh\nprintf '%s\\n' " + name + " \"$#\" \"$@\" >> \"$HOME/opened\"\n")
+                stub.chmod(0o700)
+            term_env["PATH"] = str(handlers) + os.pathsep + env["PATH"]
         if vte_lib_dir:
             prior = term_env.get("LD_LIBRARY_PATH", "")
             term_env["LD_LIBRARY_PATH"] = f"{vte_lib_dir}:{prior}" if prior else str(vte_lib_dir)
@@ -348,6 +424,9 @@ with open("received", "wb", buffering=0) as out:
 
         offer(b"ordinary clipboard")
         offer(b"primary\nsecond\n", "-p")
+        if links:
+            verify_terminal_links(root, output, run, rect, settle, check)
+            offer(b"ordinary clipboard")
         middle()
         check("pending", b"")
         run("wtype", "-k", "Return")

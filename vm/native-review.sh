@@ -221,6 +221,11 @@ override and scrollback. Each run requires a new evidence directory.
 python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-primary NEW_DIR
 ```
 
+Set `FINN_TEST_VTE_LINKS=1` for the same command with VTE 0.76 or
+newer. A private recorder stands in for both web link handlers. The
+test checks right-click, clipboard targets, cancellation and the
+original address after a terminal update. No browser is needed.
+
 Set `FINN_TEST_VTE_TABS=1` for the same command with Python 3.8+
 on the shell path. The test also drags the active tab to the front,
 cycles with Ctrl+Tab and Ctrl+Shift+Tab and checks the three readers

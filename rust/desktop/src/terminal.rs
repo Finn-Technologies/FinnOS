@@ -400,13 +400,219 @@ fn progress_uses_only_supported_hints_and_real_percentages() {
 // GTK 3 VTE searches the real scrollback and maintains selection and
 // scroll position. Never send the query or search keystrokes to the PTY.
 type VteRegex = *mut c_void;
+type RegexCompile =
+    unsafe extern "C" fn(*const c_char, isize, u32, *mut *mut glib::ffi::GError) -> VteRegex;
+type RegexRelease = unsafe extern "C" fn(VteRegex) -> VteRegex;
+type GdkEvent = *mut gtk::gdk::ffi::GdkEvent;
+// VTE_REGEX_FLAGS_DEFAULT from vteregex.h, with PCRE2_MULTILINE for
+// row boundaries. Both kinds of pattern are valid Rust UTF-8.
+const VTE_REGEX_FLAGS: u32 = 0x0008_0000 | 0x4000_0000 | 0x0010_0000 | 0x400;
+const CASELESS: u32 = 8;
+
+#[derive(Clone, Copy)]
+struct LinkApi {
+    enable: unsafe extern "C" fn(Terminal, glib::ffi::gboolean),
+    event: unsafe extern "C" fn(*const c_void) -> GdkEvent,
+    target: unsafe extern "C" fn(Terminal, GdkEvent) -> *mut c_char,
+    compile: RegexCompile,
+    release: RegexRelease,
+    check: unsafe extern "C" fn(
+        Terminal,
+        GdkEvent,
+        *mut VteRegex,
+        usize,
+        u32,
+        *mut *mut c_char,
+    ) -> glib::ffi::gboolean,
+}
+
+impl LinkApi {
+    fn load(lib: &Library) -> Option<Self> {
+        // Only enable link handling when VTE can identify the event
+        // that opened its context menu, including on scrollback rows.
+        unsafe {
+            Some(Self {
+                enable: *lib.get(b"vte_terminal_set_allow_hyperlink\0").ok()?,
+                event: *lib.get(b"vte_event_context_get_event\0").ok()?,
+                target: *lib.get(b"vte_terminal_hyperlink_check_event\0").ok()?,
+                compile: *lib.get(b"vte_regex_new_for_match\0").ok()?,
+                release: *lib.get(b"vte_regex_unref\0").ok()?,
+                check: *lib.get(b"vte_terminal_event_check_regex_simple\0").ok()?,
+            })
+        }
+    }
+
+    // Both arguments belong to this VTE's setup-context-menu signal.
+    // Snapshot the target before the next screen update can move it.
+    unsafe fn at(self, terminal: Terminal, context: *const c_void) -> Option<String> {
+        let event = unsafe { (self.event)(context) };
+        if event.is_null() {
+            return None;
+        }
+        let mut value = unsafe { (self.target)(terminal, event) };
+        let plain = value.is_null();
+        if plain {
+            // Matching only on request avoids scanning output while
+            // scrolling. A URL-looking OSC 8 caption must never override
+            // its actual target, even if that target is unsupported.
+            const WEB: &str = r#"(?<![\w./:@-])(?:https?://|www\.)[^\s<>"'`]+"#;
+            unsafe {
+                let mut re = (self.compile)(
+                    WEB.as_ptr().cast(),
+                    WEB.len() as isize,
+                    VTE_REGEX_FLAGS | CASELESS,
+                    ptr::null_mut(),
+                );
+                if re.is_null() {
+                    return None;
+                }
+                (self.check)(terminal, event, &mut re, 1, 0, &mut value);
+                (self.release)(re);
+            }
+        }
+        if value.is_null() {
+            return None;
+        }
+        // VTE allocates both results with GLib. Treat the program's
+        // escape sequence as bytes until its encoding has been checked.
+        let text = unsafe { CStr::from_ptr(value) }
+            .to_str()
+            .ok()
+            .and_then(|s| web_link(s, plain));
+        unsafe { glib::ffi::g_free(value.cast()) };
+        text
+    }
+}
+
+// A pasted paragraph can contain "(https://host/path(v2)).".
+// Keep balanced brackets and punctuation inside the destination.
+fn trim_prose(text: &str) -> &str {
+    let mut unmatched = [('(', ')'), ('[', ']'), ('{', '}')].map(|(open, close)| {
+        (
+            close,
+            text.matches(close)
+                .count()
+                .saturating_sub(text.matches(open).count()),
+        )
+    });
+    text.trim_end_matches(|c| {
+        if matches!(c, '.' | ',' | ';' | '!' | '?' | ':') {
+            return true;
+        }
+        if let Some((_, count)) = unmatched
+            .iter_mut()
+            .find(|(end, count)| *end == c && *count > 0)
+        {
+            *count -= 1;
+            return true;
+        }
+        false
+    })
+}
+
+fn web_link(raw: &str, plain: bool) -> Option<String> {
+    use gtk::gio::prelude::NetworkAddressExt;
+
+    if raw.len() > 4096
+        || raw.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '\\' | '<' | '>' | '"' | '\u{ad}' | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
+    {
+        return None;
+    }
+    let raw = if plain { trim_prose(raw) } else { raw };
+    let url = if plain && raw.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("www.")) {
+        format!("https://{raw}")
+    } else {
+        raw.to_owned()
+    };
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    if url.len() > 4096
+        || !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || host.is_empty()
+        || host.contains(['@', '%'])
+        || host.ends_with(':')
+    {
+        return None;
+    }
+    // GNetworkAddress parses the authority without resolving the host.
+    let addr = gtk::gio::NetworkAddress::parse_uri(&url, 80).ok()?;
+    if addr.hostname().is_empty() || addr.port() == 0 {
+        return None;
+    }
+    Some(url)
+}
+
+#[test]
+fn terminal_web_links_preserve_explicit_destinations() {
+    for (text, url) in [
+        (
+            "https://example.invalid/guide(v2)?x=1,2;y=3).",
+            "https://example.invalid/guide(v2)?x=1,2;y=3",
+        ),
+        ("http://[::1]];", "http://[::1]"),
+        (
+            "https://docs.invalid/a(b(c))",
+            "https://docs.invalid/a(b(c))",
+        ),
+    ] {
+        assert_eq!(web_link(text, true).as_deref(), Some(url));
+    }
+    for link in [
+        "https://docs.invalid/a?b=2&v=4#intro",
+        "http://[::1]:8000/ok",
+        "https://docs.invalid/Örnek.",
+        "https://sample.invalid/a(b);x,y!",
+        "https://example.invalid/%20",
+    ] {
+        assert_eq!(web_link(link, false).as_deref(), Some(link));
+    }
+    assert_eq!(
+        web_link("www.docs.invalid.", true).as_deref(),
+        Some("https://www.docs.invalid")
+    );
+    assert_eq!(
+        web_link("https://example.invalid/ok!", true).as_deref(),
+        Some("https://example.invalid/ok")
+    );
+    assert!(web_link("www.docs.invalid", false).is_none());
+}
+
+#[test]
+fn terminal_ignores_non_web_and_ambiguous_links() {
+    for bad in [
+        "",
+        "https://",
+        "http:///missing",
+        "http://:90",
+        "https://example.invalid:99999",
+        "file:///tmp/page",
+        "ftp://example.invalid",
+        "https://some\u{ad}thing.invalid",
+        "https://name@host.invalid",
+        "https://example.invalid/\n",
+        "http://an example/",
+        "https://ab\\cd/",
+        "https://sample.invalid/\u{202e}xyz",
+        "https://a.invalid/\0x",
+    ] {
+        for plain in [true, false] {
+            assert!(web_link(bad, plain).is_none(), "{bad:?}");
+        }
+    }
+    assert!(web_link(&format!("https://a.invalid/{}", "x".repeat(4096)), false).is_none());
+}
+
 type FindStep = unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean;
 
 #[derive(Clone, Copy)]
 struct FindApi {
-    compile:
-        unsafe extern "C" fn(*const c_char, isize, u32, *mut *mut glib::ffi::GError) -> VteRegex,
-    release: unsafe extern "C" fn(VteRegex) -> VteRegex,
+    compile: RegexCompile,
+    release: RegexRelease,
     set: unsafe extern "C" fn(Terminal, VteRegex, u32),
     wrap: unsafe extern "C" fn(Terminal, glib::ffi::gboolean),
     clear: unsafe extern "C" fn(Terminal),
@@ -443,12 +649,7 @@ impl FindApi {
     }
 
     unsafe fn install(self, terminal: Terminal, text: &str, sensitive: bool) -> bool {
-        // VTE_REGEX_FLAGS_DEFAULT from vteregex.h. The pattern is valid
-        // Rust UTF-8 and VTE requires multiline mode for row boundaries.
-        const DEFAULT: u32 = 0x0008_0000 | 0x4000_0000 | 0x0010_0000;
-        const MULTILINE: u32 = 0x400;
-        const CASELESS: u32 = 8;
-        let flags = DEFAULT | MULTILINE | if sensitive { 0 } else { CASELESS };
+        let flags = VTE_REGEX_FLAGS | if sensitive { 0 } else { CASELESS };
         let literal = Self::pattern(text);
         unsafe {
             (self.clear)(terminal);
@@ -652,6 +853,7 @@ impl FindBar {
 }
 
 struct Api {
+    links: Option<LinkApi>,
     find: Option<FindApi>,
     colors: Colors,
     new: unsafe extern "C" fn() -> Terminal,
@@ -676,6 +878,7 @@ impl Api {
             let lib = Library::new("libvte-2.91.so.0")?;
             let has_selection = *lib.get(b"vte_terminal_get_has_selection\0")?;
             Ok(Self {
+                links: LinkApi::load(&lib),
                 find: FindApi::load(&lib, has_selection),
                 colors: Colors::load(&lib)?,
                 new: *lib.get(b"vte_terminal_new\0")?,
@@ -1651,6 +1854,39 @@ fn context_actions(
         rows.add(&button);
         (button, label)
     };
+    let link = api.links.map(|links| {
+        // Only a VTE created by api.new reaches this point.
+        unsafe { (links.enable)(terminal.as_ptr(), 1) };
+        let (button, _) = item("Copy Link", "");
+        let link = Rc::new(RefCell::new(None::<String>));
+        let stored = link.clone();
+        let copied = notice.clone();
+        button.connect_clicked(move |_| {
+            if let Some(url) = stored.take() {
+                copied.clear();
+                if !offer_text(url.into()) {
+                    copied.show("Could not copy link");
+                }
+            }
+        });
+        let (open, _) = item("Open Link…", "");
+        let owner = Rc::downgrade(tabs);
+        let stored = link.clone();
+        let message = notice.clone();
+        open.connect_clicked(move |_| {
+            if let (Some(tabs), Some(url)) = (owner.upgrade(), stored.take()) {
+                message.clear();
+                tabs.ask(
+                    Confirmation::Link(OpenLink {
+                        url,
+                        notice: message.clone(),
+                    }),
+                    "",
+                );
+            }
+        });
+        (button, open, link)
+    });
     let action = |source: &Button, hint: &str| {
         let (button, _) = item(&source.label().unwrap_or_default(), hint);
         source
@@ -1742,10 +1978,17 @@ fn context_actions(
     rows.show_all();
 
     let owner = Rc::downgrade(tabs);
-    let open = move |widget: &Widget, at: Option<(f64, f64)>| {
+    let open = move |widget: &Widget, at: Option<(f64, f64)>, url: Option<String>| {
         let Some(tabs) = owner.upgrade().filter(|tabs| !tabs.confirm.is_visible()) else {
             return;
         };
+        if let Some((button, launch, target)) = &link {
+            button.set_visible(url.is_some());
+            button.set_sensitive(url.is_some());
+            launch.set_visible(url.is_some());
+            launch.set_sensitive(url.is_some() && opener().is_some());
+            target.replace(url);
+        }
         let point = at.map(|(x, y)| (x as i32, y as i32)).and_then(|(x, y)| {
             tabs.menu
                 .parent()
@@ -1769,7 +2012,7 @@ fn context_actions(
         move |widget, event| {
             let mods = event.state() & gtk::accelerator_get_default_mod_mask();
             if context_key(event.keyval(), mods) {
-                open(widget, None);
+                open(widget, None, None);
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
@@ -1781,18 +2024,22 @@ fn context_actions(
         // Its second emission, on dismissal, has a null VteEventContext.
         terminal.connect_local("setup-context-menu", false, move |args| {
             let widget = args[0].get::<Widget>().ok()?;
-            // Inspect nullness only. The boxed context belongs to VTE
-            // and is valid only for this signal emission.
+            // The boxed context and its triggering event belong to VTE
+            // and are valid only for this signal emission.
             let context =
                 unsafe { glib::gobject_ffi::g_value_peek_pointer(args[1].to_glib_none().0) };
             if !context.is_null() {
-                open(&widget, gtk::current_event().and_then(|e| e.coords()));
+                let point = gtk::current_event().and_then(|e| e.coords());
+                let url = point
+                    .and(api.links)
+                    .and_then(|links| unsafe { links.at(widget.as_ptr(), context) });
+                open(&widget, point, url);
             }
             None
         });
     } else {
         terminal.connect_popup_menu(move |widget| {
-            open(widget, None);
+            open(widget, None, None);
             true
         });
     }
@@ -1852,7 +2099,41 @@ fn terminal_cycles_multiple_tabs_without_taking_shell_completion() {
     assert_eq!(tab_target(k::Page_Down, ctrl | shift, 0, 3), None);
 }
 
+fn opener() -> Option<std::path::PathBuf> {
+    glib::find_program_in_path("finn-open").or_else(|| glib::find_program_in_path("xdg-open"))
+}
+
+struct OpenLink {
+    url: String,
+    notice: Rc<CopyNotice>,
+}
+
+impl OpenLink {
+    fn launch(self) {
+        use gtk::gio::{Cancellable, Subprocess, SubprocessFlags};
+        // Only the reviewed URL is passed to the opener, as one argument.
+        // Never insert output or a link's caption into the foreground job.
+        let process = opener().and_then(|path| {
+            Subprocess::newv(
+                &[path.as_os_str(), self.url.as_ref()],
+                SubprocessFlags::STDOUT_SILENCE | SubprocessFlags::STDERR_SILENCE,
+            )
+            .ok()
+        });
+        let Some(process) = process else {
+            self.notice.show("Could not start a link opener");
+            return;
+        };
+        process.wait_check_async(Cancellable::NONE, move |result| {
+            if result.is_err() {
+                self.notice.show("Could not open link");
+            }
+        });
+    }
+}
+
 enum Confirmation {
+    Link(OpenLink),
     CloseAll,
     Paste(Paste),
     Rename(Rc<TabTitle>),
@@ -2067,6 +2348,8 @@ struct Tabs {
     pending: RefCell<Option<Confirmation>>,
     confirm: Panel,
     heading: Label,
+    preview: gtk::ScrolledWindow,
+    address: Label,
     name: gtk::Entry,
     accept: Button,
     message: Label,
@@ -2488,6 +2771,7 @@ impl Tabs {
         self.new_paste_ticket();
         let editing = matches!(action, Confirmation::Rename(_));
         let (heading, label, style) = match action {
+            Confirmation::Link(_) => ("Open this link?", "Open", "suggested-action"),
             Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
             Confirmation::Paste(_) => ("Paste into Terminal?", "Paste", "suggested-action"),
             Confirmation::Rename(_) => ("Rename Tab", "Save", "suggested-action"),
@@ -2496,6 +2780,23 @@ impl Tabs {
         if !editing {
             self.name.set_text("");
         }
+        let link = if let Confirmation::Link(link) = &action {
+            Some(link.url.as_str())
+        } else {
+            None
+        };
+        self.message.set_visible(link.is_none());
+        // A hyphen added at a line break would change the apparent URL.
+        if let Some(url) = link.filter(|_| gtk::pango::version() >= 14400) {
+            self.address.set_markup(&format!(
+                r#"<span insert_hyphens="false">{}</span>"#,
+                glib::markup_escape_text(url)
+            ));
+        } else {
+            self.address.set_text(link.unwrap_or_default());
+        }
+        self.preview.set_visible(link.is_some());
+        self.preview.vadjustment().set_value(0.);
         self.heading.set_text(heading);
         self.message.set_text(message);
         self.accept.set_label(label);
@@ -2514,6 +2815,7 @@ impl Tabs {
     fn dismiss_confirmation(&self) {
         self.pending.take();
         self.confirm.hide();
+        self.address.set_text("");
         self.name.set_text("");
         self.pair.set_sensitive(true);
         self.restore_focus();
@@ -2522,6 +2824,10 @@ impl Tabs {
     fn accept_confirmation(&self) {
         let action = self.pending.take();
         match action {
+            Some(Confirmation::Link(link)) => {
+                self.dismiss_confirmation();
+                link.launch();
+            }
             Some(Confirmation::Rename(title)) => {
                 title.rename(&self.name.text());
                 self.dismiss_confirmation();
@@ -2586,8 +2892,8 @@ impl Tabs {
             return navigate_menu(self, &rows, key, mods);
         }
         if self.confirm.is_visible() {
-            // Keep focus in the sheet. Paste and Close always start on
-            // Cancel. Only the name field receives regular text input.
+            // Keep focus in the sheet. Only the name field receives text.
+            // Every other confirmation starts on Cancel.
             match key {
                 k::Escape => {
                     self.held.set(Some(code));
@@ -2611,6 +2917,21 @@ impl Tabs {
                         1
                     };
                     controls[(current + step) % controls.len()].grab_focus();
+                }
+                k::Down | k::Up | k::Page_Down | k::Page_Up | k::Home | k::End
+                    if self.preview.is_visible() && mods.is_empty() =>
+                {
+                    let scroll = self.preview.vadjustment();
+                    let page = scroll.page_size();
+                    let top = scroll.value();
+                    scroll.set_value(match key {
+                        k::Down => top + scroll.step_increment(),
+                        k::Up => top - scroll.step_increment(),
+                        k::Page_Down => top + page,
+                        k::Page_Up => top - page,
+                        k::Home => scroll.lower(),
+                        _ => scroll.upper() - page,
+                    });
                 }
                 _ if self.name.has_focus() => return glib::Propagation::Proceed,
                 k::Return | k::KP_Enter | k::space if mods.is_empty() => {
@@ -2761,6 +3082,18 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     message.set_line_wrap(true);
     message.set_max_width_chars(30);
     confirm.add(&message);
+    // Long destinations wrap inside the confirmation. The buttons must
+    // stay visible and opening the sheet must not resize the PTY.
+    let address = Label::new(None);
+    address.set_line_wrap(true);
+    address.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
+    address.set_xalign(0.);
+    address.set_yalign(0.);
+    let preview = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    preview.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    preview.set_size_request(270, 62);
+    preview.add(&address);
+    confirm.add(&preview);
     let actions = Panel::new(Orientation::Horizontal, 8);
     let cancel = Button::with_label("Cancel");
     let accept = Button::new();
@@ -2792,6 +3125,8 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         pending: RefCell::new(None),
         confirm,
         heading,
+        preview,
+        address,
         name: name.clone(),
         accept: accept.clone(),
         message,
@@ -2932,7 +3267,10 @@ fn sessions() -> (Panel, Rc<Tabs>) {
                 tabs.held.set(None);
                 tabs.dismiss_menu();
                 tabs.new_paste_ticket();
-                if matches!(*tabs.pending.borrow(), Some(Confirmation::Paste(_))) {
+                if matches!(
+                    *tabs.pending.borrow(),
+                    Some(Confirmation::Paste(_) | Confirmation::Link(_))
+                ) {
                     tabs.dismiss_confirmation();
                 }
             }

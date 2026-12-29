@@ -806,6 +806,32 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   also passed a secondary-button press and release through to a program
   that requested SGR mouse reporting. Both architectures produced the
   same event bytes and copied the selected output to `wl-paste`.
+- [x] Right-click a web address or an OSC 8 link in the GTK Terminal
+  preview. **Copy Link** offers the destination in the same three text
+  formats as Copy and leaves the primary selection alone. **Open Link…**
+  shows the address captured on the click, even if the program rewrites
+  the line. Enter defaults to Cancel. Escape or leaving the window
+  cancels. Use Page Up, Page Down, Home and End for a long address.
+  Confirming passes one argument to `finn-open` or, if absent, `xdg-open`.
+  Without either handler only copying is available.
+
+  This follows the Rust Terminal's URL action for HTTP and HTTPS.
+  Plain `www.` links use HTTPS. Explicit links take priority over their
+  captions. Other schemes, user information, control characters and
+  destinations over 4096 bytes are excluded. Plain text is matched on
+  demand. VTE needs the GTK 3 event and context-menu APIs introduced by
+  0.76. Keyboard menus and applications requesting mouse reports retain
+  their usual behavior.
+
+  Set `FINN_TEST_VTE_LINKS=1` for the `--terminal-primary` run. On Linux
+  with VTE 0.80.1, x86_64 and emulated ARM64 passed the private recorder
+  test. Separate Sway runs at 800×500 light and 360×260 dark checked
+  changing targets, punctuation, scrolling and failure feedback. The
+  grids stayed at 19×95 and 5×40 respectively. Both builds also passed
+  fallback and missing-handler checks, focus loss and right-click
+  reporting to a raw terminal reader. Check a real browser launch,
+  older VTE and installed desktop integration separately.
+
 - [x] In the GTK preview, open the pane menu and choose **Copy All
   Output** to copy the active screen and its retained scrollback.
   This works without selecting first. Switching to the alternate
