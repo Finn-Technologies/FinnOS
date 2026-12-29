@@ -249,7 +249,7 @@ enum Operation {
     OpenSettings,
     #[cfg(feature = "sdk-preferences")]
     OpenSignIn,
-    SaveAppearance,
+    SaveAppearance(Option<[u8; 3]>),
     #[cfg(feature = "sdk-preferences")]
     TrashPhoto,
     #[cfg(feature = "sdk-preferences")]
@@ -308,6 +308,8 @@ struct Settings {
     search: search::Search,
     sidebar: sidebar::Sidebar,
     appearance_focus: Option<usize>,
+    #[cfg(feature = "sdk-preferences")]
+    saved_accent: Option<[u8; 3]>,
     menu: bool,
     operation: Operation,
     pending: Option<Receiver<Result<(), String>>>,
@@ -355,6 +357,8 @@ impl Settings {
             search: search::Search::default(),
             sidebar: sidebar::Sidebar::default(),
             appearance_focus: None,
+            #[cfg(feature = "sdk-preferences")]
+            saved_accent: None,
             menu: false,
             operation: Operation::OpenSettings,
             pending: None,
@@ -512,10 +516,14 @@ impl Settings {
             _ => {}
         }
     }
-    fn save_appearance(&mut self, change: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+    fn save_appearance(
+        &mut self,
+        accent: Option<[u8; 3]>,
+        change: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         self.error = None;
-        self.operation = Operation::SaveAppearance;
+        self.operation = Operation::SaveAppearance(accent);
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
@@ -868,6 +876,16 @@ impl Client for Settings {
         self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.error.is_some() {
+            self.saved_accent = None;
+            i.dismiss_toast();
+        } else if let Some(value) = self.saved_accent.take() {
+            i.show_toast(
+                appearance::accent_message(value, self.labels),
+                window::ToastKind::Success,
+            );
+        }
         // The sidebar badge and Sound controls must use the same reading.
         if self.page == SOUND && !self.menu {
             self.audio.present(i);
@@ -1067,7 +1085,7 @@ impl Client for Settings {
         if let Some(msg) = error.as_deref().or_else(|| {
             self.pending.as_ref()?;
             Some(self.labels.text(match self.operation {
-                Operation::SaveAppearance => "Saving appearance…",
+                Operation::SaveAppearance(_) => "Saving appearance…",
                 #[cfg(feature = "sdk-preferences")]
                 Operation::TrashPhoto => return None,
                 #[cfg(feature = "sdk-preferences")]
@@ -1389,7 +1407,7 @@ impl Client for Settings {
                         });
                     }
                 } else if let Some(change) = editor.activate(id) {
-                    self.save_appearance(move || change.save());
+                    self.save_appearance(None, move || change.save());
                 } else if editor.reviewing() || id == wallpaper::OPTIONS {
                     i.focus = Action::Control(wallpaper::CANCEL);
                 } else if editor.pending() {
@@ -1403,7 +1421,7 @@ impl Client for Settings {
                     self.schedules = None;
                     i.focus = Action::Control(schedules::OPEN);
                 } else if let Some((before, after)) = editor.activate(id) {
-                    self.save_appearance(move || before.save(after).map(|_| ()));
+                    self.save_appearance(None, move || before.save(after).map(|_| ()));
                 }
                 return;
             }
@@ -1455,7 +1473,7 @@ impl Client for Settings {
             if let Some(avatar) = users::avatar::choice(id) {
                 if self.list().is_some_and(|list| list.avatar_visible()) {
                     self.appearance_focus = (i.focus == Action::Control(id)).then_some(id);
-                    self.save_appearance(move || avatar.save());
+                    self.save_appearance(None, move || avatar.save());
                 }
                 return;
             }
@@ -1478,7 +1496,11 @@ impl Client for Settings {
         if self.page == APPEARANCE && self.pending.is_none() {
             if let Some(preference) = appearance::preference(id) {
                 self.appearance_focus = (i.focus == Action::Control(id)).then_some(id);
-                self.save_appearance(move || preference.save());
+                let accent = match preference {
+                    finn_native::preferences::Preference::Accent(rgb) => Some(rgb),
+                    _ => None,
+                };
+                self.save_appearance(accent, move || preference.save());
                 return;
             }
         }
@@ -1605,9 +1627,12 @@ impl Client for Settings {
         };
         self.error = result.err();
         #[cfg(feature = "sdk-preferences")]
-        if self.operation == Operation::SaveAppearance && self.error.is_none() {
-            self.schedules = None;
-            self.wallpaper = None;
+        if let Operation::SaveAppearance(accent) = self.operation {
+            if self.error.is_none() {
+                self.saved_accent = accent;
+                self.schedules = None;
+                self.wallpaper = None;
+            }
         }
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::TrashPhoto {
@@ -2941,6 +2966,36 @@ mod tests {
         i.focus = Action::Control(appearance::MORE);
         assert!(!appearance::navigate(NamedKey::ArrowRight, &mut i));
     }
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn only_successful_accent_changes_request_a_confirmation() {
+        let mut s = Settings::new();
+        s.page = APPEARANCE;
+        let blue = Some([0, 123, 255]);
+        for (accent, result, confirmed) in [
+            (None, Ok(()), None),
+            (blue, Err("Save failed".to_owned()), None),
+            (blue, Ok(()), blue),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            s.pending = Some(rx);
+            s.operation = Operation::SaveAppearance(accent);
+            s.poll();
+            assert!(s.saved_accent.is_none());
+            tx.send(result.clone()).unwrap();
+            assert!(s.poll());
+            assert_eq!(s.saved_accent, confirmed);
+            assert_eq!(s.error, result.err());
+        }
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(800, 540, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut f, &mut i, 800., 540.);
+        assert!(s.saved_accent.is_none());
+        s.poll();
+        assert!(s.saved_accent.is_none());
+    }
+
     #[test]
     fn appearance_uses_live_theme_and_disables_controls_while_saving() {
         use finn_native::preferences::Preference;

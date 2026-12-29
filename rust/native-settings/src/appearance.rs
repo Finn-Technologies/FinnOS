@@ -34,6 +34,40 @@ pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
     true
 }
 
+#[cfg(feature = "sdk-preferences")]
+pub fn accent_message([r, g, b]: [u8; 3], labels: crate::i18n::Language) -> String {
+    let name = presets::PRESETS
+        .iter()
+        .find(|(_, value)| *value == [r, g, b])
+        .map_or_else(
+            || format!("#{r:02X}{g:02X}{b:02X}"),
+            |(key, _)| labels.text(key).to_owned(),
+        );
+    labels.text("Accent color set to %1").replace("%1", &name)
+}
+
+#[cfg(all(test, feature = "sdk-preferences"))]
+#[test]
+fn accent_confirmations_use_the_saved_name_or_literal_swatch() {
+    use crate::i18n::Language::{English, German, Turkish};
+    assert_eq!(
+        accent_message([168, 85, 247], English),
+        "Accent color set to Purple"
+    );
+    assert_eq!(
+        accent_message([107, 114, 128], German),
+        "Akzentfarbe auf Graphit gesetzt"
+    );
+    assert_eq!(
+        accent_message([249, 115, 22], Turkish),
+        "Vurgu rengi Turuncu olarak ayarlandı"
+    );
+    assert_eq!(
+        accent_message([0, 1, 171], German),
+        "Akzentfarbe auf #0001AB gesetzt"
+    );
+}
+
 pub fn preference(id: usize) -> Option<Preference> {
     Some(match id {
         LIGHT | DARK => Preference::Dark(id == DARK),
@@ -233,10 +267,12 @@ pub fn paint(
         );
         #[cfg(feature = "sdk-preferences")]
         {
+            let actions_y = 412.;
+            i.toast_below(actions_y + 36.);
             let schedule = (w - SP_2) * 0.6;
             i.button(
                 f,
-                Area(x, 412., schedule, 36.),
+                Area(x, actions_y, schedule, 36.),
                 crate::schedules::OPEN,
                 if schedule < 208.
                     || f.measure(language.text("Eye Care and Dark Mode…"), LABEL) > schedule - 8.
@@ -249,7 +285,7 @@ pub fn paint(
             );
             i.button(
                 f,
-                Area(x + schedule + SP_2, 412., w - schedule - SP_2, 36.),
+                Area(x + schedule + SP_2, actions_y, w - schedule - SP_2, 36.),
                 crate::wallpaper::OPEN,
                 &format!("{}…", language.text("Wallpaper")),
                 false,

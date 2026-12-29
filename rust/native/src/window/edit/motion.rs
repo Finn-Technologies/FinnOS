@@ -4,7 +4,6 @@
 use super::{
     ease_out_cubic, Area, Duration, Frame, Instant, Menu, MOTION_HOVER_IN, MOTION_PRESS_IN,
 };
-use resvg::tiny_skia::{FilterQuality, PixmapPaint, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Visual {
@@ -29,39 +28,7 @@ impl Visual {
     };
 
     pub fn render(self, f: &mut Frame, area: Area, draw: impl FnOnce(&mut Frame, Area)) {
-        if self.opacity <= 0. {
-            return;
-        }
-        if self == Self::SHOWN {
-            draw(f, area);
-            return;
-        }
-        // Composite the card, ink, border and shadow together. Fading
-        // individual colors would expose the backing layers under text.
-        let Area(x, y, w, h) = area;
-        let scale = f.scale;
-        let Some(mut layer) = f.renderer.frame(
-            (w * scale).ceil() as u32,
-            (h * scale).ceil() as u32,
-            scale,
-            f.theme,
-        ) else {
-            draw(f, area);
-            return;
-        };
-        draw(&mut layer, Area(0., 0., w, h));
-        f.pixels.draw_pixmap(
-            0,
-            0,
-            layer.pixels.as_ref(),
-            &PixmapPaint {
-                opacity: self.opacity,
-                quality: FilterQuality::Bilinear,
-                ..Default::default()
-            },
-            Transform::from_scale(self.zoom, self.zoom).post_translate(x * scale, y * scale),
-            None,
-        );
+        f.paint_layer(area, self.opacity, self.zoom, draw);
     }
 }
 

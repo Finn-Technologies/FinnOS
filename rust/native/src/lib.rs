@@ -487,6 +487,48 @@ impl Frame<'_> {
             None,
         );
     }
+    fn paint_layer(
+        &mut self,
+        area: Area,
+        opacity: f32,
+        zoom: f32,
+        draw: impl FnOnce(&mut Frame, Area),
+    ) {
+        if opacity <= 0. {
+            return;
+        }
+        if opacity >= 1. && zoom == 1. {
+            draw(self, area);
+            return;
+        }
+        // Composite the card, ink, border and shadow together. Fading
+        // individual colors would expose the backing layers under text.
+        let Area(x, y, w, h) = area;
+        let scale = self.scale;
+        let Some(mut layer) = self.renderer.frame(
+            (w * scale).ceil() as u32,
+            (h * scale).ceil() as u32,
+            scale,
+            self.theme,
+        ) else {
+            draw(self, area);
+            return;
+        };
+        draw(&mut layer, Area(0., 0., w, h));
+        self.pixels.draw_pixmap(
+            0,
+            0,
+            layer.pixels.as_ref(),
+            &PixmapPaint {
+                opacity,
+                quality: FilterQuality::Bilinear,
+                ..Default::default()
+            },
+            Transform::from_scale(zoom, zoom).post_translate(x * scale, y * scale),
+            None,
+        );
+    }
+
     pub fn card(&mut self, area: Area, hero: bool) {
         self.rect(area, R_SM, TILE, Some(HAIR_SOFT));
         if hero && !self.theme.high_contrast {

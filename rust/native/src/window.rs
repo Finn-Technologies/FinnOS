@@ -6,6 +6,8 @@ mod pan;
 mod shortcut;
 pub use edit::{EditLabels, EditState};
 mod text;
+mod toast;
+pub use toast::ToastKind;
 mod touch;
 #[cfg(target_os = "linux")]
 use super::wayland::Source;
@@ -301,6 +303,8 @@ pub struct Input {
     output_mode: Option<OutputMode>,
     clipboard_available: bool,
     pending_copy: Option<String>,
+    next_toast: toast::Request,
+    toast_floor: f32,
     #[cfg(target_os = "linux")]
     pending_paste: Option<(usize, usize)>,
     #[cfg(target_os = "linux")]
@@ -1225,6 +1229,7 @@ struct App<C> {
     client: C,
     menu: Option<edit::Menu>,
     menu_motion: edit::Motion,
+    toast: toast::Overlay,
     renderer: Renderer,
     input: Input,
     title: &'static str,
@@ -1260,6 +1265,7 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         client,
         menu: None,
         menu_motion: edit::Motion::default(),
+        toast: toast::Overlay::default(),
         renderer,
         input: Input::default(),
         title,
@@ -1285,6 +1291,9 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
     app.error.map_or(Ok(()), Err)
 }
 impl<C: Client> App<C> {
+    fn overlay_animating(&self) -> bool {
+        self.menu_motion.active() || self.toast.animating()
+    }
     fn request_redraw(&mut self, win: &Window) {
         if self.scheduler.request_redraw() {
             win.request_redraw();
@@ -1340,6 +1349,7 @@ impl<C: Client> App<C> {
             && self.scheduler.next_frame.is_none()
             && self.menu.is_none()
             && !self.menu_motion.active()
+            && !self.toast.visible()
             && InitialLayout::idle(&self.input)
             && !self.client.wants_output_mode()
             && !self.client.work_pending()
@@ -1445,12 +1455,11 @@ impl<C: Client> App<C> {
         {
             self.input.file_target = None;
         }
-        self.client.paint(
-            &mut f,
-            &mut self.input,
-            w.get() as f32 / scale,
-            h.get() as f32 / scale,
-        );
+        let width = w.get() as f32 / scale;
+        let height = h.get() as f32 / scale;
+        self.client.paint(&mut f, &mut self.input, width, height);
+        self.toast.apply(&mut self.input, now);
+        self.toast.paint(&mut f, width, height, now);
         if self
             .menu
             .as_mut()
@@ -1534,7 +1543,7 @@ impl<C: Client> App<C> {
         self.input.sync_ime(win, self.fit);
         self.scheduler.finish_paint(
             now,
-            self.input.has_active_transitions() || self.menu_motion.active(),
+            self.input.has_active_transitions() || self.overlay_animating(),
         );
     }
 }
@@ -1615,7 +1624,7 @@ impl<C: Client> ApplicationHandler for App<C> {
             if theme_changed {
                 self.theme = theme;
                 let _ = self.input.sync_transitions(now, self.theme);
-                if !self.input.has_active_transitions() && !self.menu_motion.active() {
+                if !self.input.has_active_transitions() && !self.overlay_animating() {
                     self.scheduler.clear_frame();
                 }
             }
@@ -1637,13 +1646,18 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
             }
         }
+        if self.toast.expire(now, content_point(self.cursor, self.fit)) {
+            if let Some(w) = self.window.clone() {
+                self.request_redraw(&w);
+            }
+        }
         if let Some(frame_at) = self.scheduler.next_frame {
-            if !self.input.has_active_transitions() && !self.menu_motion.active() {
+            if !self.input.has_active_transitions() && !self.overlay_animating() {
                 self.scheduler.clear_frame();
             } else if now >= frame_at {
                 self.scheduler.clear_frame();
                 let visual_changed = self.input.step_transitions(now, self.theme);
-                if visual_changed || self.menu_motion.active() {
+                if visual_changed || self.overlay_animating() {
                     if let Some(w) = self.window.clone() {
                         self.request_redraw(&w);
                     }
@@ -1653,6 +1667,9 @@ impl<C: Client> ApplicationHandler for App<C> {
             }
         }
         let mut wake = self.scheduler.next_wakeup();
+        if let Some(until) = self.toast.deadline() {
+            wake = wake.min(until);
+        }
         // A slow paint can cross the deadline while a release or
         // cancellation is waiting in the compositor queue. Require a
         // dispatch that started at or after the deadline. WaitUntil
@@ -2187,7 +2204,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 return;
             }
             self.request_redraw(&win);
-        } else if self.input.has_active_transitions() || self.menu_motion.active() {
+        } else if self.input.has_active_transitions() || self.overlay_animating() {
             self.scheduler.schedule_frame(now);
         } else {
             self.scheduler.clear_frame();

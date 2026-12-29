@@ -21,6 +21,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("About", "Über", "Hakkında"),
     ("About this device", "Über dieses Gerät", "Bu aygıt hakkında"),
     ("Accent color", "Akzentfarbe", "Vurgu rengi"),
+    ("Accent color set to %1", "Akzentfarbe auf %1 gesetzt", "Vurgu rengi %1 olarak ayarlandı"),
     ("Access point", "Zugangspunkt", "Erişim noktası"),
     ("Account type", "Kontotyp", "Hesap türü"),
     ("Accounts", "Konten", "Hesaplar"),

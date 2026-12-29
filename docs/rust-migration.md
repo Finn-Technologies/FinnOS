@@ -6038,6 +6038,36 @@ presentation latency and sustained frame rate still need measurement.
   The color rows matched across targets. Other regions differed and
   Qt logged missing script support for some fonts. These checks cover
   software rendering only.
+- [x] With the integrated SDK, saving an accent shows a short
+  confirmation with the translated preset name or the SDK swatch's
+  hex value. It leaves the keyboard focus on the swatch. A failed
+  save clears an older confirmation and keeps the error visible.
+  The standalone app with the pinned SDK keeps its previous behavior.
+
+  The SDK draws the card below edit menus. It uses the same layer
+  compositor as the menus. Hover pauses the 2.8 second timer and
+  leaving starts a fresh interval. The initial reveal and exit take
+  220 ms. Reopening takes 160 ms. Reduced motion uses a 90 ms fade
+  without the 10 px slide. These curves follow two measured cycles
+  of FinnToast in offscreen Qt 6.8.2 on Linux. The Rust shadow uses
+  three translucent outlines. At 360×480 the card moves down to keep
+  Schedules and Wallpaper readable.
+
+  In private Weston sessions the packaged x86_64 and emulated ARM64
+  clients matched in 19 captures each. They covered English, German,
+  Turkish, 1× and 2×, hover past the timeout, the exit delay, high
+  contrast and a permission failure after a successful save. Wait for
+  the first confirmation before attempting the second save. An earlier
+  ARM64 trial clicked while the controls were still busy and produced
+  no error. The corrected trial required the error in the capture
+  and checked the original saved bytes.
+
+  For the twelve swatches, 28 settled frame pairs matched across
+  targets, counting the initial and dismissed frames at both scales.
+  In the separate accent fixture above, all 16 saves at each scale
+  matched. Of 54 timed capture pairs, 35 matched exactly. The other
+  19 differed only in the notification area. These virtual outputs
+  do not measure device latency.
 - [x] With the integrated SDK, toggle High contrast under Color scheme
   with the pointer, Space or Enter. The SDK follows the FinnUI neutral
   colors, makes glass opaque and strengthens borders. A custom accent
