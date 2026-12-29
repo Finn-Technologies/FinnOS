@@ -2786,16 +2786,40 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
     sea, red, violet, gold, moss = [(20, 188, 168), (226, 75, 55), (170, 75, 225),
                                     (245, 190, 20), (83, 125, 65)]
 
+    def indexed_photo(path, color, bits):
+        # The same two bands as the true-colour photos. Short palettes
+        # leave the row padding full of indices that must never be read.
+        import struct
+        width, height = 643, 335
+        top_down = bits == 4
+        stride = (width * bits + 31) // 32 * 4
+        size = 62 + stride * height
+        header = struct.pack("<2sI4xI", b"BM", size, 62)
+        info = struct.pack("<IiiHHIIiiII", 40, width, -height if top_down else height,
+                           1, bits, 0, stride * height, 0, 0, 0 if bits == 1 else 2, 0)
+        palette = bytes((*reversed(color), 0, *(255 - c for c in reversed(color)), 0))
+
+        def band(index, rows):
+            byte = {1: 255, 4: 17, 8: 1}[bits] * index
+            used = (width * bits + 7) // 8
+            row = bytes([byte]) * used + bytes([255]) * (stride - used)
+            return row * rows
+
+        upper, lower = band(0, 168), band(1, 167)
+        path.write_bytes(header + info + palette + (upper + lower if top_down else lower + upper))
+
     def sample(path, color):
         suffix = path.suffix.lower()
         if suffix in (".jpg", ".jpeg"):
             Image.new("RGB", (270, 480), color).save(path, "JPEG", quality=95, progressive=True)
         elif suffix == ".png":
             Image.new("RGBA", (640, 340), (*color, 255)).save(path, "PNG")
+        elif suffix == ".bmp" and path.parent == pictures and path.stem in ("0", "1", "2"):
+            indexed_photo(path, color, (8, 4, 1)[int(path.stem)])
         elif suffix == ".bmp":
             # Odd-width BGR rows need padding. The alternate BGRX samples
             # are top-down and have arbitrary values in their unused byte.
-            top_down = path.parent == downloads or path.stem == "1"
+            top_down = path.parent == downloads
             mode = "RGBA" if top_down else "RGB"
             image = Image.new(mode, (643, 335), (*color, 48))
             image.paste(tuple(255 - c for c in color), (0, 168, 643, 335))
@@ -2830,7 +2854,9 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
             os.utime(invalid, (100, 100))
     if bitmaps:
         (pictures / "4.bmp").write_bytes(keep[:-1])
-        Image.new("P", (11, 9)).save(pictures / "5.bmp", "BMP")
+        invalid = bytearray((pictures / "0.BMP").read_bytes())
+        invalid[62] = 2  # Two colours have indices 0 and 1.
+        (pictures / "5.bmp").write_bytes(invalid)
         for name in ("4.bmp", "5.bmp"):
             os.utime(pictures / name, (100, 100))
     sample(pictures / f".private.{ext}", moss)
@@ -3079,7 +3105,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
     if formats:
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
     if bitmaps:
-        print("Verified padded BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
+        print("Verified indexed, BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
 
 
 def photo_sources(client, desktop, env, root, dark, pause):
@@ -6597,7 +6623,7 @@ if __name__ == "__main__":
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
-                        help="check 24-bit and 32-bit BMP thumbnails and private imports")
+                        help="check indexed, 24-bit and 32-bit BMP thumbnails and private imports")
     parser.add_argument("--security-editor", action="store_true",
                         help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",

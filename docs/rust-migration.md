@@ -5721,12 +5721,33 @@ presentation latency and sustained frame rate still need measurement.
 - [x] For Windows bitmaps run
   `python3 tests/check-native-wayland.py BIN_DIR build/bitmaps --bitmap-formats`
   with Pillow. Repeat in a fresh directory with `--dark --scale 2`.
-  The SDK reads uncompressed 24-bit BGR and 32-bit BGRX files with a
-  40-byte information header. It checks row padding, file length and
-  dimensions, then averages one scanline at a time into the preview.
+  The SDK reads uncompressed 1-, 4- and 8-bit indexed images, 24-bit
+  BGR and 32-bit BGRX with a 40-byte information header. It checks
+  palette length, pixel offset, row stride, file length and dimensions,
+  then averages colours one scanline at a time into the preview.
   Top-down and bottom-up files use the same crop. No external converter
-  is needed. The original is copied unchanged. Palettes, compression,
+  is needed. The original is copied unchanged. Compression,
   bitfields, extended headers and truncated files remain unavailable.
+  For indexed photos the colour table must immediately precede the
+  image data. An out-of-range pixel index disables the photo. Padding
+  and the unused low bits of a partial byte are ignored. To bound
+  decoding work, even a one-bit file must fit the same pixel budget
+  as a 24-bit photo in 32 MiB.
+
+  Qt 6.8.2 decoded all 80 indexed samples on x86_64 and emulated
+  AArch64. The previous SDK declined all 80. On each target the Rust
+  preview matched all 119,184 pixels after averaging the Qt reference
+  colours. The fixtures include short and full palettes, nonzero
+  padding, odd widths, both row orders and downscaling.
+  In Settings, replace the first three true-colour fixtures with the
+  same two colour bands encoded at 8, 4 and 1 bits. The first page
+  must show all three and the next page must keep truncated data and
+  a bad palette index disabled. The German light 1× and Turkish dark
+  2× runs matched all 52 earlier frames, 52 window records and four
+  normalized saves on each target and in the extracted x86_64 package.
+  Both C++ readers and serializers accepted all 16 preference files
+  including the four from the reference run.
+
   The Qt 6.8.2 image reader on x86_64 and emulated AArch64 agreed on
   the row order and opaque colour values of eight sample files, including
   32-bit images with different reserved byte values.

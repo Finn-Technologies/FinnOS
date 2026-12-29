@@ -505,8 +505,9 @@ cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and
 an unreadable file. Check the saved originals and disabled previews.
 Run `python3 check-native-wayland.py bin bitmaps --bitmap-formats` with
-Pillow for 24-bit and 32-bit BMP originals, both row orders, padding and
-invalid tiles. This check requires no external image converters.
+Pillow for indexed (1, 4 and 8-bit), 24-bit and 32-bit BMP originals,
+both row orders and padding. Truncated data and an invalid colour
+index should disable the affected photos. No converter is required.
 Check the installed desktop and lock screen separately.
 
 Use a disposable session for interactive testing. The Settings client

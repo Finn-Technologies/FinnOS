@@ -9,7 +9,8 @@ struct Bitmap {
     width: usize,
     height: usize,
     bottom_up: bool,
-    pixel_bytes: usize,
+    bits: usize,
+    palette: Vec<[u8; 4]>,
     stride: usize,
 }
 
@@ -19,24 +20,28 @@ impl Bitmap {
         input.read_exact(&mut header).ok()?;
         let word = |at| u16::from_le_bytes([header[at], header[at + 1]]);
         let dword = |at| u32::from(word(at)) | u32::from(word(at + 2)) << 16;
-        // Only BITMAPINFOHEADER, BI_RGB and an immediate, unpaletted
-        // pixel array. Other headers can change the alpha interpretation.
+        // Other headers and compression modes can change the row layout
+        // and alpha interpretation. BI_RGB reserves the fourth colour byte.
         if &header[..2] != b"BM"
             || dword(6) != 0
-            || dword(10) != HEADER as u32
             || dword(14) != 40
             || word(26) != 1
             || dword(30) != 0
-            || dword(46) != 0
-            || dword(50) != 0
         {
             return None;
         }
-        let pixel_bytes = match word(28) {
-            24 => 3,
-            32 => 4,
+        let bits = usize::from(word(28));
+        let used = dword(46) as usize;
+        let colors = match bits {
+            24 | 32 if used == 0 => 0,
+            1 | 4 | 8 if used == 0 => 1 << bits,
+            1 | 4 | 8 if used <= 1 << bits => used,
             _ => return None,
         };
+        let offset = HEADER + 4 * colors;
+        if dword(10) as usize != offset || dword(50) as usize > colors {
+            return None;
+        }
         let width = dword(18) as usize;
         let signed_height = dword(22) as i32;
         let height = signed_height.unsigned_abs() as usize;
@@ -44,21 +49,52 @@ impl Bitmap {
             return None;
         }
         // These bounds also keep all offset calculations within 32 bits.
-        let stride = (width * pixel_bytes).next_multiple_of(4);
+        let stride = (width * bits).div_ceil(32) * 4;
         let bytes = height * stride;
-        if bytes + HEADER > MAX_FILE
-            || dword(2) as usize != bytes + HEADER
+        // A single byte can describe eight pixels. Keep the work bounded
+        // by the same pixel budget as an uncompressed 24-bit photo.
+        if width * height > MAX_FILE / 3
+            || bytes + offset > MAX_FILE
+            || dword(2) as usize != bytes + offset
             || (dword(34) != 0 && dword(34) as usize != bytes)
         {
             return None;
         }
+        let mut palette = vec![[0; 4]; colors];
+        input.read_exact(palette.as_flattened_mut()).ok()?;
         Some(Self {
             width,
             height,
             bottom_up: signed_height > 0,
-            pixel_bytes,
+            bits,
+            palette,
             stride,
         })
+    }
+
+    fn accumulate(&self, row: &[u8], start: usize, end: usize, sum: &mut [u32; 3]) -> Option<()> {
+        let mut add = |bgr: &[u8]| {
+            sum[0] += u32::from(bgr[2]);
+            sum[1] += u32::from(bgr[1]);
+            sum[2] += u32::from(bgr[0]);
+        };
+        if self.palette.is_empty() {
+            let step = self.bits / 8;
+            for pixel in row[start * step..end * step].chunks_exact(step) {
+                add(pixel);
+            }
+        } else {
+            // Packed indices start at the high bit. Unused bits at the
+            // right edge and row padding need not name a valid colour.
+            let mask = (1 << self.bits) - 1;
+            for x in start..end {
+                let bit = x * self.bits;
+                let shift = 8 - self.bits - bit % 8;
+                let index = (usize::from(row[bit / 8]) >> shift) & mask;
+                add(self.palette.get(index)?);
+            }
+        }
+        Some(())
     }
 
     fn dimensions(&self) -> (usize, usize) {
@@ -74,7 +110,7 @@ impl Bitmap {
 }
 
 impl Thumbnail {
-    /// Read a complete file of uncompressed 24-bit BGR or 32-bit BGRX.
+    /// Read uncompressed indexed (1/4/8-bit), 24-bit BGR or 32-bit BGRX.
     /// Stream the source once, retaining just one scanline and one row of
     /// colour sums alongside the preview. No full-size pixmap is allocated.
     pub fn bmp(mut input: impl Read) -> Option<Self> {
@@ -93,13 +129,7 @@ impl Thumbnail {
             for _ in 0..rows {
                 input.read_exact(&mut row).ok()?;
                 for (sum, xs) in sums.iter_mut().zip(edges.windows(2)) {
-                    let samples = &row[xs[0] * bmp.pixel_bytes..xs[1] * bmp.pixel_bytes];
-                    for pixel in samples.chunks_exact(bmp.pixel_bytes) {
-                        // BI_RGB reserves the fourth byte. Qt treats it as opaque.
-                        sum[0] += u32::from(pixel[2]);
-                        sum[1] += u32::from(pixel[1]);
-                        sum[2] += u32::from(pixel[0]);
-                    }
+                    bmp.accumulate(&row, xs[0], xs[1], sum)?;
                 }
             }
             for (x, sum) in sums.iter().enumerate() {
@@ -185,7 +215,96 @@ mod tests {
     }
 
     #[test]
-    fn malformed_compressed_paletted_or_oversized_bitmaps_are_unavailable() {
+    fn packed_indices_are_most_significant_first_and_ignore_row_padding() {
+        let red = [231, 25, 4, 255];
+        let blue = [7, 60, 200, 255];
+        for top_down in [true, false] {
+            for (bits, pattern) in [
+                (1, [0x5f, 255, 255, 255]),
+                (4, [0x01, 0x0f, 255, 255]),
+                (8, [0, 1, 0, 255]),
+            ] {
+                let mut source = fixture(1, 2, top_down, 3);
+                source[18] = 3;
+                source[28] = bits;
+                source[10] += 8;
+                source[2] += 8;
+                if bits != 1 {
+                    source[46] = 2;
+                }
+                source[50] = 1;
+                source.splice(HEADER..HEADER, [4, 25, 231, 0, 200, 60, 7, 85]);
+                let rows = &mut source[HEADER + 8..];
+                let (a, b) = rows.split_at_mut(4);
+                let (top, bottom) = if top_down { (a, b) } else { (b, a) };
+                top.copy_from_slice(&pattern);
+                bottom.fill(0);
+                let image = Thumbnail::bmp(source.as_slice()).unwrap().0;
+                assert_eq!(
+                    image.data().as_chunks::<4>().0,
+                    &[red, blue, red, red, red, red]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn palette_colors_are_averaged_after_lookup() {
+        let mut source = fixture(256, 1, false, 3);
+        source[18..22].copy_from_slice(&768u32.to_le_bytes());
+        source[28] = 8;
+        let offset = HEADER + 4 * 256;
+        source[10..14].copy_from_slice(&(offset as u32).to_le_bytes());
+        source[2..6].copy_from_slice(&((offset + 768) as u32).to_le_bytes());
+        source.splice(HEADER..HEADER, [0; 4 * 256]);
+        source[HEADER..HEADER + 4].copy_from_slice(&[8, 38, 250, 0]);
+        source[offset - 4..offset].copy_from_slice(&[253, 16, 61, 0]);
+        source[offset..].as_chunks_mut::<2>().0.fill([255, 0]);
+        let result = Thumbnail::bmp(source.as_slice()).unwrap().0;
+        assert_eq!((result.width(), result.height()), (384, 1));
+        assert_eq!(
+            result.data().as_chunks::<4>().0,
+            &[[156, 27, 131, 255]; 384]
+        );
+    }
+
+    #[test]
+    fn indexed_photos_require_complete_tables_valid_indices_and_bounded_work() {
+        let mut source = fixture(1, 1, false, 3);
+        source[2] += 8;
+        source[10] += 8;
+        source[28] = 4;
+        source[46] = 2;
+        source.splice(HEADER..HEADER, [0; 8]);
+        assert!(Thumbnail::bmp(source.as_slice()).is_some());
+        for n in 0..source.len() {
+            assert!(Thumbnail::bmp(&source[..n]).is_none());
+        }
+        for (index, byte) in [
+            (10, 61),
+            (10, 63),
+            (28, 2),
+            (30, 2),
+            (46, 0),
+            (46, 3),
+            (46, 17),
+            (49, 1),
+            (50, 3),
+            (HEADER + 8, 0x21),
+        ] {
+            let mut data = source.clone();
+            data[index] = byte;
+            assert!(Thumbnail::bmp(data.as_slice()).is_none(), "offset {index}");
+        }
+        source[28] = 1;
+        source[18..22].copy_from_slice(&4096u32.to_le_bytes());
+        source[22..26].copy_from_slice(&4096u32.to_le_bytes());
+        source[2..6].copy_from_slice(&((HEADER + 8 + 512 * 4096) as u32).to_le_bytes());
+        assert!(Bitmap::read(&mut source.as_slice()).is_none());
+    }
+
+    #[test]
+    fn malformed_compressed_or_oversized_bitmaps_are_unavailable() {
         let source = fixture(3, 3, true, 3);
         for n in 0..source.len() {
             assert!(Thumbnail::bmp(&source[..n]).is_none());
