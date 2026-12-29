@@ -1304,8 +1304,8 @@ also matched the ten contrast images and window lists.
   728 plain and Shift key positions across seven strings. The latter
   yielded 1,280 across nine strings. Left, Right, Home and End used the
   same logical rule on both targets. The integrated tests cover those
-  examples and additional combining marks, isolates and emoji. They keep
-  the existing word boundary rules. Run the Sway font check above to test
+  examples and additional combining marks, isolates and emoji. The word
+  shortcuts are checked separately. Run the Sway font check above to test
   the arrows, scroll restoration and an independent copy of the last digit.
   All 61 German frames matched between x86_64 and emulated AArch64 with
   the output, font and input method checks enabled. One earlier emulated
@@ -4090,9 +4090,30 @@ private devices and did not test playback.
   Clicking the filter keeps it active. Enter chooses the first result.
   The Sway check uses an independent reader to verify a multibyte word,
   replacement, reverse drag and keyboard editing. The pinned SDK has
-  keyboard editing only. Word boundaries use letters, numbers and
-  underscores. The integrated selection and input method checks above
-  use private seats.
+  keyboard editing only. The integrated selection and input method
+  checks above use private seats.
+
+  Ctrl+Right from Home in `red  green` now lands at `green`. With
+  Shift it selects `red` and both spaces. A run of ASCII punctuation
+  forms its own step. Underscores stay in the word. For example,
+  From Home, Ctrl+Right followed by Ctrl+Shift+Right in `proxy_2://host.io`
+  selects just `://`. Ctrl+Backspace removes that selection. The
+  integrated client reverses arrow direction for right-to-left text.
+
+  On Linux, the Qt 6.8.2 FinnSearchField and SettingsTextField agreed
+  across 15,012 key actions per target. Replaying the 7,482 distinct
+  cases on x86_64 and emulated ARM64 matched 6,383 exactly. For 820
+  Ctrl+Delete and Ctrl+Backspace cases the native client deliberately
+  removes only the selected text. Qt first changes the range. Another
+  126 cases contained control characters and 153 used a position inside
+  a grapheme. The integrated editor keeps whole graphemes together.
+
+  In the Sway check, copy both examples above and read back the
+  exact bytes with wl-paste. The old build copied `://host`. The
+  updated build preserved the hostname after deletion. Nine captures
+  and nine clipboard reads per configuration matched on both Linux
+  targets and the extracted x86_64 package in German at 1× and Turkish
+  at 2×. Undo followed by Select All returned the original text.
 - [x] With `sdk-preferences`, right-click an editable field,
   [hold it on a touchscreen](#editing-by-touch), or focus it and
   use Shift+F10 or Menu. Cut and Copy require a selection and an

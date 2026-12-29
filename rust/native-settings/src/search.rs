@@ -51,6 +51,7 @@ fn at_or_after(text: &str, at: usize) -> usize {
     boundaries(text).find(|&n| n >= at).unwrap_or(text.len())
 }
 
+#[cfg(feature = "sdk-preferences")]
 fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -180,20 +181,27 @@ impl Search {
     }
 
     fn word_edge(&self, left: bool) -> usize {
-        let stops: Vec<_> = boundaries(&self.text).collect();
-        let mut at = stops.partition_point(|&n| n < self.caret);
-        let mut letters = false;
-        while if left { at > 0 } else { at + 1 < stops.len() } {
-            let start = stops[if left { at - 1 } else { at }];
-            let ch = self.text[start..].chars().next().unwrap();
-            if word(ch) {
-                letters = true;
-            } else if letters {
-                break;
+        // Both FinnOS fields stop at the start of a word or an ASCII
+        // punctuation run. In "proxy_2://  host" the stops are p, : and h.
+        let mut previous = None;
+        let mut starts = boundaries(&self.text).filter(|&at| {
+            let Some(ch) = self.text[at..].chars().next() else {
+                return false;
+            };
+            if ch.is_whitespace() {
+                previous = None;
+                return false;
             }
-            at = if left { at - 1 } else { at + 1 };
+            let punctuation = ch.is_ascii_punctuation() && ch != '_';
+            previous.replace(punctuation) != Some(punctuation)
+        });
+        if left {
+            starts.take_while(|&at| at < self.caret).last().unwrap_or(0)
+        } else {
+            starts
+                .find(|&at| at > self.caret)
+                .unwrap_or(self.text.len())
         }
-        stops[at]
     }
 
     fn replace(&mut self, insert: &str) {
@@ -682,7 +690,73 @@ mod tests {
         field.replace("a-b c");
         field.move_to(1, false);
         field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
-        assert_eq!(field.caret, 3);
+        assert_eq!(field.caret, 2);
+    }
+
+    #[test]
+    fn word_steps_keep_punctuation_runs_and_following_spaces_together() {
+        let mut input = Input::default();
+        input.shortcut = true;
+        input.shift = true;
+        for pieces in [
+            &["  ", "go   ", "now  "][..],
+            &["https", "://", "proxy_2", ".", "test", ":", "8080"],
+            &["192", ".", "0", ".", "2", ".", "10", "/", "24"],
+            &["Wi", "-", "Fi ", "6E"],
+            &["I’m ", "here", "!  ", "A", "+", "B"],
+            &["👩‍🔬 ", "a\u{308}bc  ", "中文 ", "İzmir"],
+        ] {
+            let mut field = Search::default();
+            field.replace(&pieces.concat());
+            let mut start = 0;
+            for &piece in pieces {
+                for at in boundaries(piece) {
+                    if at < piece.len() {
+                        field.move_to(start + at, false);
+                        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+                        assert_eq!(&field.text[field.range()], &piece[at..]);
+                    }
+                    if at > 0 {
+                        field.move_to(start + at, false);
+                        field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+                        assert_eq!(&field.text[field.range()], &piece[..at]);
+                    }
+                }
+                start += piece.len();
+            }
+        }
+    }
+
+    #[test]
+    fn word_deletion_preserves_the_next_field_and_can_be_undone() {
+        let mut field = Search::default();
+        let mut input = Input::default();
+        input.shortcut = true;
+        field.replace("one   two://three");
+        field.move_to(0, false);
+        field.edit(&Key::Named(NamedKey::Delete), &mut input);
+        assert_eq!(field.text(), "two://three");
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "twothree");
+        field.edit(&Key::Character("z".into()), &mut input);
+        assert_eq!((field.text(), field.caret), ("two://three", 6));
+        field.edit(&Key::Character("z".into()), &mut input);
+        assert_eq!((field.text(), field.caret), ("one   two://three", 0));
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn word_deletion_keeps_the_accent_attached_to_a_separator() {
+        let mut field = Search::default();
+        let mut input = Input::default();
+        input.shortcut = true;
+        field.replace("a-\u{301}b");
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "a-\u{301}");
+        field.edit(&Key::Named(NamedKey::Backspace), &mut input);
+        assert_eq!(field.text(), "a");
     }
 
     #[test]
@@ -834,10 +908,12 @@ mod tests {
         input.shortcut = true;
         input.shift = true;
         field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
-        assert_eq!(&field.text[field.range()], "שלום");
+        assert_eq!(&field.text[field.range()], "שלום ");
         input.shortcut = false;
         input.shift = false;
         field.edit(&Key::Named(NamedKey::ArrowLeft), &mut input);
+        assert_eq!(field.caret, "שלום ".len());
+        field.edit(&Key::Named(NamedKey::ArrowRight), &mut input);
         field.edit(&Key::Named(NamedKey::Delete), &mut input);
         assert_eq!(field.text(), "שלוםבית");
         field.edit(&Key::Named(NamedKey::Backspace), &mut input);

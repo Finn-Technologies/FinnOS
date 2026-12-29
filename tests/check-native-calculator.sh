@@ -1524,6 +1524,18 @@ PY
         grep -qx 'custom=retained' "$prefs"
         echo 'Verified pointer word selection, reverse drag, insertion and keyboard word editing'
 
+        # Check the exact offer, including both trailing spaces. Separators
+        # in a proxy URL form a separate step from the following hostname.
+        wtype -M ctrl -k a -m ctrl -s 200 'red  green blue' -k Home -M ctrl -M shift -k Right -m shift -m ctrl
+        expect_copy 'red  '
+        wtype -k Home -M ctrl -k Delete -k a -m ctrl
+        expect_copy 'green blue'
+        wtype -M ctrl -k a -m ctrl -s 200 'proxy_2://host.io' -k Home -M ctrl -k Right -M shift -k Right -m shift -m ctrl
+        expect_copy '://'
+        wtype -M ctrl -k BackSpace -k a -m ctrl
+        expect_copy 'proxy_2host.io'
+        echo 'Verified word navigation, trailing spaces and protocol separators'
+
         if [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
             wtype -M ctrl -k a -m ctrl -s 200 '漢字日本語 Café'
             capture_change cjk line typed-left
