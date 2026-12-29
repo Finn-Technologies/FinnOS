@@ -37,8 +37,10 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     // parent's pane for scrolling before the first frame. Row actions
     // still require a successful paint.
     #[cfg(feature = "sdk-preferences")]
-    pub fn set_bounds(&mut self, x: f32, y: f32, width: f32) {
-        self.bounds = Some(Area(x, y, width, Self::HEIGHT));
+    pub fn set_bounds(&mut self, x: f32, y: f32, width: f32) -> Area {
+        let area = Area(x, y, width, Self::HEIGHT);
+        self.bounds = Some(area);
+        area
     }
 
     pub fn reset(&mut self) {
@@ -234,7 +236,12 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         self.drawn = !busy;
         #[cfg(feature = "sdk-preferences")]
         if !busy {
-            self.set_bounds(x, y, width);
+            // Keep the same viewport when dragging back from a short
+            // final page. The painted card grows as rows come into view.
+            let area = self.set_bounds(x, y, width);
+            if count > PAGE {
+                i.drag_scroll_area(area);
+            }
         }
     }
 }

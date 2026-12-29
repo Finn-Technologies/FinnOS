@@ -93,9 +93,10 @@ and checks Home and End on a focused row. A 24-pixel touchpad
 step must move the Wi-Fi list, saved profiles, Network addresses or sidebar by exactly
 that distance. The opposite step should restore the original rows.
 Compare `wifi-first.png`, `wifi-finger.png` and `wifi-finger-back.png`.
-The top of `sidebar-finger.png` should match `sidebar-pan-up.png`
-after the same distance with the mouse. Dragging back and releasing
-on the original row should leave both the list and detail pane unchanged.
+For each of the four lists, compare the upper left of `*-finger.png`
+with `*-pan-up.png` after dragging the same distance with the mouse.
+Reversing and releasing over Scan, Open or a sidebar row should
+restore the original list and leave the page unchanged.
 Repeat with `saved-first.png`, `saved-finger.png` and `saved-finger-back.png`.
 Escape returns to the previous Wi-Fi page. `saved-calls.txt` should
 contain just one listing of saved networks.

@@ -243,15 +243,16 @@ impl Directory {
         let capacity = page.len();
         // A short final page must keep the same stride when the user
         // scrolls back. A single page can still use the taller rows.
-        let slots = if self.count(rows) > capacity + usize::from(self.pinned) {
-            capacity
-        } else {
-            count
-        };
+        let scrollable = self.count(rows) > capacity + usize::from(self.pinned);
+        let slots = if scrollable { capacity } else { count };
         let height = ((top + h - y) / slots as f32).floor().min(64.);
         let extent = (capacity as f32 * height).min(top + h - y);
         if !busy {
-            self.viewport = Some((Area(x, y, w, extent), height));
+            let area = Area(x, y, w, extent);
+            self.viewport = Some((area, height));
+            if scrollable {
+                i.drag_scroll_area(area);
+            }
         }
         let bottom = if shift > 0. {
             extent

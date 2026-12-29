@@ -989,6 +989,11 @@ impl List {
                 && self.directory.is_none()
                 && matches!(&self.data, Some(Ok(rows)) if rows.len() > self.page_size()))
             .then_some(Area(left, top, width, list_height));
+            if self.scroll_bounds.is_some() {
+                // The touchpad also accepts the margins. Start a mouse
+                // drag inside the cards, away from the window borders.
+                i.drag_scroll_area(Area(x, top, w, list_height));
+            }
         }
         let message = match &self.data {
             None if self.restore_switch => "Checking radio power…",

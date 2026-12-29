@@ -989,8 +989,43 @@ PY
         echo finger-up >&"${POINTER[1]}"
         wait_region "$pane-finger-back" "$pane-first" same
     }
+    # Absolute cursor warps may stop at the compositor during a grab.
+    drag_by() {
+        local moved
+        printf 'move 0 %d\n' "$1" >&"${POINTER[1]}"
+        read -r -t 5 -u "${POINTER[0]}" moved
+        [[ $moved == MOVED ]]
+    }
+    check_mouse_step() {
+        local pane=$1 sample=$2 press=$3 rest=$4 full=$region
+        # Sample the upper left, away from the pointer and the button
+        # under it. A hover or press alone cannot satisfy the comparison.
+        region=$sample
+        grim -g "$region" "$dest/$pane-pan-start.png"
+        swaymsg -q "seat seat0 cursor set $press; seat seat0 cursor press button1"
+        drag_by -24
+        wait_region "$pane-pan-up" "$pane-pan-start" different
+        python3 -B - "$dest" "$pane" <<'PY'
+from pathlib import Path
+from PIL import Image
+import sys
+
+folder, pane = Path(sys.argv[1]), sys.argv[2]
+with Image.open(folder / f"{pane}-pan-up.png") as drag, Image.open(folder / f"{pane}-finger.png") as finger:
+    if drag.convert("RGB").tobytes() != finger.crop((0, 0, *drag.size)).convert("RGB").tobytes():
+        raise SystemExit(f"{pane} drag did not match the touchpad displacement")
+PY
+        drag_by 24
+        wait_region "$pane-pan-back" "$pane-pan-start" same
+        # Release over the original control. It must not activate.
+        swaymsg -q "seat seat0 cursor release button1; seat seat0 cursor set $rest"
+        region=$full
+        wait_region "$pane-pan-release" "$pane-first" same
+        echo "Verified reversible $pane mouse drag without row activation"
+    }
     if grep -qx mouse <<<"$pages"; then
         check_finger_step wifi
+        check_mouse_step wifi "502,230 360x146" "960 437" "700 459"
     fi
     wtype -k Page_Down
     wait_region wifi-second wifi-first different
@@ -1076,6 +1111,7 @@ PY
         swaymsg -q seat seat0 cursor set 700 459
         wait_fixture_rows saved
         check_finger_step saved
+        check_mouse_step saved "502,230 360x146" "960 437" "700 459"
         wtype -k Page_Down
         wait_region saved-second saved-first different
         echo up >&"${POINTER[1]}"
@@ -1097,38 +1133,7 @@ PY
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
         check_finger_step sidebar
-        # A cursor warp while holding the button may only move the
-        # compositor cursor. Deliver real relative motion to Settings.
-        drag_by() {
-            local moved
-            printf 'move 0 %d\n' "$1" >&"${POINTER[1]}"
-            read -r -t 5 -u "${POINTER[0]}" moved
-            [[ $moved == MOVED ]]
-        }
-        # Sample above the press. A hover or cursor change below this
-        # crop cannot stand in for a moving list.
-        region="252,280 192x110"
-        grim -g "$region" "$dest/sidebar-pan-start.png"
-        swaymsg -q 'seat seat0 cursor set 376 479; seat seat0 cursor press button1'
-        drag_by -24
-        wait_region sidebar-pan-up sidebar-pan-start different
-        python3 -B - "$dest" <<'PY'
-from pathlib import Path
-from PIL import Image
-import sys
-
-folder = Path(sys.argv[1])
-with Image.open(folder / "sidebar-pan-up.png") as drag, Image.open(folder / "sidebar-finger.png") as finger:
-    if drag.convert("RGB").tobytes() != finger.crop((0, 0, *drag.size)).convert("RGB").tobytes():
-        raise SystemExit("Mouse drag did not match the touchpad displacement")
-PY
-        drag_by 24
-        wait_region sidebar-pan-back sidebar-pan-start same
-        # Release on the original row. It must not open after a drag.
-        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 484 400'
-        region="252,280 236x360"
-        wait_region sidebar-pan-release sidebar-first same
-        echo 'Verified reversible sidebar mouse drag without row activation'
+        check_mouse_step sidebar "252,280 192x110" "376 479" "484 400"
         echo down >&"${POINTER[1]}"
         wait_region sidebar-next sidebar-first different
         echo finger >&"${POINTER[1]}"
@@ -1159,6 +1164,7 @@ PY
         region="502,314 526x114"
         grim -g "$region" "$dest/network-first.png"
         check_finger_step network
+        check_mouse_step network "502,314 360x63" "700 422" "700 422"
         wtype -k Page_Down
         wait_region network-second network-first different
         echo up >&"${POINTER[1]}"

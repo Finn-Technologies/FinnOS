@@ -1468,6 +1468,34 @@ search and resizing during a drag. The 70 pairs of captures agreed between
 x86_64 and ARM64 under user-mode emulation. These are virtual pointer and
 offscreen reference checks. Installed pointer hardware remains untested.
 
+#### Dragging a list in a Settings page
+
+The same gesture works inside a list that has more rows than fit on
+screen. Try Wi-Fi, saved networks, Network addresses or the Users
+directory. In the display mode picker, brightness controls, sound
+outputs and keyboard choices, the four-row viewport stays in place
+even on a short last page. Pull down to bring earlier rows back.
+Start on a device name to scroll past a brightness slider. Start on
+the slider itself to adjust it. The signed-in user card and the search
+field stay outside the directory's drag area.
+
+The Qt 6.8.2 reference accepts a vertical drag in the General pane.
+The native client scrolls the existing lists and keeps their touchpad
+limits and selection rules. On both test targets the previous build
+left Wi-Fi, saved networks and Network stationary under the mouse.
+The Sway check now compares each list with a 24-pixel touchpad step,
+reverses the gesture and releases the button. Starting on Scan or Open
+must leave the original list intact without another request.
+
+Additional 360×480 captures covered English at 1× and Turkish in dark
+mode at 2×. All 170 pairs from the updated clients matched on x86_64
+and emulated ARM64. These runs used private device fixtures and a
+test-only Users build with eight synthetic accounts. One combined
+x86_64 run passed the drag checks but missed a later search copy.
+The same build passed the rerun and 14 separate copy checks with two
+confirmed reads each. The original miss remains unexplained. Physical
+devices and installed sessions remain unverified.
+
 ### FinnIntelligence
 
 With the integrated SDK, open `--page=deepsystem` or search for
