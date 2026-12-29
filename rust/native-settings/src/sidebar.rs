@@ -16,6 +16,25 @@ pub struct Results {
     pub captions: [Option<&'static str>; PAGES.len()],
 }
 
+#[cfg(feature = "sdk-preferences")]
+impl Results {
+    // Only navigate to an existing editor. A query never identifies a
+    // device or file, sets a preference or invokes a confirmation.
+    pub(super) fn editor(&self, page: usize) -> Option<usize> {
+        use super::{schedules, security, wallpaper, APPEARANCE};
+        match (page, self.captions.get(page).copied().flatten()?) {
+            (APPEARANCE, "Wallpaper" | "Dim wallpaper in Dark Mode") => Some(wallpaper::OPEN),
+            (APPEARANCE, "Eye Care" | "Schedule Eye Care" | "Schedule Dark Mode") => {
+                Some(schedules::OPEN)
+            }
+            (GENERAL, "Security" | "Auto-lock after inactivity" | "Lock screen wallpaper") => {
+                Some(security::OPEN)
+            }
+            _ => None,
+        }
+    }
+}
+
 // Route using only static labels. In particular, searching never reads
 // account names, paired devices or network profiles.
 pub fn filter(text: &str, labels: Language) -> Results {

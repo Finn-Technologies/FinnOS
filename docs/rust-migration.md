@@ -1339,7 +1339,8 @@ to the existing Settings app.
 With the integrated SDK, `--page=keyboard` opens Language & Keyboard
 and `--page=privacy` opens General. Choose Security for auto-lock and
 lock screen wallpaper. Searching for Privacy, Datenschutz or Gizlilik
-in the corresponding language shows Security under General. The shortcuts
+in the corresponding language now opens Security when you select
+the result under General. The shortcuts
 do not add new entries to the sidebar or `--list-native-pages`.
 The pinned SDK lacks the keyboard editor and Security button. That
 build keeps forwarding the original shortcut keys to full Settings.
@@ -3859,7 +3860,8 @@ private devices and did not test playback.
 - [x] With two or more letters, Settings searches selected control labels
   in English and the current language. Try “refresh rate”, “output volume”
   and “keyboard layout”. A matching control appears below the page title
-  in the same row. The title, caption and Enter all open that page.
+  in the same row. The title, caption and Enter lead to the same
+  destination.
   Search uses a fixed list of terms. It cannot tell whether a particular
   device or setting is available. It never queries hardware or searches
   account names, devices or profiles. A single letter still searches
@@ -3893,6 +3895,36 @@ private devices and did not test playback.
   the keyboard and pointer routes with opening Sound by its title.
   The 21 frames matched across CPUs at 800×500, 360×480 and 360×480
   at 2×. Preference and photo files stayed unchanged.
+
+- [x] With the integrated SDK, choose a result for Wallpaper or
+  dimming to open the wallpaper gallery. Eye Care and either schedule
+  lead to the schedule editor. Security, Privacy, automatic locking
+  and lock screen wallpaper open Security under General. Use Change
+  there to choose a lock screen picture. Each route follows an existing
+  button. Opening the result leaves the controls untouched. Escape
+  returns to that button and Back returns to the previous page.
+  Page titles and inline controls such as Accent color still open
+  their page. The pinned SDK retains page navigation.
+
+  Use Ctrl+F in a German session, type “Hintergrundbild” and press
+  Enter for the gallery. Repeat and press Down twice before Enter for
+  Security. Both routes also work by clicking the result. The comparison
+  used 800×500 English and German windows and a dark 360×480 Turkish
+  window at 2× on private Sway seats. In 25 searches, the detail matched
+  the existing editor both on entry and after a second Enter. Closing
+  it matched Escape after opening the editor by hand. Preference and
+  photo files kept their contents, modification times and identities.
+
+  The English check used dwebp 1.5.0. Wait for the Dunes thumbnail
+  before comparing the gallery. The first emulated ARM64 run caught a
+  loading frame. Of 114 settled captures, 109 matched across CPUs. Each
+  difference was confined to the same six thumbnail pixels, by at most
+  one level per RGB channel. The previous builds showed the same six
+  differences. Using x86_64 dwebp with both clients made all 37 English
+  captures match. The German and Turkish checks covered the missing
+  decoder message. All 114 frames matched the x86_64 review package
+  on x86_64. Another 20 compact frames matched on both targets and
+  in the package while clicking each German result title and caption.
 
 - [x] In Settings, Ctrl+Z undoes a text edit. Ctrl+Shift+Z and Ctrl+Y
   redo it. Each field keeps up to 64 changes in memory, including both

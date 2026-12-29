@@ -399,6 +399,7 @@ impl Settings {
     fn results(&self) -> sidebar::Results {
         sidebar::filter(self.search.text(), self.labels)
     }
+    #[cfg(test)]
     fn matches(&self, id: usize) -> bool {
         self.results().pages.contains(&id)
     }
@@ -1453,12 +1454,22 @@ impl Client for Settings {
         } else {
             None
         };
-        if self.pending.is_some() || (!more && link.is_none() && !self.matches(id)) {
+        if self.pending.is_some() {
+            return;
+        }
+        // Resolve the visible caption before visit clears the search.
+        // General links and the full Settings button are not search rows.
+        let results = (!more && link.is_none()).then(|| self.results());
+        if results.as_ref().is_some_and(|r| !r.pages.contains(&id)) {
             return;
         }
         let id = link.unwrap_or(id);
         if is_native(id) && !more {
             self.visit(id, i);
+            #[cfg(feature = "sdk-preferences")]
+            if let Some(action) = results.and_then(|r| r.editor(id)) {
+                self.activate(action, i);
+            }
             return;
         }
         self.error = None;
@@ -2450,6 +2461,112 @@ mod tests {
         }
         assert_eq!(s.page, ABOUT);
         assert!(s.pending.is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn search_opens_the_named_editor_without_selecting_a_control() {
+        use i18n::Language::{English, German, Turkish};
+        for (language, query, page, editor) in [
+            (German, "Hintergrundbild", APPEARANCE, wallpaper::OPEN),
+            (
+                German,
+                "Hintergrundbild des Sperrbildschirms",
+                GENERAL,
+                security::OPEN,
+            ),
+            (Turkish, "duvar kagidi", APPEARANCE, wallpaper::OPEN),
+            (
+                English,
+                "dim wallpaper in dark mode",
+                APPEARANCE,
+                wallpaper::OPEN,
+            ),
+            (German, "Augenschonen", APPEARANCE, schedules::OPEN),
+            (
+                Turkish,
+                "goz konforunu zamanla",
+                APPEARANCE,
+                schedules::OPEN,
+            ),
+            (English, "Schedule Dark", APPEARANCE, schedules::OPEN),
+            (English, "Auto-lock", GENERAL, security::OPEN),
+            (German, "Datenschutz", GENERAL, security::OPEN),
+            (Turkish, "Güvenlik", GENERAL, security::OPEN),
+        ] {
+            let mut s = Settings::new();
+            let mut input = Input::default();
+            s.labels = language;
+            s.key(&Key::Character(query.into()), &mut input);
+            assert_eq!(s.results().editor(page), Some(editor), "{query}");
+            s.key(&Key::Named(NamedKey::Enter), &mut input);
+            assert_eq!(s.page, page, "{query}");
+            assert_eq!(s.wallpaper.is_some(), editor == wallpaper::OPEN);
+            assert_eq!(s.security.is_some(), editor == security::OPEN);
+            assert_eq!(s.schedules.is_some(), editor == schedules::OPEN);
+            assert!(!s.menu && s.search.text().is_empty());
+            assert_eq!(input.focus, Action::None);
+            assert!(s.pending.is_none());
+            s.key(&Key::Named(NamedKey::Escape), &mut input);
+            assert_eq!(s.page, page);
+            assert_eq!(input.focus, Action::Control(editor));
+            assert!(s.wallpaper.is_none() && s.security.is_none() && s.schedules.is_none());
+            assert!(s.pending.is_none());
+            s.activate(navigation::BACK, &mut input);
+            assert_eq!(s.page, ABOUT);
+            s.activate(navigation::FORWARD, &mut input);
+            assert_eq!(s.page, page);
+            assert!(s.wallpaper.is_none() && s.security.is_none() && s.schedules.is_none());
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn a_search_link_follows_the_selected_row_and_respects_pending_changes() {
+        use NamedKey::{ArrowDown, Enter};
+        let mut s = Settings::new();
+        let mut input = Input::default();
+        s.labels = i18n::Language::German;
+        s.key(&Key::Character("Hintergrundbild".into()), &mut input);
+        s.key(&Key::Named(ArrowDown), &mut input);
+        s.key(&Key::Named(ArrowDown), &mut input);
+        assert_eq!(input.focus, Action::Control(GENERAL));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        s.pending = Some(rx);
+        s.key(&Key::Named(Enter), &mut input);
+        s.activate(APPEARANCE, &mut input);
+        assert!(s.pending.is_some() && !s.detail_editor_open());
+        assert_eq!(s.page, ABOUT);
+        s.pending = None;
+        s.key(&Key::Named(Enter), &mut input);
+        assert!(s.security.is_some() && s.wallpaper.is_none());
+        assert_eq!(s.page, GENERAL);
+        s.key(&Key::Named(NamedKey::Escape), &mut input);
+        s.key(&Key::Character("Datenschutz".into()), &mut input);
+        // A queued click from an earlier, wider filter is no longer valid.
+        s.activate(APPEARANCE, &mut input);
+        assert_eq!(s.search.text(), "Datenschutz");
+        assert!(s.pending.is_none() && !s.detail_editor_open());
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn page_titles_aliases_and_inline_controls_still_open_the_page() {
+        for (query, page) in [
+            ("Appearance", APPEARANCE),
+            ("accent color", APPEARANCE),
+            ("dark mode", APPEARANCE),
+            ("General", GENERAL),
+            ("Device name", GENERAL),
+        ] {
+            let mut s = Settings::new();
+            let mut input = Input::default();
+            s.key(&Key::Character(query.into()), &mut input);
+            s.activate(page, &mut input);
+            assert_eq!(s.page, page);
+            assert!(s.wallpaper.is_none() && s.security.is_none() && s.schedules.is_none());
+            assert!(s.pending.is_none());
+        }
     }
 
     #[test]
