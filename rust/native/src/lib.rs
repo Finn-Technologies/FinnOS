@@ -634,13 +634,28 @@ impl Frame<'_> {
         max_width: f32,
         color: Pair,
     ) -> f32 {
+        self.positioned_label(text, center, max_width, color, &|_| (x, size))
+    }
+
+    // Place the label using the same glyphs that will be painted.
+    // Only a truncated line needs another shaping pass for the ellipsis.
+    // Share the glyph painter across placement strategies.
+    fn positioned_label(
+        &mut self,
+        text: &str,
+        center: f32,
+        max_width: f32,
+        color: Pair,
+        place: &dyn Fn(&font::Line<'_>) -> (f32, f32),
+    ) -> f32 {
+        let mut line = font::shape(&self.renderer.primary, text);
+        let (x, size) = place(&line);
         let face = &self.renderer.primary.face;
         let factor = size / face.units_per_em() as f32;
         let base = center
             + face
                 .capital_height()
                 .map_or(size * 0.35, |h| f32::from(h) * factor * 0.5);
-        let mut line = font::shape(&self.renderer.primary, text);
         let truncated = line.width(size) > max_width;
         if truncated {
             if max_width < size {

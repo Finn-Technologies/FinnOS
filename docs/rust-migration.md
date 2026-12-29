@@ -4504,6 +4504,71 @@ No ownership changes were posted.
 
 ### Performance
 
+#### Native button captions
+
+The SDK shapes a button caption once to choose a font size, center
+the line and paint the glyphs. A truncated line still needs another
+pass for the ellipsis. The painter keeps no text between frames.
+From `rust/` run
+`cargo test --locked -p finn-native button_captions_match`.
+This compares all pixels with a separate measure-and-draw path at
+1×, 1.25× and 2×. It covers a single digit, Latin and Arabic text,
+a combining accent, an emoji sequence and empty text. Five widths per
+string exercise the fit boundary and narrow buttons.
+
+A separate Linux x86_64 drawing test used grids of 24 keypad captions
+and 24 mixed-language labels, with one hovered button, disabled buttons
+and alternating widths. For each scale and grid, compare 12 batches of
+140 repaints and 18 batches of 320 repaints after 12 warmups per process.
+Rotate the order of the previous, selected and alternative implementations
+on one logical CPU. The saved grids matched at both scales. The new path
+took less time than the previous version in 116 of 120 paired batches.
+These medians in microseconds measure a full grid repaint.
+
+| Grid | 1× previous | 1× updated | 2× previous | 2× updated |
+| --- | ---: | ---: | ---: | ---: |
+| Keypad | 176.6 | 130.8 | 447.8 | 381.1 |
+| Mixed labels | 704.3 | 361.8 | 1022.5 | 705.3 |
+
+For the full Calculator window, alternate the previous release build
+(`c7c492c`, same client sources as `58fd121`) and the update on Weston
+14.0.2 with Pixman. Move between MC and MR at (34, 184) and (126, 184)
+in a 380 × 540 window. Each of eight session pairs per condition used two
+warmup moves and eight measured moves per launch. Record the client CPU
+clock over 700 ms per move. Sample the interior of each button on every
+repaint and compare the complete settled pixels. All 640 moves reached
+the reference images.
+
+| Motion | Scale | Client CPU median (ms) | Session pairs using less CPU | Settled median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | 1× | 6.68 → 6.90 | 4/8 | 160.25 → 160.30 |
+| Standard | 2× | 23.59 → 23.17 | 3/8 | 160.69 → 160.72 |
+| Reduced | 1× | 1.30 → 1.36 | 3/8 | 9.18 → 9.18 |
+| Reduced | 2× | 4.52 → 4.43 | 5/8 | 9.22 → 9.22 |
+
+The table pools moves for each median and compares session medians
+within pairs. The isolated grid used less drawing time. The complete
+app showed no consistent CPU improvement. Check physical presentation
+and power separately.
+
+#### Launch after binding the clipboard keyboard
+
+Compare the x86_64 release clients at `3dc736f` and `c7c492c` with
+`bench_launch.py` on a single Sway seat at 1× and 2×. Use
+`--page appearance` for Settings and `--calculator` for Calculator.
+Run each condition twice with the binary arguments reversed the second
+time. Each session used two warmup pairs and 30 measured pairs.
+
+In all 240 pairs the updated client held 11 file descriptors at the
+first reading, down from 15. Proportional memory fell in 222 pairs.
+The median paired savings at 1× and 2× were 74 and 80 KiB in Settings
+and 40.5 and 59 KiB in Calculator. At 1× Settings mapped earlier in
+42 of 60 pairs by a median of 3.36 ms across all 60. In each other
+condition the timing direction changed between sessions. At 2× the
+95th percentile in Settings rose from 38.67 to 46.07 ms. All settled
+RGB comparisons matched. This run measured startup without a Copy
+request. Check first-copy delivery separately.
+
 #### Reusing rounded controls during pointer motion
 
 Repeat the [Appearance pointer test](#small-repaint-requests-during-pointer-motion)

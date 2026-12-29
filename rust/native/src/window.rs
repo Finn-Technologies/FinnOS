@@ -854,22 +854,18 @@ impl Input {
         enabled: bool,
     ) {
         let ink = self.button_surface(f, area, id, emphasis, enabled);
-        let size = if caption.chars().count() == 1 {
-            SECTION
-        } else if f.measure(caption, BODY) <= area.2 - 8. {
-            BODY
-        } else {
-            LABEL
-        };
-        let len = f.measure(caption, size).min(area.2 - 8.);
-        f.label(
-            caption,
-            area.0 + (area.2 - len) * 0.5,
-            area.1 + area.3 * 0.5,
-            size,
-            area.2 - 8.,
-            ink,
-        );
+        let available = area.2 - 8.;
+        f.positioned_label(caption, area.1 + area.3 * 0.5, available, ink, &|line| {
+            let size = if caption.chars().count() == 1 {
+                SECTION
+            } else if line.width(BODY) <= available {
+                BODY
+            } else {
+                LABEL
+            };
+            let len = line.width(size).min(available);
+            (area.0 + (area.2 - len) * 0.5, size)
+        });
     }
     /// Draw a button and return its label color for custom content. This
     /// keeps illustrated buttons on the standard hover and focus path.
@@ -2183,6 +2179,64 @@ impl<C: Client> ApplicationHandler for App<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_captions_match_independent_measurement_at_fit_boundaries() {
+        let mut renderer = Renderer::new().unwrap();
+        for (scale, dark, primary, enabled) in [
+            (1., false, false, true),
+            (1.25, true, true, true),
+            (2., true, false, false),
+        ] {
+            let theme = Theme {
+                dark,
+                high_contrast: primary,
+                reduced: true,
+                ..Theme::default()
+            };
+            for text in ["", "9", "Öffnen", "A\u{301}", "حفظ 12", "👩‍💻"] {
+                let fit = renderer
+                    .frame(1, 1, scale, theme)
+                    .unwrap()
+                    .measure(text, BODY)
+                    + 8.;
+                for width in [14., fit - 0.25, fit, fit + 0.25, 128.] {
+                    let area = Area(10., 8., width, 36.);
+                    let mut draw = |button| {
+                        let mut f = renderer
+                            .frame((156. * scale) as u32, (52. * scale) as u32, scale, theme)
+                            .unwrap();
+                        f.pixels.fill(theme.color(SURFACE_CANVAS));
+                        let mut input = Input {
+                            hover: Action::Control(5),
+                            ..Input::default()
+                        };
+                        input.sync_transitions(Instant::now(), theme);
+                        if button {
+                            input.button_enabled(&mut f, area, 5, text, primary, enabled);
+                        } else {
+                            let ink = input.button_surface(&mut f, area, 5, primary, enabled);
+                            let limit = width - 8.;
+                            let size = if text.chars().count() == 1 {
+                                SECTION
+                            } else if f.measure(text, BODY) <= limit {
+                                BODY
+                            } else {
+                                LABEL
+                            };
+                            let x = 10. + (width - f.measure(text, size).min(limit)) * 0.5;
+                            f.label(text, x, 26., size, limit, ink);
+                        }
+                        f.pixels
+                    };
+                    assert!(
+                        draw(true).data() == draw(false).data(),
+                        "{text:?} {width} at {scale}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn button_viewport_clips_pointer_and_keyboard_targets_in_paint_order() {
