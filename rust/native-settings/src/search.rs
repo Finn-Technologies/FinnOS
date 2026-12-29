@@ -51,9 +51,10 @@ fn at_or_after(text: &str, at: usize) -> usize {
     boundaries(text).find(|&n| n >= at).unwrap_or(text.len())
 }
 
-#[cfg(feature = "sdk-preferences")]
-fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+// Use the same separators for double-click and Ctrl+Arrow. A curly
+// apostrophe stays in the word, while an ASCII apostrophe stands alone.
+fn word_punctuation(c: char) -> bool {
+    c.is_ascii_punctuation() && c != '_'
 }
 
 #[derive(Default)]
@@ -162,7 +163,7 @@ impl Search {
             let pos = stops.partition_point(|&n| n < at).min(stops.len() - 2);
             let category = |index: usize| {
                 let ch = self.text[stops[index]..].chars().next().unwrap();
-                (word(ch), ch.is_whitespace())
+                (word_punctuation(ch), ch.is_whitespace())
             };
             let chosen = category(pos);
             let mut start = pos;
@@ -192,7 +193,7 @@ impl Search {
                 previous = None;
                 return false;
             }
-            let punctuation = ch.is_ascii_punctuation() && ch != '_';
+            let punctuation = word_punctuation(ch);
             previous.replace(punctuation) != Some(punctuation)
         });
         if left {
@@ -757,6 +758,34 @@ mod tests {
         assert_eq!(field.text(), "a-\u{301}");
         field.edit(&Key::Named(NamedKey::Backspace), &mut input);
         assert_eq!(field.text(), "a");
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn double_click_keeps_unicode_words_and_separates_ascii_punctuation() {
+        for pieces in [
+            &["I’m", " ", "here"][..],
+            &["can", "'", "t", "  ", "stay"],
+            &["new—name", " ", "42"],
+            &["http", "://", "host", ".", "io"],
+            &["a✈️b", " ", "test👋🏽abc", "!"],
+            &["blue_2", "/", "a\u{301}b", ".", "txt"],
+            &["אבג—בית", " ", "零。1"],
+        ] {
+            let mut field = Search::default();
+            field.replace(&pieces.concat());
+            let mut start = 0;
+            for &piece in pieces {
+                let end = start + piece.len();
+                for at in boundaries(piece).take_while(|&at| at < piece.len()) {
+                    field.select(TextSelection::Word(start + at));
+                    assert_eq!(field.range(), start..end, "{piece:?} at {at}");
+                }
+                start = end;
+            }
+            field.select(TextSelection::Word(field.text.len()));
+            assert_eq!(&field.text[field.range()], *pieces.last().unwrap());
+        }
     }
 
     #[test]

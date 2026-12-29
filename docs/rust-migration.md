@@ -4114,6 +4114,35 @@ private devices and did not test playback.
   and nine clipboard reads per configuration matched on both Linux
   targets and the extracted x86_64 package in German at 1× and Turkish
   at 2×. Undo followed by Select All returned the original text.
+
+  The integrated field uses the same punctuation rule for a double
+  click. For example, double-click on the I in `I’m here`. Copy now
+  gives `I’m`, and Backspace leaves the space before `here`. In
+  `can't` the straight apostrophe is a separate target. Double-clicking
+  a space still selects the run of spaces. Triple-click selects all.
+
+  On Linux we recorded 1,816 double clicks per architecture in Qt
+  6.8.2 FinnSearchField and SettingsTextField. For each control all
+  final ranges and selected strings matched across architectures.
+  The controls differed at nine of 908 paired positions near narrow
+  punctuation or spaces. We compared the words without assuming both
+  controls had identical hit targets. Qt can include the previous
+  word when clicking inside a gap. Native Settings keeps its existing
+  handling of gaps and combined characters.
+
+  On Sway, compare 11 queries at 1× light in German and 2× dark in
+  Turkish. The changed selections were `I’m`, `new—name`, `a✈️b`
+  and `test👋🏽abc`. The independent reader returned the same bytes
+  and all 22 frames matched across x86_64, emulated ARM64 and the
+  extracted x86_64 package. The combined test also checks the bytes
+  left after Backspace.
+
+  One earlier x86_64 run stopped at Select All and Copy before this
+  case. The window received keyboard focus before the clipboard
+  worker requested its keyboard. Only the first keyboard received
+  Enter, and the client made no offer. Twelve separate attempts at
+  the same edit passed. Check the order of the seat events if this
+  recurs. A later successful run does not explain the missed offer.
 - [x] With `sdk-preferences`, right-click an editable field,
   [hold it on a touchscreen](#editing-by-touch), or focus it and
   use Shift+F10 or Menu. Cut and Copy require a selection and an

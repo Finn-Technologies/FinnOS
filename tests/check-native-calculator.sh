@@ -1536,6 +1536,20 @@ PY
         expect_copy 'proxy_2host.io'
         echo 'Verified word navigation, trailing spaces and protocol separators'
 
+        wtype -M ctrl -k a -m ctrl -s 200 'I’m here'
+        capture_change apostrophe line typed-left
+        swaymsg -q seat seat0 cursor set 290 245
+        click_text
+        click_text
+        expect_copy 'I’m'
+        # Return to the left of the glyphs so the pointer does not
+        # obscure the first selected letter or the next typed sample.
+        swaymsg -q seat seat0 cursor set 277 245
+        capture_change apostrophe-word apostrophe
+        wtype -k BackSpace -M ctrl -k a -m ctrl
+        expect_copy ' here'
+        echo 'Verified double-click and deletion across a curly apostrophe'
+
         if [[ ${FINN_TEST_NOTO:-0} == 1 ]]; then
             wtype -M ctrl -k a -m ctrl -s 200 '漢字日本語 Café'
             capture_change cjk line typed-left
