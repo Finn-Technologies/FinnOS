@@ -68,6 +68,32 @@ writer also uses stable file locking. Keep Cargo.lock unchanged.
   and an inline assembly constraint at `src/darwin/swiftui/foundation_overlay.cpp`
   (54) during LTO. Both are outside the native review bundle.
 
+### Native review package
+
+Build with `bash vm/native-review.sh build/native-review release` in
+a clean Linux checkout. For an independent check, give `CARGO_TARGET_DIR`
+a fresh directory. The script now builds the compositor and MCP first,
+then Settings and Calculator together. Cargo otherwise enables the
+tools' extra SVG text and embedded image features in the two clients.
+Keep the SDK preferences feature on when comparing clients. Check the
+icon inputs in both native `.d` files if the artwork changes.
+
+On Linux x86_64 with Rust 1.101.0, both packaged clients matched a
+separate client build byte for byte. The 36 distinct SVG inputs had
+no SVG text or image elements. Settings went from 6,731,560 to
+6,186,608 bytes and Calculator from 4,867,960 to 4,324,016. These
+are release file sizes. Measure memory and frame timing separately.
+The compositor matched exactly. MCP grew by 16 bytes and kept the
+same diagnostic mismatch described below. A fresh ARM64 cross-build
+reproduced both ARM64 clients and the compositor. The two ARM64 MCP
+builds failed the same wording check under QEMU user mode.
+
+Check the extracted package with `sha256sum -c SHA256SUMS` and the
+light and dark commands in its README. The two x86_64 release
+builds agreed on all 80 window records at 1× and 2×. Of 80 pairs, 48
+matched exactly and 32 differed only around the live RAM and free
+storage readings on About. The debug package passed the 1× checks.
+
 ## Qt shared-memory regression
 
 The original native Settings and Calculator clients could exit during a
@@ -4331,6 +4357,19 @@ private devices and did not test playback.
   run that kept Qt as the offer owner failed as expected.
   Check real keyboard and pointer behavior on installed systems.
 
+- [x] In the combined Sway run, check the four titles in
+  `saved-second.png`. Page Down should replace Example 1–4 with
+  Example 5–8. The previous test sometimes accepted the first
+  page because the Open button still showed a highlight after a
+  drag. Replaying that frame followed by the second page now
+  rejects the first and accepts the second. The same check covers
+  each adapter and address title. In the photo picker, wait for
+  the highlight on Downloads as well as the new thumbnails during
+  an upward drag. Eight runs across x86_64 and emulated ARM64
+  matched all 31 gallery frames. The full runs on both targets
+  and the extracted x86_64 package matched 192 frames each,
+  including the list pages. Each run also served 65 clipboard offers.
+
 - [x] Each native Copy and Cut in the combined Sway test must now
   publish a fresh offer. The independent reader must get the exact
   bytes from that source, including any trailing line break. For
@@ -5676,8 +5715,10 @@ Do not overwrite its diverging implementation with the integration copy.
 
 ```sh
 (cd rust && cargo build --locked -p finn-comp-rs -p finn-tools-rs \
-    -p finn-settings-native -p finn-calculator-native \
-    --bin finn-comp-rs --bin finn-mcp --bin finn-settings-native --bin finn-calculator-native)
+    --bin finn-comp-rs --bin finn-mcp &&
+ cargo build --locked -p finn-settings-native -p finn-calculator-native \
+    --features finn-settings-native/sdk-preferences \
+    --bin finn-settings-native --bin finn-calculator-native)
 python3 tests/check-native-wayland.py rust/target/debug build/native/light
 python3 tests/check-native-wayland.py rust/target/debug build/native/dark --dark
 ```

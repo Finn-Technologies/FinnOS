@@ -29,10 +29,14 @@ check_wallpaper_path() {
         return 1
     fi
 }
+# Cargo unifies dependency features within one build. Keep the
+# tools' SVG text and embedded image features out of the native clients.
+cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
+    -p finn-comp-rs -p finn-tools-rs --bin finn-comp-rs --bin finn-mcp
 cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
     --features finn-settings-native/sdk-preferences \
-    -p finn-comp-rs -p finn-tools-rs -p finn-settings-native -p finn-calculator-native \
-    --bin finn-comp-rs --bin finn-mcp --bin finn-settings-native --bin finn-calculator-native
+    -p finn-settings-native -p finn-calculator-native \
+    --bin finn-settings-native --bin finn-calculator-native
 for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
     install -m755 "$target/$profile/$bin" "$stage/bin/"
     if [[ "$profile" == debug ]]; then strip --strip-debug "$stage/bin/$bin"; fi
@@ -94,7 +98,9 @@ discovery request fails the test. In the private photo picker,
 compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
 click in `gallery-selected.png` should enable Import.
 On a page with more than three photos, drag a thumbnail 80 logical
-pixels up or down. The picker should advance one page. Move back to
+pixels up or down. The picker should advance one page. In
+`gallery-pan-next.png`, Downloads should show the hover highlight
+as the pointer reaches it. Move back to
 the starting position before releasing. `gallery-pan-next-released.png`
 and `gallery-pan-previous-released.png` must match the keyboard results,
 including focus after Tab. No photo should become selected on release.
@@ -103,6 +109,9 @@ and checks Home and End on a focused row. A 24-pixel touchpad
 step must move the Wi-Fi list, saved profiles, Network addresses or sidebar by exactly
 that distance. The opposite step should restore the original rows.
 Compare `wifi-first.png`, `wifi-finger.png` and `wifi-finger-back.png`.
+Page Down must replace every title in `wifi-second.png`,
+`saved-second.png` and `network-second.png`. Check the fixture names
+after the drag. A highlighted Open or Scan button can appear first.
 For each of the four lists, compare the upper left of `*-finger.png`
 with `*-pan-up.png` after dragging the same distance with the mouse.
 Reversing and releasing over Scan, Open or a sidebar row should

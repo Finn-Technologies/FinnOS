@@ -364,6 +364,8 @@ wait_region() {
             if [[ $comparison == same ]]; then return; fi
         elif [[ $comparison == different ]]; then
             return
+        elif [[ $comparison == rows ]] && titles_changed "$baseline" "$capture"; then
+            return
         fi
         sleep .1
     done
@@ -778,7 +780,11 @@ original_page = frame("return", preview("orange"))
 def swipe(step, amount, color, expected):
     cursor("set 765 360", "press button1")
     motion(f"move 0 {amount}")
-    frame("pan-" + step, preview(color))
+    # The upward drag ends over Downloads. The new thumbnails can
+    # arrive a frame before that button picks up the hover.
+    visible = preview(color)
+    frame("pan-" + step, lambda image: visible(image) and (
+        step != "next" or image.getpixel((450, 110)) != page.getpixel((450, 110))))
     # Return the pointer to the same slot on the new page without
     # releasing it. This must neither page again nor select that tile.
     motion(f"move 0 {-amount}")
@@ -1042,6 +1048,25 @@ PY
     wtype -s 1400 -k Page_Up -s 350
     grim -g "$region" "$dest/wifi-first.png"
     grim -g "502,230 526x54" "$dest/wifi-radio.png"
+    # The previous drag can still highlight Open or Scan after the
+    # release. On the next fixture page every 60 px row has a new title.
+    titles_changed() {
+        python3 -B - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+
+with Image.open(sys.argv[1]) as first, Image.open(sys.argv[2]) as second:
+    if first.size != second.size:
+        sys.exit(1)
+    for y in range(0, first.height, 60):
+        area = (8, y + 6, 110, y + 24)
+        old = first.crop(area).convert("L")
+        new = second.crop(area).convert("L")
+        if (old.getextrema()[0] >= 160 or new.getextrema()[0] >= 160
+                or old.tobytes() == new.tobytes()):
+            sys.exit(1)
+PY
+    }
     # A single finger frame is below the paging threshold. Compare the
     # interior pixels, excluding clipped edges and the sidebar indicator.
     check_finger_step() {
@@ -1106,7 +1131,7 @@ PY
         check_mouse_step wifi "502,230 360x146" "960 437" "700 459"
     fi
     wtype -k Page_Down
-    wait_region wifi-second wifi-first different
+    wait_region wifi-second wifi-first rows
     echo up >&"${POINTER[1]}"
     wait_region wifi-up wifi-first same
     echo down >&"${POINTER[1]}"
@@ -1191,7 +1216,7 @@ PY
         check_finger_step saved
         check_mouse_step saved "502,230 360x146" "960 437" "700 459"
         wtype -k Page_Down
-        wait_region saved-second saved-first different
+        wait_region saved-second saved-first rows
         echo up >&"${POINTER[1]}"
         wait_region saved-up saved-first same
         wtype -k Escape
@@ -1244,7 +1269,7 @@ PY
         check_finger_step network
         check_mouse_step network "502,314 360x63" "700 422" "700 422"
         wtype -k Page_Down
-        wait_region network-second network-first different
+        wait_region network-second network-first rows
         echo up >&"${POINTER[1]}"
         wait_region network-up network-first same
         grim -g "502,230 526x72" "$dest/network-restored.png"
