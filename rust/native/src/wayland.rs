@@ -27,6 +27,7 @@ use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1 as Effect,
 };
 use winit::{
+    platform::wayland::MonitorHandleExtWayland,
     raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle},
     window::Window,
 };
@@ -156,7 +157,30 @@ fn pool_size(stride: i32, height: i32) -> Result<usize> {
     Ok((size & !63) as usize)
 }
 
+// Before a legacy wl_surface enters its first output, winit reports
+// scale 1. A single 2× output lets us supply its full resolution
+// immediately. Leave preferred buffer scales (v6), fractional
+// viewports and all later scale changes entirely to winit.
+fn use_initial_scale(
+    version: u32,
+    fractional: bool,
+    mut outputs: impl Iterator<Item = u32>,
+    mut monitors: impl Iterator<Item = (u32, f64)>,
+) -> bool {
+    // winit can list a monitor twice at startup. Count wl_output
+    // globals and require every handle to agree on the ID and scale.
+    let Some(id) = outputs.next() else {
+        return false;
+    };
+    (3..=5).contains(&version)
+        && !fractional
+        && outputs.next().is_none()
+        && monitors.next() == Some((id, 2.))
+        && monitors.all(|handle| handle == (id, 2.))
+}
+
 pub(super) struct Presenter {
+    initial_double: bool,
     clipboard: Option<smithay_clipboard::Clipboard>,
     buffers: Vec<FrameBuffer>,
     shm: Shm,
@@ -225,7 +249,21 @@ impl Presenter {
         } else {
             None
         };
+        let initial_double = globals.contents().with_list(|list| {
+            use_initial_scale(
+                surface.version(),
+                list.iter()
+                    .any(|g| g.interface == "wp_fractional_scale_manager_v1"),
+                list.iter()
+                    .filter(|g| g.interface == "wl_output")
+                    .map(|g| g.name),
+                window
+                    .available_monitors()
+                    .map(|m| (m.native_id(), m.scale_factor())),
+            )
+        });
         Ok(Self {
+            initial_double,
             clipboard,
             buffers: Vec::new(),
             shm: Shm::from(shm),
@@ -302,6 +340,10 @@ impl Presenter {
         self.events.blur
     }
 
+    pub(super) fn waiting_for_double_scale(&self) -> bool {
+        self.initial_double && self.window.current_monitor().is_none()
+    }
+
     pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32, radius: f32) -> Result<()> {
         self.queue.dispatch_pending(&mut self.events)?;
         let width = i32::try_from(pixels.width())?;
@@ -311,8 +353,15 @@ impl Presenter {
         // Formats may arrive after the first paint. Never reuse a wl_buffer
         // with a different declared format, even at unchanged dimensions.
         let order = self.events.pixels;
+        let confirmed = self.initial_double && f64::from(scale) == self.window.scale_factor();
         self.buffers.retain(|b| {
-            b.order == order && b.buffer.stride() == stride && b.buffer.height() == height
+            // When the initial scale is confirmed, keeping a busy startup
+            // pool would pin two full windows until the next resize.
+            // As on resize, SCTK defers wl_buffer destruction to release.
+            b.order == order
+                && b.buffer.stride() == stride
+                && b.buffer.height() == height
+                && (!confirmed || !b.buffer.slot().has_active_buffers())
         });
         let index = match self
             .buffers
@@ -360,6 +409,13 @@ impl Presenter {
                 self.region_size = Some(size);
             }
         }
+        if self.initial_double {
+            // Apply this to the matching attach only. Once the surface
+            // enters an output use its actual scale, even if it is 1×.
+            // An output could have changed or gone away during launch.
+            self.surface.set_buffer_scale(scale as i32);
+            self.initial_double = !confirmed;
+        }
         buffer.attach_to(&self.surface)?;
         if self.surface.version() >= 4 {
             self.surface.damage_buffer(0, 0, width, height);
@@ -375,6 +431,38 @@ impl Presenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_legacy_output_can_supply_the_initial_scale() {
+        for version in 1..=7 {
+            let choose = |fractional, ids: &[u32], handles: &[(u32, f64)]| {
+                use_initial_scale(
+                    version,
+                    fractional,
+                    ids.iter().copied(),
+                    handles.iter().copied(),
+                )
+            };
+            let legacy = (3..=5).contains(&version);
+            assert_eq!(choose(false, &[7], &[(7, 2.)]), legacy);
+            assert_eq!(choose(false, &[7], &[(7, 2.), (7, 2.)]), legacy);
+            assert!(!choose(true, &[7], &[(7, 2.)]));
+            assert!(!choose(false, &[], &[(7, 2.)]));
+            assert!(!choose(false, &[7, 8], &[(7, 2.)]));
+            assert!(!choose(false, &[7, 8], &[(7, 2.), (8, 2.)]));
+            for handles in [
+                &[][..],
+                &[(7, 1.)],
+                &[(7, 1.5)],
+                &[(7, 3.)],
+                &[(8, 2.)],
+                &[(7, 2.), (8, 2.)],
+                &[(7, 2.), (7, 1.)],
+            ] {
+                assert!(!choose(false, &[7], handles));
+            }
+        }
+    }
 
     #[test]
     fn only_announced_alpha_preserving_formats_can_replace_argb() {

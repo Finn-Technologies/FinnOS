@@ -186,6 +186,71 @@ The packaged x86_64 clients and emulated AArch64 builds each passed
 matched across architectures. The tests use virtual seats and a
 software renderer.
 
+### First buffer on a single 2× display
+
+On a Wayland surface before version 6, the first output enter event
+can arrive after the first buffer. Waiting for that event left both
+clients drawing an 800×540 frame for a 1600×1080 area before
+drawing again. Trace the first attached buffer on a single headless
+Weston output with an 800×540 logical area. At 2×
+the first frame should already have 1600×1080 pixels, a 6400-byte
+stride and buffer scale 2. At 1× it should have 800×540 pixels, a
+3200-byte stride and buffer scale 1.
+
+Use the early scale only with surface versions 3 through 5, one
+`wl_output`, no fractional scale manager and at least one monitor
+handle. Every handle must agree on the output ID and the 2× scale.
+Winit 0.30.13 sometimes lists the same monitor twice. Keep the
+window's logical dimensions and fit. Start with the normal buffer
+for a zero size, a dimension over 2048, a window scale other than 1
+or a window already on an output. Apply the scale with the matching
+buffer. At entry, use the actual display even after a change to 1×.
+
+On x86_64 and emulated AArch64, all 16 before and after startup
+traces passed the buffer and geometry checks on headless Weston.
+The first full-size pixels of Calculator and Settings Appearance
+matched their respective references at both scales. A separate
+private Wayland server recorded each buffer's size, stride, scale
+and viewport destination during five configurations per session.
+The 120 sessions covered single and mixed outputs, 1× through 3×,
+fractional scaling, preferred buffer scales and output changes
+at entry. Across 600 frames, only the 24 expected first buffers
+changed. Repeat on physical displays with live output changes,
+including unplugging the launch display and moving between screens.
+
+On scale confirmation, reuse the original pool if the compositor
+has already released its buffer. Retire a busy pool as on resize.
+The client can drop its mapping, and the toolkit waits for release
+to destroy the Wayland buffer. Keeping that pool in the reuse list
+held an extra 1600×1080 mapping in an early Calculator build.
+
+A second test held the original buffer until the next attachment
+with the same dimensions. It sampled the held pixels before release
+and watched for destruction. Repeat with immediate release, then
+change the logical size and scale together, keeping the pixel size
+fixed. Compare the new client to the early build. For each build
+the two clients, two architectures and three protocol versions
+gave 12 cases per release order and 120 frames. In all 12 delayed
+cases the new client retired the first buffer before the third
+attachment. In all 12 early releases it reused the original.
+The early build kept both pools after delayed release. On this
+host a six-pair Calculator pilot at 2× found a median of 3334.5 KiB
+more proportional memory than the original lower-resolution startup.
+After retirement, the corresponding median difference was −2 KiB.
+These pilots ran alongside other work. Use the isolated launch
+measurements below to compare application timing.
+
+On each target the integrated tests passed 175 SDK, 326 Settings
+and 17 Calculator cases. The separate export passed 175 SDK and
+131 Settings cases on x86_64. The private Qt compositor survived
+six paired disconnects on x86_64 and four on emulated AArch64 and
+returned a fresh frame on each target. The 29 interaction checks
+passed on each. Each target matched 26 interaction images plus six
+scheduled desktops, eight window states and 40 sidebar states
+against their earlier references. The host suite passed 616 tests
+and skipped 26. Installed desktop and physical GPU checks remain
+open.
+
 ### Live scaling and small windows
 
 Offscreen Qt configured an 800×700 output at 200% as a 400×350 logical
@@ -4227,6 +4292,80 @@ changes. With reduced motion both builds went straight to the final
 state at both scales. Four session pairs cannot establish a change
 in smoothness. Recheck frame delivery and the slower launches with
 the installed compositor, physical displays and GPU drivers.
+
+##### First full frame on a single 2× output
+
+Compare the compact-corner build at `c8c4b6b` with the first buffer
+change above. Both are Rust release builds. Each trial started
+Calculator and Settings Appearance separately at 1× and 2× on
+x86_64 Linux. Use a new private Weston 14.0.2 kiosk with Pixman,
+an 800×540 logical display, English, light appearance and reduced
+motion for each launch. Each app and scale had three warmup pairs
+followed by 30 measured pairs per trial. Each build went first 15
+times. The second trial used a fresh build of the same Weston
+measurement module and a new cache per app.
+
+Times in milliseconds start immediately before launching the client.
+The first repaint with app content can have fewer pixels than the
+display area. The first full repaint must match the reference byte
+for byte. Take both timestamps after software rendering and before
+copying pixels or flipping the output. All 120 measured earlier
+launches at 2× first drew the smaller frame. All 120 updated launches
+at 2× drew the full frame first. Both builds drew the full frame first
+at 1×. First and full times are medians. The 95th percentile uses
+the 29th ordered time to full resolution in a group of 30.
+
+| App | Scale | Trial | Earlier first | Earlier full | Updated first and full | Earlier p95 full | Updated p95 full |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Calculator | 2× | 1 | 102.7 | 161.8 | 68.4 | 213.1 | 141.9 |
+| Calculator | 2× | 2 | 113.2 | 171.8 | 76.6 | 252.2 | 113.6 |
+| Settings | 2× | 1 | 108.6 | 165.5 | 79.9 | 236.6 | 145.6 |
+| Settings | 2× | 2 | 128.8 | 192.1 | 89.1 | 349.1 | 132.3 |
+| Calculator | 1× | 1 | 36.6 | 36.6 | 37.7 | 41.0 | 54.2 |
+| Calculator | 1× | 2 | 37.4 | 37.4 | 37.9 | 53.3 | 53.6 |
+| Settings | 1× | 1 | 37.8 | 37.8 | 36.8 | 58.2 | 54.3 |
+| Settings | 1× | 2 | 50.1 | 50.1 | 47.5 | 70.0 | 66.9 |
+
+The updated client reached full resolution sooner in every 2×
+pair, in both launch orders. In 11 of those 120 pairs, the earlier
+build showed some app content sooner. At 1× each build was faster
+in 60 pairs. Calculator's 1× 95th percentile rose by 13.2 ms in the
+first trial and 0.3 ms in the second. The second trial's 1× Settings
+launches were slower overall. Both trials used the same Cloud host.
+
+Pair launches in the same block. A negative difference means the
+updated build used less or arrived sooner. The following medians
+of paired differences can differ from the changes between group
+medians above. The count uses time to full resolution. Sample
+client memory and CPU 1.5 s after the full repaint. The CPU clock
+includes user and kernel time in 10 ms increments.
+
+| App | Scale | Trial | First Δ (ms) | Full Δ (ms) | Faster full | PSS Δ (KiB) | CPU Δ (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Calculator | 2× | 1 | −34.6 | −94.0 | 30/30 | −14.0 | +20.0 |
+| Calculator | 2× | 2 | −33.8 | −90.9 | 30/30 | −6.5 | +30.0 |
+| Settings | 2× | 1 | −29.1 | −85.0 | 30/30 | 0.0 | +35.0 |
+| Settings | 2× | 2 | −35.9 | −108.0 | 30/30 | −8.0 | +20.0 |
+| Calculator | 1× | 1 | −0.1 | −0.1 | 16/30 | +4.0 | 0.0 |
+| Calculator | 1× | 2 | +0.2 | +0.2 | 13/30 | −2.0 | 0.0 |
+| Settings | 1× | 1 | −0.6 | −0.6 | 18/30 | +22.0 | 0.0 |
+| Settings | 1× | 2 | +1.3 | +1.3 | 13/30 | +46.0 | 0.0 |
+
+The 2× median PSS stayed near 14.8 MiB for Calculator and 16.3 MiB
+for Settings. The updated apps spent 20–35 ms more CPU time at 2×
+in paired medians. Their memory readings give no measure of peak
+usage. In a separate trace at both scales, each of 16 launches
+attached two buffers for the main window. Across both builds, all
+43 repaints matched the reference for the observed buffer size.
+At 2× the updated clients attached two full-size buffers with the
+same content. Check whether the second can reuse the pixels from
+the first while keeping input, scale changes and live updates intact.
+
+This test times the client on a single software display. It does
+not measure GPU presentation or input readiness. Keep it separate
+from the earlier Qt comparison and the Sway memory samples.
+Repeat both applications on installed x86_64 and AArch64 systems
+with mixed displays, normal motion and working session services.
 
 #### First Settings frame with the earlier canvas strip
 

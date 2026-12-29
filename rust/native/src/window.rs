@@ -46,6 +46,23 @@ fn content_point((x, y): (f32, f32), fit: f32) -> (f32, f32) {
     (x / fit, y / fit)
 }
 
+// Double only an unscaled buffer, preserving its logical dimensions.
+// Limit this early allocation to the SDK's usual 4096-pixel draw range.
+#[cfg(target_os = "linux")]
+fn initial_buffer(
+    size: winit::dpi::PhysicalSize<u32>,
+    scale: f32,
+) -> (winit::dpi::PhysicalSize<u32>, f32) {
+    if scale == 1. && (1..=2048).contains(&size.width) && (1..=2048).contains(&size.height) {
+        (
+            winit::dpi::PhysicalSize::new(2 * size.width, 2 * size.height),
+            2.,
+        )
+    } else {
+        (size, scale)
+    }
+}
+
 fn accent_ink(background: u32) -> Pair {
     let luminance = super::contrast::luminance(background);
     // Pick whichever ink gives higher contrast on the user's actual swatch.
@@ -1235,6 +1252,17 @@ impl<C: Client> App<C> {
             return Ok(());
         }
         let size = win.inner_size();
+        let surface_scale = win.scale_factor() as f32;
+        #[cfg(target_os = "linux")]
+        let (size, surface_scale) = if self
+            .surface
+            .as_ref()
+            .is_some_and(|s| s.waiting_for_double_scale())
+        {
+            initial_buffer(size, surface_scale)
+        } else {
+            (size, surface_scale)
+        };
         let (Some(w), Some(h)) = (
             std::num::NonZeroU32::new(size.width),
             std::num::NonZeroU32::new(size.height),
@@ -1249,7 +1277,6 @@ impl<C: Client> App<C> {
         } else {
             let _ = self.input.step_transitions(now, self.theme);
         }
-        let surface_scale = win.scale_factor() as f32;
         self.fit = layout_fit(w.get(), h.get(), surface_scale);
         let scale = surface_scale * self.fit;
         let pixmap = match self.pixels.take() {
@@ -2015,6 +2042,28 @@ mod tests {
             input.button_enabled(&mut plain, a, id, "", emphasis, enabled);
             assert_eq!(pixels, plain.pixels.data());
             input = Input::default();
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn first_double_buffer_keeps_layout_fit_and_does_not_rescale_twice() {
+        use winit::dpi::PhysicalSize;
+        for (w, h) in [(800, 540), (801, 501), (351, 399), (2048, 2048)] {
+            let original = PhysicalSize::new(w, h);
+            let (size, scale) = initial_buffer(original, 1.);
+            assert_eq!(scale, 2.);
+            assert_eq!(size, PhysicalSize::new(2 * w, 2 * h));
+            assert_eq!(
+                layout_fit(w, h, 1.),
+                layout_fit(size.width, size.height, scale)
+            );
+            assert_eq!(initial_buffer(size, scale), (size, scale));
+            assert_eq!(initial_buffer(original, 1.5), (original, 1.5));
+        }
+        for (w, h) in [(0, 500), (800, 0), (2049, 1), (1, 2049), (u32::MAX, 3)] {
+            let size = PhysicalSize::new(w, h);
+            assert_eq!(initial_buffer(size, 1.), (size, 1.));
         }
     }
 
