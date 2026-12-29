@@ -423,6 +423,20 @@ same application binaries. The only changes were in the test
 script and its checksum. The host suite passed 616 tests and
 skipped 26.
 
+A second race affected the idle screenshot. The last Settings pointer
+position (140, 130) lands on MR in the tiled Calculator. The keypad
+can appear before or after that hover. For the tiled 2× test, park the
+pointer at (100, 250) before launching Calculator and return it there
+after the clicks. Both captures then show the same neutral memory row.
+
+Four x86_64 and three emulated AArch64 launches reproduced the two
+earlier images. The updated seat check matched the idle image and
+the result 21 on eight repeats per target. The complete interaction
+test passed all 29 checks on both targets and in the x86_64 release
+bundle. All 150 PNGs matched in all three runs. Against the prior
+run on each target, 149 files were identical. The only changed
+pixels were in the pointer and MR regions of the idle image.
+
 ### Touchscreens
 
 On a seat that delivers direct touch events, the native SDK uses the

@@ -1541,6 +1541,9 @@ PY
         grim "$dest/fitted-mouse.png"
         kill "$client"
         wait "$client" || true
+        # The previous pointer position is over MR in the tiled calculator.
+        # Park it beside the keypad before launch, as for the result below.
+        swaymsg -q seat seat0 cursor set 100 250
         "$bin" >"$dest/fitted-client.log" 2>&1 &
         client=$!
         wait_for_size 380
