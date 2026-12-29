@@ -90,6 +90,7 @@ pub struct Panel {
     current: Option<Scale>,
     pending: Option<Receiver<io::Result<Scale>>>,
     saving_zoom: bool,
+    requested_scale: Option<u16>,
     restore_zoom: bool,
     error: Option<String>,
 }
@@ -102,12 +103,30 @@ impl Panel {
     fn start(&mut self, task: impl FnOnce() -> io::Result<Scale> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.requested_scale = None;
         self.saving_zoom = false;
         self.restore_zoom = false;
         self.error = None;
         std::thread::spawn(move || {
             let _ = tx.send(task());
         });
+    }
+
+    // Scale::save reads back the preference. Loading the page and
+    // toggling screen zoom also return a Scale without saving a preset.
+    fn confirmation(&mut self, labels: Language) -> Option<String> {
+        if self.pending() {
+            return None;
+        }
+        let percent = self.requested_scale.take()?;
+        if !self.visible || !self.current?.selected(percent) || self.error.is_some() {
+            return None;
+        }
+        Some(
+            labels
+                .text("Display scale set to %1%")
+                .replace("%1%", &labels.percent(percent)),
+        )
     }
 
     pub fn poll(&mut self) -> bool {
@@ -125,6 +144,7 @@ impl Panel {
             Ok(saved) => self.current = Some(saved),
             Err(error) => {
                 self.current = None;
+                self.requested_scale = None;
                 self.error = Some(error.to_string());
             }
         }
@@ -134,7 +154,9 @@ impl Panel {
     pub fn activate(&mut self, id: usize, input: &mut Input) {
         if id == CLOSE && self.visible {
             self.restore_zoom = false;
+            self.requested_scale = None;
             self.visible = false;
+            input.dismiss_toast();
             input.focus = Action::Control(OPEN);
             return;
         }
@@ -144,10 +166,12 @@ impl Panel {
         if (!self.visible && id == OPEN) || (self.visible && id == REFRESH) {
             self.current = None;
             self.visible = true;
+            input.dismiss_toast();
             self.start(Scale::load);
             input.focus = Action::None;
         } else if self.visible && id == ZOOM {
             if let Some(current) = self.current {
+                input.dismiss_toast();
                 self.start(move || current.toggle_zoom());
                 self.saving_zoom = true;
                 self.restore_zoom = input.focus == Action::Control(ZOOM);
@@ -156,6 +180,7 @@ impl Panel {
             if let (Some(current), Some(p)) = (self.current, choice(id)) {
                 if !current.selected(p) {
                     self.start(move || current.save(p));
+                    self.requested_scale = Some(p);
                 }
             }
         }
@@ -214,6 +239,11 @@ impl Panel {
             w,
             WINDOW_INK,
         );
+        if self.pending() || self.error.is_some() {
+            i.dismiss_toast();
+        } else if let Some(message) = self.confirmation(labels) {
+            i.show_toast(message, finn_native::window::ToastKind::Success);
+        }
         let inset = SP_3;
         let available = w - 2. * inset;
         let columns = (((available + 6.) / 70.).floor() as usize).clamp(1, 5);
@@ -293,7 +323,7 @@ impl Panel {
             );
         } else if self.pending() && self.current.is_some() {
             f.label(labels.text("Saving scale…"), x, top, LABEL, w, WINDOW_HINT);
-        } else {
+        } else if rows <= 2 || !i.toast_in(f, Area(x, top - 22., w, 44.)) {
             f.label(
                 labels.text("Changes apply immediately on supported desktops."),
                 x,
@@ -324,6 +354,9 @@ impl Panel {
         // loading and on the four-column layout at minimum width.
         if let Some(scale) = self.current {
             let y = top + 70.;
+            // Three rows of presets leave no space below Screen zoom.
+            // In that case temporarily use the hint above the buttons.
+            i.toast_below(y + 54.);
             let switch_width = 140.;
             let title_width = w - switch_width - SP_4;
             f.card(Area(x, y, w, 54.), false);
@@ -465,6 +498,63 @@ mod tests {
     }
 
     #[test]
+    fn only_a_preset_read_back_while_visible_confirms_once() {
+        for (labels, text) in [
+            (Language::English, "Display scale set to 100%"),
+            (
+                Language::German,
+                "Anzeigeskalierung auf 100\u{a0}% eingestellt",
+            ),
+            (Language::Turkish, "Ekran ölçeği %100 olarak ayarlandı"),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let mut p = Panel {
+                visible: true,
+                requested_scale: Some(100),
+                pending: Some(rx),
+                ..Panel::default()
+            };
+            assert!(p.confirmation(labels).is_none());
+            tx.send(Ok(Scale::default())).unwrap();
+            assert!(p.poll());
+            assert_eq!(p.confirmation(labels).as_deref(), Some(text));
+            assert!(p.confirmation(labels).is_none());
+            p.requested_scale = Some(125);
+            assert!(p.confirmation(labels).is_none());
+            p.requested_scale = Some(100);
+            p.visible = false;
+            assert!(p.confirmation(labels).is_none());
+            p.visible = true;
+            assert!(p.confirmation(labels).is_none());
+        }
+    }
+
+    #[test]
+    fn failed_or_cancelled_changes_never_leave_a_scale_confirmation() {
+        for cancel in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            let mut p = Panel {
+                visible: true,
+                current: Some(Scale::default()),
+                pending: Some(rx),
+                requested_scale: Some(100),
+                ..Panel::default()
+            };
+            if cancel {
+                p.activate(CLOSE, &mut Input::default());
+                tx.send(Ok(Scale::default())).unwrap();
+            } else {
+                tx.send(Err(io::Error::other("Scale changed during save.")))
+                    .unwrap();
+            }
+            assert!(p.poll());
+            assert_eq!(p.error.is_some(), !cancel);
+            assert!(p.requested_scale.is_none());
+            assert!(p.confirmation(Language::English).is_none());
+        }
+    }
+
+    #[test]
     fn zoom_save_disables_repeat_then_returns_focus_to_the_switch() {
         let (tx, rx) = mpsc::channel();
         let mut panel = Panel {
@@ -484,6 +574,7 @@ mod tests {
         assert_eq!(input.focus, Action::None);
         tx.send(Ok(Scale::default())).unwrap();
         assert!(panel.poll());
+        assert!(panel.confirmation(Language::German).is_none());
         panel.paint(&mut f, &mut input, 0., 360., false, Language::German);
         assert_eq!(input.hit(313., 440.), Action::Control(ZOOM));
         assert_eq!(input.focus, Action::Control(ZOOM));

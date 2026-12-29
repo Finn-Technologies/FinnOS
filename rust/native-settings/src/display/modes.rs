@@ -33,6 +33,7 @@ pub struct Panel {
     rate: Option<usize>,
     rows: ChoiceList<FIRST, 36, 6>,
     request: Option<(String, bool)>,
+    confirm_saved: bool,
     error: Option<String>,
 }
 
@@ -75,6 +76,10 @@ impl Panel {
     }
 
     pub fn finished(&mut self, error: Option<String>) {
+        // The service checks both the helper reply and saved bytes.
+        // A virtual output only acknowledges a request.
+        self.confirm_saved =
+            self.visible && error.is_none() && matches!(self.request, Some((_, false)));
         self.error = error;
         if self.error.is_some() {
             self.request = None;
@@ -138,11 +143,15 @@ impl Panel {
                 i.focus = Action::None;
             }
             CLOSE | navigation::BACK => {
+                i.dismiss_toast();
                 self.visible = false;
                 self.refresh();
                 i.focus = Action::Control(OPEN);
             }
-            REFRESH => self.refresh(),
+            REFRESH => {
+                i.dismiss_toast();
+                self.refresh();
+            }
             PREV if self.rows.previous() => self.rows.page(false),
             NEXT if self.rows.next(self.count()) => self.rows.page(true),
             SAVE => {
@@ -218,6 +227,15 @@ impl Panel {
         let w = width - SP_6;
         let active = !busy && !self.pending();
         let title = labels.text("Display mode");
+        if !active || self.error.is_some() {
+            i.dismiss_toast();
+        } else if std::mem::take(&mut self.confirm_saved) {
+            i.show_toast(
+                labels.text("Display mode saved.").into(),
+                finn_native::window::ToastKind::Success,
+            );
+        }
+        i.toast_below(438.);
         if !self.rows.drawn() || !active {
             // A press on Save must never follow a different set of rates.
             i.forget_buttons(|id| id == SAVE);
@@ -360,6 +378,37 @@ impl Panel {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn only_a_confirmed_physical_request_shows_the_saved_notice() {
+        let mut renderer = Renderer::new().unwrap();
+        for (visible, virtual_display, failed) in [
+            (true, false, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let mut p = Panel {
+                visible,
+                request: Some(("1280 × 720".into(), virtual_display)),
+                ..Panel::default()
+            };
+            p.finished(failed.then(|| "Request failed".to_owned()));
+            assert_eq!(p.confirm_saved, visible && !virtual_display && !failed);
+            assert_eq!(p.request.is_none(), failed);
+            if visible {
+                draw(&mut p, &mut Input::default(), &mut renderer, false);
+                assert!(!p.confirm_saved);
+                assert_eq!(p.request.is_none(), failed);
+            }
+        }
+        let mut p = Panel {
+            visible: true,
+            ..Panel::default()
+        };
+        p.finished(None);
+        assert!(!p.confirm_saved);
+    }
 
     fn sample() -> Panel {
         let mut snapshot = service::example();

@@ -36,6 +36,31 @@ impl Input {
         self.toast_floor = self.toast_floor.max(bottom);
     }
 
+    /// Let a short confirmation temporarily replace a hint. Call on each
+    /// frame and paint the usual hint when this returns false. Inline
+    /// messages fade in place so they stay clear of neighboring controls.
+    pub fn toast_in(&mut self, f: &Frame, slot: Area) -> bool {
+        let Area(x, y, w, h) = slot;
+        let active = match self.next_toast {
+            Request::Idle => self.toast_active,
+            Request::Show(..) => true,
+            Request::Dismiss => false,
+        };
+        if active
+            && [x, y, w, h].into_iter().all(f32::is_finite)
+            && x >= 0.
+            && y >= 0.
+            && x + w <= f.pixels.width() as f32 / f.scale
+            && y + h <= f.pixels.height() as f32 / f.scale
+            && w >= 80.
+            && h >= 40.
+        {
+            self.toast_slot = Some(slot);
+            return true;
+        }
+        false
+    }
+
     /// Clear obsolete feedback, for example if a later operation has failed.
     pub fn dismiss_toast(&mut self) {
         self.next_toast = Request::Dismiss;
@@ -47,6 +72,7 @@ pub(super) struct Overlay {
     note: Option<Note>,
     shown_before: bool,
     floor: f32,
+    slot: Option<Area>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -72,6 +98,7 @@ struct Note {
 impl Overlay {
     pub fn apply(&mut self, input: &mut Input, now: Instant) {
         self.floor = std::mem::take(&mut input.toast_floor);
+        self.slot = input.toast_slot.take();
         match std::mem::take(&mut input.next_toast) {
             Request::Idle => {}
             Request::Show(text, kind) => self.show(text, kind, now),
@@ -112,6 +139,15 @@ impl Overlay {
         self.note.is_some()
     }
 
+    // The client paints before the overlay advances. Restore its hint
+    // on the final fade frame even if no other input arrives.
+    pub fn active_at(&self, now: Instant, reduced: bool) -> bool {
+        self.note.as_ref().is_some_and(|note| {
+            note.phase != Phase::Leaving
+                || now.saturating_duration_since(note.since) < note.duration(reduced)
+        })
+    }
+
     pub fn animating(&self) -> bool {
         self.note
             .as_ref()
@@ -149,11 +185,21 @@ impl Overlay {
             self.note = None;
             return;
         }
-        note.area = note.draw(f, width, height, self.floor);
+        note.area = note.draw(f, width, height, self.floor, self.slot);
     }
 }
 
 impl Note {
+    fn duration(&self, reduced: bool) -> Duration {
+        if reduced {
+            Duration::from_millis(90)
+        } else if self.phase == Phase::Again {
+            MOTION_SURFACE_CLOSE
+        } else {
+            MOTION_NOTE
+        }
+    }
+
     // In the Qt control the initial reveal and dismissal ease out.
     // Reopening the same overlay uses the shorter ease-in curve.
     fn advance(&mut self, now: Instant, reduced: bool) -> bool {
@@ -161,13 +207,7 @@ impl Note {
             return true;
         }
         let again = self.phase == Phase::Again;
-        let duration = if reduced {
-            Duration::from_millis(90)
-        } else if again {
-            MOTION_SURFACE_CLOSE
-        } else {
-            MOTION_NOTE
-        };
+        let duration = self.duration(reduced);
         let elapsed = now.saturating_duration_since(self.since);
         if elapsed >= duration {
             if self.phase == Phase::Leaving {
@@ -184,16 +224,26 @@ impl Note {
         true
     }
 
-    fn draw(&self, f: &mut Frame, width: f32, height: f32, floor: f32) -> Option<Area> {
+    fn draw(
+        &self,
+        f: &mut Frame,
+        width: f32,
+        height: f32,
+        floor: f32,
+        slot: Option<Area>,
+    ) -> Option<Area> {
         if self.opacity <= 0.01 || width <= 80. {
             return None;
         }
         let text = self.message.trim();
         let w = (f.measure(text, TEXT).ceil() + 48.)
             .min(420.)
-            .min(width - 32.);
+            .min(slot.map_or(width - 32., |a| a.2));
         let limit = w - 48.;
-        let lines = wrap(f, text, limit);
+        // Elide the last line to fit the reserved hint. A long message
+        // must never spill from an inline slot onto the controls below.
+        let capacity = slot.map_or(3, |a| (((a.3 - 20.) / LINE) as usize).clamp(1, 3));
+        let lines = wrap(f, text, limit, capacity);
         let block = lines.len() as f32 * LINE;
         let h = (block + 20.).max(40.);
         let dy = if f.theme.reduced {
@@ -204,7 +254,16 @@ impl Note {
         // The panel is inset six pixels. Give the controls and window
         // edge two pixels each before giving up space to the shadow.
         let y = (height - h - 16.).max(floor - 4.).min(height - h + 4.);
-        let area = Area(((width - w) * 0.5).round(), y + dy, w, h);
+        let area = if let Some(Area(left, top, sw, sh)) = slot {
+            Area(
+                left + ((sw - w) * 0.5).floor(),
+                top + ((sh - h) * 0.5).floor(),
+                w,
+                h,
+            )
+        } else {
+            Area(((width - w) * 0.5).round(), y + dy, w, h)
+        };
         let dot = match self.kind {
             ToastKind::Info => f.theme.focus(),
             ToastKind::Success => SUCCESS,
@@ -241,9 +300,9 @@ impl Note {
     }
 }
 
-fn wrap<'a>(f: &Frame, mut text: &'a str, limit: f32) -> Vec<&'a str> {
-    let mut lines = Vec::with_capacity(3);
-    while lines.len() < 2 && f.measure(text, TEXT) > limit {
+fn wrap<'a>(f: &Frame, mut text: &'a str, limit: f32, capacity: usize) -> Vec<&'a str> {
+    let mut lines = Vec::with_capacity(capacity);
+    while lines.len() + 1 < capacity && f.measure(text, TEXT) > limit {
         let Some(split) = text
             .match_indices(' ')
             .map(|(n, _)| n)
@@ -285,6 +344,72 @@ mod tests {
         overlay.apply(&mut input, now + MOTION_NOTE);
         overlay.paint(&mut f, 360., 480., now + MOTION_NOTE);
         assert_eq!(overlay.note.unwrap().area.unwrap().1, 424.);
+    }
+
+    #[test]
+    fn inline_feedback_releases_the_hint_when_the_last_fade_finishes() {
+        let mut renderer = Renderer::new().unwrap();
+        for reduced in [true, false] {
+            let mut input = Input::default();
+            let mut overlay = Overlay::default();
+            let mut f = renderer
+                .frame(
+                    360,
+                    480,
+                    1.,
+                    Theme {
+                        reduced,
+                        ..Theme::default()
+                    },
+                )
+                .unwrap();
+            let slot = Area(12., 322., 336., 44.);
+            let now = Instant::now();
+            assert!(!input.toast_in(&f, slot));
+            input.show_toast(
+                "Anzeigeskalierung auf 125 % eingestellt".into(),
+                ToastKind::Success,
+            );
+            assert!(!input.toast_in(&f, Area(f32::NAN, 0., 200., 80.)));
+            assert!(!input.toast_in(&f, Area(0., 0., 32., 32.)));
+            assert!(!input.toast_in(&f, Area(20., 452., 200., 40.)));
+            assert!(input.toast_in(&f, slot));
+            overlay.apply(&mut input, now);
+            let duration = overlay.note.as_ref().unwrap().duration(reduced);
+            overlay.paint(&mut f, 360., 480., now + duration / 2);
+            let Area(x, y, w, h) = overlay.note.as_ref().unwrap().area.unwrap();
+            assert_eq!((y, h), (324., 40.));
+            assert!(x >= slot.0 && x + w <= slot.0 + slot.2);
+            input.toast_active = overlay.active_at(now + duration, reduced);
+            assert!(input.toast_slot.is_none() && input.toast_in(&f, slot));
+            overlay.apply(&mut input, now + duration);
+            overlay.paint(&mut f, 360., 480., now + duration);
+            assert_eq!(overlay.note.as_ref().unwrap().area.unwrap().1, y);
+            assert!(overlay.expire(now + HOLD, (0., 0.)));
+            let end = now + HOLD + duration;
+            assert!(overlay.active_at(end - Duration::from_millis(1), reduced));
+            input.toast_active = overlay.active_at(end, reduced);
+            assert!(!input.toast_in(&f, slot));
+            overlay.apply(&mut input, end);
+            overlay.paint(&mut f, 360., 480., end);
+            assert!(!overlay.visible());
+            input.show_toast(
+                "Long notes should not obscure the controls below a narrow slot".into(),
+                ToastKind::Success,
+            );
+            assert!(input.toast_in(&f, Area(22., 95., 120., 40.)));
+            overlay.apply(&mut input, end);
+            overlay.paint(&mut f, 360., 480., end + Duration::from_secs(1));
+            assert_eq!(
+                overlay.note.as_ref().unwrap().area,
+                Some(Area(22., 95., 120., 40.))
+            );
+            assert!(!overlay.expire(end + HOLD, (82., 115.)));
+            assert_eq!(overlay.deadline(), None);
+            input.show_toast("Saved".into(), ToastKind::Success);
+            input.dismiss_toast();
+            assert!(!input.toast_in(&f, slot));
+        }
     }
 
     #[test]
@@ -433,7 +558,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let lines = wrap(&f, &text, 280.);
+        let lines = wrap(&f, &text, 280., 3);
         assert_eq!(lines.len(), 3);
         assert!(lines[..2].iter().all(|s| f.measure(s, TEXT) <= 280.));
         assert_eq!(lines.join(" "), text);

@@ -305,6 +305,8 @@ pub struct Input {
     pending_copy: Option<String>,
     next_toast: toast::Request,
     toast_floor: f32,
+    toast_slot: Option<Area>,
+    toast_active: bool,
     #[cfg(target_os = "linux")]
     pending_paste: Option<(usize, usize)>,
     #[cfg(target_os = "linux")]
@@ -1457,6 +1459,7 @@ impl<C: Client> App<C> {
         }
         let width = w.get() as f32 / scale;
         let height = h.get() as f32 / scale;
+        self.input.toast_active = self.toast.active_at(now, f.theme.reduced);
         self.client.paint(&mut f, &mut self.input, width, height);
         self.toast.apply(&mut self.input, now);
         self.toast.paint(&mut f, width, height, now);

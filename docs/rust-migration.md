@@ -2708,6 +2708,12 @@ writer or hotplug event during the helper call. A failure can occur
 after a system request succeeds. Check the display and refresh before
 retrying. Only the live cards report the active output.
 
+The brief **Display mode saved.** confirmation follows a verified
+physical-mode save. The restart instruction stays visible. A virtual
+output keeps its request status without that confirmation. The review
+used a private helper in a temporary home for both kinds of connector.
+An installed display and a restart still need separate checks.
+
 Run `python3 tests/check-native-wayland.py BIN_DIR build/display-modes --display-modes`.
 Repeat with `--dark --scale 2` in a fresh directory. The test restricts
 the client to a private helper and temporary home. It checks explicit
@@ -2844,6 +2850,26 @@ conflicting edit. Done, Escape and Back return to the display list.
 Text size, resolution, the system defaults and unrelated settings stay
 intact. A standalone build on the older SDK keeps the display list and
 the full Settings link.
+
+Selecting a different scale gives a short confirmation after the
+preference reads back correctly. Refresh, screen zoom, an unchanged
+choice and a failed save do not announce a new scale. The notice sits
+below Screen zoom on wide layouts. With three rows of presets it
+temporarily replaces the hint above Refresh and Done. The SDK's
+`toast_in` reserves that space while the notice is visible, limits
+wrapping to the available height and restores the hint after dismissal.
+
+On a private Weston display, compare the editor at 800 × 500 in English
+and at 360 × 480 in Turkish and German. Select 125%, wait for the hint
+to return and choose the same value again. Change the temporary scale
+externally to 1.30, try another preset, refresh and retry. A concurrent
+edit must survive and the notice must clear. With increased contrast
+and motion enabled, hover over a confirmation for more than three
+seconds. It should stay until the pointer leaves and the timer restarts.
+The Linux review matched 72 settled frame pairs across x86_64 and
+emulated ARM64, plus 24 high-contrast pairs. Some ARM64 captures
+still showed the loading page at a fixed delay. Wait for the controls and
+the end of the reveal animation before comparing frames.
 
 The scale preview follows the FinnOS Qt Settings page. It estimates
 workspace dimensions by dividing the output pixels by the saved scale

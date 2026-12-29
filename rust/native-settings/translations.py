@@ -167,6 +167,8 @@ Resolution
 Refresh rate
 Workspace  %1 × %2
 Display mode
+Display mode saved.
+Display scale set to %1%
 Native
 No display modes available
 Restart FinnOS to use %1.
