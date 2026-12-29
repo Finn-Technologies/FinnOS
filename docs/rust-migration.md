@@ -5375,8 +5375,8 @@ presentation latency and sustained frame rate still need measurement.
   In the dark sample the lock screen always has a 45% shade. The
   desktop uses it only when dimming is selected. Missing previews
   stay labeled. Back and Escape return to the same gallery draft.
-  F5, page keys and Delete have no effect inside Preview. Save is
-  available only in the gallery. Adding photos still uses the picker.
+  F5, page keys and Delete have no effect inside Preview. Return to
+  the gallery to save a gallery edit.
 
   Run `--wallpaper-options` with the usual WebP tools and repeat
   with `--dark --scale 2`. Check a dimming-only edit, a pinned lock
@@ -5400,6 +5400,53 @@ presentation latency and sustained frame rate still need measurement.
   The compact fixtures use Sway and solid colours. The full-window
   checks use the headless review compositor. Verify the final result
   on the installed desktop and lock screen separately.
+
+- [x] In Appearance → Wallpaper → Add, select a photo, choose a
+  target and select Preview beside Refresh. Preview appears only
+  when the selected photo can be imported or applied. It shows the
+  proposed desktop and lock photos, including unsaved dimming and
+  the effect of applying one picture to both screens. Light and
+  Dark here leave the actual window theme alone. Back or Escape
+  restores the same folder, page, photo and target. Import still
+  makes a private copy. In Your Photos, Apply uses the original.
+
+  The preview uses the tile already on screen. Folder entries and
+  earlier pages count towards its position. The unedited screen
+  uses the saved assignment in the library, even when both photos
+  have the same name or list position. A pending press on the old
+  Preview button expires when the file list changes. Returning to
+  the picker leaves existing checks for changed files and stale
+  preferences in place.
+
+  Run `--bitmap-formats` with Pillow. Check the two colour bands
+  in each photo, switch the sample, try F5, Delete and Page Down,
+  then use Escape and import the lock photo. Run `--photo-sources`
+  with dwebp to preview Desktop, Lock Screen and Both before applying
+  the originals. Repeat each in a fresh directory with `--dark --scale 2`.
+  The old build timed out on the first import preview. An early
+  check used the Sway key spelling `Page_Down`. The FinnOS input
+  driver accepts `PageDown`.
+
+  The compact Sway runs covered a file list with a folder before
+  the chosen photo, the next page, duplicate names, and a selection
+  from Your Photos. Four previews per language left the original
+  files, settings and library alone. Across English, German and
+  Turkish all 93 captures matched on x86_64 and emulated ARM64.
+
+  In the desktop checks the two-band sample initially extended below
+  the shorter Options cards. Sampling the shared part of the photos
+  there restored all 153 matches against the previous x86_64 build.
+  The bitmap preview still checks both bands. Of 208 existing views
+  for bitmaps, Your Photos and folder navigation, 166 matched the
+  previous build exactly. The other 42 differed only at the new
+  Preview button. The extracted x86_64 package matched 557 desktop
+  and 93 compact captures from the individual build. Emulated
+  ARM64 matched those same 650 views. Both C++ readers and
+  serializers checked 162 settings files, including earlier
+  controls. For the compact lock selection, sample the button
+  padding so the translated text does not affect the colour check.
+  Check the applied photos on the installed desktop and lock screen
+  separately. These reviews used Linux without a macOS reference.
 
 - [x] In Appearance → Wallpaper, choose Options to review the saved
   desktop and lock pictures side by side when there is no pending

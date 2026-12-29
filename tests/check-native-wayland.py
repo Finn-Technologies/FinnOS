@@ -2781,6 +2781,28 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
 
 
+def wallpaper_sample(rgb, dim, scheme):
+    if not scheme or not dim:
+        return rgb
+    # The Qt Settings reference uses a 45% shade over the image.
+    return tuple(round(0.55 * channel + 0.45 * shade) for channel, shade in zip(rgb, (9, 11, 16)))
+
+
+def wallpaper_pair(frame, left, right, dim_desktop, scheme, *, bands=False):
+    """Check both photo crops, clear of the rounded corners and centre seam."""
+    from PIL import Image
+    # The Options cards end above the second band of the taller Preview.
+    rows = (350, 412) if bands else (350,)
+    with Image.open(io.BytesIO(frame)) as image:
+        for x, rgb, dim in ((631, left, dim_desktop), (899, right, True)):
+            for y in rows:
+                color = tuple(255 - c for c in rgb) if bands and y == 412 else rgb
+                expected = wallpaper_sample(color, dim, scheme)
+                if any(abs(a - b) > 12 for a, b in zip(image.getpixel((x, y)), expected)):
+                    return False
+    return True
+
+
 def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False, bitmaps=False,
                      folders=False, small_png=False):
     """Drive a private photo picker. No real user folders are consulted."""
@@ -2949,6 +2971,31 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.act(click(585, 360), click(765, 506))
         desktop.still(name + "-selected",
                       lambda d: tile(d, color) and enabled(d) and lock_focus(d))
+
+    def preview_import(content):
+        # Same display name, different photos and folders. Both screens
+        # are dimmed here. Changing the sample must not change the theme.
+        before = source.read_bytes()
+
+        def pair(frame, scheme):
+            return wallpaper_pair(frame, sea, moss, True, scheme, bands=bitmaps)
+
+        def check():
+            unchanged(content)
+            if source.read_bytes() != before or original.read_bytes() != keep:
+                raise RuntimeError("Preview changed an original photo")
+
+        desktop.form_action(click(863, 244))
+        desktop.still("import-preview", lambda d: pair(d, dark))
+        check()
+        desktop.form_action(click(617 if dark else 899, 511))
+        desktop.still("import-alternate", lambda d: pair(d, not dark))
+        desktop.act(*(dict(action="key", chord=key) for key in ("F5", "Delete", "PageDown")))
+        desktop.still("import-retained", lambda d: pair(d, not dark))
+        check()
+        desktop.act(dict(action="key", chord="Escape"))
+        desktop.still("import-return", lambda d: tile(d, moss) and enabled(d))
+        check()
 
     def save_conflict(name, content):
         desktop.act(click(915, 596), dict(action="pointer", x=755, y=242))
@@ -3134,6 +3181,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         prefs.write_text(updated)
         save_conflict("stale", updated)
         pick("import", moss)
+        preview_import(updated)
         desktop.act(click(915, 596))
         added = gallery / f"Göl-3.{ext}"
         verify("import-lock.txt", updated, original, added)
@@ -3252,6 +3300,14 @@ def photo_sources(client, desktop, env, root, dark, pause):
         act(click(977, 551))
         capture(name, lambda d: all_photos(d) and not enabled(d))
 
+    def preview_choice(name, left, right, saved, dim=False):
+        act(click(863, 244))
+        capture(name + "-preview", lambda d: wallpaper_pair(d, left, right, dim, dark))
+        unchanged(saved)
+        act(click(915, 596))
+        capture(name + "-return", lambda d: enabled(d) and accent(d, 928, 551))
+        unchanged(saved)
+
     def save(name, expected):
         act(click(915, 596))
         wait_until(lambda: read() == expected, "Wrong wallpaper after " + name)
@@ -3311,11 +3367,13 @@ def photo_sources(client, desktop, env, root, dark, pause):
         choose("desktop", False)
         act(click(944, 355))
         capture("coast", enabled)
+        preview_choice("coast", gold, blue, initial)
         desktop_choice = dict(initial, wallpaper=str(coast))
         save("pictures", desktop_choice)
         choose("lock")
         act(click(765, 506), click(585, 355))
         capture("library", lambda d: enabled(d) and accent(d, 689, 506))
+        preview_choice("library", gold, teal, desktop_choice)
         locked = dict(desktop_choice, lock_wallpaper=str(ocean))
         save("imported", locked)
         choose("independent")
@@ -3333,6 +3391,7 @@ def photo_sources(client, desktop, env, root, dark, pause):
         capture("page-down", lambda d: tile(d, 0, violet))
         act(click(585, 355), click(944, 506))
         capture("both", lambda d: tile(d, 0, violet) and enabled(d) and accent(d, 879, 506))
+        preview_choice("both", violet, violet, separate, dim=True)
         linked = dict(separate, wallpaper=str(moon), lock_wallpaper="", dim_wallpaper_in_dark_mode="1")
         save("wallpapers-folder", linked)
         dirs.write_text('XDG_PICTURES_DIR="$HOME/"\nXDG_DOWNLOAD_DIR="$HOME/missing"\n')
@@ -3401,15 +3460,8 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
 
     dim_desktop = False
 
-    def preview_color(rgb, dim=True, scheme=dark):
-        if not scheme or not dim:
-            return rgb
-        # The Qt Settings reference uses a 45% shade over the image.
-        return tuple(round(0.55 * channel + 0.45 * shade) for channel, shade in zip(rgb, (9, 11, 16)))
-
     def pair(frame, left, right, scheme=dark):
-        return (pixel(frame, 631, 350, preview_color(left, dim_desktop, scheme))
-                and pixel(frame, 899, 350, preview_color(right, scheme=scheme)))
+        return wallpaper_pair(frame, left, right, dim_desktop, scheme)
 
     def act(*steps):
         desktop.form_action(*steps)
@@ -3580,9 +3632,10 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         write(missing)
         open_gallery("missing-gallery")
         act(click(977, 551))
-        capture("missing", lambda d: pixel(d, 899, 350, preview_color(moon)) and loaded(d) and not enabled(d))
+        shaded_moon = wallpaper_sample(moon, True, dark)
+        capture("missing", lambda d: pixel(d, 899, 350, shaded_moon) and loaded(d) and not enabled(d))
         act(click(750, 512))
-        capture("missing-reset", lambda d: not pixel(d, 899, 350, preview_color(moon)) and enabled(d))
+        capture("missing-reset", lambda d: not pixel(d, 899, 350, shaded_moon) and enabled(d))
         act(click(915, 596))
         verify("recovered", dict(initial, wallpaper="", lock_wallpaper=""))
         desktop.act(click(1020, 186))

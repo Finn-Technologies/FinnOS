@@ -48,8 +48,10 @@ const TARGETS: [(Target, &str); 3] = [
 
 // The same slot opens a folder or selects a photo, and its close button
 // identifies a different file as soon as the visible gallery changes.
+// A pending Preview or Save press also belongs to the old selection.
 fn gallery_action(id: usize) -> bool {
     id == SAVE
+        || id == options::OPEN
         || (FIRST_IMAGE..FIRST_IMAGE + PAGE).contains(&id)
         || (trash::FIRST..CONFIRM).contains(&id)
 }
@@ -294,6 +296,24 @@ impl Gallery {
 
     fn can_save(&self) -> bool {
         self.new_picture().is_some() || self.place.is_none() && self.dim != self.prefs.dim
+    }
+
+    fn visible_preview(&self, index: usize) -> Option<&Thumbnail> {
+        let slot = self
+            .folders
+            .len()
+            .checked_add(index)?
+            .checked_sub(self.offset)?;
+        self.previews.get(slot)?.as_ref().map(|tile| &tile.image)
+    }
+
+    fn can_preview_pick(&self) -> bool {
+        self.place.is_some()
+            && self.new_picture().is_some()
+            && self
+                .selected
+                .and_then(|i| self.visible_preview(i))
+                .is_some()
     }
 
     fn change(&self) -> Option<Change> {
@@ -554,8 +574,8 @@ impl Editor {
         }
         if id == options::OPEN {
             let g = self.gallery.as_ref()?;
-            if g.place.is_none() && self.tiles_presented {
-                self.options = Some(options::Options::open(g));
+            if self.tiles_presented && (g.place.is_none() || g.can_preview_pick()) {
+                self.options = Some(options::Options::open(g, self.library.as_ref()));
             }
             return None;
         }
@@ -669,8 +689,8 @@ impl Editor {
         self.restore_focus(input);
         let x = left + SP_3;
         let w = width - SP_6;
-        if let (Some(options), Some(g)) = (&self.options, &self.gallery) {
-            options.paint(g, f, input, Area(x, 61., w, 387.), busy, labels);
+        if let Some(options) = &self.options {
+            options.paint(self, f, input, Area(x, 61., w, 387.), busy, labels);
             return;
         }
         if let (Some(review), Some(g)) = (&mut self.review, &self.gallery) {
@@ -680,6 +700,8 @@ impl Editor {
         let half = (w - SP_2) * 0.5;
         let picking = self.library.is_some();
         let can_add = !picking && !busy && self.gallery.is_some();
+        let can_preview =
+            picking && !busy && self.gallery.as_ref().is_some_and(Gallery::can_preview_pick);
         let caption = self.gallery.as_ref().filter(|_| !picking).and_then(|g| {
             heading_picture(
                 &g.items,
@@ -689,12 +711,17 @@ impl Editor {
                 g.selected,
             )
         });
-        let title = labels.text(if picking {
-            "Choose Wallpaper Photo"
-        } else {
-            "Wallpaper"
-        });
-        let available = w - if can_add { 218. } else { 112. };
+        let available = w - if can_add || can_preview { 218. } else { 112. };
+        let title = labels.text(
+            if picking
+                && (!can_preview
+                    || f.measure(labels.text("Choose Wallpaper Photo"), LABEL) <= available)
+            {
+                "Choose Wallpaper Photo"
+            } else {
+                "Wallpaper"
+            },
+        );
         let size = if f.measure(title, SECTION) <= available {
             SECTION
         } else {
@@ -729,12 +756,12 @@ impl Editor {
                 false,
             );
             if !self.pending() {
-                if can_add {
+                if can_add || can_preview {
                     input.button(
                         f,
                         Area(x + w - 210., 61., 98., 32.),
-                        ADD,
-                        labels.text("Add"),
+                        if picking { options::OPEN } else { ADD },
+                        labels.text(if picking { "Preview" } else { "Add" }),
                         false,
                     );
                 }
@@ -1147,6 +1174,7 @@ mod tests {
             trash::FIRST,
             CONFIRM - 1,
             SAVE,
+            options::OPEN,
         ] {
             let old = Action::Control(id);
             input.pressed = old;

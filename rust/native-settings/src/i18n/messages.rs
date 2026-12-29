@@ -269,6 +269,8 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("German", "Deutsch", "Almanca"),
     ("Get the IPv4 address automatically.", "IPv4-Adresse automatisch beziehen.", "IPv4 adresini otomatik olarak alın."),
     ("Give the screen a warmer tint.", "Gib dem Bildschirm einen wärmeren Farbton.", "Ekrana daha sıcak bir ton verin."),
+    ("Go back to apply this photo.", "Zum Anwenden des Fotos zurückgehen.", "Fotoğrafı uygulamak için geri dönün."),
+    ("Go back to import this photo.", "Zum Importieren des Fotos zurückgehen.", "Fotoğrafı içe aktarmak için geri dönün."),
     ("Graphite", "Graphit", "Grafit"),
     ("Greek", "Griechisch", "Yunanca"),
     ("Green", "Grün", "Yeşil"),

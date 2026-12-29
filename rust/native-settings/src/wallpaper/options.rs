@@ -1,7 +1,7 @@
 //! Review the wallpaper pair separately from choosing or importing a photo.
 use super::{
-    i18n, mpsc, name, preview, Area, Change, Choice, Frame, Gallery, Input, Language, Receiver,
-    Target, Thumbnail, TryRecvError, CANCEL, PAGE, REFRESH, SAVE,
+    i18n, mpsc, name, preview, Area, Change, Choice, Editor, Frame, Gallery, Input, Language,
+    Receiver, Target, Thumbnail, TryRecvError, CANCEL, PAGE, REFRESH, SAVE,
 };
 use finn_native::tokens::*;
 
@@ -28,14 +28,31 @@ enum View {
     Preview(Option<bool>),
 }
 
+// The picker has its own file list and can start with folders. Never
+// resolve its selection against the library, even for identical names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Photo {
+    Library(usize),
+    Picked(usize),
+}
+
+impl Photo {
+    fn library(self) -> Option<usize> {
+        match self {
+            Self::Library(at) => Some(at),
+            Self::Picked(_) => None,
+        }
+    }
+}
+
 // Pinning the same file twice is distinct from a linked lock screen.
 // A dimming-only edit leaves both assignments and their link intact.
 fn projected(
-    desktop: Option<usize>,
-    lock: Option<usize>,
+    desktop: Option<Photo>,
+    lock: Option<Photo>,
     follows: bool,
-    choice: Option<(Target, usize)>,
-) -> (Option<usize>, Option<usize>, bool) {
+    choice: Option<(Target, Photo)>,
+) -> (Option<Photo>, Option<Photo>, bool) {
     match choice {
         Some((Target::Both, at)) => (Some(at), Some(at), true),
         Some((Target::Lock, at)) => (desktop, Some(at), false),
@@ -47,8 +64,8 @@ fn projected(
 
 pub(super) struct Options {
     view: View,
-    desktop: Option<usize>,
-    lock: Option<usize>,
+    desktop: Option<Photo>,
+    lock: Option<Photo>,
     default: Option<usize>,
     follows: bool,
     reset: bool,
@@ -57,17 +74,28 @@ pub(super) struct Options {
 }
 
 impl Options {
-    pub(super) fn open(g: &Gallery) -> Self {
+    pub(super) fn open(g: &Gallery, library: Option<&Gallery>) -> Self {
+        let saved = library.unwrap_or(g);
         let current = |target| {
-            g.items
+            saved
+                .items
                 .iter()
                 .position(|p| p.path() == g.prefs.path(target))
+                .map(Photo::Library)
         };
+        let chosen = g.new_picture().and(g.selected).map(|at| {
+            let source = if library.is_some() {
+                Photo::Picked(at)
+            } else {
+                Photo::Library(at)
+            };
+            (g.target, source)
+        });
         let (desktop, lock, follows) = projected(
             current(Target::Desktop),
             current(Target::Lock),
             g.prefs.follows_desktop(),
-            g.new_picture().and(g.selected).map(|at| (g.target, at)),
+            chosen,
         );
         let (view, default) = if g.can_save() {
             (View::Preview(None), None)
@@ -77,10 +105,15 @@ impl Options {
         // Use the exact previews already reviewed. Only decode off-page
         // images needed for these two cards, at most once per image.
         let mut missing = Vec::new();
-        for i in [desktop, lock, default].into_iter().flatten() {
-            if !(g.offset..g.offset + PAGE).contains(&i) && !missing.iter().any(|(at, _)| *at == i)
+        for i in [desktop, lock, default.map(Photo::Library)]
+            .into_iter()
+            .flatten()
+            .filter_map(Photo::library)
+        {
+            if !(saved.offset..saved.offset + PAGE).contains(&i)
+                && !missing.iter().any(|(at, _)| *at == i)
             {
-                missing.push((i, g.items[i].clone()));
+                missing.push((i, saved.items[i].clone()));
             }
         }
         let loading = (!missing.is_empty()).then(|| {
@@ -136,10 +169,7 @@ impl Options {
     }
 
     fn preview<'a>(&'a self, g: &'a Gallery, at: usize) -> Option<&'a Thumbnail> {
-        at.checked_sub(g.offset)
-            .and_then(|slot| g.previews.get(slot))
-            .and_then(Option::as_ref)
-            .map(|tile| &tile.image)
+        g.visible_preview(at)
             .or_else(|| self.extra.iter().find(|(i, _)| *i == at).map(|(_, t)| t))
     }
 
@@ -147,7 +177,11 @@ impl Options {
         !self.pending()
             && !self.reset
             && (!g.prefs.follows_desktop()
-                || self.desktop.and_then(|at| self.preview(g, at)).is_some())
+                || self
+                    .desktop
+                    .and_then(Photo::library)
+                    .and_then(|at| self.preview(g, at))
+                    .is_some())
     }
 
     fn changed(&self, g: &Gallery) -> bool {
@@ -173,7 +207,7 @@ impl Options {
                 } else {
                     // Pin the reviewed desktop path. Later desktop changes
                     // leave that explicit lock path in place.
-                    let at = self.desktop?;
+                    let at = self.desktop?.library()?;
                     self.preview(g, at)?;
                     Choice::Library(Some(g.items.get(at)?.clone()))
                 };
@@ -195,13 +229,15 @@ impl Options {
 
     pub(super) fn paint(
         &self,
-        g: &Gallery,
+        editor: &Editor,
         f: &mut Frame,
         input: &mut Input,
         bounds: Area,
         busy: bool,
         labels: Language,
     ) {
+        let Some(g) = &editor.gallery else { return };
+        let saved = editor.library.as_ref().unwrap_or(g);
         let Area(x, _, w, _) = bounds;
         let half = (w - SP_2) * 0.5;
         let right = x + half + SP_2;
@@ -254,7 +290,18 @@ impl Options {
                 true,
             ),
         ] {
-            let at = if self.reset { self.default } else { at };
+            let at = if self.reset {
+                self.default.map(Photo::Library)
+            } else {
+                at
+            };
+            // The selected image always comes from the presented picker
+            // tile. Only the other screen can need a library read.
+            let (picture, image) = match at {
+                Some(Photo::Library(i)) => (saved.items.get(i), self.preview(saved, i)),
+                Some(Photo::Picked(i)) => (g.items.get(i), g.visible_preview(i)),
+                None => (None, None),
+            };
             f.card(Area(left, 105., half, height + 64.), false);
             f.label(
                 labels.text(caption),
@@ -265,7 +312,7 @@ impl Options {
                 WINDOW_INK,
             );
             let area = Area(left + (half - width) * 0.5, 138., width, height);
-            if let Some(image) = at.and_then(|i| self.preview(g, i)) {
+            if let Some(image) = image {
                 paint_preview(f, image, area, dark && dim);
             } else {
                 f.rect(area, R_SM, TILE, Some(WINDOW_DIVIDER));
@@ -286,8 +333,8 @@ impl Options {
             let caption =
                 if self.reset || ((!draft || at.is_none()) && g.prefs.uses_default(target)) {
                     labels.text("FinnOS Default").to_owned()
-                } else if let Some(i) = at {
-                    name(&g.items[i], labels, f, inner)
+                } else if let Some(picture) = picture {
+                    name(picture, labels, f, inner)
                 } else {
                     String::new()
                 };
@@ -314,7 +361,13 @@ impl Options {
             }
             i18n::wrapped(
                 f,
-                labels.text("Return to the gallery to save."),
+                labels.text(if g.place.is_none() {
+                    "Return to the gallery to save."
+                } else if g.reusing() {
+                    "Go back to apply this photo."
+                } else {
+                    "Go back to import this photo."
+                }),
                 x,
                 386.,
                 LABEL,
@@ -405,13 +458,14 @@ mod tests {
 
     #[test]
     fn draft_applies_only_the_selected_assignments() {
-        let home = Some(0);
-        let lock = Some(1);
-        let chosen = Some(2);
+        let home = Some(Photo::Library(0));
+        let lock = Some(Photo::Library(1));
+        let chosen = Some(Photo::Library(2));
         assert_eq!(projected(home, lock, false, None), (home, lock, false));
         assert_eq!(projected(None, None, true, None), (None, None, true));
         for (follows, previous) in [(false, lock), (false, home), (true, home)] {
-            let select = |target| projected(home, previous, follows, Some((target, 2)));
+            let select =
+                |target| projected(home, previous, follows, Some((target, Photo::Library(2))));
             assert_eq!(
                 select(Target::Desktop),
                 (chosen, if follows { chosen } else { previous }, follows)
@@ -420,9 +474,27 @@ mod tests {
             assert_eq!(select(Target::Both), (chosen, chosen, true));
         }
         assert_eq!(
-            projected(None, lock, false, Some((Target::Lock, 2))),
+            projected(None, lock, false, Some((Target::Lock, Photo::Library(2)))),
             (None, chosen, false)
         );
+    }
+
+    #[test]
+    fn a_picker_index_never_selects_the_library_photo_in_the_same_slot() {
+        let saved = Some(Photo::Library(0));
+        let picked = Photo::Picked(0);
+        assert_eq!(picked.library(), None);
+        for (target, follows, expected) in [
+            (Target::Lock, true, (saved, Some(picked), false)),
+            (Target::Desktop, false, (Some(picked), saved, false)),
+            (Target::Desktop, true, (Some(picked), Some(picked), true)),
+            (Target::Both, false, (Some(picked), Some(picked), true)),
+        ] {
+            assert_eq!(
+                projected(saved, saved, follows, Some((target, picked))),
+                expected
+            );
+        }
     }
 
     #[test]

@@ -483,7 +483,9 @@ Light and Dark change the preview only. Check Escape returns to the draft.
 The test uses a temporary home. Repeat in a fresh folder with `--dark --scale 2`.
 Run `python3 check-native-wayland.py bin photos --wallpaper-import` to
 check Add, folder switching, cancel, source changes, conflicts and private
-copies with localized XDG folders in a temporary home. This uses dwebp
+copies with localized XDG folders in a temporary home. Preview two photos
+with the same name before import and return to the pending choice. The
+originals, library and preferences should stay unchanged. This uses dwebp
 and Pillow with WebP support. Repeat in a fresh directory with
 `--dark --scale 2`. This check reads the saved preferences and files.
 Use `python3 check-native-wayland.py bin folders --photo-folders` with
@@ -491,8 +493,8 @@ the same tools for subfolders, Home folder, My Wallpapers, Up, Backspace,
 returning to the same page, rejecting a redirected parent and reusing
 an imported photo without making another copy.
 Run `python3 check-native-wayland.py bin sources --photo-sources` with
-the same tools to apply the original from Your Photos. This checks
-the saved paths for Desktop, Lock Screen and Both, the library contents,
+the same tools to apply the original from Your Photos. This checks the
+previews and saved paths for Desktop, Lock Screen and Both, the library contents,
 changed folders, stale settings, cancellation and disabled XDG places.
 Run `python3 check-native-wayland.py bin trash --photo-trash` with
 `gio`, dwebp and Pillow WebP support. The test sends one disposable
