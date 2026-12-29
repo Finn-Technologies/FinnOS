@@ -2396,12 +2396,25 @@ def language_editor(client, desktop, env, root, dark, changed):
         return (ink(data, (906, 482, 976, 506)) and ink(data, (710, 528, 820, 550))
                 and ink(data, (513, 238, 672, 256)))
 
+    def picker(name):
+        return desktop.still(name, lambda frame: not overview(frame) and
+                             ink(frame, (575, 528, 682, 550)) and
+                             ink(frame, (510, 302, 707, 325)))
+
+    def reopen(name):
+        # No intervening click or Tab. Space must reach the row that
+        # opened the editor. Leaving again must keep both files intact.
+        before = locale.read_bytes(), prefs.read_bytes()
+        desktop.act(key("Space"))
+        picker(name + "-reopened")
+        desktop.act(key("Escape"))
+        desktop.still(name + "-returned", overview)
+        if (locale.read_bytes(), prefs.read_bytes()) != before:
+            raise RuntimeError(f"{name} keyboard navigation changed preferences")
+
     def choose(name, y, word):
         desktop.form_action(click(668, y))
-        options = desktop.still(name + "-options",
-                                lambda frame: not overview(frame) and
-                                ink(frame, (575, 528, 682, 550)) and
-                                ink(frame, (510, 302, 707, 325)))
+        options = picker(name + "-options")
         desktop.act(dict(action="type", text=word), key("Enter"))
         return desktop.still(name + "-draft", changed(options, (799, 530, 1000, 549), 35))
 
@@ -2487,12 +2500,16 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.still("language-cancelled", lambda frame:
                       overview(frame) and ink(frame, (514, 259, 551, 278)) and
                       not ink(frame, (570, 259, 689, 278)))
+        reopen("language-cancel")
+        # Compare the restored value with the original unfocused row.
+        desktop.act(key("Tab"))
         locale.write_text(original)
         desktop.expect(title="Settings", app="finn-settings-native", focused=True)
         desktop.still("language-restored", lambda frame: overview(frame) and not preferred(frame))
         choose("language", 257, "deutsch")  # Native name in an English session
         expected_locale = other + "LANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n"
         submit("language", locale, expected_locale)
+        reopen("language-save")
         if prefs.read_text() != base:
             raise RuntimeError("Language save changed keyboard preferences")
         # Only the translated label "Französisch" can satisfy this query.
@@ -2506,6 +2523,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         choose("layout-retry", 317, "turk")  # English lookup still works
         standard = keep + "kb_layout=tr\nkb_variant=\n"
         submit("layout", prefs, standard)
+        reopen("layout-save")
         draft = choose("variant", 377, "turk")
         external = standard.replace("kb_layout=tr", "kb_layout=de")
         prefs.write_text(external)
@@ -2525,6 +2543,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         choose("variant-retry", 377, "turk")
         saved = standard.replace("kb_variant=", "kb_variant=f")
         submit("variant", prefs, saved)
+        reopen("variant-save")
         desktop.form_action(click(890, 186))
         before = desktop.still("keyboard-back", lambda data: general(data, long=False))
         prefs.write_text(base)
@@ -2546,6 +2565,7 @@ def language_editor(client, desktop, env, root, dark, changed):
             raise RuntimeError("Settings failed during the language review")
         wait_until(lambda: not desktop.windows(), "Language window leaked")
     print("Verified live language, keyboard test, layout, variant, cancel and stale edit rejection")
+    print("Verified keyboard reopening after cancel and all three successful saves")
 
 
 def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):

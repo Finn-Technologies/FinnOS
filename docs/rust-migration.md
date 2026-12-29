@@ -3202,6 +3202,38 @@ descriptor counts when the test stopped sampling.
 
 ### Language & Keyboard
 
+Escape and Cancel return focus to the row that opened the picker.
+Space opens the focused row again. A successful save restores focus
+to an available row if focus has not moved. The confirmation uses
+the language read back from disk or the translated layout and variant.
+It describes a saved preference. The active input source can differ.
+Refresh, cancellation, a hidden reply and a failed save give no success
+message. If another writer changes the variant, the editor keeps that
+value on disk and asks for a refresh.
+
+The reference for the messages was the Linux Qt Settings controller.
+The first native draft covered part of the reminder at 360×480.
+The corrected card clears the text even when it wraps to two lines.
+
+In a private Weston session, 56 captures matched between packaged
+x86_64 and emulated AArch64. The runs covered English at 800×540,
+Turkish in dark mode at 360×480 and German at the same size at 2×.
+Two early 2× captures still showed an earlier state. The repeat
+waited for the picker itself before recording either image.
+
+Run `--language-editor` with the integrated clients and a private
+home. The old test compared a highlighted language row with the
+original plain row and timed out at both scales. It now uses Space
+after cancellation and each successful save, checks both files after
+Escape and moves focus away before the original comparison. All 90
+window records and the final locale and layout files matched across
+targets in the light 1× and dark 2× software compositor checks.
+Of the 90 timed screenshot pairs, 88 matched exactly. Only the
+temporary language confirmation differed at each scale. The Weston
+checks above waited for both the confirmation and its dismissal.
+These checks use real locale and XKB tools. They do not verify a
+physical keyboard, an installed session or a macOS interface.
+
 In integrated Settings, General shows the saved keyboard layout beside
 Language & Keyboard. Click anywhere on the row to open the editor.
 General and the idle editor check for a new saved layout or variant

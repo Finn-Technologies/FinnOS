@@ -89,6 +89,7 @@ pub struct Page {
     labels: Language,
     current: Option<Snapshot>,
     picker: Option<Picker>,
+    saved: Option<Field>,
     pane: Option<(f32, f32)>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
     variants: Option<Receiver<(Keyboard, Vec<Choice>)>>,
@@ -103,6 +104,7 @@ impl Default for Page {
             labels: Language::default(),
             current: None,
             picker: None,
+            saved: None,
             pane: None,
             pending: None,
             variants: None,
@@ -235,6 +237,7 @@ impl Page {
     }
 
     pub fn leave(&mut self) {
+        self.saved = None;
         self.variants = None;
         self.sample.clear();
         self.picker = None;
@@ -260,6 +263,40 @@ impl Page {
         });
     }
 
+    fn field_target(data: &Snapshot, field: Field) -> Action {
+        FIELDS
+            .iter()
+            .position(|f| *f == field)
+            .filter(|_| data.options(field).is_ok())
+            .map_or(Action::None, |n| Action::Control(OPEN + n))
+    }
+
+    fn confirmation(&self, field: Field, data: &Snapshot) -> Option<String> {
+        match field {
+            Field::Language => {
+                // The save reply can arrive before the desktop locale watcher.
+                let locale = data.locale.as_ref().ok()?;
+                locale.preference()?;
+                let labels = Language::desktop(locale);
+                Some(
+                    labels
+                        .text("Language set to %1")
+                        .replace("%1", &data.label(field, labels)),
+                )
+            }
+            Field::Layout | Field::Variant => {
+                let layout = data.code(Field::Layout).ok()??;
+                let variant = data.code(Field::Variant).ok()??;
+                let name = keyboard_summary(Some(layout), variant, self.labels);
+                Some(
+                    self.labels
+                        .text("Keyboard layout saved as %1")
+                        .replace("%1", &name),
+                )
+            }
+        }
+    }
+
     pub fn poll(&mut self, visible: bool) -> bool {
         let mut changed = self.keyboard.poll(visible);
         changed |= self.poll_variants(visible);
@@ -271,9 +308,11 @@ impl Page {
             Err(_) => self.error = Some("Could not finish reading preferences".into()),
             Ok(Err(e)) => self.error = Some(e),
             Ok(Ok(data)) => {
+                let saved = self.picker.as_ref().filter(|_| visible).map(|p| p.field);
                 self.current = Some(data);
                 self.finish_picker(true);
                 self.leave();
+                self.saved = saved;
             }
         }
         self.pending = None;
@@ -323,8 +362,8 @@ impl Page {
             self.error = None;
             match id {
                 CANCEL => {
+                    input.focus = Self::field_target(data, picker.field);
                     self.finish_picker(false);
-                    input.focus = Action::None;
                 }
                 CLEAR_FILTER => {
                     picker.query.clear();
@@ -467,6 +506,12 @@ impl Page {
             }
             return true;
         }
+        if *key == Key::Named(NamedKey::Space) {
+            if let Some(id) = input.choice_key(NamedKey::Space, OPEN..OPEN + FIELDS.len()) {
+                self.activate(id, input);
+                return true;
+            }
+        }
         if input.focus == Action::Control(TEST) && edits_text(key) {
             self.sample.edit(key, input);
             return true;
@@ -475,6 +520,17 @@ impl Page {
     }
 
     pub fn paint(&mut self, f: &mut Frame, input: &mut Input, left: f32, width: f32, busy: bool) {
+        if self.pending() || self.editing() || self.keyboard.visible || self.error.is_some() {
+            self.saved = None;
+            input.dismiss_toast();
+        } else if let Some((field, data)) = self.saved.take().zip(self.current.as_ref()) {
+            if !busy && input.focus == Action::None {
+                input.focus = Self::field_target(data, field);
+            }
+            if let Some(message) = self.confirmation(field, data) {
+                input.show_toast(message, finn_native::window::ToastKind::Success);
+            }
+        }
         if self.keyboard.visible {
             self.keyboard
                 .paint(f, input, left, width, busy, self.labels);
@@ -591,10 +647,12 @@ impl Page {
         } else {
             ""
         };
+        let status_y = 416.;
+        input.toast_below(status_y + LABEL);
         f.label(
             self.labels.text(message),
             x,
-            416.,
+            status_y,
             LABEL,
             w,
             if self.error.is_some() {
@@ -1381,6 +1439,88 @@ mod tests {
             assert!(!page.editing());
             assert_eq!(page.current.unwrap().locale.is_err(), language_save);
         }
+    }
+
+    #[test]
+    fn cancel_and_success_return_to_the_originating_preference_only_once() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        for id in [OPEN, OPEN + 1] {
+            let mut input = Input::default();
+            page.activate(id, &mut input);
+            assert!(page.key(&Key::Named(NamedKey::Escape), &mut input));
+            assert_eq!(input.focus, Action::Control(id));
+            assert!(page.saved.is_none());
+            page.activate(id, &mut input);
+            let (tx, rx) = mpsc::channel();
+            page.pending = Some(rx);
+            tx.send(Ok(catalog::fixture(true))).unwrap();
+            assert!(page.poll(true));
+            assert_eq!(page.saved, Some(FIELDS[id - OPEN]));
+            assert_eq!(paint(&mut page, 360, false).focus, Action::Control(id));
+            assert!(page.saved.is_none());
+            assert_eq!(paint(&mut page, 360, false).focus, Action::None);
+        }
+    }
+
+    #[test]
+    fn a_read_failure_or_hidden_reply_cannot_confirm_a_change() {
+        for (open, visible, success) in [
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            let mut page = Page {
+                current: Some(catalog::fixture(true)),
+                ..Page::default()
+            };
+            if open {
+                page.activate(OPEN, &mut Input::default());
+            }
+            let (tx, rx) = mpsc::channel();
+            page.pending = Some(rx);
+            assert!(!page.poll(visible));
+            tx.send(if success {
+                Ok(catalog::fixture(true))
+            } else {
+                Err("Save failed".to_string())
+            })
+            .unwrap();
+            assert!(page.poll(visible));
+            assert!(page.saved.is_none());
+            assert_eq!(page.error.is_some(), !success);
+        }
+        let empty = catalog::fixture(true);
+        for field in FIELDS {
+            assert_eq!(Page::default().confirmation(field, &empty), None);
+        }
+    }
+
+    #[test]
+    fn space_opens_only_a_current_preference_row_without_modifiers() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let key = Key::Named(NamedKey::Space);
+        let mut input = paint(&mut page, 360, true);
+        input.focus = Action::Control(OPEN);
+        assert!(!page.key(&key, &mut input));
+        let mut input = paint(&mut page, 360, false);
+        input.focus = Action::Control(OPEN);
+        input.shift = true;
+        assert!(!page.key(&key, &mut input));
+        input.shift = false;
+        input.shortcut = true;
+        assert!(!page.key(&key, &mut input));
+        input.shortcut = false;
+        input.pressed = Action::Control(OPEN + 1);
+        assert!(page.key(&key, &mut input));
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(input.focus, Action::Control(FILTER));
+        assert_eq!(page.picker.as_ref().unwrap().field, Field::Language);
     }
 
     #[test]

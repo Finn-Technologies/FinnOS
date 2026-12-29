@@ -174,6 +174,7 @@ Previous page
 Next page
 Sound
 Language & Keyboard
+Language set to %1
 Mouse & Touchpad
 Users
 Accounts
@@ -664,6 +665,7 @@ NATIVE = {
     "Selected": ("Ausgewählt", "Seçili"),
     "No matches": ("Keine Treffer", "Eşleşme yok"),
     "No preference set": ("Keine Auswahl", "Tercih belirtilmedi"),
+    "Keyboard layout saved as %1": ("Tastaturbelegung %1 gespeichert", "Klavye düzeni %1 olarak kaydedildi"),
     "Choose a layout first": ("Zuerst Layout wählen", "Önce bir düzen seçin"),
     "Open full language settings": ("Alle Spracheinstellungen öffnen", "Tüm dil ayarlarını aç"),
     "Open full pointer settings": ("Alle Zeigereinstellungen öffnen", "Tüm işaretçi ayarlarını aç"),
