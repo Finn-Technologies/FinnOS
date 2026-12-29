@@ -1,5 +1,5 @@
 //! Retain the unadorned window surface, never client text or application content.
-use super::{tokens::*, Area, Frame};
+use super::{tokens::*, Area, Frame, Pixmap};
 use std::borrow::Cow;
 
 const LIMIT: usize = 1024 * 1024;
@@ -53,6 +53,14 @@ impl Geometry {
         let height = 2 * (self.radius * self.scale).ceil() as u32 + 5;
         (self.height > height).then_some(Self { height, ..self })
     }
+
+    fn square(self) -> Option<Self> {
+        let strip = self.strip()?;
+        (self.detail.is_none() && strip.width >= strip.height).then_some(Self {
+            width: strip.height,
+            ..strip
+        })
+    }
 }
 
 // The middle normally consists of a single scanline repeated many
@@ -62,6 +70,54 @@ pub(super) struct Glass {
     geometry: Geometry,
     rows: Vec<u8>,
     band: usize,
+    split: Option<Split>,
+}
+
+// For a two-pane background the divider and the corner arcs need
+// original pixels. Only the solid columns on each side can repeat.
+#[derive(Clone, Copy)]
+struct Split {
+    divider: usize,
+    side: usize,
+}
+
+impl Split {
+    fn shrink(strip: &mut Geometry) -> Option<Self> {
+        let divider = (strip.detail? * strip.scale) as u32;
+        // The standard radius and the padding are even in physical
+        // pixels. This keeps the divider on an integral logical unit.
+        let side = (strip.radius * strip.scale) as u32 + 6;
+        let width = 2 * side + 1;
+        if strip.width <= width || divider < side || divider >= strip.width - side {
+            return None;
+        }
+        strip.width = width;
+        strip.detail = Some(side as f32 / strip.scale);
+        Some(Self {
+            divider: divider as usize,
+            side: side as usize,
+        })
+    }
+
+    fn solid_sides(self, data: &[u8]) -> bool {
+        let mid = self.side;
+        let (pixels, _) = data.as_chunks::<4>();
+        pixels.chunks_exact(2 * mid + 1).all(|row| {
+            row[mid - 5..mid].iter().all(|&p| p == row[mid - 1])
+                && row[mid + 1..mid + 6].iter().all(|&p| p == row[mid + 1])
+        })
+    }
+
+    fn restore_row(self, src: &[u8], dst: &mut [u8]) {
+        let (src, _) = src.as_chunks::<4>();
+        let (dst, _) = dst.as_chunks_mut::<4>();
+        let end = dst.len() - self.side;
+        dst[..self.side].copy_from_slice(&src[..self.side]);
+        dst[self.side..self.divider].fill(src[self.side - 1]);
+        dst[self.divider] = src[self.side];
+        dst[self.divider + 1..end].fill(src[self.side + 1]);
+        dst[end..].copy_from_slice(&src[self.side + 1..]);
+    }
 }
 
 impl Glass {
@@ -102,27 +158,100 @@ impl Glass {
             geometry,
             rows,
             band,
+            split: None,
         })
     }
 
     fn restore(&self, pixels: &mut [u8]) {
         let stride = self.geometry.width as usize * 4;
-        let (start, rest) = self.rows.split_at(self.band);
-        let (row, end) = rest.split_at(stride);
-        let (top, rest) = pixels.split_at_mut(self.band);
-        let (center, bottom) = rest.split_at_mut(rest.len() - self.band);
-        top.copy_from_slice(start);
+        let stored = self.rows.len() - 2 * self.band;
+        let height = self.band / stored;
+        let (top, rest) = pixels.split_at_mut((height + 1) * stride);
+        let (center, bottom) = rest.split_at_mut(rest.len() - height * stride);
+        if let Some(split) = self.split {
+            let ends = top
+                .chunks_exact_mut(stride)
+                .chain(bottom.chunks_exact_mut(stride));
+            for (from, to) in self.rows.chunks_exact(stored).zip(ends) {
+                split.restore_row(from, to);
+            }
+        } else {
+            let (start, end) = self.rows.split_at(self.band + stride);
+            top.copy_from_slice(start);
+            bottom.copy_from_slice(end);
+        }
+        let row = &top[height * stride..];
         for line in center.chunks_exact_mut(stride) {
             line.copy_from_slice(row);
         }
-        bottom.copy_from_slice(end);
     }
 }
 
 enum Layer {
-    Canvas,
     Background,
     Overlay,
+}
+
+// A plain rounded rectangle has changing pixels only at the corners.
+// Sample all four as one small square with solid rows and columns
+// separating them. This temporary image does not grow with window width.
+struct Corners(Pixmap);
+
+impl Corners {
+    fn rows(&self, stride: usize, height: usize) -> impl Iterator<Item = (usize, usize)> {
+        let side = self.0.width() as usize;
+        let cap = side / 2 - 1;
+        (0..cap).chain(side - cap..side).map(move |y| {
+            let out_y = if y < cap { y } else { height - (side - y) };
+            (y * side, out_y * stride)
+        })
+    }
+
+    fn matches(&self, pixels: &Pixmap) -> bool {
+        let w = pixels.width() as usize;
+        let h = pixels.height() as usize;
+        let side = self.0.width() as usize;
+        if w < side || h < side {
+            return false;
+        }
+        let cap = side / 2 - 1;
+        let data = pixels.data();
+        let tile = self.0.data();
+        let at = (side * side / 2) * 4;
+        let center = &tile[at..at + 4];
+        // Checking adjacent pixels also covers direct byte edits anywhere
+        // in a wide window. Never infer an unchanged canvas from a few samples.
+        let solid = |line: &[u8]| line.starts_with(center) && line[4..] == line[..line.len() - 4];
+        if !solid(&data[cap * w * 4..(h - cap) * w * 4]) {
+            return false;
+        }
+        self.rows(w, h).all(|(a, b)| {
+            tile[4 * a..4 * (a + cap)] == data[4 * b..4 * (b + cap)]
+                && tile[4 * (a + side - cap)..4 * (a + side)]
+                    == data[4 * (b + w - cap)..4 * (b + w)]
+                && solid(&data[4 * (b + cap)..4 * (b + w - cap)])
+        })
+    }
+
+    fn restore(&self, pixels: &mut Pixmap) {
+        let w = pixels.width() as usize;
+        let h = pixels.height() as usize;
+        let side = self.0.width() as usize;
+        let cap = side / 2 - 1;
+        let src = self.0.pixels();
+        let dst = pixels.pixels_mut();
+        // The center colour repeats across the entire canvas. Copy a
+        // complete scanline before restoring the corners on the end rows.
+        let (row, rest) = dst.split_at_mut(w);
+        row.fill(src[src.len() / 2]);
+        for line in rest.chunks_exact_mut(w) {
+            line.copy_from_slice(row);
+        }
+        for (a, b) in self.rows(w, h) {
+            dst[b..b + cap].copy_from_slice(&src[a..a + cap]);
+            dst[b + w - cap..b + w].copy_from_slice(&src[a + side - cap..a + side]);
+        }
+    }
 }
 
 // A short canvas represents the full one only if the ends and every
@@ -162,6 +291,9 @@ impl Frame<'_> {
         if !geometry.covers(width, height) {
             return false;
         }
+        if let Some(square) = geometry.square() {
+            return self.paint_corners(square, true).is_some();
+        }
         let Some(glass) = self.draw_strip(geometry, Layer::Overlay) else {
             return false;
         };
@@ -169,8 +301,36 @@ impl Frame<'_> {
         true
     }
 
+    fn paint_corners(&mut self, geometry: Geometry, overlay: bool) -> Option<()> {
+        let side = geometry.width;
+        let mut frame = self
+            .renderer
+            .frame(side, side, geometry.scale, self.theme)?;
+        frame.window_radius = geometry.radius;
+        frame.paint_canvas(geometry.canvas);
+        if overlay {
+            let plain = Corners(frame.pixels);
+            if !plain.matches(&plain.0) || !plain.matches(&self.pixels) {
+                return None;
+            }
+            frame.pixels = plain.0;
+            let extent = side as f32 / geometry.scale;
+            frame.paint_glass(extent, extent, None);
+        }
+        let tile = Corners(frame.pixels);
+        if !tile.matches(&tile.0) {
+            return None;
+        }
+        tile.restore(&mut self.pixels);
+        Some(())
+    }
+
     fn draw_strip(&mut self, geometry: Geometry, layer: Layer) -> Option<Glass> {
-        let strip = geometry.strip()?;
+        let mut strip = geometry.strip()?;
+        let split = match layer {
+            Layer::Background => Split::shrink(&mut strip),
+            Layer::Overlay => None,
+        };
         let mut frame = self
             .renderer
             .frame(strip.width, strip.height, strip.scale, self.theme)?;
@@ -185,27 +345,32 @@ impl Frame<'_> {
         {
             return None;
         }
-        if !matches!(layer, Layer::Canvas) {
-            frame.paint_glass(
-                strip.width as f32 / strip.scale,
-                strip.height as f32 / strip.scale,
-                strip.detail,
-            );
-        }
+        frame.paint_glass(
+            strip.width as f32 / strip.scale,
+            strip.height as f32 / strip.scale,
+            strip.detail,
+        );
         // Drop the short canvas after use. Only a caller that explicitly
         // starts a fresh window background will keep the finished glass.
         let mut glass = Glass::capture(strip, frame.pixels.take())?;
+        if split.is_some_and(|s| !s.solid_sides(&glass.rows)) {
+            return None;
+        }
+        glass.split = split;
         glass.geometry = geometry;
         Some(glass)
     }
 
     pub(super) fn prepare_canvas(&mut self, canvas: Canvas) {
         self.canvas_kind = Some(canvas);
-        if canvas == Canvas::Rounded {
-            if let Some(plain) = self.draw_strip(self.geometry(None, canvas), Layer::Canvas) {
-                plain.restore(self.pixels.data_mut());
-                return;
-            }
+        if canvas == Canvas::Rounded
+            && self
+                .geometry(None, canvas)
+                .square()
+                .and_then(|square| self.paint_corners(square, false))
+                .is_some()
+        {
+            return;
         }
         self.paint_canvas(canvas);
     }
@@ -316,6 +481,158 @@ mod tests {
     }
 
     #[test]
+    fn corner_images_depend_on_radius_and_scale_instead_of_window_width() {
+        let base = Geometry {
+            width: 4096,
+            height: 203,
+            scale: 1.,
+            radius: R_LG,
+            detail: None,
+            canvas: Canvas::Rounded,
+            dark: false,
+            contrast: false,
+        };
+        for (scale, radius, side) in [(1., R_LG, 29), (2., R_LG, 53), (2., 0., 5)] {
+            let g = Geometry {
+                scale,
+                radius,
+                ..base
+            };
+            let square = g.square().unwrap();
+            assert_eq!((square.width, square.height), (side, side));
+            assert!(Geometry { width: side, ..g }.square() == Some(square));
+            assert!(Geometry {
+                width: side - 1,
+                ..g
+            }
+            .square()
+            .is_none());
+            assert!(Geometry { height: side, ..g }.square().is_none());
+            for detail in [Some(0.), Some(250.)] {
+                assert!(Geometry { detail, ..g }.square().is_none());
+            }
+        }
+        assert!(Geometry {
+            scale: 1.25,
+            ..base
+        }
+        .square()
+        .is_none());
+    }
+
+    #[test]
+    fn only_an_untouched_canvas_can_be_rebuilt_from_corners() {
+        let mut renderer = Renderer::new().unwrap();
+        for (scale, side) in [(1., 29usize), (2., 53)] {
+            let mut small = renderer
+                .frame(side as u32, side as u32, scale, Theme::default())
+                .unwrap();
+            small.window_radius = R_LG;
+            small.paint_canvas(Canvas::Rounded);
+            let tile = Corners(small.pixels);
+            let (w, h) = (side + 26, side + 17);
+            let mut full = renderer
+                .frame(w as u32, h as u32, scale, Theme::default())
+                .unwrap();
+            full.window_radius = R_LG;
+            full.paint_canvas(Canvas::Rounded);
+            let mut copy = full.pixels.clone();
+            copy.data_mut().fill(0);
+            tile.restore(&mut copy);
+            assert!(copy == full.pixels);
+            assert!(tile.matches(&copy));
+            let cap = side / 2 - 1;
+            let positions = |n: usize| [0, cap - 1, cap, n / 2, n - cap - 1, n - cap, n - 1];
+            for y in positions(h) {
+                for x in positions(w) {
+                    for channel in 0..4 {
+                        let at = (w * y + x) * 4 + channel;
+                        copy.data_mut()[at] ^= 1;
+                        assert!(!tile.matches(&copy), "pixel {x} × {y}, channel {channel}");
+                        copy.data_mut()[at] ^= 1;
+                    }
+                }
+            }
+            assert!(copy == full.pixels);
+        }
+    }
+
+    #[test]
+    fn split_samples_retain_the_divider_and_both_outer_edges() {
+        let mut renderer = Renderer::new().unwrap();
+        for (s, radius) in [(1, R_LG), (2, R_LG), (1, 0.), (2, 0.)] {
+            let scale = s as f32;
+            let side = radius as u32 * s + 6;
+            let w = 2 * side + 1;
+            let low = side / s;
+            for (width, divider, short) in [
+                (w, low, false),
+                (w + 1, low, true),
+                (121 * s, 0, false),
+                (121 * s, low - 1, false),
+                (121 * s, low, true),
+                (121 * s, 121 - low - 1, true),
+                (121 * s, 121 - low, false),
+                (800 * s, 250, true),
+            ] {
+                let detail = Some(divider as f32);
+                let height = 73 * s;
+                let logical = width as f32 / scale;
+                let mut f = renderer
+                    .frame(width, height, scale, Theme::default())
+                    .unwrap();
+                f.window_radius = radius;
+                f.paint_canvas(Canvas::Rounded);
+                f.paint_glass(logical, 73., detail);
+                let expected = f.pixels;
+                for fill in [0x3c, 0x9a] {
+                    let mut f = renderer
+                        .frame(width, height, scale, Theme::default())
+                        .unwrap();
+                    f.window_radius = radius;
+                    f.prepare_canvas(Canvas::Rounded);
+                    f.pixels.data_mut().fill(fill);
+                    f.window_background(logical, 73., detail);
+                    assert!(f.pixels == expected, "{scale} {radius} {width} {divider}");
+                    let saved = f.renderer.glass.as_ref().unwrap();
+                    assert_eq!(saved.split.is_some(), short);
+                    assert_eq!(saved.geometry.detail, detail);
+                    if short {
+                        let rows = 2 * (radius as u32 * s + 1) + 1;
+                        assert_eq!(saved.rows.len(), (w * rows * 4) as usize);
+                        assert!(saved.rows.capacity() <= LIMIT);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn either_side_of_a_split_must_be_solid_before_repeating_columns() {
+        let split = Split {
+            side: 6,
+            divider: 24,
+        };
+        let mut rows = vec![0; 13 * 4 * 3];
+        for row in rows.as_chunks_mut::<{ 13 * 4 }>().0 {
+            row[6 * 4..7 * 4].fill(42);
+            row[7 * 4..].fill(10);
+        }
+        assert!(split.solid_sides(&rows));
+        for y in 0..3 {
+            for x in (1..6).chain(7..12) {
+                for channel in 0..4 {
+                    let i = (13 * y + x) * 4 + channel;
+                    rows[i] ^= 1;
+                    assert!(!split.solid_sides(&rows));
+                    rows[i] ^= 1;
+                }
+            }
+        }
+        assert!(split.solid_sides(&rows));
+    }
+
+    #[test]
     fn saved_surface_matches_both_glass_layers_after_reconfiguration() {
         let mut renderer = Renderer::new().unwrap();
         for (w, h, scale, radius, canvas, detail, dark, high_contrast) in [
@@ -400,6 +717,10 @@ mod tests {
         for (w, h, scale, radius, canvas, detail, shorter) in [
             (25, 30, 1., R_LG, Canvas::Rounded, None, true),
             (49, 54, 2., R_LG, Canvas::Rounded, None, true),
+            (29, 30, 1., R_LG, Canvas::Rounded, None, true),
+            (53, 54, 2., R_LG, Canvas::Rounded, None, true),
+            (706, 91, 1., R_LG, Canvas::Rounded, None, true),
+            (767, 175, 2., R_LG, Canvas::Clear, None, true),
             (133, 87, 1., R_LG, Canvas::Rounded, Some(48.), true),
             (145, 99, 2., R_LG, Canvas::Clear, Some(0.), true),
             (169, 113, 2., 0., Canvas::Solid, None, true),

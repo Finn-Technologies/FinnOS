@@ -3945,19 +3945,33 @@ installed system after the rewrite.
 
 The native SDK prepares the window surface before calling the app.
 On a compositor without background blur it fills a rounded canvas.
-At 1× and 2× the SDK can use the same short top and bottom bands
-for this fill as for the Settings background. Clear and solid canvases
-keep their ordinary fills. The plain strip lasts for one draw.
+For the standard radius of 12 logical pixels, the SDK draws all
+four corners together in one small temporary image. At 1× the image
+is 29×29 pixels. At 2× it is 53×53. With square window corners
+the sample is 5×5. A window must be at least as wide as the sample
+and taller than it. The SDK keeps the full draw for fractional
+scales and unusual outlines. Clear and solid canvases keep their
+ordinary fills. The SDK fills one scanline, copies it down the canvas
+and then restores the corner pixels.
 
 Calculator uses `window_glass`, which adds a layer over the current
 pixels. Unlike the explicit `window_background` reset, it has to
 preserve earlier drawing, including direct edits to the pixmap. Before
-using a short surface the SDK checks the top, bottom and every center
-scanline against a fresh canvas. One changed pixel keeps the entire
+using the corner image, the SDK checks the entire sample for solid
+rows and columns between the corners. It compares all four corners
+of the live canvas, every row between them and the center of each
+end row with a fresh canvas. A single changed byte keeps the entire
 overlay on the original path. A partial overlay, offscreen frame or
 unsupported geometry also keeps that path. This adds no retained
-surface to the renderer. The Settings background cache still holds
-only its own artwork within the original one MiB allocation limit.
+surface to the renderer.
+
+Settings uses `window_background` to replace the entire canvas. When
+there is room on both sides of a divider, the SDK renders the corner
+arcs and divider together. It checks five columns on each side before
+repeating solid pixels out to the true divider position. The three
+center rows still have to match. Narrow panels retain the wider strip.
+The cache key includes the full size and original divider position.
+The cache holds only SDK artwork within the original one MiB limit.
 
 Check these paths with
 `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native glass::`.
@@ -3968,6 +3982,22 @@ ARM64 tested each target against the full renderer. One checked
 1,296 draws across nine scales, including the first background and
 a cache hit. The other checked 1,830 size and shape cases near the
 corner and 4,096-pixel cutoffs. The pixels matched throughout.
+
+The same comparisons passed with the smaller images. Another 2,016
+comparisons per architecture checked the first draw and cache hit near
+the panel size limits. The SDK tests change each channel in the five
+columns on either side of a test divider. They also change each
+channel at 49 positions on the live canvas per scale. The checks
+detected all 120 column edits and 392 canvas edits.
+
+On x86_64 and emulated ARM64, both release clients returned frame
+callbacks at ten scales from 75% to 300%. After six paired disconnects
+on x86_64 and four on ARM64 the Qt compositor still delivered a new
+frame. On each architecture, the saved desktop images matched six
+schedule frames, eight compact and regular window states, 40 sidebar
+frames and 26 gallery frames from earlier builds.
+
+##### Earlier comparison with the full-width canvas strip
 
 For a direct comparison, run the previous optimized Rust clients
 (`9f958a5`), the canvas change (`e6b3131`) and the Qt 6.8.2 apps
@@ -4072,7 +4102,112 @@ us exactly which allocations account for the difference. For Settings
 the paired changes were +4 and −8 KiB, with changes in both directions
 at each scale. Keep these memory results alongside the timing data.
 
-#### First Settings frame
+##### Drawing the two panels and four corners
+
+At 800×540 logical pixels the original canvas strip held 92,800 bytes
+at 1× and 339,200 at 2×. The small corner image holds 3,364 and
+11,236 bytes respectively. The saved Settings background for a
+250-pixel sidebar now uses a 37×29 or 61×53 pixel allocation. The
+corresponding capacities on the review host were 4,292 and 12,932
+bytes. These counts exclude the final buffer and allocator overhead.
+
+The first experiment filled the canvas pixel by pixel. It reduced
+Calculator memory but took longer to draw cached Settings backgrounds
+in all 30 pairs at 2×. The median paired increase was 0.37 ms. We
+changed the fill to copy scanlines and included the divider in the
+small image. On an 800×540 preallocated surface, the uncached Settings
+background then took a median 0.49 ms at 1× and 1.39 ms at 2×. The
+earlier Rust build took 1.46 and 4.32 ms. The updated draw was faster
+in every pair. Cached draws had mixed results. This release test
+included both the initial canvas and the background reset. It rotated
+three implementations through all six orders, with three warmup rounds
+followed by 30 measured rounds of eight draws each. It checked pixels
+against the full renderer outside the timing interval.
+
+We repeated the application tests on the same x86_64 Linux Cloud
+host with Qt from `8a72b4c`, Rust from `a4fd117` and Rust with the
+revised SDK. The Rust builds used the same application sources and
+produced the same complete launch frames. Qt has its own layout
+and references. The timings cover warm headless launches with software
+rendering. They exclude physical displays, emulated ARM64 and the rest
+of the operating system.
+
+The first table gives the median time to a complete frame in Weston.
+The last two columns give median changes within pairs relative to
+the earlier Rust build. Each column uses 30 measured rounds. In the
+first trial each of the six possible orders ran five times. In a
+second trial we left out Qt, with each Rust version running first
+15 times. All 396 frames in the first trial and all 264 in the repeat
+matched the expected pixels, including three warmup rounds per trial.
+
+| App | Scale | Qt | Earlier Rust | Updated Rust | Paired change | Rust-only repeat |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Calculator | 1× | 262.7 ms | 37.7 ms | 36.6 ms | −0.26 ms | +0.09 ms |
+| Calculator | 2× | 342.2 ms | 162.7 ms | 160.5 ms | −5.42 ms | −1.20 ms |
+| Settings | 1× | 765.8 ms | 37.5 ms | 37.5 ms | −0.49 ms | +0.22 ms |
+| Settings | 2× | 1111.5 ms | 160.7 ms | 162.9 ms | +2.25 ms | −0.63 ms |
+
+The updated build reached a full frame before Qt in all 120
+measured comparisons. The two Rust builds were much closer. At 2×
+Calculator finished sooner in 19 of 30 rounds, then 16 of 30 in
+the repeat. Settings finished sooner in 14 rounds, then 16. At
+1× both paired medians changed direction in the repeat. These
+samples give little evidence of a consistent change in launch speed
+from the drawing change alone. At 2× every measured Rust launch
+still showed a smaller initial buffer. Measuring that first repaint
+would understate the wait for the complete frame.
+
+The next table compares median proportional set size 1.5 seconds after
+Sway announced the window. Each baseline had a separate run with two
+warmup pairs and 30 measured pairs in alternating order. Read each
+arrow within its column. The last two columns compare the two Rust
+builds within pairs. Each client had one distinct RGB image per app
+and scale throughout the 512 launches.
+
+| App | Scale | Qt → updated (MiB) | Earlier → updated Rust (MiB) | Paired change | Lower |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Calculator | 1× | 62.63 → 7.47 | 7.56 → 7.47 | −96.5 KiB | 30/30 |
+| Calculator | 2× | 108.01 → 17.36 | 17.67 → 17.36 | −319.5 KiB | 30/30 |
+| Settings | 1× | 210.58 → 8.97 | 9.09 → 8.96 | −130.0 KiB | 29/30 |
+| Settings | 2× | 370.24 → 18.86 | 19.22 → 18.87 | −366.0 KiB | 30/30 |
+
+The updated clients used less proportional memory than their Rust
+predecessors in 119 of 120 pairs. Settings used more memory in one
+pair at 1×. Allocation sizes for a single surface do not predict
+how much memory the allocator or the rest of the process will retain.
+The median paired change in client CPU time was zero at the clock's
+10 ms resolution for every Rust comparison. The separate 2× Settings
+group medians were 60 and 70 ms. Both that difference and the slower
+individual launches warrant checks on installed systems.
+
+All 66 Weston and 64 Sway launches of Qt Settings, including warmups,
+logged missing OpenType support for script 11 in Fixel Display and
+Noto Sans. Their full-size images matched the Qt references. Check
+the fonts on the installed desktop. The effect on these timings is
+unknown.
+
+The same German Settings hover test covered four matched session
+pairs per scale and preference. The 320 settled frames matched their
+references. The first and last changes use the updated build. CPU
+time comes from the client clock. All entries are medians of the 32
+measured movements per client in each row.
+
+| Scale | Motion | First change | Last change | Earlier CPU | Updated CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | Standard | 35.6 ms | 165.7 ms | 75.0 ms | 74.4 ms |
+| 1× | Reduced | 35.3 ms | 35.3 ms | 14.2 ms | 14.4 ms |
+| 2× | Standard | 60.0 ms | 186.6 ms | 120.9 ms | 119.6 ms |
+| 2× | Reduced | 40.3 ms | 40.3 ms | 29.0 ms | 28.5 ms |
+
+The 2× standard transition showed a median of four changes at the
+sample points, down from five. The median time to the last sampled
+change rose from 181.7 to 186.6 ms. At 1× both builds showed six
+changes. With reduced motion both builds went straight to the final
+state at both scales. Four session pairs cannot establish a change
+in smoothness. Recheck frame delivery and the slower launches with
+the installed compositor, physical displays and GPU drivers.
+
+#### First Settings frame with the earlier canvas strip
 
 On a full native window at 1× or 2×, the SDK can draw the rounded
 corners and divider on a shorter surface, then repeat the middle
@@ -4207,10 +4342,11 @@ it copies only the rows that fit the budget. On a full frame it still
 takes a separate copy so the application can present the original
 pixels. The cached image contains no text, controls or app content.
 
-A retained strip now has room for two unused rows. At 800×540 logical
-pixels and the standard corner radius it can hold 92,800 bytes at
-1× and 339,200 at 2×. An isolated trial that allocated a 2× frame
-directly showed a median 12 KiB increase in memory growth. The same
+A retained strip has room for two unused rows. At 800×540 logical
+pixels and the standard corner radius the earlier full-width strip
+held 92,800 bytes at 1× and 339,200 at 2×. An isolated trial that
+allocated a 2× frame directly showed a median increase of 12 KiB in
+memory growth. The same
 test starting at 1× before changing to 2× saved 400 KiB. These
 paired differences measure a short allocation sequence in a separate
 test process. Initial size and allocator history matter.
