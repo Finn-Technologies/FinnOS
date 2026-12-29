@@ -3864,8 +3864,29 @@ median. Check the counts of lower, higher and equal values alongside
 the raw `samples.jsonl`. The summary also lists the measured RGB hashes
 for each client. Image consistency alone cannot verify the design.
 
+To check a saved run, use the directory passed to the launch script.
+Only Python 3.10 or newer and Pillow are needed. The verifier reads
+the evidence without starting a display server or running either app.
+
+```sh
+python3 -B rust/native-settings/verify_launch.py build/settings-launch-1x \
+    --binaries build/apps/settings/finn-settings rust/target/release/finn-settings-native
+```
+
+Omit `--binaries` if the original executables are unavailable. This
+skips the check against their recorded SHA-256 hashes. Keep the original
+builds if you plan to repeat the measurements. The verifier checks the
+host metadata, order and number of launches including warmups,
+timing and memory values, compositor CPU counters, the size and RGB
+hash of every PNG and the measured summary. It requires the client
+log but leaves its interpretation to the reader.
+A passing check establishes consistency within the saved run.
+It cannot establish that the right page appeared or that two builds
+offer the same features. Retain the original directory and inspect
+every capture and the client log.
+
 Run `python3 -B -m unittest discover -s rust/native-settings -p test_bench_launch.py`
-to check the pairing and warmup rules without a compositor.
+to exercise the pairing rules and test the verifier with altered copies.
 
 The timer starts before process creation and ends when the private
 Sway connection receives the new window event for that process.
