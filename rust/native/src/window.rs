@@ -990,6 +990,12 @@ pub trait Client {
         None
     }
 
+    /// Handle the app-level FinnIntelligence shortcut. Opt in only with
+    /// non-sensitive context. Leave the original key with other clients.
+    fn open_assistant(&mut self) -> bool {
+        false
+    }
+
     fn wants_clipboard(&self) -> bool {
         false
     }
@@ -2087,7 +2093,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.shortcut = s.state().control_key() || s.state().super_key();
                 return;
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if event.state.is_pressed() => {
                 if event.repeat && !i.accepts_repeat(&event.logical_key) {
                     return;
                 }
@@ -2107,7 +2117,14 @@ impl<C: Client> ApplicationHandler for App<C> {
                             | NamedKey::Meta
                     )
                 );
-                let cancelled = !modifier && i.ime.cancel_draft(&win);
+                // A handled shortcut doesn't edit the field. Preserve its
+                // composition until the window actually gives up focus.
+                let asked = !is_synthetic
+                    && !event.repeat
+                    && i.sliding.is_none()
+                    && shortcut::ask(&event.logical_key, self.modifiers)
+                    && self.client.open_assistant();
+                let cancelled = !asked && !modifier && i.ime.cancel_draft(&win);
                 let previous = i.focus;
                 let redraw = match event.logical_key {
                     Key::Named(NamedKey::Escape) if cancelled => true,
@@ -2123,7 +2140,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                         i.focus != previous || cancelled
                     }
                     ref key => {
-                        if let Some(index) = alternate {
+                        if asked {
+                            i.pressed = Action::None;
+                        } else if let Some(index) = alternate {
                             i.alternate_key(&mut self.client, index);
                         } else {
                             self.client.key(key, i);

@@ -4,6 +4,7 @@ use crate::i18n::{self, Language};
 use finn_native::{tokens::*, window::Input, Area, Frame, ASSISTANT_BINARY};
 use rustix::fs::{access, Access};
 use std::{
+    io::Write,
     path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -53,21 +54,46 @@ impl Page {
         if !self.available {
             return None;
         }
+        Some(self.launch(panel, None))
+    }
 
-        // Like FinnAssistant.open, this is a two-argument request to the
-        // installed user app. The session broker only carries one argument.
+    pub fn draft(&mut self, labels: Language, page: usize) -> Option<Receiver<Result<(), String>>> {
+        let id = crate::PAGES.get(page)?.1;
+        self.refresh();
+        if !self.available {
+            return None;
+        }
+        // Mirror the Qt shortcut. The only draft inputs are the app
+        // title and a fixed navigation ID, even while editing a field.
+        let draft = format!("{} · {id}\n", labels.text("Settings"));
+        Some(self.launch("chat", Some(draft)))
+    }
+
+    fn launch(&self, panel: &'static str, draft: Option<String>) -> Receiver<Result<(), String>> {
+        // The session broker only carries one argument. Pass a draft to
+        // the installed app over stdin without a send or model action.
         let binary = self.binary.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            match Command::new(binary)
-                .args(["--open", panel])
+            let mut command = Command::new(binary);
+            command.args(["--open", panel]);
+            if draft.is_some() {
+                command.arg("--draft-stdin").stdin(Stdio::piped());
+            } else {
+                command.stdin(Stdio::null());
+            }
+            match command
                 .env_remove("FINN_DEEPSYSTEM_INSTRUCTION")
-                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
             {
                 Ok(mut child) => {
+                    let sent = match (draft, child.stdin.take()) {
+                        (Some(body), Some(mut input)) => input.write_all(body.as_bytes()),
+                        (None, None) => Ok(()),
+                        _ => Err(std::io::ErrorKind::BrokenPipe.into()),
+                    };
                     // Some launchers report a missing interpreter or library
                     // through an immediate exit even when spawn succeeds.
                     std::thread::sleep(std::time::Duration::from_millis(250));
@@ -78,7 +104,9 @@ impl Page {
                         Err(e) => Err(format!("Cannot check FinnIntelligence — {e}")),
                         _ => Ok(()),
                     };
-                    let _ = tx.send(result);
+                    let _ = tx.send(
+                        result.and(sent.map_err(|e| format!("Cannot open FinnIntelligence — {e}"))),
+                    );
                     // Reap the app independently of the Settings window.
                     let _ = child.wait();
                 }
@@ -87,7 +115,7 @@ impl Page {
                 }
             }
         });
-        Some(rx)
+        rx
     }
 
     pub fn paint(
@@ -388,6 +416,100 @@ printf '%s\n' "$#" "$@" >> "$0.out"
     }
 
     #[test]
+    fn shortcut_passes_only_the_title_and_page_over_stdin() {
+        let dir = fixture("assistant-draft");
+        let mut s = Settings::new();
+        let binary = dir.join("test assistant");
+        let output = dir.join("test assistant.out");
+        s.assistant.binary = binary.clone();
+        s.labels = Language::German;
+        assert!(s.open_assistant());
+        assert!(s.pending.is_none() && s.draft.is_none());
+        assert_eq!(
+            s.labels.failure(s.error.as_deref().unwrap()),
+            "FinnIntelligence nicht verfügbar"
+        );
+        fs::write(
+            &binary,
+            r#"#!/bin/sh
+test -z "$FINN_DEEPSYSTEM_INSTRUCTION" || exit 1
+printf '%s\n' "$#" "$@" >> "$0.out"
+cat >> "$0.out"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let mut expected = String::new();
+        for (labels, page, title) in [
+            (Language::English, crate::ABOUT, "Settings · about"),
+            (Language::German, crate::DISPLAY, "Einstellungen · displays"),
+            (Language::Turkish, INTELLIGENCE, "Ayarlar · deepsystem"),
+        ] {
+            s.labels = labels;
+            s.page = page;
+            s.search.load("private search");
+            s.search.select_all();
+            assert!(s.open_assistant());
+            assert!(s.open_assistant());
+            assert!(s.pending.is_none() && s.draft.is_some());
+            assert!(s.error.is_none());
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while s.draft.is_some() {
+                s.poll();
+                assert!(Instant::now() < deadline, "Launch timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(s.error.is_none(), "{:?}", s.error);
+            assert_eq!(s.page, page);
+            assert_eq!(s.search.text(), "private search");
+            assert_eq!(
+                s.search.edit_state(),
+                finn_native::window::EditState::Selected
+            );
+            expected.push_str(&format!("3\n--open\nchat\n--draft-stdin\n{title}\n"));
+            assert_eq!(fs::read_to_string(&output).unwrap(), expected);
+        }
+        assert!(s.assistant.draft(s.labels, usize::MAX).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shortcut_does_not_replace_a_pending_request() {
+        let mut s = Settings::new();
+        s.assistant.binary = PathBuf::new();
+        s.assistant.available = true;
+        let (tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        s.operation = crate::Operation::OpenSettings;
+        assert!(s.open_assistant());
+        assert!(s.operation == crate::Operation::OpenSettings);
+        assert!(s.assistant.available);
+        assert!(s.draft.is_none());
+        tx.send(Err("previous request".into())).unwrap();
+        assert!(s.poll());
+        assert_eq!(s.error.as_deref(), Some("previous request"));
+    }
+
+    #[test]
+    fn a_late_draft_failure_does_not_hide_another_request() {
+        let mut s = Settings::new();
+        s.assistant.binary = PathBuf::new();
+        let (draft, rx) = mpsc::channel();
+        s.draft = Some(rx);
+        let (request, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        s.operation = crate::Operation::OpenSettings;
+        draft.send(Err("late failure".into())).unwrap();
+        s.poll();
+        assert!(s.draft.is_none() && s.pending.is_some());
+        assert!(s.error.is_none());
+        request.send(Err("new request".into())).unwrap();
+        assert!(s.poll());
+        assert_eq!(s.error.as_deref(), Some("new request"));
+    }
+
+    #[test]
     fn bad_interpreter_and_early_exit_report_launch_errors() {
         let dir = fixture("assistant-error");
         let mut page = Page {
@@ -403,6 +525,13 @@ printf '%s\n' "$#" "$@" >> "$0.out"
             page.refresh();
             let err = page
                 .activate(FIRST)
+                .unwrap()
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .unwrap_err();
+            assert!(err.contains("Cannot open FinnIntelligence"));
+            let err = page
+                .draft(Language::English, INTELLIGENCE)
                 .unwrap()
                 .recv_timeout(Duration::from_secs(8))
                 .unwrap()

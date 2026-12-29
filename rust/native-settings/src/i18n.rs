@@ -81,6 +81,7 @@ impl Language {
             message,
             "Session request interrupted"
                 | "Schedule read interrupted"
+                | "FinnIntelligence unavailable"
                 | "Could not change the saved network."
                 | "Could not change the VPN connection."
                 | "Could not change the Wi-Fi connection."

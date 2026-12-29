@@ -1530,8 +1530,21 @@ installed executable. An explicit Open starts that user app with
 `--open profile`, `--open models` or `--open providers`, matching the
 existing FinnUI bridge. No draft, instruction, chat or model is requested.
 Missing apps have no Open targets. A failed spawn or immediate unsuccessful
-exit displays an error. Shortcuts describe the existing desktop entry
-points. Full Settings still uses the user session broker.
+exit displays an error. Full Settings still uses the user session broker.
+
+With integrated Settings focused, Ctrl+Shift+Space opens an unsent chat
+draft. Like the Qt window shortcut, it requests `--open chat --draft-stdin`.
+The body is the translated Settings title, a middle dot with a space
+on each side, the current navigation ID and a newline. It never includes
+search text, a selection, a field value or an action. The installed
+executable receives it through a pipe. Settings drops any inherited
+`FINN_DEEPSYSTEM_INSTRUCTION` for this launch.
+
+Each press can open one draft. Holding the keys, adding Alt or Super,
+or pressing the shortcut during another pending request must not launch
+a second app. Opening a draft preserves the active field and selection.
+The launch result has its own channel so that a late reply cannot
+consume the next save result. Other SDK clients keep their key handling.
 
 The Profile, On-device models and API providers rows use the same
 user, CPU and globe symbols as the FinnOS Qt page. The SDK loads each
@@ -1547,6 +1560,29 @@ and emulated AArch64 to open the same locally built x86_64 Qt app
 offscreen in disposable homes. It supplied screenshot options through a
 test launcher. The production path has no launcher override. Verify the
 installed app on each architecture and check global shortcuts separately.
+
+To check the draft path, run the integrated native tests and open
+`--page=about` in English, `--page=displays` in German and
+`--page=deepsystem` in Turkish. In each case select a test string
+in Search and hold Ctrl+Shift+Space for a second. Expect one chat
+window containing only the corresponding line below and a new line.
+Leave the draft unsent.
+
+```text
+Settings · about
+Einstellungen · displays
+Ayarlar · deepsystem
+```
+
+The host check used Weston with an isolated keyboard and a test-only
+launcher. On both x86_64 and emulated AArch64, the 1× and 2× checks
+recorded the exact arguments and bytes. The 2× launcher also forwarded
+the draft to the x86_64 Qt app offscreen with the repository fonts
+and icons. Each pair of chat captures matched. Replacing the selection
+afterward left the same text as selecting all and typing one letter.
+The earlier Settings client and Calculator produced no launch.
+Check focus return, sandbox permissions and the installed chat app
+separately on both architectures.
 
 ### Wi-Fi and Bluetooth
 

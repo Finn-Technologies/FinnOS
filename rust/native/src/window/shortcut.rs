@@ -1,9 +1,17 @@
 //! Keep shortcuts on the active layout for Latin letters (including
 //! AZERTY and QWERTZ). On other scripts use the letter's physical
 //! position so the user can issue commands without switching layouts.
-use super::{Key, ModifiersState};
+use super::{Key, ModifiersState, NamedKey};
 use rustybuzz::script;
 use winit::keyboard::{KeyCode, PhysicalKey};
+
+pub(super) fn ask(key: &Key, modifiers: ModifiersState) -> bool {
+    // Ctrl and Super are interchangeable for editing, but only Ctrl
+    // participates in FinnOS's app-level assistant shortcut.
+    modifiers == (ModifiersState::CONTROL | ModifiersState::SHIFT)
+        && (matches!(key, Key::Named(NamedKey::Space))
+            || matches!(key, Key::Character(text) if text == " "))
+}
 
 pub(super) fn resolve(logical: &mut Key, physical: PhysicalKey, modifiers: ModifiersState) {
     if modifiers.alt_key() || !(modifiers.control_key() || modifiers.super_key()) {
@@ -61,6 +69,28 @@ pub(super) fn resolve(logical: &mut Key, physical: PhysicalKey, modifiers: Modif
 mod tests {
     use super::*;
     use KeyCode::*;
+
+    #[test]
+    fn only_control_shift_space_asks_the_current_app() {
+        let ctrl = ModifiersState::CONTROL;
+        let shift = ModifiersState::SHIFT;
+        let chord = ctrl | shift;
+        for key in [Key::Named(NamedKey::Space), Key::Character(" ".into())] {
+            assert!(ask(&key, chord));
+            for other in [
+                ModifiersState::empty(),
+                ctrl,
+                shift,
+                ModifiersState::SUPER | shift,
+                chord | ModifiersState::ALT,
+                chord | ModifiersState::SUPER,
+            ] {
+                assert!(!ask(&key, other));
+            }
+        }
+        assert!(!ask(&Key::Named(NamedKey::Enter), chord));
+        assert!(!ask(&Key::Character("\u{a0}".into()), chord));
+    }
 
     fn translated(s: &str, code: KeyCode, mods: ModifiersState) -> Key {
         let mut key = Key::Character(s.into());

@@ -236,6 +236,14 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
     Ok(start)
 }
 
+fn request_result(rx: &Receiver<Result<(), String>>) -> Option<Result<(), String>> {
+    match rx.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => None,
+        Err(mpsc::TryRecvError::Disconnected) => Some(Err("Session request interrupted".into())),
+        Ok(result) => Some(result),
+    }
+}
+
 #[derive(PartialEq)]
 enum Operation {
     OpenSettings,
@@ -273,6 +281,8 @@ struct Settings {
     network_updates: details::OverviewUpdates,
     #[cfg(feature = "sdk-preferences")]
     assistant: assistant::Page,
+    #[cfg(feature = "sdk-preferences")]
+    draft: Option<Receiver<Result<(), String>>>,
     #[cfg(feature = "sdk-preferences")]
     language: language::Page,
     #[cfg(feature = "sdk-preferences")]
@@ -318,6 +328,8 @@ impl Settings {
             network_updates: details::OverviewUpdates::default(),
             #[cfg(feature = "sdk-preferences")]
             assistant: assistant::Page::default(),
+            #[cfg(feature = "sdk-preferences")]
+            draft: None,
             #[cfg(feature = "sdk-preferences")]
             language: language::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -707,8 +719,24 @@ impl Client for Settings {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    fn open_assistant(&mut self) -> bool {
+        // Opening a draft must not disable the active field, drop its
+        // selection or take over a pending save's reply channel.
+        if self.pending.is_none() && self.draft.is_none() {
+            self.draft = self.assistant.draft(self.labels, self.page);
+            self.error = self
+                .draft
+                .is_none()
+                .then(|| "FinnIntelligence unavailable".into());
+        }
+        // Consume Space even when busy to avoid activating a focused row.
+        true
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     fn work_pending(&self) -> bool {
         self.pending.is_some()
+            || self.draft.is_some()
             || self.scale.pending()
             || self.brightness.work_pending()
             || self.modes.pending()
@@ -1526,6 +1554,16 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         {
             device_changed |= self.refresh_preferences();
+            if let Some(result) = self.draft.as_ref().and_then(request_result) {
+                self.draft = None;
+                if let Err(message) = result {
+                    self.assistant.refresh();
+                    if self.pending.is_none() && self.error.is_none() {
+                        self.error = Some(message);
+                    }
+                }
+                device_changed = true;
+            }
             device_changed |= self.mouse.poll() && self.page == MOUSE;
             device_changed |= self.scale.poll() && self.page == DISPLAY;
             device_changed |=
@@ -1562,14 +1600,10 @@ impl Client for Settings {
                 device_changed |= list.poll() && index == self.page;
             }
         }
-        let Some(rx) = &self.pending else {
+        let Some(result) = self.pending.as_ref().and_then(request_result) else {
             return device_changed;
         };
-        match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return device_changed,
-            Err(_) => self.error = Some("Session request interrupted".into()),
-            Ok(result) => self.error = result.err(),
-        }
+        self.error = result.err();
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::SaveAppearance && self.error.is_none() {
             self.schedules = None;
