@@ -1439,6 +1439,35 @@ The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
 and AArch64 under QEMU user mode at 1× light. The recorder ran on the
 host. Both clients, MCP, compositor and broker used target builds.
 
+#### Dragging the Settings sidebar
+
+In the integrated build, hold the primary mouse button over an overflowing
+sidebar row or the gap between groups and drag vertically. The list follows
+the pointer even if it crosses into the detail pane. Its offset stops at
+the first and last rows. There is no momentum or elastic overscroll.
+The existing Qt 6.8.2 sidebar used a drag threshold of 10 logical pixels on
+both test targets. The native client uses the same threshold before taking
+over a vertical drag. A small movement still lets a click through. A larger
+sideways drag cancels the click even if the pointer returns to the row.
+
+The SDK registers the viewport for one frame with
+`Input::drag_scroll_area`. The client handles distances through
+`scroll_pixels` at the original press location. Search, text selection,
+sliders, resize borders and a list that fits keep their own interactions.
+While Settings is busy the sidebar declines new drags. A lost target
+before the threshold cancels the press. A wheel step, another button,
+resize, key press or loss of focus interrupts the gesture.
+
+On private Sway seats a 136-pixel pull previously left the list stationary
+after release. The new clients moved it 136 pixels and kept General open.
+`tests/check-native-calculator.sh` now compares a 24-pixel drag against a
+touchpad step, reverses it and releases over the original row. The captured
+rows and detail pane must return unchanged. Additional runs covered the
+split and compact layouts at 1× and 2×, the top limit, a workspace switch,
+search and resizing during a drag. The 70 pairs of captures agreed between
+x86_64 and ARM64 under user-mode emulation. These are virtual pointer and
+offscreen reference checks. Installed pointer hardware remains untested.
+
 ### FinnIntelligence
 
 With the integrated SDK, open `--page=deepsystem` or search for

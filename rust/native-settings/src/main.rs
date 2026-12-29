@@ -525,6 +525,12 @@ impl Settings {
         self.sidebar
             .layout(results.pages, grouped, sidebar, height, active, i.focus);
         self.sidebar.indicator(f);
+        #[cfg(feature = "sdk-preferences")]
+        if self.pending.is_none() {
+            if let Some(area) = self.sidebar.drag_area() {
+                i.drag_scroll_area(area);
+            }
+        }
         for sidebar::Row { id, area, hit } in self.sidebar.rows() {
             let action = Action::Control(id);
             let paint = |f: &mut Frame, area: Area| {

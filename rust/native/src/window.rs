@@ -2,6 +2,7 @@
 mod edit;
 mod gesture;
 mod ime;
+mod pan;
 mod shortcut;
 pub use edit::{EditLabels, EditState};
 mod text;
@@ -314,6 +315,8 @@ pub struct Input {
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
     touch: touch::Contacts,
+    pan_areas: Vec<Area>,
+    pan: Option<pan::Pan>,
     edit_labels: Option<EditLabels>,
     ime: ime::Composition,
     sliding: Option<(usize, f32)>,
@@ -436,6 +439,9 @@ impl Input {
     }
 
     fn pointer_target(&self, at: (f32, f32), fit: f32) -> (Action, Option<ResizeDirection>) {
+        if self.panning() {
+            return (Action::None, None);
+        }
         let (x, y) = content_point(at, fit);
         let target = self.hit(x, y);
         // In a compact layout the corner and a visible control can overlap.
@@ -704,6 +710,7 @@ impl Input {
     }
     fn prune_missing_targets(&mut self) {
         self.prune_touch();
+        self.prune_pan();
         if self
             .fields
             .dragging
@@ -895,6 +902,7 @@ impl Input {
         self.targets.clear();
         self.buttons.clear();
         self.sliders.clear();
+        self.pan_areas.clear();
         self.fields.clear();
         self.register(Area(0., 0., width, 54.), Action::Drag);
         let x = width - 94.;
@@ -1169,6 +1177,7 @@ struct InitialLayout {
     targets: Vec<(Area, Action)>,
     buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
+    pan_areas: Vec<Area>,
     fields: text::Fields,
     resize_bounds: Option<(f32, f32)>,
 }
@@ -1182,6 +1191,7 @@ impl InitialLayout {
             && input.hover == Action::None
             && input.pressed == Action::None
             && input.sliding.is_none()
+            && input.pan.is_none()
             && input.fields.dragging.is_none()
             && input.ime.requested.is_none()
     }
@@ -1192,6 +1202,7 @@ impl InitialLayout {
             targets: std::mem::take(&mut input.targets),
             buttons: std::mem::take(&mut input.buttons),
             sliders: std::mem::take(&mut input.sliders),
+            pan_areas: std::mem::take(&mut input.pan_areas),
             fields: std::mem::take(&mut input.fields),
             resize_bounds: input.resize_bounds.take(),
         }
@@ -1200,6 +1211,7 @@ impl InitialLayout {
         input.targets = self.targets;
         input.buttons = self.buttons;
         input.sliders = self.sliders;
+        input.pan_areas = self.pan_areas;
         input.fields = self.fields;
         input.resize_bounds = self.resize_bounds;
     }
@@ -1682,6 +1694,12 @@ impl<C: Client> ApplicationHandler for App<C> {
             None
         };
         let stamp = gesture::Stamp(now, press_time);
+        let interrupted_pan = self.input.interrupts_pan(&event);
+        if interrupted_pan {
+            self.input.cancel_pan();
+            self.input.sync_transitions(now, theme);
+            self.request_redraw(&win);
+        }
         let interrupted_touch = self.input.touch.interrupted(&event);
         if interrupted_touch {
             self.input.cancel_touch();
@@ -1727,6 +1745,16 @@ impl<C: Client> ApplicationHandler for App<C> {
             ) {
                 self.input.middle = None;
             }
+        }
+        // A second button or wheel cancels this gesture without also
+        // opening a menu or navigating the pane under the pointer.
+        if interrupted_pan
+            && matches!(
+                event,
+                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+            )
+        {
+            return;
         }
         // Invalidate the sequence before the edit menu can consume an
         // intervening press. Title clicks must belong to the same surface.
@@ -1806,6 +1834,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.targets.clear();
                 i.buttons.clear();
                 i.sliders.clear();
+                i.pan_areas.clear();
                 i.fields.clear();
                 i.fields.cancel();
                 i.sliding = None;
@@ -1823,8 +1852,17 @@ impl<C: Client> ApplicationHandler for App<C> {
                 if self.title_gesture.start_move(self.cursor) {
                     let _ = win.drag_window();
                 }
-                let (x, _) = content_point(self.cursor, self.fit);
+                let (x, y) = content_point(self.cursor, self.fit);
                 let mut dragging = i.slide(x);
+                let pressed = i.pressed;
+                if let Some((at, distance)) = i.pan_motion((x, y), self.fit) {
+                    i.ime.cancel_draft(&win);
+                    if !self.client.scroll_pixels(at, distance, i) {
+                        i.cancel_pan();
+                    }
+                    dragging = true;
+                }
+                dragging |= i.pressed != pressed;
                 if let Some((id, selection)) = i.fields.drag(x) {
                     i.ime.cancel_draft(&win);
                     self.client.select_text(id, selection);
@@ -1993,6 +2031,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 let sliding = i.slide(cursor.0);
+                if self.modifiers.is_empty() {
+                    i.begin_pan(cursor);
+                }
                 if i.pressed == Action::Drag {
                     if !self.modifiers.is_empty() {
                         let _ = win.drag_window();
@@ -2008,6 +2049,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 state: ElementState::Released,
                 ..
             } => {
+                if i.pan.take().is_some() {
+                    i.update_pointer(&win, self.cursor, self.fit);
+                }
                 let pressed = std::mem::take(&mut i.pressed);
                 if pressed == Action::Drag {
                     self.title_gesture.release();

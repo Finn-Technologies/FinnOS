@@ -1250,10 +1250,17 @@ static void headless_pointer(struct client *c) {
         }
         bool select_text = strcmp(cmd, "select\n") == 0;
         bool resize = strcmp(cmd, "resize\n") == 0;
-        if (strcmp(cmd, "drag\n") == 0 || select_text || resize) {
+        int dx = select_text ? -137 : (resize ? 28 : 197);
+        int dy = select_text ? 0 : (resize ? 18 : 25);
+        bool move = strncmp(cmd, "move ", 5) == 0;
+        if (move) {
+            char end;
+            if (sscanf(cmd, "move %4d %4d%c", &dx, &dy, &end) != 3 || end != '\n' ||
+                dx < -999 || dx > 999 || dy < -999 || dy > 999)
+                die("invalid relative motion");
+        }
+        if (strcmp(cmd, "drag\n") == 0 || select_text || resize || move) {
             /* A Sway cursor warp can skip motion during an implicit grab. */
-            int dx = select_text ? -137 : (resize ? 28 : 197);
-            int dy = select_text ? 0 : (resize ? 18 : 25);
             wb_init(&wb, pointer, 0); /* motion in 24.8 fixed point */
             wb_u32(&wb, (uint32_t)monotonic_ms());
             wb_u32(&wb, (uint32_t)(dx * 256));
@@ -1262,7 +1269,7 @@ static void headless_pointer(struct client *c) {
             wb_init(&wb, pointer, 4); /* frame */
             wb_send(c, &wb, NULL, 0);
             wl_roundtrip(c);
-            if (select_text || resize) {
+            if (select_text || resize || move) {
                 puts("MOVED");
                 fflush(stdout);
             }

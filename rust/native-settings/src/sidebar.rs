@@ -341,6 +341,14 @@ impl Sidebar {
         self.rows().map(|row| (row.id, row.hit))
     }
 
+    #[cfg(feature = "sdk-preferences")]
+    pub(super) fn drag_area(&self) -> Option<Area> {
+        let width = self.bounds?.2;
+        // Include the gaps between groups, but keep the search field
+        // and window resize edges independent of content dragging.
+        (self.limit() > 0.).then(|| Area(SP_3, TOP, width - SP_6, self.bottom() - TOP))
+    }
+
     pub fn indicator(&self, f: &mut Frame) {
         let Some(Area(_, y, w, h)) = self.bounds else {
             return;
@@ -398,6 +406,30 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn drag_area_belongs_only_to_the_overflowing_list() {
+        let mut view = Sidebar::default();
+        let ids = || (0..14).collect();
+        view.layout(ids(), true, 250., 500., GENERAL, Action::None);
+        let area = view.drag_area().unwrap();
+        assert!(area.contains(126., 245.));
+        for (x, y) in [(92., 80.), (3., 300.), (252., 132.), (110., 499.)] {
+            assert!(!area.contains(x, y));
+        }
+        let mut focus = Action::Control(0);
+        assert!(view.scroll_by((136., 313.), 136., &mut focus));
+        assert_eq!(focus, Action::None);
+        assert_eq!(view.offset, 136.);
+        assert_eq!(view.drag_area(), Some(area));
+        view.layout(ids(), true, 250., 870., GENERAL, Action::None);
+        assert!(view.drag_area().is_none());
+        view.layout(vec![GENERAL], false, 250., 500., GENERAL, Action::None);
+        assert!(view.drag_area().is_none());
+        view.hide();
+        assert!(view.drag_area().is_none());
+    }
 
     #[test]
     fn all_translated_sidebar_labels_fit_the_narrowest_split_view() {

@@ -1097,6 +1097,38 @@ PY
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
         check_finger_step sidebar
+        # A cursor warp while holding the button may only move the
+        # compositor cursor. Deliver real relative motion to Settings.
+        drag_by() {
+            local moved
+            printf 'move 0 %d\n' "$1" >&"${POINTER[1]}"
+            read -r -t 5 -u "${POINTER[0]}" moved
+            [[ $moved == MOVED ]]
+        }
+        # Sample above the press. A hover or cursor change below this
+        # crop cannot stand in for a moving list.
+        region="252,280 192x110"
+        grim -g "$region" "$dest/sidebar-pan-start.png"
+        swaymsg -q 'seat seat0 cursor set 376 479; seat seat0 cursor press button1'
+        drag_by -24
+        wait_region sidebar-pan-up sidebar-pan-start different
+        python3 -B - "$dest" <<'PY'
+from pathlib import Path
+from PIL import Image
+import sys
+
+folder = Path(sys.argv[1])
+with Image.open(folder / "sidebar-pan-up.png") as drag, Image.open(folder / "sidebar-finger.png") as finger:
+    if drag.convert("RGB").tobytes() != finger.crop((0, 0, *drag.size)).convert("RGB").tobytes():
+        raise SystemExit("Mouse drag did not match the touchpad displacement")
+PY
+        drag_by 24
+        wait_region sidebar-pan-back sidebar-pan-start same
+        # Release on the original row. It must not open after a drag.
+        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 484 400'
+        region="252,280 236x360"
+        wait_region sidebar-pan-release sidebar-first same
+        echo 'Verified reversible sidebar mouse drag without row activation'
         echo down >&"${POINTER[1]}"
         wait_region sidebar-next sidebar-first different
         echo finger >&"${POINTER[1]}"
