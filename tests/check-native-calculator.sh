@@ -167,10 +167,23 @@ def centered_equals(fill):
     return sum(y - 1 not in bars for y in bars) == 2
 
 
-def presented(frame, state, x, y):
-    if state == "fitted-idle":
-        if frame.size != (800, 700):
+def tiled_calculator(frame):
+    if frame.size != (800, 700):
+        return False
+    # At 2× the centered keypad can already line up in the 380-wide
+    # floating window. Each side then has 20 pixels of desktop. Check
+    # that the light canvas reaches both edges with no seam.
+    for x in (0, 768):
+        strip = frame.crop((x, 346, x + 32, 354)).convert("RGB")
+        if any(low < 220 or low != high for low, high in strip.getextrema()):
             return False
+    return True
+
+
+def presented(frame, state, x, y):
+    if state in ("fitted-idle", "fitted-calculator") and not tiled_calculator(frame):
+        return False
+    if state == "fitted-idle":
         fill = frame.crop((498, 630, 536, 666)).convert("RGB")
         if not centered_equals(fill):
             return False
@@ -180,8 +193,6 @@ def presented(frame, state, x, y):
         # At 2× an idle equals key can also mean Sway is still showing
         # the previous operation. Require focus on equals and the idle
         # fill in the same frame as the completed readout.
-        if frame.size != (800, 700):
-            return False
         button = frame.crop((478, 608, 558, 688)).convert("RGB")
         colors = button.getcolors(button.width * button.height)
         if sum(n for n, (r, g, b) in colors if b > r + 50 and b > g + 22) < 150:
@@ -1535,8 +1546,7 @@ PY
         wait_for_size 380
         swaymsg -q 'floating disable'
         wait_for_size 400
-        # The tree can report the tiled width while Sway still displays
-        # the floating frame. Wait for the key itself before sampling it.
+        # Wait for the whole tiled frame, including its centered keypad.
         capture_calculation fitted-idle
         # Click 7 × 3 = using surface coordinates and read the result back.
         for xy in '141 206' '259 206' '220 285' '259 324'; do

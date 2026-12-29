@@ -344,6 +344,29 @@ captures after the width change showed the wrong key. The check also
 accepted the 63 saved completed references and rejected the clipped
 sample and 645 earlier Settings frames.
 
+At 2×, the floating Calculator can show a perfectly centered
+equals key before the 400×350 tiled frame appears. Its 380-wide
+window leaves 20 pixels of desktop on each side. Sway may already
+report the new width. The seat test now checks the light background
+all the way to both edges before clicking 7 × 3 =. The app ignores
+presses during a resize until the new controls are painted.
+
+To reproduce this, delay the transition from the floating window
+to the tile on a private Sway seat. The checks used `ec5d9a9` and
+`332433b` on x86_64 and emulated AArch64. Checking just the equals
+key accepted a floating frame in 10 of 14 runs. Five runs missed
+the expected result. Three recorded the clipboard after the failure
+and all three read back 0. With the width check all 14 runs captured
+the tile and copied 21. Replaying the saved frames rejected both
+early images, accepted 33 tiled ones and kept the existing verdict
+on 218 result captures. All 28 deliberately altered images failed.
+
+The repackaged x86_64 review and the emulated AArch64 clients each
+passed the 29 interactive checks. The new package contained the
+same application binaries. The only changes were in the test
+script and its checksum. The host suite passed 616 tests and
+skipped 26.
+
 ### Touchscreens
 
 On a seat that delivers direct touch events, the native SDK uses the
