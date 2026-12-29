@@ -2706,17 +2706,32 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
                 return preview.mean[0] > 175 and max(preview.stddev) > 10 and max(last.stddev) > 25
 
         desktop.act(click(934, 596))
-        desktop.still("active-desktop", current)
+        home = desktop.still("active-desktop", current)
         desktop.act(click(768, 288))
-        desktop.still("active-lock", lambda data: current(data, lock=True))
+        locked = desktop.still("active-lock", lambda data: current(data, lock=True))
+        # Shore and Night are on different pages. The current photo name
+        # changes with the target and stays in the heading while paging.
+        caption = (502, 245, 616, 262)
+        if not changed(home, caption, 3)(locked):
+            raise RuntimeError("Switching screens did not change the current photo name")
         desktop.act(dict(action="key", chord="Home"))
-        desktop.still("first", thumbnails)
+        away = desktop.still("first", thumbnails)
         desktop.act(dict(action="key", chord="End"))
-        desktop.still("last", lambda data: current(data, lock=True))
+        back = desktop.still("last", lambda data: current(data, lock=True))
+        if any(changed(locked, caption, 2)(page) for page in (away, back)):
+            raise RuntimeError("Paging lost the active lock screen name")
         desktop.act(click(585, 288))
-        desktop.still("active-return", current)
+        returned = desktop.still("active-return", current)
+        if changed(home, caption, 2)(returned):
+            raise RuntimeError("Returning to Desktop lost its wallpaper name")
         desktop.act(click(943, 286), click(943, 360))
-        desktop.still("active-draft", lambda data: current(data) and enabled(data))
+        draft = desktop.still("active-draft", lambda data: current(data) and enabled(data))
+        # The image is still Shore. Its status changes from Current to
+        # Selected because the lock screen is waiting for a change.
+        if not changed(home, (502, 245, 546, 262), 3)(draft):
+            raise RuntimeError("A pending choice looked like the active wallpaper")
+        if values() != active:
+            raise RuntimeError("A wallpaper draft changed the active pair")
         # Replace the previewed file, at the same path and byte length.
         newer = folder / "replacement.webp"
         shutil.copyfile(shore, newer)

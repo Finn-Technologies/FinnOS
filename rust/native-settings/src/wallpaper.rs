@@ -19,6 +19,7 @@ use rustix::fs::{open, Mode, OFlags};
 use std::{
     fs::File,
     io,
+    path::Path,
     sync::mpsc::{self, Receiver, TryRecvError},
 };
 pub use trash::CONFIRM;
@@ -85,6 +86,31 @@ fn name(picture: &Picture, labels: Language, frame: &Frame, width: f32) -> Strin
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
         None => labels.text("Wallpaper").to_owned(),
     }
+}
+
+// A target can be showing an effective wallpaper from a different page.
+// Only use photos already inspected when loading the library. Never open a
+// path or echo an unchecked preference in the paint loop.
+fn heading_picture<'a>(
+    items: &'a [Picture],
+    desktop: &Path,
+    lock: &Path,
+    target: Target,
+    selected: Option<usize>,
+) -> Option<(&'static str, &'a Picture)> {
+    let active = match target {
+        Target::Lock => Some(lock),
+        Target::Both if desktop != lock => None,
+        _ => Some(desktop),
+    };
+    if let Some(picture) = selected.and_then(|i| items.get(i)) {
+        if active != Some(picture.path()) {
+            return Some(("Selected", picture));
+        }
+    }
+    let path = active?;
+    let picture = items.iter().find(|p| p.path() == path)?;
+    Some(("Current", picture))
 }
 
 pub struct Change {
@@ -650,6 +676,15 @@ impl Editor {
         let half = (w - SP_2) * 0.5;
         let picking = self.library.is_some();
         let can_add = !picking && !busy && self.gallery.is_some();
+        let caption = self.gallery.as_ref().filter(|_| !picking).and_then(|g| {
+            heading_picture(
+                &g.items,
+                g.prefs.path(Target::Desktop),
+                g.prefs.path(Target::Lock),
+                g.target,
+                g.selected,
+            )
+        });
         let title = labels.text(if picking {
             "Choose Wallpaper Photo"
         } else {
@@ -664,11 +699,23 @@ impl Editor {
         f.label(
             title,
             x,
-            if picking { 67. } else { 78. },
+            if picking || caption.is_some() {
+                67.
+            } else {
+                78.
+            },
             size,
             available,
             WINDOW_INK,
         );
+        if let Some((role, picture)) = caption {
+            let role = labels.text(role);
+            let offset = f.measure(role, LABEL) + SP_2;
+            f.label(role, x, 86., LABEL, available, WINDOW_CAPTION);
+            let room = available - offset;
+            let title = name(picture, labels, f, room);
+            f.label(&title, x + offset, 86., LABEL, room, WINDOW_INK);
+        }
         if !busy {
             input.button(
                 f,
@@ -1019,6 +1066,42 @@ fn source_badge(f: &mut Frame, labels: Language, tile: Area, place: Place) {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn heading_distinguishes_current_linked_and_pending_pictures_across_pages() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("native-heading-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let desktop = dir.join("night-sky.png");
+        let lock = dir.join("Göl.webp");
+        for path in [&desktop, &lock] {
+            fs::write(path, b"metadata only").unwrap();
+        }
+        let items = Picture::in_open_folder(&File::open(&dir).unwrap(), &dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let index = items.iter().position(|p| p.path() == lock).unwrap();
+        let heading = |target, linked, selected| {
+            let other = if linked { &desktop } else { &lock };
+            heading_picture(&items, &desktop, other, target, selected)
+                .map(|(role, photo)| (role, photo.path()))
+        };
+        let home = Some(("Current", desktop.as_path()));
+        assert_eq!(heading(Target::Desktop, false, None), home);
+        assert_eq!(heading(Target::Lock, true, None), home);
+        assert_eq!(heading(Target::Both, true, None), home);
+        assert_eq!(heading(Target::Both, false, None), None);
+        let separate = Some(("Current", lock.as_path()));
+        assert_eq!(heading(Target::Lock, false, None), separate);
+        assert_eq!(heading(Target::Lock, false, Some(index)), separate);
+        for target in [Target::Desktop, Target::Both] {
+            assert_eq!(
+                heading(target, false, Some(index)),
+                Some(("Selected", lock.as_path()))
+            );
+        }
+        assert!(heading_picture(&items, &dir, &lock, Target::Desktop, None).is_none());
+    }
 
     #[test]
     fn gallery_keys_require_a_presented_page_and_respect_row_boundaries() {

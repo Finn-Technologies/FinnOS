@@ -5342,6 +5342,25 @@ presentation latency and sustained frame rate still need measurement.
   In a separate 360×480 Sway review both builds selected and saved that
   portrait for both targets. The only pixel differences in the two
   gallery frames were two blue values in the neighboring stock thumbnail.
+- [x] In Appearance → Wallpaper, switch between Desktop and Lock
+  Screen. The heading names the **Current** photo even when paging
+  away from it. A linked lock screen shows the desktop photo. Both
+  shows a shared name only when the two paths agree. If the active
+  path is absent from the inspected gallery, the heading omits it.
+  Pick a different photo to see **Selected** until Save or Cancel.
+  The heading reuses the translated labels and abbreviated gallery
+  names. Painting it never opens a file.
+
+  Run `--wallpaper-editor assets/wallpaper` to check the labels
+  across targets, Home and End, and an unsaved choice. This check
+  caught the old static heading. In English, German and Turkish,
+  78 before-and-after x86_64 captures changed only in the heading.
+  Across x86_64 and emulated ARM64 all 78 headings matched. Of
+  those JPEG pairs, 50 differed inside the photo tiles by at most
+  four levels per channel. All 30 additional Sway pairs, including
+  the 360×480 views, matched exactly. The packaged x86_64 build
+  matched both x86_64 sets. One loaded ARM64 run timed out reopening
+  the gallery in German. The full rerun passed with the same timeout.
 - [x] In Appearance → Wallpaper, choose Options to review the desktop
   and lock pictures side by side. Finish a pending picture or dimming
   change first. The controls use the existing Settings preference keys.
