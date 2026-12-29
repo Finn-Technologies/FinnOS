@@ -4175,6 +4175,22 @@ private devices and did not test playback.
   run that kept Qt as the offer owner failed as expected.
   Check real keyboard and pointer behavior on installed systems.
 
+- [x] The Calculator trace in `qt-calculator.log` distinguishes keyboard
+  focus, a new clipboard offer, the first reader and Qt's request.
+  A prior packaged run received no `42`. That failure did not recur in
+  39 traced exchanges and its cause is still unknown. The old check
+  also accepted `42` supplied by an unrelated owner. To reproduce this
+  in a separate copy of the test, replace the final copy shortcut with
+  `printf 42 | wl-copy`. Repeat with the other owner taking over just
+  before the first read or just before `qt_read 42`.
+
+  The revised check waits for keyboard focus and the offer instead of
+  delaying input for a fixed interval. It requires a new transfer from
+  Calculator for each reader. All three substitutions failed at the
+  expected step with the x86_64 package and emulated ARM64. The normal
+  exchange passed 15 times across both architectures and the package.
+  All 169 frames matched the previous combined run.
+
   Two separate compatibility checks on Linux still have open issues.
 
   - Set `FINN_MCP_BINARY` explicitly and run `tests/test_mcp.py`

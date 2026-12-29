@@ -126,6 +126,19 @@ visit(json.load(sys.stdin))' "$client" "$@"); then return; fi
     echo "Missing focused client of size $*" >&2
     exit 1
 }
+wait_for_event() {
+    local trace=$1 pattern=$2 missing=$3
+    for _ in {1..100}; do
+        if grep -Eq "$pattern" "$trace"; then return; fi
+        kill -0 "$client" 2>/dev/null || break
+        sleep .1
+    done
+    echo "$missing" >&2
+    exit 1
+}
+wait_for_keyboard() {
+    wait_for_event "$1" 'wl_keyboard[#@][0-9]+\.enter\(' 'Calculator did not receive keyboard focus'
+}
 expect_copy() {
     wtype -M ctrl -k c -m ctrl -s 250
     expect_offer "$1"
@@ -236,11 +249,7 @@ else:
 PY
 }
 wait_for_size 380
-for _ in {1..100}; do
-    if grep -Eq 'wl_keyboard[#@][0-9]+\.enter\(' "$dest/client.log"; then break; fi
-    sleep .1
-done
-grep -Eq 'wl_keyboard[#@][0-9]+\.enter\(' "$dest/client.log"
+wait_for_keyboard "$dest/client.log"
 wtype '2+3*4' -k Return
 expect_copy 14
 wtype -M ctrl -k s -m ctrl
@@ -502,14 +511,7 @@ CPP
             }
             # Confirm that Settings actually requested the intended offer.
             qt_receive() {
-                local pattern="$1[#@][0-9]+\\.receive\\("
-                for _ in {1..100}; do
-                    if grep -Eq "$pattern" "$dest/qt-settings.log"; then return; fi
-                    kill -0 "$client" 2>/dev/null || break
-                    sleep .1
-                done
-                echo "Settings did not request $1" >&2
-                exit 1
+                wait_for_event "$dest/qt-settings.log" "$1[#@][0-9]+\.receive\(" "Settings did not request $1"
             }
 
             WAYLAND_DEBUG=client "$settings" --page=appearance >"$dest/qt-settings.log" 2>&1 &
@@ -536,12 +538,29 @@ CPP
             kill "$client"
             wait "$client" || true
 
-            "$bin" >"$dest/qt-calculator.log" 2>&1 &
+            # The previous owner could be offering the expected value.
+            # Check the source and both transfers on this private seat.
+            calc_log="$dest/qt-calculator.log"
+            WAYLAND_DEBUG=client "$bin" >"$calc_log" 2>&1 &
             client=$!
             wait_for_size 380 540
-            wtype -s 320 '6*7' -k Return
-            expect_copy 42
+            wait_for_keyboard "$calc_log"
+            wtype '6*7' -k Return
+            wtype -M ctrl -k c -m ctrl
+            wait_for_event "$calc_log" 'wl_data_device[#@][0-9]+\.set_selection\(wl_data_source' \
+                'Calculator did not publish a clipboard offer'
+            expect_offer 42
+            transfer='wl_data_source[#@][0-9]+\.send\('
+            reads=$(grep -Ec "$transfer" "$calc_log" || true)
+            if (( reads == 0 )); then
+                echo 'Calculator did not serve the clipboard reader' >&2
+                exit 1
+            fi
             qt_read 42
+            if (( $(grep -Ec "$transfer" "$calc_log") <= reads )); then
+                echo 'Calculator did not serve Qt' >&2
+                exit 1
+            fi
             kill "$client" "$qt_field"
             wait "$client" || true
             wait "$qt_field" || true
