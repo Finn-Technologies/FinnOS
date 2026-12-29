@@ -194,6 +194,34 @@ mod tests {
     }
 
     #[test]
+    fn side_buttons_leave_an_uncommitted_draft_with_its_field() {
+        use winit::event::MouseButton;
+        let mut input = Input {
+            focus: Action::Control(5),
+            buttons: vec![Action::Control(6), Action::Control(7)],
+            ..Default::default()
+        };
+        let focus = input.focus;
+        input.ime.active = Some(5);
+        input.ime.event(focus, Ime::Enabled);
+        let ids = (6, 7);
+        let back = Some(Action::Control(6));
+        assert_eq!(input.history_target(MouseButton::Back, ids), back);
+        input
+            .ime
+            .event(focus, Ime::Preedit("İz".into(), Some((3, 3))));
+        for button in [MouseButton::Back, MouseButton::Forward] {
+            assert_eq!(input.history_target(button, ids), None);
+            assert_eq!(input.preedit(5).unwrap().text, "İz");
+        }
+        assert_eq!(
+            input.ime.event(focus, Ime::Commit("İzmir".into())),
+            Change::Commit(5, "İzmir".into())
+        );
+        assert_eq!(input.history_target(MouseButton::Back, ids), back);
+    }
+
+    #[test]
     fn invalid_and_cancelled_drafts_never_commit() {
         let mut ime = Composition {
             active: Some(8),

@@ -435,6 +435,18 @@ impl Settings {
             self.language.paste_into(control, insert);
         }
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn detail_editor_open(&self) -> bool {
+        self.schedules.is_some()
+            || self.form.is_some()
+            || self.network.is_some()
+            || self.security.is_some()
+            || self.wallpaper.is_some()
+            || self.scale.visible
+            || self.modes.visible
+            || self.brightness.visible
+    }
+
     fn visit(&mut self, page: usize, i: &mut Input) {
         self.error = None;
         self.history.visit(self.page, page);
@@ -657,6 +669,20 @@ impl Settings {
 }
 impl Client for Settings {
     #[cfg(feature = "sdk-preferences")]
+    fn history_buttons(&self) -> Option<(usize, usize)> {
+        // The previous frame can still show navigation when a keyboard
+        // action just opened an editor. Don't discard that new draft.
+        if self.menu
+            || self.pending.is_some()
+            || self.detail_editor_open()
+            || (self.page == LANGUAGE && self.language.editing())
+        {
+            return None;
+        }
+        Some((navigation::BACK, navigation::FORWARD))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     fn wants_output_mode(&self) -> bool {
         self.page == DISPLAY
     }
@@ -849,14 +875,7 @@ impl Client for Settings {
             );
             let busy = self.pending.is_some();
             #[cfg(feature = "sdk-preferences")]
-            let editing = self.schedules.is_some()
-                || self.form.is_some()
-                || self.network.is_some()
-                || self.security.is_some()
-                || self.wallpaper.is_some()
-                || self.scale.visible
-                || self.modes.visible
-                || self.brightness.visible;
+            let editing = self.detail_editor_open();
             #[cfg(not(feature = "sdk-preferences"))]
             let editing = false;
             if !editing {
@@ -2552,6 +2571,27 @@ mod tests {
         assert_eq!(s.page, ABOUT);
         assert!(s.pending.is_none());
     }
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn mouse_history_does_not_close_a_new_panel_before_the_next_frame() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.activate(APPEARANCE, &mut i);
+        let pair = Some((navigation::BACK, navigation::FORWARD));
+        assert_eq!(s.history_buttons(), pair);
+        s.menu = true;
+        assert_eq!(s.history_buttons(), None);
+        s.menu = false;
+        let (_tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        assert_eq!(s.history_buttons(), None);
+        s.pending = None;
+        s.scale.visible = true;
+        assert_eq!(s.history_buttons(), None);
+        s.scale.visible = false;
+        assert_eq!(s.history_buttons(), pair);
+    }
+
     #[test]
     fn history_targets_respect_compact_menu_and_window_controls() {
         let mut r = Renderer::new().unwrap();

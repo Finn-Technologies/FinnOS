@@ -437,13 +437,29 @@ def ink(image, x, y):
     low, high = image.crop((x, y, x + 85, y + 24)).convert("L").getextrema()
     return high - low > 85
 
-frame("appearance", lambda image: ink(image, 648, 418) and image.getpixel((305, 120))[0] < 60)
+def side(button):
+    cursor("set 700 400", f"press {button}", f"release {button}", "set 1 1")
+
+def detail(image):
+    return image.crop((260, 60, 790, 448)).tobytes()
+
+appearance = frame("appearance", lambda image: ink(image, 648, 418) and image.getpixel((305, 120))[0] < 60)
+click(318, 436)
+general = frame("general", lambda image: image.getpixel((305, 120))[0] > 200 and
+                image.getpixel((191, 270)) != appearance.getpixel((191, 270)))
+side("button8")
+frame("side-back", lambda image: detail(image) == detail(appearance))
+side("button9")
+frame("side-forward", lambda image: detail(image) == detail(general))
+side("button8")
+frame("side-return", lambda image: detail(image) == detail(appearance))
 # Give Light focus, then hold Standard while navigating between schemes.
 # Releasing over Standard must not change the saved motion preference.
 click(555, 286)
 light = frame("light", lambda image: image.getpixel((272, 121))[0] < 60 and ink(image, 648, 418))
 cursor("set 550 386", "press button1")
 frame("motion-held", lambda image: image.getpixel((290, 220)) != light.getpixel((290, 220)))
+cursor("press button9", "release button9")
 key("Right")
 frame("dark-focus", lambda image: image.getpixel((527, 121))[0] < 60)
 cursor("release button1", "set 1 1")
@@ -451,8 +467,10 @@ key("Left")
 frame("motion-kept", lambda image: image.tobytes() == light.tobytes())
 click(934, 596)
 frame("library", lambda image: ink(image, 588, 65) and image.getpixel((305, 120))[0] > 200)
+side("button9")
 click(861, 244)
 frame("picker", preview("orange"))
+print("Verified mouse Back and Forward, held controls and gallery navigation")
 key("Page_Down")
 page = frame("page", preview("green"))
 key("Tab")
@@ -464,9 +482,17 @@ def thumb(image, slot):
 clean = frame("focus", lambda image: thumb(image, 1) != thumb(page, 1))
 # Arrow navigation belongs to the gallery. Tab is handled by the SDK.
 # Both cancel a held press before it can change the draft.
+def fill(image):
+    # The compositor can put an arrow or hand over the preview
+    # before the client repaints. Sample the caption away from it.
+    return image.getpixel((311, 241))
+
 for movement, prefix in [("Right", ""), ("Tab", "tab-")]:
-    cursor("set 585 360", "press button1")
-    frame(prefix + "held-first", lambda image: thumb(image, 0) != thumb(clean, 0) and
+    cursor("set 585 360")
+    over = frame(prefix + "over-first", lambda image: fill(image) != fill(clean) and
+                 thumb(image, 1) == thumb(clean, 1))
+    cursor("press button1")
+    frame(prefix + "held-first", lambda image: fill(image) not in (fill(clean), fill(over)) and
           thumb(image, 1) == thumb(clean, 1))
     key(movement)
     frame(prefix + "right", lambda image: thumb(image, 1) == thumb(page, 1) and

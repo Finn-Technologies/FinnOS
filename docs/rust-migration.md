@@ -3467,6 +3467,36 @@ private devices and did not test playback.
   Direct launches start without history. A new destination drops the
   forward branch. The Wayland review compares About and Sound before
   and after pointer navigation. It excludes transient toolbar highlights.
+- [x] With the integrated SDK, the mouse's Back and Forward buttons
+  activate the corresponding enabled history control once on press.
+  They follow the same page history as the toolbar. Settings opts in.
+  The pinned client and other applications retain their previous input
+  behavior. Modifiers, an inactive window, an interrupted touch,
+  held controls, drags and text composition inhibit the shortcut.
+  Opening a form or picker immediately blocks mouse history, even
+  before a new frame replaces the old toolbar.
+
+  On a private Sway seat, run `tests/check-native-calculator.sh` with
+  the Calculator binary, a new output directory and the Settings
+  binary. The gallery check opens Appearance, visits General and
+  sends buttons 8, 9 and 8. Forward must not move to General while
+  holding the motion control or using the wallpaper library. The
+  temporary preferences must stay unchanged.
+
+  The earlier build stayed on General after Back. On x86_64 and
+  emulated ARM64, the new client returned to Appearance, revisited
+  General and returned to Appearance again. The first German run
+  exposed a timing problem in the older test. A cursor change alone
+  could satisfy the check for a held thumbnail. The test now waits
+  for three distinct fills behind the caption, away from the pointer.
+  It checks the normal, hover and pressed states before Right or Tab
+  cancels the press.
+
+  Of the 20 earlier German images, 14 were unchanged and four changed
+  only in the history buttons. The two held frames now show the
+  pressed fill. Both targets produced matching RGB pixels in all 26
+  states per language in English, German and Turkish. Repeat with a
+  physical mouse on installed FinnOS.
 
 - [x] Settings search supports Home, End, Left, Right, Shift selection,
   Delete, Backspace, Ctrl+A and an inline clear button. Ctrl+F selects

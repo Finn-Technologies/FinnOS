@@ -897,6 +897,27 @@ impl Input {
         }
     }
 
+    fn history_target(
+        &self,
+        button: MouseButton,
+        (back, forward): (usize, usize),
+    ) -> Option<Action> {
+        if self.inactive
+            || self.pressed != Action::None
+            || self.sliding.is_some()
+            || self.fields.dragging.is_some()
+            || matches!(self.focus, Action::Control(id) if self.preedit(id).is_some())
+        {
+            return None;
+        }
+        let target = Action::Control(match button {
+            MouseButton::Back => back,
+            MouseButton::Forward => forward,
+            _ => return None,
+        });
+        self.buttons.contains(&target).then_some(target)
+    }
+
     fn activate_target(
         &mut self,
         action: Action,
@@ -920,6 +941,13 @@ impl Input {
 }
 
 pub trait Client {
+    /// Optional Back and Forward control IDs for mouse side buttons.
+    /// The control must also be enabled in the last painted frame.
+    /// Return None while a dialog or an editor owns navigation.
+    fn history_buttons(&self) -> Option<(usize, usize)> {
+        None
+    }
+
     fn wants_output_mode(&self) -> bool {
         false
     }
@@ -1475,7 +1503,8 @@ impl<C: Client> ApplicationHandler for App<C> {
             None
         };
         let stamp = gesture::Stamp(now, press_time);
-        if self.input.touch.interrupted(&event) {
+        let interrupted_touch = self.input.touch.interrupted(&event);
+        if interrupted_touch {
             self.input.cancel_touch();
             self.scroll = PageScroll::default();
             self.input.sync_transitions(now, theme);
@@ -1712,6 +1741,22 @@ impl<C: Client> ApplicationHandler for App<C> {
                     return;
                 }
                 true
+            }
+            WindowEvent::MouseInput {
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                state: ElementState::Pressed,
+                ..
+            } if !interrupted_touch && self.modifiers.is_empty() => {
+                let Some(target) = self
+                    .client
+                    .history_buttons()
+                    .and_then(|ids| i.history_target(button, ids))
+                else {
+                    return;
+                };
+                self.scroll = PageScroll::default();
+                i.fields.cancel();
+                i.activate_target(target, &mut self.client, events, &win)
             }
             #[cfg(target_os = "linux")]
             WindowEvent::MouseInput {
@@ -2188,6 +2233,37 @@ mod tests {
         assert_eq!(i.pressed, Action::None);
         assert_eq!(i.slider_fraction(34), None);
         assert_eq!(i.hit(139., 90.), Action::None);
+    }
+
+    #[test]
+    fn side_buttons_use_only_enabled_history_controls_without_a_drag() {
+        let mut i = Input::default();
+        let ids = (71, 72);
+        let back = Action::Control(ids.0);
+        let forward = Action::Control(ids.1);
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        i.chrome(&mut f, 360.);
+        i.button(&mut f, Area(185., 6., 28., 28.), ids.0, "‹", false);
+        assert_eq!(i.history_target(MouseButton::Back, ids), Some(back));
+        assert_eq!(i.history_target(MouseButton::Forward, ids), None);
+        assert_eq!(i.history_target(MouseButton::Middle, ids), None);
+        i.pressed = Action::Control(9);
+        assert_eq!(i.history_target(MouseButton::Back, ids), None);
+        i.pressed = Action::None;
+        i.sliding = Some((5, 0.5));
+        assert_eq!(i.history_target(MouseButton::Back, ids), None);
+        i.sliding = None;
+        i.fields.dragging = Some((9, 0));
+        assert_eq!(i.history_target(MouseButton::Back, ids), None);
+        i.fields.dragging = None;
+        i.inactive = true;
+        assert_eq!(i.history_target(MouseButton::Back, ids), None);
+        i.inactive = false;
+        i.chrome(&mut f, 360.);
+        i.button(&mut f, Area(217., 6., 28., 28.), ids.1, "›", false);
+        assert_eq!(i.history_target(MouseButton::Forward, ids), Some(forward));
+        assert_eq!(i.history_target(MouseButton::Back, ids), None);
     }
 
     #[test]
