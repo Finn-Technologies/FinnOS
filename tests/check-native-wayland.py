@@ -2322,8 +2322,22 @@ print("Display DOWN")
         verify_reads(0)
         addresses.write_text("Display UP 192.0.2.8/24\n")
         desktop.act(key("F5"))
-        desktop.still("network-recovered", lambda data: network(data, ""))
+        restored = desktop.still("network-recovered", lambda data: network(data, ""))
         verify_reads(1)
+        # The window is still in Turkish. Compare the detail area with
+        # each previous visit. Without the spelling for Ağ, "ag" can
+        # match the English title of Language & Keyboard first.
+        different = changed(again, page, 1)
+        desktop.act(key("Ctrl+F"), enter("gorunum"), key("Enter"))
+        desktop.still("appearance-keyboard-tr", lambda data:
+                      presented("tr")(data) and not different(data))
+        reads = calls.read_text().splitlines()
+        different = changed(restored, page, 1)
+        desktop.act(key("Ctrl+F"), enter("ag"), key("Enter"))
+        desktop.still("network-keyboard-tr", lambda data:
+                      presented("tr")(data) and network(data, "") and not different(data)
+                      and len(calls.read_text().splitlines()) > len(reads))
+        verify_reads(2)
         if prefs.read_bytes() != original:
             raise RuntimeError("Translation changed unrelated preferences")
         desktop.act(click(1020, 186))

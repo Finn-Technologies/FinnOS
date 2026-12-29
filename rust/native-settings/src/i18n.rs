@@ -132,10 +132,7 @@ impl Language {
     pub fn setting(self, key: &str, query: &str) -> Option<&'static str> {
         // Prefix checks run for every result on every paint. Compare
         // only the needed characters, without allocating folded captions.
-        let starts = |s: &str| {
-            let mut letters = folded(s);
-            query.chars().all(|c| letters.next() == Some(c))
-        };
+        let starts = |s: &str| Match::Prefix.accepts(s, query);
         // The privacy shortcut leads to General. Show the actual control
         // name under the result so the next step is clear.
         #[cfg(feature = "sdk-preferences")]
@@ -247,13 +244,92 @@ pub fn normalized(text: &str) -> String {
     folded(text).collect()
 }
 
+// Only the Latin combinations in our translated captions and language
+// hints. Keep all other marks intact, including those in non-Latin names.
+fn joined(letter: char, mark: char) -> Option<char> {
+    Some(match (letter, mark) {
+        ('i', '\u{307}') => 'i',
+        ('a', '\u{302}') => 'â',
+        ('a', '\u{308}') => 'ä',
+        ('o', '\u{308}') => 'ö',
+        ('u', '\u{308}') => 'ü',
+        ('c', '\u{327}') => 'ç',
+        ('s', '\u{327}') => 'ş',
+        ('g', '\u{306}') => 'ğ',
+        ('n', '\u{303}') => 'ñ',
+        ('e', '\u{302}') => 'ê',
+        ('a', '\u{30a}') => 'å',
+        _ => return None,
+    })
+}
+
 fn folded(text: &str) -> impl Iterator<Item = char> + '_ {
     // Turkish dotted capital I lowercases to i + combining dot in Unicode.
     // Keep both physical keyboard spellings searchable.
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| !matches!(c, '-' | ' ' | '&' | '\u{307}'))
-        .map(|c| if c == 'ı' { 'i' } else { c })
+    let mut letters = text.chars().flat_map(char::to_lowercase).peekable();
+    std::iter::from_fn(move || loop {
+        let c = match letters.next()? {
+            '-' | ' ' | '&' => continue,
+            'ı' => 'i',
+            letter => letter,
+        };
+        if let Some(letter) = letters.peek().and_then(|&next| joined(c, next)) {
+            letters.next();
+            return Some(letter);
+        }
+        return Some(c);
+    })
+}
+
+// Derive alternate spellings only for matching display text. Never
+// transform what the user typed, a selected code or a stored value.
+fn spelling(text: &str, umlaut_e: bool) -> impl Iterator<Item = char> + '_ {
+    folded(text).flat_map(move |letter| {
+        let e = umlaut_e.then_some('e');
+        let (base, extra) = match letter {
+            'ä' => ('a', e),
+            'ö' => ('o', e),
+            'ü' => ('u', e),
+            'ß' => ('s', Some('s')),
+            'ç' => ('c', None),
+            'ğ' => ('g', None),
+            'ş' => ('s', None),
+            'ñ' => ('n', None),
+            'ê' => ('e', None),
+            'å' | 'â' => ('a', None),
+            'æ' => ('a', Some('e')),
+            'ø' => ('o', None),
+            other => (other, None),
+        };
+        std::iter::once(base).chain(extra)
+    })
+}
+
+enum Match {
+    Contains,
+    Prefix,
+}
+
+impl Match {
+    fn test(&self, mut letters: impl Iterator<Item = char>, query: &str) -> bool {
+        match self {
+            Self::Contains => letters.collect::<String>().contains(query),
+            Self::Prefix => query.chars().all(|c| letters.next() == Some(c)),
+        }
+    }
+
+    fn accepts(&self, label: &str, query: &str) -> bool {
+        self.test(folded(label), query)
+            || (query.len() > 1
+                && query.is_ascii()
+                && !label.is_ascii()
+                && (self.test(spelling(label, false), query)
+                    || self.test(spelling(label, true), query)))
+    }
+}
+
+pub fn matches_label(label: &str, query: &str) -> bool {
+    Match::Contains.accepts(label, query)
 }
 
 /// Fit a translated control name without moving its input area. Prefer
@@ -510,6 +586,24 @@ mod tests {
         assert_eq!(Language::German.capacity("1.2 TiB free"), "1,2 TiB frei");
         assert_eq!(Language::English.capacity("1.2 TiB free"), "1.2 TiB free");
         assert_eq!(Language::Turkish.capacity("840 MiB"), "840 MiB");
+    }
+
+    #[test]
+    fn search_keeps_explicit_accents_and_non_latin_marks() {
+        assert!(matches_label("Größe", "groesse"));
+        assert!(matches_label("QWERTY (ÆØÅ)", "aeoa"));
+        assert_eq!(normalized("a\u{307}"), "a\u{307}");
+        assert_eq!(normalized("I\u{307}zmir"), "izmir");
+        assert!(matches_label("Gro\u{308}ße", "grosse"));
+        assert!(!matches_label("Türkçe", "u"));
+        assert!(!matches_label("Fur", "für"));
+        assert!(!matches_label("Ağ", "äğ"));
+        assert_eq!(normalized("Українська"), "українська");
+        assert_eq!(normalized("हिन्दी"), "हिन्दी");
+        assert_eq!(normalized("العَرَبِيَّة"), "العَرَبِيَّة");
+        assert_eq!(normalized("e\u{301}"), "e\u{301}");
+        assert!(!Match::Prefix.accepts("Klavye düzeni", "duzeni"));
+        assert!(Match::Prefix.accepts("Klavye düzeni", "klavyeduz"));
     }
 
     #[test]

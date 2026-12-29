@@ -2347,9 +2347,11 @@ mod tests {
                 vec![APPEARANCE, DISPLAY, MOUSE, POWER, COMPAT],
             ),
             (German, "Ä", vec![COMPAT]),
+            (German, "A\u{308}", vec![COMPAT]),
             (English, "&", vec![LANGUAGE, MOUSE]),
             (English, "-", vec![WIFI]),
             (Turkish, "ü", vec![APPEARANCE, MOUSE, POWER]),
+            (Turkish, "U\u{308}", vec![APPEARANCE, MOUSE, POWER]),
             (English, " ", (0..=last).collect()),
         ] {
             expected.retain(|&page| page <= last);
@@ -2395,6 +2397,8 @@ mod tests {
         for (labels, query, caption) in [
             (English, "outPut-volUme", "Output volume"),
             (German, "Ausgangslautstärke", "Output volume"),
+            (German, "ausgangslautstaerke", "Output volume"),
+            (Turkish, "cikis sesi duzeyi", "Output volume"),
             (Turkish, "Output volume", "Output volume"),
             (Turkish, "UYARI SESİ", "Alert sound"),
         ] {
@@ -2440,6 +2444,14 @@ mod tests {
         use i18n::Language::{German, Turkish};
         for (labels, query, page) in [
             (German, "über", ABOUT),
+            (German, "u\u{308}ber", ABOUT),
+            (German, "UBER", ABOUT),
+            (German, "ueber", ABOUT),
+            (German, "groesse von text und apps", DISPLAY),
+            (German, "grosse von text", DISPLAY),
+            (German, "geratename", GENERAL),
+            (German, "geraetename", GENERAL),
+            (German, "gera\u{308}tename", GENERAL),
             (German, "WLAN", WIFI),
             (German, "Helligkeit", DISPLAY),
             (German, "Bildschirmzoom", DISPLAY),
@@ -2453,6 +2465,16 @@ mod tests {
             (Turkish, "HAKKINDA", ABOUT),
             (Turkish, "DİL VE KLAVYE", LANGUAGE),
             (Turkish, "Görünüm", APPEARANCE),
+            (Turkish, "GORUNUM", APPEARANCE),
+            (Turkish, "duvar kagidi", APPEARANCE),
+            (Turkish, "Duvar ka\u{302}g\u{306}ıdı", APPEARANCE),
+            (Turkish, "go\u{308}ru\u{308}nu\u{308}m", APPEARANCE),
+            (Turkish, "guc", POWER),
+            (Turkish, "GU\u{308}C\u{327}", POWER),
+            (Turkish, "ag", NETWORK),
+            (Turkish, "Ag\u{306}", NETWORK),
+            (Turkish, "klavye duzeni", LANGUAGE),
+            (Turkish, "C\u{327}IKIS\u{327} SESI DU\u{308}ZEYI", SOUND),
             (Turkish, "Ekran yakınlaştırma", DISPLAY),
             (Turkish, "Screen zoom", DISPLAY),
             (Turkish, "Avatar rengi", USERS),
@@ -2467,6 +2489,7 @@ mod tests {
             let mut input = Input::default();
             s.key(&Key::Character(query.into()), &mut input);
             assert!(s.matches(page), "{query}");
+            assert_eq!(s.search.text(), query);
             s.key(&Key::Named(NamedKey::ArrowDown), &mut input);
             assert_eq!(input.focus, Action::Control(page), "{query}");
             assert!(s.pending.is_none());

@@ -458,8 +458,11 @@ same field without clicking again, then cancels and checks the saved file.
 The private network inventory checks the active interface and IPv4 cards,
 paging and two language switches without another device query. Refreshing
 with a malformed address must replace both cards and all previous rows.
-A valid refresh then restores the overview. The temporary home supplies
-the locale file and a test ip helper.
+A valid refresh then restores the overview. In Turkish the test uses
+the spellings “gorunum” and “ag” to reopen Appearance and Network.
+It compares both panes with their earlier captures and checks for a
+fresh interface reading on return to Network. The temporary home
+supplies the locale file and a test ip helper.
 
 In interactive Settings, search for “output volume” in English or German.
 The Sound row shows the volume label in the current language. Click its

@@ -3071,6 +3071,20 @@ failures translate the Settings action and preserve OS or service detail.
 The independent build pinned to the earlier SDK uses the process language
 at startup. Snapshot mode stays in English.
 
+Search also accepts common keyboard spellings of translated labels.
+For example, “uber” and “ueber” find **Über** in German. In Turkish,
+“guc” finds **Güç** and “ag” now puts **Ağ** before the English
+match in Language & Keyboard. “cikis sesi duzeyi” can find the volume
+control under Sound. The keyboard and locale pickers use the same
+matching rules for labels and hints. Searching for “francais” and
+choosing **Français** still selects `fr_FR.UTF-8`.
+
+The client recognizes the combining marks used on Latin letters in
+these labels. It tries additional spellings only for ASCII queries with
+at least two characters after normalization. A search for “u” still
+leaves out “ü”. The search preserves explicit accents and marks in
+other scripts, the typed text, clipboard contents and stored codes.
+
 Run `python3 rust/native-settings/translations.py --check` to compare the
 exported table with FinnUI's German and Turkish catalogs. Regenerate it
 without `--check`. The script keeps native-only copy separate. The
@@ -3092,8 +3106,28 @@ It also supplies a private `ip` fixture with five interfaces. The last
 one is named `Display`. The test checks that its name stays intact as
 the state and address message change. It allows the initial reading
 and scheduled samples during translation, then one extra read for F5.
-Changing language and scrolling do not initiate a query.
-All 46 captures in the expanded translation check matched between
+The final Turkish keyboard searches for “gorunum” and “ag” must
+reopen Appearance and Network with the same detail panes as before.
+Returning to Network triggers a fresh reading. Changing language
+and scrolling do not initiate a query.
+
+In a separate virtual seat test, 19 alternate spellings originally
+failed to show the same first result as their ten exact labels on
+both targets. After the change the first results matched for all
+19, with identical captures across CPUs for all 29 queries. Reading
+the selection from another client reproduced each query byte for
+byte. The test home retained its original preferences.
+
+For a picker check, use an isolated English profile. Search for
+“Francais”, “Espanol”, “portugues (brasil)” and “turkce” in turn.
+Copy the whole query to another client, then press Enter to choose
+the first result. Check that the locale file is unchanged. Press
+Enter again to save. The four saved locales matched the original
+accented searches on both targets and in the x86_64 bundle. Only
+the query itself differed in 16 captures per build. The tests
+waited for focus and the Save button to appear before capturing.
+
+All 50 captures in the expanded translation check matched between
 x86_64 and emulated AArch64 at 1× light and 2× dark. The initial frame
 must settle before comparing a 2× run. An earlier check could capture
 the interim scaled buffer. Separate compact Sway checks changed language during

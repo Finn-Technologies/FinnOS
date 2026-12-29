@@ -1,7 +1,7 @@
 //! Reveal whole rows for keyboard navigation. A touchpad can stop
 //! between rows without moving the search field or detail pane.
 use super::{
-    i18n::{normalized, Language},
+    i18n::{matches_label, normalized, Language},
     is_native, ABOUT, GENERAL, PAGES,
 };
 use finn_native::{tokens::*, window::Action, Area, Frame};
@@ -40,8 +40,8 @@ pub fn filter(text: &str, labels: Language) -> Results {
             }
             continue;
         }
-        if normalized(label).contains(&query)
-            || title != label && normalized(title).contains(&query)
+        if matches_label(label, &query)
+            || title != label && matches_label(title, &query)
             || multi && key.contains(&query)
         {
             results.pages.push(id);

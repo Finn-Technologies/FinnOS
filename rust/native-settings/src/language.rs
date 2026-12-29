@@ -4,7 +4,7 @@ mod catalog;
 use super::search::{edits_text, Search};
 use crate::brightness;
 use crate::choice_list::{ChoiceList, PAGE};
-use crate::i18n::{normalized, Language};
+use crate::i18n::{matches_label, normalized, Language};
 pub(crate) use catalog::keyboard_summary;
 use catalog::{Choice, Field, KeyboardChange, Snapshot};
 use finn_native::{
@@ -50,9 +50,9 @@ impl Picker {
             .filter(|item| {
                 term.is_empty()
                     || normalized(item.code).contains(&term)
-                    || normalized(item.name).contains(&term)
-                    || normalized(item.hint).contains(&term)
-                    || normalized(self.labels.text(item.name)).contains(&term)
+                    || matches_label(item.name, &term)
+                    || matches_label(item.hint, &term)
+                    || matches_label(self.labels.text(item.name), &term)
             })
             .collect()
     }
@@ -942,6 +942,33 @@ mod tests {
         assert!(!page.pending());
         assert!(page.key(&Key::Named(NamedKey::Escape), &mut i));
         assert!(!page.editing());
+    }
+
+    #[test]
+    fn a_spelling_hint_never_changes_the_chosen_locale() {
+        for (query, code) in [
+            ("turkce", "tr_TR.UTF-8"),
+            ("TU\u{308}RKC\u{327}E", "tr_TR.UTF-8"),
+            ("francais", "fr_FR.UTF-8"),
+            ("espanol", "es_ES.UTF-8"),
+            ("Espan\u{303}ol", "es_ES.UTF-8"),
+            ("portugues (brasil)", "pt_BR.UTF-8"),
+        ] {
+            let mut page = Page {
+                current: Some(catalog::fixture(true)),
+                ..Page::default()
+            };
+            let mut input = Input::default();
+            page.activate(OPEN, &mut input);
+            page.paste(FILTER, query);
+            page.activate(FILTER, &mut input);
+            let picker = page.picker.as_ref().unwrap();
+            assert_eq!(picker.query.text(), query);
+            assert_eq!(picker.selected.map(|v| v.code), Some(code), "{query}");
+            assert_eq!(input.focus, Action::Control(SAVE));
+            page.activate(CANCEL, &mut input);
+            assert!(!page.pending());
+        }
     }
 
     #[test]
