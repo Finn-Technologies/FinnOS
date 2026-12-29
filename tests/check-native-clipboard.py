@@ -597,13 +597,26 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
         desktop.act(*(dict(action="key", chord=key) for key in ("End", "Up", "Up", "Enter")))
         pause(0.5)
 
+    def selected_title(name):
+        # The input request can return with only part of the title drawn.
+        # Check it through another client, then wait for the selection to
+        # settle after focus returns. Compare only the centered editor.
+        check_copy(b"Build 12", "Ctrl+C")
+        data = desktop.still(name, lambda _: True)
+        cx, cy = x + window["width"] // 2, y + window["height"] // 2
+        with Image.open(io.BytesIO(data)) as frame:
+            field = frame.crop((cx - 96, cy - 7, cx + 80, cy + 15)).convert("RGB")
+        return data, field.tobytes()
+
     edit_title()
-    desktop.act(dict(action="type", text="Build 12"))
-    capture("title-editor")
+    desktop.act(dict(action="type", text="Build 12"), dict(action="key", chord="Ctrl+A"))
+    draft, selected = selected_title("title-draft")
     shortcut("Enter")
     capture("title-saved")
     edit_title()
-    check_copy(b"Build 12", "Ctrl+C")
+    if selected_title("title-reopened")[1] != selected:
+        raise RuntimeError("The selected tab title changed after saving")
+    (output / "title-editor.jpg").write_bytes(draft)
     desktop.act(dict(action="key", chord="Ctrl+A"), dict(action="type", text="discard"))
     shortcut("Escape")
     edit_title()
@@ -638,7 +651,26 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
             shortcut("Enter")
             shortcut("Escape")
             check_copy(marker.encode())
-        capture(name + "-before")
+            capture(name + "-before")
+        else:
+            # The helper can enter raw mode while VTE still shows the
+            # preceding command. Wait for its final red "Visible" line
+            # in the right pane. A blinking cursor occupies one cell.
+            def visible(data):
+                right, bottom = area[2:]
+                with Image.open(io.BytesIO(data)) as frame:
+                    box = (x + window["width"] // 2, bottom - 90, right - 12, bottom - 12)
+                    strip = frame.crop(box).convert("RGB")
+                columns = set()
+                for row in range(strip.height):
+                    for col in range(strip.width):
+                        r, g, b = strip.getpixel((col, row))
+                        if r > max(g, b) + 65:
+                            columns.add(col)
+                return len(columns) >= 20
+
+            label = name + "-before"
+            (output / f"{label}.jpg").write_bytes(desktop.capture(label, visible))
         shortcut("Shift+F10")
         # Copy is skipped without a selection. Paste has an existing offer.
         desktop.act(*(dict(action="key", chord="Down") for _ in range(3 if select else 2)))
@@ -749,13 +781,15 @@ touch prompts-done
     command(r"printf '\033]2;Editor\007'")
     if size("tab-zoom", "Ctrl+=", 3) != large:
         raise RuntimeError("The second tab did not respond to zoom")
-    capture("two-tabs")
     shortcut("Ctrl+PageUp")
     directory("original-still-here", "tab project")
     directory("original-home", ".", "cd && ")
     if shell("previous-tab") != original or size("tab-shared") != large:
         raise RuntimeError("The first tab lost its shell or shared text size")
     shortcut("Ctrl+PageDown")
+    # The size file can exist before the shell has redrawn its prompt.
+    # Return to the same tab before taking the picture.
+    capture("two-tabs")
     if shell("next-tab") != second:
         raise RuntimeError("Switching to the next tab lost the second shell")
     shortcut("Ctrl+Tab")

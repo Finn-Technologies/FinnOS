@@ -662,6 +662,17 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   middle-click tests. Of 47 paired captures, 36 matched exactly and
   11 differed only in the blinking cursor cell.
 
+  The Terminal controls review used to capture the previous shell
+  title or just `Build` while the new name was being typed. It now
+  selects `Build 12`, checks the exact bytes with another Wayland
+  client and waits for a steady frame. It repeats the read after
+  reopening the editor and compares the selected text region before
+  saving the first image. In the split pane, the raw reader could
+  start while the previous command was still on screen. The review
+  waits for red output across multiple columns of the last rows
+  before opening the copy menu. It takes the two-tab image after
+  switching away and back, giving the shell time to redraw its prompt.
+
   Copy and Cut in the name and search fields share VTE's single
   clipboard offer. GTK 3's default entry action could reuse a Wayland
   source for clipboard persistence and disconnect the preview on the
