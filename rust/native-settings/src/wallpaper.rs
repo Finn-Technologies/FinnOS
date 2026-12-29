@@ -538,6 +538,44 @@ impl Editor {
         self.load_with_selection(Some(g), selection);
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn drop_photo(&mut self, path: std::path::PathBuf) -> bool {
+        if !self.tiles_presented
+            || self.pending()
+            || self.options.is_some()
+            || self.review.is_some()
+            || self.library.is_some()
+        {
+            return false;
+        }
+        let Some(library) = self.gallery.take() else {
+            return false;
+        };
+        let mut picker = library.picker(Picker::Folder(Location::new(Place::Home)), 0);
+        self.library = Some(library);
+        self.tiles_presented = false;
+        self.focus_after_load = Some(FIRST_IMAGE);
+        let (tx, rx) = mpsc::channel();
+        self.loading = Some(rx);
+        std::thread::spawn(move || {
+            // A drop is a choice in the picker. Keep the existing draft
+            // until Import or Apply is explicitly confirmed by the user.
+            match Location::dropped(&path) {
+                Ok((location, picture)) => {
+                    picker.place = Some(Picker::Folder(location));
+                    picker.items.push(picture);
+                    picker.load_previews();
+                    if picker.can_choose() {
+                        picker.selected = Some(0);
+                    }
+                }
+                Err(_) => picker.message = Some("Choose a supported photo in your home folder."),
+            }
+            let _ = tx.send(Ok(picker));
+        });
+        true
+    }
+
     pub fn dismiss_picker(&mut self) -> bool {
         let Some(library) = self.library.take() else {
             return false;
@@ -875,6 +913,8 @@ impl Editor {
             }
         }
         let top = if picking { 170. } else { 151. };
+        #[cfg(target_os = "linux")]
+        let file_over = can_add && input.file_drop_target(Area(x, top, w, 267. - top));
         if g.len() == 0 {
             f.card(Area(x, top, w, 267. - top), false);
             i18n::wrapped(
@@ -981,6 +1021,16 @@ impl Editor {
             if enabled && g.trash.as_ref().is_some_and(|t| t.enabled(index)) {
                 trash::badge(f, input, a, index);
             }
+        }
+        #[cfg(target_os = "linux")]
+        if file_over {
+            let accent = f.theme.focus();
+            f.rect(
+                Area(x - 2., top - 2., w + 4., 271. - top),
+                R_SM,
+                accent.scale_alpha(0.1),
+                Some(accent),
+            );
         }
         if g.len() > 0 && (!picking || g.len() > PAGE) {
             let title = labels

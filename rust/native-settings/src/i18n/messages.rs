@@ -144,6 +144,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Choose a lock screen picture in the gallery.", "Wähle ein Sperrbild in der Galerie.", "Galeriden bir kilit ekranı resmi seçin."),
     ("Choose a readable file you own. Avoid links and shared write access.", "Eigene lesbare Datei wählen. Keine Links oder Schreibrechte für andere.", "Size ait okunabilir bir dosya seçin. Bağlantı veya ortak yazma izni kullanmayın."),
     ("Choose a separate lock screen wallpaper.", "Eigenes Bild für den Sperrbildschirm wählen.", "Kilit ekranı için ayrı bir resim seçin."),
+    ("Choose a supported photo in your home folder.", "Wähle ein unterstütztes Foto aus deinem persönlichen Ordner.", "Ev klasöründen desteklenen bir fotoğraf seç."),
     ("Choose another folder or open full Settings.", "Anderen Ordner wählen oder Einstellungen öffnen.", "Başka bir klasör seçin veya tam Ayarlar’ı açın."),
     ("Choosing a mode manually turns off its schedule.", "Eine manuelle Auswahl schaltet den Zeitplan dieser Modi aus.", "Bir modu elle seçmek zamanlamasını kapatır."),
     ("Cloned MAC", "Geklonte MAC", "Klonlanan MAC"),

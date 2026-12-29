@@ -303,6 +303,10 @@ pub struct Input {
     #[cfg(target_os = "linux")]
     pending_paste: Option<(usize, usize)>,
     #[cfg(target_os = "linux")]
+    file_target: Option<Area>,
+    #[cfg(target_os = "linux")]
+    file_over: bool,
+    #[cfg(target_os = "linux")]
     middle: Option<edit::Editor>,
     requested_width: Option<u32>,
     targets: Vec<(Area, Action)>,
@@ -322,6 +326,14 @@ pub struct Input {
     last_step: Option<Instant>,
 }
 impl Input {
+    /// Set one file drop target in the current frame. Returns true while
+    /// the seat has negotiated a copy over this area.
+    #[cfg(target_os = "linux")]
+    pub fn file_drop_target(&mut self, area: Area) -> bool {
+        self.file_target = Some(area);
+        self.file_over
+    }
+
     /// Available to clients that opt in with Client::wants_output_mode.
     pub fn output_mode(&self) -> Option<OutputMode> {
         self.output_mode
@@ -981,6 +993,11 @@ pub trait Client {
         false
     }
     fn paste(&mut self, _control: usize, _text: &str) {}
+    /// A single local file offered to Input::file_drop_target. Clients
+    /// using the paste device must recheck their state and validate the
+    /// path before opening anything. This only delivers a selection.
+    #[cfg(target_os = "linux")]
+    fn file_dropped(&mut self, _path: std::path::PathBuf, _input: &mut Input) {}
     /// In clients accepting pastes, opt registered editors into middle
     /// click on seats with primary selection. Return a byte limit.
     fn primary_paste_limit(&self) -> Option<usize> {
@@ -1408,6 +1425,10 @@ impl<C: Client> App<C> {
         } else {
             None
         };
+        #[cfg(target_os = "linux")]
+        {
+            self.input.file_target = None;
+        }
         self.client.paint(
             &mut f,
             &mut self.input,
@@ -1452,7 +1473,18 @@ impl<C: Client> App<C> {
             return Ok(());
         };
         #[cfg(target_os = "linux")]
-        surface.present(&pixels, surface_scale, window_radius * self.fit)?;
+        {
+            surface.present(&pixels, surface_scale, window_radius * self.fit)?;
+            let fit = self.fit;
+            // Wayland positions are surface logical coordinates, so apply
+            // only the small-window fit, never the buffer scale.
+            let area = self
+                .input
+                .file_target
+                .filter(|_| self.menu.is_none())
+                .map(|Area(x, y, w, h)| Area(x * fit, y * fit, w * fit, h * fit));
+            surface.file_target(area);
+        }
         #[cfg(not(target_os = "linux"))]
         {
             if self.surface_size != (w.get(), h.get()) {
@@ -1508,7 +1540,19 @@ impl<C: Client> ApplicationHandler for App<C> {
         #[cfg(target_os = "linux")]
         let paste_pending = if let Some(surface) = self.surface.as_mut() {
             let reply = surface.poll_paste(now);
+            let (over, path) = surface.poll_drop(now);
             let pending = surface.paste_pending();
+            if self.input.file_over != over || path.is_some() {
+                self.input.file_over = over;
+                if let Some(path) =
+                    path.filter(|_| self.menu.is_none() && self.input.file_target.is_some())
+                {
+                    self.client.file_dropped(path, &mut self.input);
+                }
+                if let Some(win) = self.window.clone() {
+                    self.request_redraw(&win);
+                }
+            }
             if let Some((control, source, text)) = reply {
                 if self.input.visible_focus() == Action::Control(control) {
                     match source {
@@ -1670,6 +1714,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         {
             if let Some(surface) = self.surface.as_mut() {
                 surface.cancel_paste();
+                surface.cancel_drop();
             }
             if !matches!(
                 event,

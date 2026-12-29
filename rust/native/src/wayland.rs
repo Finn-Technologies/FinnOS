@@ -238,10 +238,9 @@ impl Presenter {
             None
         };
         if wants_paste {
-            events.paste = events
-                .seat
-                .as_ref()
-                .and_then(|s| paste::Receiver::bind(&globals, &qh, &s.seat, wants_primary));
+            events.paste = events.seat.as_ref().and_then(|s| {
+                paste::Receiver::bind(&globals, &qh, &s.seat, &surface, wants_primary)
+            });
         }
         let clipboard = if wants_clipboard
             && globals.contents().with_list(|list| {
@@ -323,11 +322,40 @@ impl Presenter {
         }
     }
 
+    pub(super) fn file_target(&mut self, area: Option<crate::Area>) {
+        if let Some(paste) = &mut self.events.paste {
+            paste.files.target(area);
+        }
+    }
+
+    pub(super) fn cancel_drop(&mut self) {
+        if let Some(paste) = &mut self.events.paste {
+            paste.files.cancel();
+        }
+    }
+
+    // Called after poll_paste dispatches the seat queue.
+    pub(super) fn poll_drop(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::path::PathBuf>) {
+        let Some(paste) = &mut self.events.paste else {
+            return (false, None);
+        };
+        if !paste.files.enabled() {
+            return (false, None);
+        }
+        let over = paste.files.over();
+        let path = paste.files.poll(now);
+        let _ = self.queue.flush();
+        (over, path)
+    }
+
     pub(super) fn paste_pending(&self) -> bool {
         self.events
             .paste
             .as_ref()
-            .is_some_and(|p| p.transfer.is_some())
+            .is_some_and(|p| p.transfer.is_some() || p.files.pending())
     }
 
     pub(super) fn poll_paste(
@@ -337,6 +365,7 @@ impl Presenter {
         self.events.paste.as_ref()?;
         if self.queue.dispatch_pending(&mut self.events).is_err() {
             self.cancel_paste();
+            self.cancel_drop();
             return None;
         }
         self.events.paste.as_mut()?.poll(now)

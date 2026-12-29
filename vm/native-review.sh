@@ -138,6 +138,11 @@ Qt 6 Widgets headers and the Qt Wayland plugin. The temporary text
 field checks a mixed-language round trip, a separate primary selection
 and a result copied from Calculator. See `clipboard/qt-field.log` for
 the Qt version and the three pasted values in UTF-8 hex.
+The same option opens a temporary Qt photo source on the private Sway
+seat. Dragging outside the gallery and cancelling a preview must leave
+the temporary home unchanged. Confirming Import must preserve the
+original and save one byte-identical copy in the wallpaper library.
+See `clipboard/qt-drag.log` and `clipboard/gallery-drop-*.png`.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It also opens the menu during composition, attempts a late commit and

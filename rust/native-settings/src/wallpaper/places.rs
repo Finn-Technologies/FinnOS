@@ -273,6 +273,36 @@ impl Location {
         Ok(file)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn dropped(path: &Path) -> io::Result<(Self, Picture)> {
+        let home = home_dir()?;
+        let library = Picture::library_folder();
+        Self::dropped_in(&home, library.as_deref(), path)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn dropped_in(home: &Path, library: Option<&Path>, path: &Path) -> io::Result<(Self, Picture)> {
+        let parent = path.parent().ok_or_else(unavailable)?;
+        let name = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or_else(unavailable)?;
+        if !visible(name) || path.as_os_str().len() >= 4096 {
+            return Err(unavailable());
+        }
+        let place = if Some(parent) == library {
+            Place::Library
+        } else {
+            Place::Home
+        };
+        let mut location = Self::new(place);
+        let dir = location.start(home, parent)?;
+        if place == Place::Home {
+            location.base = 1;
+        }
+        Ok((location, Picture::from_open_folder(&dir, path)?))
+    }
+
     pub(super) fn library() -> io::Result<Self> {
         let home = home_dir()?;
         let mut root = Self::new(Place::Library);
@@ -451,6 +481,45 @@ fn home_dir() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_drop_opens_one_visible_file_and_keeps_its_checked_ancestors() {
+        let home = std::env::temp_dir().join(format!("native-drop-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let library = home.join(".private");
+        let winter = home.join("Pictures/Winter");
+        fs::create_dir_all(&winter).unwrap();
+        fs::create_dir(&library).unwrap();
+        let photo = winter.join("Göl #1.png");
+        fs::write(&photo, [1, 2, 3]).unwrap();
+        let load = |path: &Path| Location::dropped_in(&home, Some(&library), path);
+        let (place, picture) = load(&photo).unwrap();
+        assert_eq!(picture.path(), photo);
+        assert!(place.can_go_up());
+        assert!(super::super::open_picture(&picture, Some(&place)).is_ok());
+        let copy = library.join("copy.bmp");
+        fs::write(&copy, [1, 2, 3]).unwrap();
+        let (root, _) = load(&copy).unwrap();
+        assert!(root.place == Place::Library);
+        assert!(!root.can_go_up());
+        assert!(Location::dropped_in(&home, None, &copy).is_err());
+        assert!(Location::dropped_in(&library, None, &photo).is_err());
+        for bad in [".hidden.png", "text.txt", "line\nbreak.jpg"] {
+            let path = winter.join(bad);
+            fs::write(&path, [0]).unwrap();
+            assert!(load(&path).is_err());
+        }
+        let link = winter.join("lake.jpg");
+        symlink(&photo, &link).unwrap();
+        assert!(load(&link).is_err());
+        let moved = home.join("Snow");
+        fs::rename(&winter, &moved).unwrap();
+        symlink(&moved, &winter).unwrap();
+        assert!(load(&photo).is_err());
+        assert!(super::super::open_picture(&picture, Some(&place)).is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn photo_sources_are_bounded_nonrecursive_and_keep_the_checked_parent() {

@@ -1,6 +1,7 @@
-//! A read-only data device for explicit pastes. Clipboard::load waits for
+//! A read-only data device for pastes and file drops. Clipboard::load waits for
 //! EOF and buffers the whole reply. Keep the display thread responsive even
 //! when the owner goes away mid-transfer or sends more than a field accepts.
+mod files;
 use super::Events;
 use std::{
     io::{self, Read},
@@ -42,6 +43,10 @@ enum ReadState {
 pub(super) struct Transfer {
     target: usize,
     source: Source,
+    payload: Payload,
+}
+
+struct Payload {
     limit: usize,
     expires: Instant,
     stream: UnixStream,
@@ -50,12 +55,28 @@ pub(super) struct Transfer {
 
 impl Transfer {
     fn new(target: usize, limit: usize, now: Instant) -> io::Result<(Self, UnixStream)> {
-        let (stream, write) = UnixStream::pair()?;
-        stream.set_nonblocking(true)?;
+        let (payload, writer) = Payload::new(limit, now)?;
         Ok((
             Self {
                 target,
                 source: Source::Clipboard,
+                payload,
+            },
+            writer,
+        ))
+    }
+
+    fn poll(&mut self, now: Instant) -> Poll<Option<String>> {
+        self.payload.poll(now)
+    }
+}
+
+impl Payload {
+    fn new(limit: usize, now: Instant) -> io::Result<(Self, UnixStream)> {
+        let (stream, write) = UnixStream::pair()?;
+        stream.set_nonblocking(true)?;
+        Ok((
+            Self {
                 limit: limit.min(MAX_REQUEST),
                 expires: now + TIMEOUT,
                 stream,
@@ -124,7 +145,7 @@ fn selection_changed(
     if withdrawn
         && transfer
             .as_mut()
-            .is_some_and(|t| t.drain(now) == ReadState::Complete)
+            .is_some_and(|t| t.payload.drain(now) == ReadState::Complete)
     {
         return;
     }
@@ -150,6 +171,7 @@ enum Id {
 
 struct Offer {
     id: Id,
+    uris: bool,
     mime: Option<String>,
 }
 
@@ -172,10 +194,20 @@ struct Offers {
 
 impl Offers {
     fn announce(&mut self, id: Id) {
-        self.announced = Some(Offer { id, mime: None });
+        self.announced = Some(Offer {
+            id,
+            mime: None,
+            uris: false,
+        });
     }
 
     fn mime(&mut self, id: Id, mime: String) {
+        if mime == files::MIME {
+            if let Some(offer) = self.announced.as_mut().filter(|o| o.id == id) {
+                offer.uris = true;
+            }
+            return;
+        }
         let Some(priority) = rank(&mime) else { return };
         let Some(offer) = &mut self.announced else {
             return;
@@ -204,7 +236,7 @@ pub(super) struct Receiver {
     primary_device: Option<PrimaryDevice>,
     clipboard: Offers,
     primary: Offers,
-    drag: Option<Offer>,
+    pub(super) files: files::Files,
     pub(super) transfer: Option<Transfer>,
 }
 
@@ -213,6 +245,7 @@ impl Receiver {
         globals: &GlobalList,
         qh: &QueueHandle<Events>,
         seat: &WlSeat,
+        surface: &wayland_client::protocol::wl_surface::WlSurface,
         wants_primary: bool,
     ) -> Option<Self> {
         let manager = globals
@@ -236,7 +269,7 @@ impl Receiver {
             primary_device,
             clipboard: Offers::default(),
             primary: Offers::default(),
-            drag: None,
+            files: files::Files::new(surface),
             transfer: None,
         })
     }
@@ -312,10 +345,20 @@ impl Dispatch<WlDataDevice, ()> for Events {
                 selection_changed(&mut receiver.transfer, false, id.is_none(), Instant::now());
                 offers.selection = offers.take(id.map(Id::Clipboard));
             }
-            // Drag offers cannot provide clipboard input. Retain until
-            // the compositor finishes the drag interaction.
-            Event::Enter { id, .. } => receiver.drag = offers.take(id.map(Id::Clipboard)),
-            Event::Leave | Event::Drop => receiver.drag = None,
+            Event::Enter {
+                id,
+                serial,
+                surface,
+                x,
+                y,
+            } => {
+                receiver
+                    .files
+                    .enter(surface, serial, offers.take(id.map(Id::Clipboard)), x, y);
+            }
+            Event::Motion { x, y, .. } => receiver.files.motion(x, y),
+            Event::Leave => receiver.files.leave(),
+            Event::Drop => receiver.files.receive(),
             _ => {}
         }
     }
@@ -330,12 +373,17 @@ impl Dispatch<WlDataOffer, ()> for Events {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let (Some(receiver), wl_data_offer::Event::Offer { mime_type }) =
-            (&mut state.paste, event)
-        {
-            receiver
-                .clipboard
-                .mime(Id::Clipboard(id.clone()), mime_type);
+        let Some(receiver) = &mut state.paste else {
+            return;
+        };
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => {
+                receiver
+                    .clipboard
+                    .mime(Id::Clipboard(id.clone()), mime_type);
+            }
+            wl_data_offer::Event::Action { dnd_action } => receiver.files.action(id, dnd_action),
+            _ => {}
         }
     }
 }
@@ -465,6 +513,7 @@ mod tests {
         assert_eq!(rank("text/html"), None);
         assert_eq!(rank("text/plain;charset=iso-8859-1"), None);
         assert_eq!(rank("image/png"), None);
+        assert_eq!(rank(files::MIME), None);
     }
     #[test]
     fn never_returns_partial_or_late_text() {
@@ -492,6 +541,6 @@ mod tests {
             assert_eq!(incoming.poll(now), Poll::Ready(None));
         }
         let (incoming, _) = Transfer::new(0, usize::MAX, now).unwrap();
-        assert_eq!(incoming.limit, MAX_REQUEST);
+        assert_eq!(incoming.payload.limit, MAX_REQUEST);
     }
 }

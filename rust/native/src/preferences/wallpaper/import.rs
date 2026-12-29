@@ -15,6 +15,36 @@ impl Picture {
     /// checked directory and verify the returned picture before using it.
     #[cfg(target_os = "linux")]
     pub fn in_open_folder(directory: &File, path: &Path) -> io::Result<Vec<Self>> {
+        let directory = Self::checked_folder(directory, path)?;
+        let mut pictures = Self::scan(&directory, false)?;
+        for picture in &mut pictures {
+            picture.path = path.join(picture.path.file_name().unwrap());
+        }
+        Ok(pictures)
+    }
+
+    /// Inspect only the dropped name, even in a directory with more
+    /// entries than the picker displays. Reopen and verify as for a list.
+    #[cfg(target_os = "linux")]
+    pub fn from_open_folder(directory: &File, path: &Path) -> io::Result<Self> {
+        let invalid = || io::Error::other("Cannot read photo.");
+        let parent = path.parent().ok_or_else(invalid)?;
+        let name = path.file_name().ok_or_else(invalid)?;
+        if name.as_encoded_bytes().starts_with(b".")
+            || path
+                .to_str()
+                .is_none_or(|s| s.chars().any(char::is_control))
+        {
+            return Err(invalid());
+        }
+        let checked = Self::checked_folder(directory, parent)?;
+        let mut picture = Self::inspect(checked.join(name), false).ok_or_else(invalid)?;
+        picture.path = path.to_owned();
+        Ok(picture)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn checked_folder(directory: &File, path: &Path) -> io::Result<std::path::PathBuf> {
         use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
         let opened = directory.metadata()?;
         let named = path.symlink_metadata()?;
@@ -24,12 +54,7 @@ impl Picture {
         {
             return Err(io::Error::other("Cannot read photo folder."));
         }
-        let fd_path = format!("/proc/self/fd/{}", directory.as_raw_fd());
-        let mut pictures = Self::scan(Path::new(&fd_path), false)?;
-        for picture in &mut pictures {
-            picture.path = path.join(picture.path.file_name().unwrap());
-        }
-        Ok(pictures)
+        Ok(format!("/proc/self/fd/{}", directory.as_raw_fd()).into())
     }
 
     /// Non-recursive listing for an explicitly opened photo folder.
@@ -163,12 +188,18 @@ mod tests {
         let photos = Picture::in_open_folder(&handle, &folder).unwrap();
         assert_eq!(photos, Picture::in_folder(&folder).unwrap());
         assert_eq!(photos[0].path(), image);
+        assert_eq!(
+            Picture::from_open_folder(&handle, &image).unwrap(),
+            photos[0]
+        );
+        assert!(Picture::from_open_folder(&handle, &root.join("portrait.jpg")).is_err());
         assert!(Picture::in_open_folder(&handle, &root).is_err());
         assert!(Picture::in_open_folder(&File::open(&image).unwrap(), &image).is_err());
         let moved = root.join("moved");
         fs::rename(&folder, &moved).unwrap();
         symlink(&moved, &folder).unwrap();
         assert!(Picture::in_open_folder(&handle, &folder).is_err());
+        assert!(Picture::from_open_folder(&handle, &image).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

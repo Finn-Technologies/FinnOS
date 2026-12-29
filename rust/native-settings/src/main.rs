@@ -731,6 +731,19 @@ impl Client for Settings {
     fn primary_paste_limit(&self) -> Option<usize> {
         Some(search::LIMIT)
     }
+    #[cfg(all(feature = "sdk-preferences", target_os = "linux"))]
+    fn file_dropped(&mut self, path: std::path::PathBuf, i: &mut Input) {
+        if self.page == APPEARANCE
+            && self.pending.is_none()
+            && self
+                .wallpaper
+                .as_mut()
+                .is_some_and(|editor| editor.drop_photo(path))
+        {
+            self.error = None;
+            i.focus = Action::None;
+        }
+    }
     #[cfg(feature = "sdk-preferences")]
     fn paste_at(&mut self, control: usize, at: usize, text: &str) {
         self.paste_into(control, |field| field.paste_at(at, text));

@@ -404,6 +404,30 @@ if [[ -n $settings ]]; then
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <cstdio>
+#include <QDrag>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QUrl>
+
+class Photo final : public QWidget {
+    bool pressed = false;
+    void mousePressEvent(QMouseEvent *event) override {
+        pressed = event->button() == Qt::LeftButton;
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        if (!pressed || !(event->buttons() & Qt::LeftButton)) return;
+        pressed = false;
+        auto *data = new QMimeData;
+        data->setUrls({QUrl::fromLocalFile(QApplication::arguments().at(1))});
+        auto *drag = new QDrag(this);
+        drag->setMimeData(data);
+        std::puts("START");
+        std::fflush(stdout);
+        auto result = drag->exec(Qt::CopyAction);
+        std::puts(result == Qt::CopyAction ? "COPY" : "CANCEL");
+        std::fflush(stdout);
+    }
+};
 
 class Field final : public QLineEdit {
     void keyPressEvent(QKeyEvent *event) override {
@@ -436,6 +460,13 @@ int main(int argc, char **argv) {
     if (app.platformName() != QStringLiteral("wayland")) return 2;
     std::printf("Qt %s wayland\n", qVersion());
     std::fflush(stdout);
+    if (argc == 2) {
+        Photo source;
+        source.setWindowTitle("Photo fixture");
+        source.setFixedSize(144, 128);
+        source.show();
+        return app.exec();
+    }
     Field input;
     input.show();
     return app.exec();
@@ -544,13 +575,19 @@ PY
             "$settings" --page=appearance >"$dest/gallery.log" 2>&1 &
         client=$!
         wait_for_size 800
-        python3 -B - "$dest" <<'PY'
+        cat >"$runtime/gallery.py" <<'PY'
 import io
+import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import time
 from PIL import Image, ImageColor
+
+# Only virtual motion commands go to the headless pointer. Report
+# progress and failures through the regular diagnostic stream.
+pointer, sys.stdout = sys.stdout, sys.stderr
 
 dest = Path(sys.argv[1])
 
@@ -665,8 +702,108 @@ key("Tab")
 frame("released", lambda image: image.tobytes() == clean.tobytes())
 click(765, 360)
 frame("selected", lambda image: image.tobytes() == by_key.tobytes())
+
+home = Path(sys.argv[2])
+prefs = home / ".config/finn/settings"
+original = (home.parent / "initial-gallery").read_bytes()
+assert prefs.read_bytes() == original
+
+if os.getenv("FINN_TEST_QT") == "1":
+    # Only use the temporary home and the private Sway socket above.
+    # A cursor warp alone does not deliver motion during the grab.
+    library = home / ".local/share/finn/wallpapers"
+    source = home / "A Göl #1.png"
+    blue = (42, 100, 193)
+    Image.new("RGB", (164, 99), blue).save(source)
+    data = source.read_bytes()
+    key("Escape")
+
+    def gallery(image):
+        return ink(image, 588, 65) and image.getpixel((305, 120))[0] > 200 and not chosen(image)
+
+    def hover(image):
+        r, _, b = image.getpixel((261, 167))
+        return b - r > 12
+
+    def chosen(image):
+        return image.getpixel((321, 196)) == blue and image.getpixel((562, 430))[0] < 65
+
+    frame("drop-start", gallery)
+    log = dest / "qt-drag.log"
+    env = dict(os.environ, QT_QPA_PLATFORM="wayland", QT_WAYLAND_DISABLE_WINDOWDECORATION="1")
+    with log.open("wb") as out:
+        peer = subprocess.Popen([sys.argv[3], source], env=env, stdout=out, stderr=subprocess.STDOUT)
+
+    def wait_drag(state, count):
+        until = time.monotonic() + 10
+        while peer.poll() is None and time.monotonic() < until:
+            if log.read_bytes().splitlines().count(state) == count:
+                return
+            time.sleep(.05)
+        raise RuntimeError(f"Qt drag did not report {state!r} {count} times")
+
+    def motion(step):
+        # Resize and select reply on the same pipe as later input method
+        # checks. Consume each reply here so the next command gets its own.
+        print(step, file=pointer, flush=True)
+        if step != "drag":
+            if not select.select([sys.stdin], [], [], 5)[0] or sys.stdin.readline() != "MOVED\n":
+                raise RuntimeError(f"Missing virtual pointer reply for {step}")
+
+    def send(n, outside=False):
+        cursor("set 130 278")
+        time.sleep(.15)
+        cursor("press button1")
+        time.sleep(.15)
+        motion("resize")
+        wait_drag(b"START", n)
+        for step in ("drag", "drag", "resize"):
+            time.sleep(.12)
+            motion(step)
+        frame(f"drop-over-{n}", hover)
+        if outside:
+            motion("select")
+            frame("drop-outside", lambda im: gallery(im) and not hover(im))
+        cursor("release button1", "set 1 1")
+        wait_drag(b"CANCEL" if outside else b"COPY", 1 if outside else n - 1)
+        if not outside:
+            frame(f"drop-picked-{n}", chosen)
+        assert prefs.read_bytes() == original
+        assert source.read_bytes() == data and not library.exists()
+
+    try:
+        until = time.monotonic() + 12
+        while b"Photo fixture" not in subprocess.check_output(["swaymsg", "-rt", "get_tree"], timeout=5):
+            if peer.poll() is not None or time.monotonic() >= until:
+                raise RuntimeError("Missing Qt photo source")
+            time.sleep(.1)
+        subprocess.run(["swaymsg", "-q", f"[pid={peer.pid}] floating enable, move position 16 245"],
+                       check=True, timeout=5)
+        send(1, outside=True)
+        send(2)
+        click(625, 595)
+        frame("drop-cancel", gallery)
+        send(3)
+        click(893, 595)
+        until = time.monotonic() + 12
+        copy = library / source.name
+        while time.monotonic() < until:
+            if f"wallpaper={copy}" in prefs.read_text().splitlines():
+                break
+            time.sleep(.08)
+        else:
+            raise RuntimeError("No confirmed photo import")
+        assert list(library.iterdir()) == [copy] and not source.samefile(copy)
+        assert source.read_bytes() == data == copy.read_bytes()
+        assert b"custom=retained" in prefs.read_bytes().splitlines()
+        frame("drop-saved", lambda im: ink(im, 648, 418) and im.getpixel((305, 120))[0] < 60)
+        print("Verified Qt photo drag, leaving the target, cancellation and explicit import")
+    finally:
+        peer.terminate()
+        peer.wait(timeout=6)
 PY
-        cmp "$gallery_home/.config/finn/settings" "$runtime/initial-gallery"
+        python3 -B "$runtime/gallery.py" "$dest" "$gallery_home" "$runtime/field" \
+            <&"${POINTER[0]}" >&"${POINTER[1]}"
         kill "$client"
         wait "$client" || true
         echo 'Verified photo focus, keyboard selection and cancellation of a held thumbnail press'

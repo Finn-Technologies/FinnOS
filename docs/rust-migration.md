@@ -4139,7 +4139,7 @@ No ownership changes were posted.
 | --- | --- | --- |
 | Compositor | Virtual seat, input masks, software callbacks, committed maximize and restore, 1× and 2× tests | Real KMS and seat support, hardware presentation, full session lock and logout, multi-output workspaces, clipboard integration on hardware and fractional scaling |
 | System UI | Existing shell and desktop remain installed | Launcher, search, dock, control center, notifications, lock, login, onboarding, wallpaper, tablet, phone, TV, input and assistive technology |
-| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, cached network sign-in, read-only Apple Wi-Fi status, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
+| Settings | Native sidebar, General, static hostname requests, auto-lock preference, About, Sound, Appearance, WebP, PNG, JPEG and BMP selection and import, photo folder navigation, confirmed photo drops, direct selection in Your Photos, library reuse, separate wallpaper resets and photo moves to Trash, live output mode, reported mode requests, desktop scale, screen zoom shortcuts and backlights, keyboard lighting, language, keyboard and pointer preferences, Users, FinnIntelligence links, radio power, Wi-Fi scan requests, per-interface management, Bluetooth discovery and paired connections, saved Wi-Fi profiles, confirmed removal of inactive profiles, device connection requests and policy editing, cached network sign-in, read-only Apple Wi-Fi status, network details, live link readings and saved MTU, MAC, IPv4 and DNS settings, VPN connection requests and confirmed WireGuard file import, session proxy editor, device snapshots and broker handoff | Radio hardware, network connections, installed mode requests and panel checks, proxy login behavior, live VPN activation, import and routing, installed hostname policy, installed lock checks, translation, physical input, account management, installed assistant and shortcut checks, AVIF, Trash recovery and live wallpaper output, power controls and updates |
 | Calculator | Expression parser, selection, repeated equals and read-only error history | Keyboard layouts, immediate arithmetic, accessibility and localization |
 | Files, Archive and Share | Existing implementations retained | File operations, mounts, associations, extraction containment, drag queue, LocalSend discovery and transfer |
 | Console | Newer upstream work in input and rendering | Prompt navigation, image protocols, selection, progress, tab directory and keyboard regression tests |
@@ -5815,6 +5815,44 @@ presentation latency and sustained frame rate still need measurement.
   Its saved settings matched. Hover and thumbnail pixels varied in
   some compact frames. The C++ settings parser and serializer on both
   targets read all 20 files from these reviews and the gallery rerun.
+- [x] In the Linux review build, drag one local photo onto the wallpaper
+  gallery. The accent outline follows the drop area. A drop opens the
+  picker with just that file selected. Check the preview and target, then
+  choose Import or Apply. Escape or Cancel returns to the previous draft.
+  The original stays in place. An existing library photo needs no copy.
+
+  The Qt Settings grid calls `importWallpaperFile` with the first URL
+  on drop. The native gallery requires confirmation and declines lists
+  with several files. It accepts a visible PNG, JPEG, WebP or BMP under
+  Home, or a file directly in My Wallpapers. The picker reuses the
+  folder checks and the 32 MiB file limit. It opens the selected file
+  on a worker without scanning its siblings and rechecks the path and
+  file identity before saving.
+
+  The SDK uses a separate Wayland drag offer on the paste device.
+  It requests a copy over the target on version 3, reads `text/uri-list`
+  only on drop and allows 16 KiB and two seconds for the transfer.
+  The target uses surface coordinates including the small-window fit.
+  The client decodes the UTF-8 file URL once. Move-only offers and plain
+  text do not start a read. Clipboard and primary selection still work
+  independently.
+
+  On private Sway seats, a Qt 6.8.2 source dragged `A Göl #1.png` into
+  Settings on x86_64 and emulated ARM64. The German 800×500 and 360×480
+  reviews and the dark Turkish 2× review changed only the lock photo and
+  saved one identical copy. Replacing the source with identical bytes
+  in a different file after preview showed a warning and saved nothing.
+  All 31 settled frames matched across the two targets. Move-only, text
+  and two-file drags left the gallery and settings unchanged.
+
+  With `FINN_TEST_QT=1`, the combined seat check also drags out of the
+  target, cancels a selection and confirms an import. The Qt source
+  fixes its own size before mapping. The driver consumes motion replies
+  before the next input method request. Both releases and the x86_64
+  review package passed all 30 checks. All 159 frames matched, including
+  150 unchanged from the previous review. See `vm/native-review.sh`
+  for prerequisites. Installed desktop and file manager checks remain.
+
 - [x] The picker also offers Home folder and My Wallpapers. Home is
   opened only by explicit navigation. Up or Backspace returns to the
   parent. Home and the hidden library root are boundaries. Apply reuses
