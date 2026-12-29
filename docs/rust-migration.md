@@ -186,6 +186,62 @@ The packaged x86_64 clients and emulated AArch64 builds each passed
 matched across architectures. The tests use virtual seats and a
 software renderer.
 
+### Repainting a released ABGR buffer
+
+A compositor can keep the front buffer until the next commit. Comparing
+the new pixels with an arbitrary free slot can then miss changes. For
+example, after drawing a hover in a second slot, drawing the original
+view in the first slot must erase that hover on screen.
+
+The integrated SDK tracks a bounding rectangle of pending changes for
+each slot. Before drawing over the client's last image, it dispatches
+queued releases without waiting. It prefers an up-to-date slot. If the
+available slot is behind, it copies the pending part from the retained
+image. It never reads or writes a busy buffer and keeps no extra frame.
+On presentation it skips matching rows and trims matching 16-pixel
+blocks from both ends of the remaining rows. It copies the intervening
+bytes, reports one rectangle in buffer coordinates and records it
+against the other slots.
+
+New buffers, unconfirmed initial doubling, a change of size, pixel
+format, scale or corner radius and any slot still behind take the full
+path. ARGB and surfaces without buffer damage keep their previous full
+updates. An unchanged image still commits with one pixel of damage to
+keep frame callbacks running.
+
+For a manual check, open Appearance with tracing on a private Wayland
+display that advertises ABGR8888. Move across the sidebar, switch rows
+and window controls and return to the original position. Repeat with
+reduced motion. Look for a full first update, partial updates on hover
+and a release before each buffer reuse. Resize through odd and even
+widths, change scale while the app is open and toggle the theme twice.
+Compare settled frames with the same sequence before this change.
+
+On headless Sway both x86_64 and emulated AArch64 matched all 88 hover
+captures per client at light 1× in German and dark 2× in Turkish. After
+the initial frame the requested areas summed to 5.6–7.8% of the area
+of the same number of full updates. With live resizing, themes and
+scales of 1×, 1.25×, 1.5× and 2×, another 42 frames per client matched.
+Every changed pixel in the settled captures fell inside the intervening
+requests. All 74 new buffers started with full damage and all 327
+reuses followed releases. These counts measure client requests.
+Compositors can repaint a larger region.
+
+With the x86_64 build, the unpacked x86_64 review and the emulated
+AArch64 build, Qt 6.8.2 delivered another frame after six paired
+disconnects. Both apps received callbacks at each of ten live scales
+from 75% to 300%. The Rust compositor matched the previous ten
+high-contrast captures and window lists with each build. All three
+Sway runs passed the 29 interaction checks with the Qt, primary,
+input method, output and font options enabled. All 150 PNGs matched
+between the x86_64 builds. One differed across architectures. The
+idle tiled Calculator frame showed a different hover on MR. Both
+versions of that frame had already appeared before this SDK change.
+
+Both targets passed 184 SDK, 333 integrated Settings and 17 Calculator
+tests. The default Settings build passed 132 tests on x86_64. The host
+suite ran 642 tests, including 26 skips.
+
 ### First buffer on a single 2× display
 
 On a Wayland surface before version 6, the first output enter event
@@ -4047,6 +4103,73 @@ No ownership changes were posted.
 | Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
 
 ### Performance
+
+#### Small repaint requests during pointer motion
+
+Compare the release client at `1a99587` with the same app and the
+updated SDK. Only review tooling and documentation changed between
+`1a99587` and `65d88fe`. Use the Appearance page in German with
+an 800×540 logical window. On a private Weston 14.0.2 headless output
+with Pixman, alternate the pointer between Restore and Minimise at
+(718, 20) and (748, 20). At each software repaint, sample the client
+surface at (712, 15) and (742, 15). Measure from input dispatch to the
+first and last change in those two pixels. Sample the Settings and
+Weston process clocks across a 700 ms observation window. Check the
+whole RGBA surface after the timed part. Trace the buffer format in
+separate runs to keep protocol logging out of the timings. Both
+builds used ABGR8888. Count the cursor surface separately. Its
+buffers can reuse an earlier application buffer ID at a different
+pool offset.
+
+For each scale and motion setting the x86_64 host ran eight pairs of
+fresh sessions with each build first four times. Each session had
+two warmup moves and eight measured moves. All 640 final frames
+matched the reference images, including the 128 warmups. These are
+medians in milliseconds over 64 moves per build per row, earlier to
+updated. Combined CPU adds both process times for each move before
+taking the median.
+
+| Scale | Motion | First change | Last change | Settings CPU | Weston CPU | Combined CPU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1× | Standard | 35.6 → 34.5 | 167.6 → 160.9 | 86.6 → 85.0 | 7.5 → 1.7 | 94.1 → 87.0 |
+| 1× | Reduced | 36.0 → 34.5 | 36.0 → 34.5 | 16.1 → 15.8 | 2.2 → 0.6 | 18.4 → 16.5 |
+| 2× | Standard | 65.0 → 57.5 | 195.4 → 194.8 | 119.9 → 139.2 | 24.6 → 1.7 | 145.4 → 140.8 |
+| 2× | Reduced | 50.7 → 34.7 | 50.7 → 34.7 | 35.0 → 33.6 | 8.1 → 0.7 | 43.3 → 34.2 |
+
+Weston used less CPU in all 32 paired session medians. Combined CPU
+fell in 28. At standard 2× Settings used more CPU in all eight pairs
+and the median number of observed changes rose from four to five.
+At standard 1× it stayed at six. The 95th percentile of the time to
+the last change rose from 180.7 to 186.5 ms at 1× and from 237.1 to
+239.3 ms at 2×. Reduced motion produced one observed change per move.
+Timing on the installed compositors, hardware presentation and power
+draw all require separate checks.
+
+For the same two SDK builds, run the launch script below in Sway
+with 30 alternating pairs per app and scale. All 240 measured
+launches and 16 warmups closed normally. Both builds produced one
+matching RGB image per condition. The window event can precede a
+complete frame. Sample client proportional set size (PSS) 1.5 seconds
+after that event. The paired time is the median of the updated map
+time minus the previous one within each pair.
+
+| App | Scale | Map time (ms) | Paired time (ms) | Earlier map | PSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Settings | 1× | 29.76 → 30.16 | -0.29 | 16/30 | 8.96 → 9.00 |
+| Settings | 2× | 28.84 → 28.76 | -1.05 | 17/30 | 18.95 → 18.90 |
+| Calculator | 1× | 23.10 → 21.47 | -1.70 | 19/30 | 7.47 → 7.48 |
+| Calculator | 2× | 16.84 → 18.58 | +1.48 | 8/30 | 17.36 → 17.37 |
+
+Calculator's 2× map time rose in 22 of the initial 30 pairs. Its
+95th percentile rose from 27.47 to 40.26 ms. A separate repeat
+reversed the starting order. With the previous build listed first
+the repeat medians were 14.97 and 14.75 ms, and the 95th
+percentiles were 24.37 and 35.28 ms. The updated build mapped
+earlier in 14 of 30 repeat pairs. The paired median was
+0.26 ms later. All 64 repeat launches, including four
+warmups, produced the same image as the first run.
+The 2× Calculator tail was slower in both series. Repeat with
+installed builds before drawing conclusions about startup.
 
 #### Settings launch and memory
 

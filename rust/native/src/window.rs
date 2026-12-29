@@ -1364,7 +1364,13 @@ impl<C: Client> App<C> {
         self.fit = layout_fit(w.get(), h.get(), surface_scale);
         let scale = surface_scale * self.fit;
         let pixmap = match self.pixels.take() {
-            Some(px) if px.width() == w.get() && px.height() == h.get() => px,
+            Some(px) if px.width() == w.get() && px.height() == h.get() => {
+                #[cfg(target_os = "linux")]
+                if let Some(surface) = &mut self.surface {
+                    surface.prepare_repaint(&px)?;
+                }
+                px
+            }
             _ => Pixmap::new(w.get(), h.get()).ok_or("Cannot allocate frame")?,
         };
         let mut f = self

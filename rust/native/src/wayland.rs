@@ -1,7 +1,9 @@
 //! Present premultiplied pixels to winit's existing surface. The shared memory
 //! slots become writable again only after the compositor releases them.
+mod damage;
 mod paste;
 mod seat;
+use damage::Damage;
 pub(crate) use paste::Source;
 use resvg::tiny_skia::Pixmap;
 use smithay_client_toolkit::shm::{
@@ -145,6 +147,8 @@ struct FrameBuffer {
     buffer: Buffer,
     pool: SlotPool,
     order: PixelOrder,
+    // Relative to the last surface commit, not the last use of this slot.
+    behind: Damage,
 }
 
 fn pool_size(stride: i32, height: i32) -> Result<usize> {
@@ -183,6 +187,7 @@ pub(super) struct Presenter {
     initial_double: bool,
     clipboard: Option<smithay_clipboard::Clipboard>,
     buffers: Vec<FrameBuffer>,
+    mapping: Option<(f32, f32)>,
     shm: Shm,
     surface: WlSurface,
     compositor: WlCompositor,
@@ -266,6 +271,7 @@ impl Presenter {
             initial_double,
             clipboard,
             buffers: Vec::new(),
+            mapping: None,
             shm: Shm::from(shm),
             surface,
             compositor,
@@ -344,6 +350,47 @@ impl Presenter {
         self.initial_double && self.window.current_monitor().is_none()
     }
 
+    fn writable(&self) -> Option<usize> {
+        self.buffers
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.buffer.slot().has_active_buffers())
+            .min_by_key(|(_, b)| !b.behind.empty())
+            .map(|(index, _)| index)
+    }
+
+    /// Compositors can hold the front buffer until the next commit. Bring
+    /// a released slot up to date while the last client image still exists.
+    /// Never read or write a busy slot, even to compare its contents.
+    pub(super) fn prepare_repaint(&mut self, last: &Pixmap) -> Result<()> {
+        if self.initial_double
+            || self.surface.version() < 4
+            || self.events.pixels != PixelOrder::Abgr
+        {
+            return Ok(());
+        }
+        // A frame callback can already have queued the previous slot's
+        // release. Dispatch it now without waiting for another event.
+        self.queue.dispatch_pending(&mut self.events)?;
+        let Some(index) = self.writable() else {
+            return Ok(());
+        };
+        let slot = &mut self.buffers[index];
+        let stride = last.width() as usize * 4;
+        if slot.behind.empty()
+            || slot.order != PixelOrder::Abgr
+            || stride != slot.buffer.stride() as usize
+            || last.height() != slot.buffer.height() as u32
+        {
+            return Ok(());
+        }
+        if let Some(canvas) = slot.buffer.canvas(&mut slot.pool) {
+            slot.behind.restore(canvas, last.data(), stride);
+            slot.behind = Damage::default();
+        }
+        Ok(())
+    }
+
     pub(super) fn present(&mut self, pixels: &Pixmap, scale: f32, radius: f32) -> Result<()> {
         self.queue.dispatch_pending(&mut self.events)?;
         let width = i32::try_from(pixels.width())?;
@@ -363,11 +410,8 @@ impl Presenter {
                 && b.buffer.height() == height
                 && (!confirmed || !b.buffer.slot().has_active_buffers())
         });
-        let index = match self
-            .buffers
-            .iter()
-            .position(|b| !b.buffer.slot().has_active_buffers())
-        {
+        let full = Damage::full(stride as usize, height as usize);
+        let index = match self.writable() {
             Some(i) => i,
             None => {
                 let mut pool = SlotPool::new(size, &self.shm)?;
@@ -376,13 +420,29 @@ impl Presenter {
                     buffer,
                     pool,
                     order,
+                    behind: full,
                 });
                 self.buffers.len() - 1
             }
         };
-        let FrameBuffer { buffer, pool, .. } = &mut self.buffers[index];
+        let FrameBuffer {
+            buffer,
+            pool,
+            behind,
+            ..
+        } = &mut self.buffers[index];
         let canvas = buffer.canvas(pool).ok_or("Wayland buffer still busy")?;
-        order.write(canvas, pixels);
+        let changed = if order == PixelOrder::Abgr
+            && self.surface.version() >= 4
+            && !self.initial_double
+            && self.mapping == Some((scale, radius))
+            && behind.empty()
+        {
+            Damage::update(canvas, pixels.data(), stride as usize)
+        } else {
+            order.write(canvas, pixels);
+            full
+        };
         if let Some(effect) = &self.effect {
             let size = (
                 (width as f32 / scale).round() as i32,
@@ -418,12 +478,22 @@ impl Presenter {
         }
         buffer.attach_to(&self.surface)?;
         if self.surface.version() >= 4 {
-            self.surface.damage_buffer(0, 0, width, height);
+            // Keep the commit and frame callback even on a no-op redraw.
+            let (x, y, w, h) = changed.pixels().unwrap_or((0, 0, 1, 1));
+            self.surface.damage_buffer(x, y, w, h);
         } else {
             self.surface.damage(0, 0, i32::MAX, i32::MAX);
         }
         self.window.pre_present_notify();
         self.surface.commit();
+        self.mapping = Some((scale, radius));
+        for (i, slot) in self.buffers.iter_mut().enumerate() {
+            if i == index {
+                slot.behind = Damage::default();
+            } else {
+                slot.behind.include(changed);
+            }
+        }
         Ok(())
     }
 }
