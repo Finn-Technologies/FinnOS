@@ -5,15 +5,22 @@ bin=$(realpath "${1:?path to calculator binary}")
 dest=${2:?capture directory}
 settings=${3:-}
 if [[ -n $settings ]]; then settings=$(realpath "$settings"); fi
+fixtures="$(dirname "$0")/check-native-wayland.py"
+if [[ -n $settings && ! -r $fixtures ]]; then
+    echo "Missing Settings fixtures at $fixtures" >&2
+    exit 1
+fi
 mkdir -p "$dest"
 for tool in sway swaymsg wtype wl-paste grim timeout; do command -v "$tool" >/dev/null; done
 runtime=$(mktemp -d)
 primary_owner=
+qt_field=
 export XDG_RUNTIME_DIR="$runtime" HOME="$runtime" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export XDG_CONFIG_HOME="$runtime/.config" XDG_CACHE_HOME="$runtime/.cache"
 unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
 cleanup() {
     if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
+    if [[ -n $qt_field ]]; then kill "$qt_field" 2>/dev/null || true; fi
     if [[ -n ${primary_owner:-} ]]; then kill "$primary_owner" 2>/dev/null || true; fi
     if [[ -n ${pointer:-} ]]; then kill "$pointer" 2>/dev/null || true; fi
     if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || true; fi
@@ -72,6 +79,11 @@ fi
 if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Primary selection test needs Settings' >&2; exit 1; }
     command -v wl-copy >/dev/null
+fi
+if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
+    [[ -n $settings ]] || { echo 'Qt clipboard test needs Settings' >&2; exit 1; }
+    command -v "${CXX:-c++}" >/dev/null || { echo 'Qt clipboard test needs a C++20 compiler' >&2; exit 1; }
+    pkg-config --print-errors --exists Qt6Widgets
 fi
 # Advertise a keyboard before the client binds its seats. On a slow
 # start the clipboard listener can see a newly added keyboard before
@@ -371,6 +383,130 @@ if [[ -n $settings ]]; then
     # producer's pipe and silently skip this block under pipefail.
     pages=$("$settings" --list-native-pages)
     if grep -qx mouse <<<"$pages"; then
+        if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
+            # Use an independent Qt widget only on this isolated seat.
+            # The review clients and default checks need no Qt libraries.
+            qt_log="$dest/qt-field.log"
+            cat >"$runtime/field.cpp" <<'CPP'
+#include <QApplication>
+#include <QClipboard>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <cstdio>
+
+class Field final : public QLineEdit {
+    void keyPressEvent(QKeyEvent *event) override {
+        auto *clipboard = QApplication::clipboard();
+        if (event->key() == Qt::Key_F1) {
+            setText(QString::fromUtf8("İzmir é مرحبا 🪿"));
+            selectAll();
+            copy();
+            deselect();
+            if (clipboard->supportsSelection())
+                clipboard->setText(QString::fromUtf8("Göl"), QClipboard::Selection);
+        } else if (event->key() == Qt::Key_F2) {
+            // Reading our own offer would not exercise another client.
+            if (clipboard->ownsClipboard()) {
+                std::puts("Still owns the clipboard");
+            } else {
+                clear();
+                paste();
+                std::printf("PASTE %s\n", text().toUtf8().toHex().constData());
+            }
+            std::fflush(stdout);
+        } else {
+            QLineEdit::keyPressEvent(event);
+        }
+    }
+};
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    if (app.platformName() != QStringLiteral("wayland")) return 2;
+    std::printf("Qt %s wayland\n", qVersion());
+    std::fflush(stdout);
+    Field input;
+    input.show();
+    return app.exec();
+}
+CPP
+            qt_flags=$(pkg-config --cflags --libs Qt6Widgets)
+            # pkg-config emits separate compiler and linker options.
+            # shellcheck disable=SC2086
+            "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -fPIC "$runtime/field.cpp" $qt_flags -o "$runtime/field"
+            QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1 \
+                "$runtime/field" >"$qt_log" 2>&1 &
+            qt_field=$!
+            client=$qt_field
+            wait_for_size 1280
+            wtype -s 250 -k F1
+            seed='İzmir é مرحبا 🪿'
+            expect_offer "$seed"
+            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
+
+            qt_read() {
+                local wanted
+                wanted=$(python3 -c 'import sys; print(sys.argv[1].encode().hex())' "$1")
+                swaymsg -q "[pid=$qt_field] focus"
+                (client=$qt_field; wait_for_size 1280)
+                wtype -s 200 -k F2
+                for _ in {1..100}; do
+                    if grep -qxF "PASTE $wanted" "$qt_log"; then return; fi
+                    kill -0 "$qt_field" 2>/dev/null || break
+                    sleep .1
+                done
+                echo "Qt did not paste the expected text" >&2
+                exit 1
+            }
+            # Confirm that Settings actually requested the intended offer.
+            qt_receive() {
+                local pattern="$1[#@][0-9]+\\.receive\\("
+                for _ in {1..100}; do
+                    if grep -Eq "$pattern" "$dest/qt-settings.log"; then return; fi
+                    kill -0 "$client" 2>/dev/null || break
+                    sleep .1
+                done
+                echo "Settings did not request $1" >&2
+                exit 1
+            }
+
+            WAYLAND_DEBUG=client "$settings" --page=appearance >"$dest/qt-settings.log" 2>&1 &
+            client=$!
+            wait_for_size 800 500
+            wtype -s 350 -M ctrl -k f -m ctrl -s 200 -M ctrl -k v -m ctrl
+            qt_receive wl_data_offer
+            # A new suffix distinguishes the copy from the original Qt offer.
+            wtype -s 400 '!' -s 180 -M ctrl -k a -m ctrl
+            expect_copy "$seed!"
+            qt_read "$seed!"
+
+            swaymsg -q "[pid=$client] focus"
+            wait_for_size 800 500
+            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
+            wtype -s 200 -M ctrl -k f -m ctrl -k BackSpace -s 250
+            swaymsg -q 'seat seat0 cursor set 304 245; seat seat0 cursor press button2;
+                        seat seat0 cursor release button2; seat seat0 cursor set 1 1'
+            qt_receive zwp_primary_selection_offer_v1
+            expect_offer "$seed!"
+            wtype -s 380 -M ctrl -k a -m ctrl
+            expect_copy 'Göl'
+            qt_read 'Göl'
+            kill "$client"
+            wait "$client" || true
+
+            "$bin" >"$dest/qt-calculator.log" 2>&1 &
+            client=$!
+            wait_for_size 380 540
+            wtype -s 320 '6*7' -k Return
+            expect_copy 42
+            qt_read 42
+            kill "$client" "$qt_field"
+            wait "$client" || true
+            wait "$qt_field" || true
+            client=
+            qt_field=
+            echo 'Verified Qt and Settings UTF-8, primary middle click and Calculator to Qt'
+        fi
         # The private Pictures folder is independent of installed wallpapers.
         # Use native BMP previews so no external decoder is needed.
         gallery_home="$runtime/gallery"
@@ -577,7 +713,7 @@ PY
         wait "$client" || true
         echo 'Verified live output refresh without a window resize'
     fi
-    python3 -B - "$(dirname "$0")/check-native-wayland.py" "$settings" >"$dest/settings.log" 2>&1 <<'PY' &
+    python3 -B - "$fixtures" "$settings" >"$dest/settings.log" 2>&1 <<'PY' &
 import os, runpy, sys
 from pathlib import Path
 fixture = runpy.run_path(sys.argv[1])["radio_fixtures"]
@@ -1413,8 +1549,9 @@ PY
         swaymsg -q seat seat0 cursor set 100 250
         capture_calculation fitted-calculator
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
-    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 || ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
-        echo 'The font, input and primary checks require the integrated Settings review build' >&2
+    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ||
+            ${FINN_TEST_PRIMARY:-0} == 1 || ${FINN_TEST_QT:-0} == 1 ]]; then
+        echo 'The font, input, primary and Qt checks require the integrated Settings review build' >&2
         exit 1
     fi
 fi

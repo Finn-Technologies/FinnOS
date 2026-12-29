@@ -132,6 +132,12 @@ insert the primary selection at the middle click. Undo must restore
 the old selection. A click on the search icon must leave it alone.
 In interactive review use two distinct sample strings and confirm
 that Shift+Insert still pastes from the ordinary clipboard.
+For a Qt clipboard peer, add `FINN_TEST_QT=1` to the combined test.
+This option requires integrated Settings, pkg-config, a C++20 compiler,
+Qt 6 Widgets headers and the Qt Wayland plugin. The temporary text
+field checks a mixed-language round trip, a separate primary selection
+and a result copied from Calculator. See `clipboard/qt-field.log` for
+the Qt version and the three pasted values in UTF-8 hex.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
 It also opens the menu during composition, attempts a late commit and

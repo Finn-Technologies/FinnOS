@@ -3748,6 +3748,46 @@ private devices and did not test playback.
   source that still holds its writer open.
   The pinned standalone SDK lacks the receive API. Its Settings build
   keeps copy and cut.
+- [x] Run `FINN_TEST_QT=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  with integrated Settings on the script's private Sway seat. This
+  optional check builds a small Qt 6 Widgets text field in the temporary
+  directory. Use a C++20 compiler, pkg-config and the Qt Wayland plugin.
+  The Rust clients and normal checks have no additional dependencies.
+  Keep `check-native-wayland.py` beside the shell script for the later
+  Settings checks. A partial test copy originally failed with a window
+  timeout. It now identifies the missing file before starting Sway.
+
+  The field offers Turkish, a combining accent, Arabic and an emoji
+  on the clipboard, with a different word on the primary selection.
+  Paste into Settings search, append a character and copy back.
+  Middle-click in the empty field and check that the primary text
+  arrived without replacing the ordinary offer. Copy it back as well.
+  The Qt field must paste both updated values and Calculator's result
+  for `6*7`. Reading back its own offer fails the test.
+
+  Qt 6.8.2 received the same UTF-8 bytes on Linux x86_64 and ARM64
+  under QEMU user mode. On both targets the Wayland trace showed
+  separate requests for the ordinary and primary offers. These
+  checks used virtual input. Qt logged an unknown keymap format on
+  virtual keyboard changes. All three transfers completed. A separate
+  run that kept Qt as the offer owner failed as expected.
+  Check real keyboard and pointer behavior on installed systems.
+
+  Two separate compatibility checks on Linux still have open issues.
+
+  - Set `FINN_MCP_BINARY` explicitly and run `tests/test_mcp.py`
+    through unittest discovery. The run with the Qt server passed all
+    seven tests. The run with Rust passed six. Each run includes one
+    independent keymap test. The Rust server rejected the control character
+    before display access, but its "Unsupported control character"
+    message differs from the expected "Unsupported character".
+  - With Qt 6.8.2, Python 3.13 and PyQt 6.9.0, 15 of the 47 legacy
+    `test_accounts_page.py` tests raised errors while treating a
+    `QJSValue` as a Python mapping. They failed identically on
+    `8a72b4c`. In a diagnostic process only, calling `toVariant()`
+    for the `account` and `currentAccount` properties made all 47
+    pass. The original suite still needs a compatible binding or a
+    change to the test. It exercises the QML page with a test model.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 
