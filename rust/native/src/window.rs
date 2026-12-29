@@ -1363,15 +1363,18 @@ impl<C: Client> App<C> {
         }
         self.fit = layout_fit(w.get(), h.get(), surface_scale);
         let scale = surface_scale * self.fit;
-        let pixmap = match self.pixels.take() {
+        let (pixmap, reused) = match self.pixels.take() {
             Some(px) if px.width() == w.get() && px.height() == h.get() => {
                 #[cfg(target_os = "linux")]
                 if let Some(surface) = &mut self.surface {
                     surface.prepare_repaint(&px)?;
                 }
-                px
+                (px, true)
             }
-            _ => Pixmap::new(w.get(), h.get()).ok_or("Cannot allocate frame")?,
+            _ => (
+                Pixmap::new(w.get(), h.get()).ok_or("Cannot allocate frame")?,
+                false,
+            ),
         };
         let mut f = self
             .renderer
@@ -1382,6 +1385,8 @@ impl<C: Client> App<C> {
         self.input.mode = WindowMode::read(win);
         let window_radius = self.input.mode.radius();
         f.window_radius = window_radius;
+        // First paint and resize stay on the ordinary vector path.
+        f.reuse_glyphs = reused;
         // An unblurred desktop under small text makes the content unreadable.
         #[cfg(target_os = "linux")]
         let canvas = if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
@@ -1434,6 +1439,7 @@ impl<C: Client> App<C> {
             }
         }
         let pixels = f.pixels;
+        self.renderer.coverage.finish();
         #[cfg(target_os = "linux")]
         {
             // Pointer retargeting below can clear a highlight. A frame

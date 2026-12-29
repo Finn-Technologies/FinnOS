@@ -8,6 +8,7 @@ mod contrast;
 mod emoji;
 mod font;
 mod glass;
+mod glyph;
 pub mod grapheme;
 pub mod preferences;
 mod thumbnail;
@@ -242,6 +243,7 @@ pub struct Renderer {
     dark_schedule: Option<schedule::Daily>,
     icons: HashMap<&'static str, Icon>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
+    coverage: glyph::Cache,
     emoji: emoji::Cache,
     glass: Option<glass::Glass>,
 }
@@ -309,6 +311,7 @@ impl Renderer {
             dark_schedule: None,
             icons,
             glyphs: HashMap::new(),
+            coverage: glyph::Cache::default(),
             emoji: emoji::Cache::default(),
             glass: None,
         })
@@ -332,6 +335,7 @@ impl Renderer {
             theme,
             scale,
             window_radius: R_LG,
+            reuse_glyphs: false,
             canvas_kind: None,
         })
     }
@@ -342,6 +346,7 @@ pub struct Frame<'a> {
     pub theme: Theme,
     scale: f32,
     window_radius: f32,
+    reuse_glyphs: bool,
     canvas_kind: Option<glass::Canvas>,
 }
 impl Frame<'_> {
@@ -625,7 +630,8 @@ impl Frame<'_> {
             line = font::shape(&self.renderer.primary, &format!("{}…", &text[..end]));
         }
         let mut paint = Paint::default();
-        paint.set_color(self.theme.color(color));
+        let ink = self.theme.color(color);
+        paint.set_color(ink);
         let mut dx = 0.;
         'runs: for run in line.runs {
             let face = run.font.face;
@@ -673,6 +679,14 @@ impl Frame<'_> {
                     let t = Transform::from_scale(factor, -factor)
                         .post_translate(tx, ty)
                         .post_scale(self.scale, self.scale);
+                    if self.reuse_glyphs
+                        && self
+                            .renderer
+                            .coverage
+                            .paint(&mut self.pixels, (name, id), path, t, ink)
+                    {
+                        continue;
+                    }
                     self.pixels
                         .fill_path(path, &paint, FillRule::Winding, t, None);
                 }

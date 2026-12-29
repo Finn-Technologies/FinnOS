@@ -1260,6 +1260,39 @@ new buffer by more than two seconds. Physical outputs remain untested.
   Installed input methods and other colour font formats
   remain open. Standalone clients still use their previous SDK revision.
 
+#### Repeated labels in a live window
+
+The integrated SDK draws the first frame and every resized frame with
+the original vector paths. On another paint at the same buffer size
+it can reuse the alpha coverage of a glyph. The face, glyph ID and
+exact scale and coordinates in the physical buffer must match. Ink,
+opacity, selection and background come from the current paint. Emoji
+bitmaps, viewports and offscreen renders keep their existing paths.
+
+Keep the original coordinates when creating a mask. Translating some
+Fixel cubic curves into a small tile first can change a pixel when
+the curve is split. The test at (1103, 1092) covers such a curve.
+The blend must match tiny-skia's premultiplied solid source-over
+rounding on both opaque and transparent backgrounds. Rerun
+`cargo test --locked --manifest-path rust/Cargo.toml -p finn-native glyph::tests`
+when changing the rasterizer, colors or fonts.
+
+Each cache retains at most 640 masks and 256 KiB of coverage plus
+metadata. The SDK discards unused entries at the end of the paint.
+A temporary one-byte-per-pixel plane lasts at most one paint, up to
+4 MiB. Full caches, clipped or large glyphs and oversized windows take
+the vector path. The allocator can retain memory after the SDK releases a mask.
+
+Compare the release builds with the earlier frames in the live
+scale, hover, high contrast and keyboard checks. The x86_64 and
+emulated ARM64 clients each matched 88 pointer frames and 42 live
+resize, scale and theme frames. Of 507 buffer attachments on Sway,
+437 reused a slot after release. Both clients and the x86_64 review
+package each matched the prior 150 Calculator and Settings captures
+and 10 high contrast views. Qt 6.8.2 delivered a fresh frame after
+six paired disconnects in each run. The installed ARM64 crash still
+needs its own reproduction.
+
 ### Settings routing
 
 Use `finn-settings-native --list-native-pages` to check a binary without
@@ -4117,6 +4150,67 @@ No ownership changes were posted.
 | Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
 
 ### Performance
+
+#### Window repaints with repeated glyphs
+
+Repeat the pointer test below against `9b234df`. Only tests and docs
+changed between that build and `7a5e7f3`. Both versions used partial
+ABGR8888 repaints. Each x86_64 build had 64 measured moves per
+condition on Weston. Check the client memory counters outside the
+timing window. PSS is the paired median change in KiB after the
+last move. First and last refer to the two observed pixels on Weston.
+The medians in ms compare the earlier and updated clients. CPU adds
+the client and compositor clocks. The counts show how often the newer
+build had a smaller median CPU time across matched sessions.
+
+In a separate check on the Rust review compositor, run the same page
+in an 800×500 window on a light 1280×832 logical desktop. Alternate
+between (958, 186) and (988, 186). Use four pairs per condition with
+six measured moves after an initial frame and two warmups. Include
+the pointer request and wait 650 ms at 1× or 820 ms at 2×. Read the
+JPEG after timing. All 288 decoded endpoints matched their references.
+The two compositors use different input paths and sampling windows.
+
+| Motion | Weston CPU | Lower | First | Last | PSS | Rust CPU | Lower |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× standard | 83.3 → 42.9 | 8/8 | 34.6 → 34.3 | 164.0 → 160.4 | +103.5 | 90.4 → 56.8 | 4/4 |
+| 1× reduced | 13.1 → 9.2 | 7/8 | 34.4 → 9.2 | 34.4 → 9.2 | +76.0 | 13.0 → 8.6 | 4/4 |
+| 2× standard | 134.9 → 93.2 | 8/8 | 52.9 → 34.7 | 186.0 → 163.5 | 0.0 | 155.6 → 118.5 | 4/4 |
+| 2× reduced | 26.6 → 17.1 | 8/8 | 34.5 → 34.5 | 34.5 → 34.5 | +4.5 | 26.3 → 18.5 | 4/4 |
+
+Combined CPU time in Weston fell in 31 of the 32 pairs. With standard
+motion at 2×, the median number of visible changes at the sampled
+pixels rose from five to six. Reduced motion produced just one change.
+At 1× with reduced motion the median first change moved to an earlier
+repaint, but the 95th percentile stayed near 36 ms. Neither check
+measures physical presentation or whole-system performance.
+In the Rust review run all 16 pairs used less combined CPU. The
+compositor itself used more CPU in three of four standard-motion
+pairs at 2×. Its median rose from 13.4 to 16.0 ms per move.
+
+For the same two SDK builds, run the launch script below in Sway
+with 30 alternating pairs per app and scale. All 240 measured
+launches and 16 warmups closed normally. Both builds produced one
+matching RGB image per condition. The window event can precede a
+complete frame. Sample client proportional set size (PSS) 1.5 seconds
+after that event. The paired time is the median of the updated map
+time minus the previous one within each pair.
+
+| App | Scale | Map time (ms) | Paired time (ms) | Updated earlier | PSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Settings | 1× | 22.89 → 21.92 | +0.81 | 14/30 | 8.99 → 9.01 |
+| Settings | 2× | 18.16 → 18.55 | +0.16 | 15/30 | 18.90 → 18.92 |
+| Calculator | 1× | 14.48 → 13.93 | +0.38 | 13/30 | 7.48 → 7.49 |
+| Calculator | 2× | 14.94 → 15.16 | +0.09 | 14/30 | 17.38 → 17.39 |
+
+The updated clients had slightly later paired map times in each row.
+Calculator's 2× 95th percentile went from 27.05 to 45.14 ms. Reversing
+the starting order in another 30 pairs with two warmup pairs gave
+43.83 and 38.04 ms. The updated app mapped earlier in 11 of those
+30 pairs and the paired median was 1.07 ms later. All 64 repeat
+captures matched the first run. With 30 samples per build, p95 is
+the second-slowest observation. Keep the variable tail and small
+memory increases in view when evaluating the repaint savings.
 
 #### Small repaint requests during pointer motion
 
