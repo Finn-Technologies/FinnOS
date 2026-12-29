@@ -10,6 +10,7 @@ mod font;
 mod glass;
 mod glyph;
 pub mod grapheme;
+mod panel;
 pub mod preferences;
 mod thumbnail;
 pub use thumbnail::Thumbnail;
@@ -244,6 +245,7 @@ pub struct Renderer {
     icons: HashMap<&'static str, Icon>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
     coverage: glyph::Cache,
+    panels: panel::Cache,
     emoji: emoji::Cache,
     glass: Option<glass::Glass>,
 }
@@ -312,6 +314,7 @@ impl Renderer {
             icons,
             glyphs: HashMap::new(),
             coverage: glyph::Cache::default(),
+            panels: panel::Cache::default(),
             emoji: emoji::Cache::default(),
             glass: None,
         })
@@ -335,7 +338,7 @@ impl Renderer {
             theme,
             scale,
             window_radius: R_LG,
-            reuse_glyphs: false,
+            repaint: false,
             canvas_kind: None,
         })
     }
@@ -346,7 +349,7 @@ pub struct Frame<'a> {
     pub theme: Theme,
     scale: f32,
     window_radius: f32,
-    reuse_glyphs: bool,
+    repaint: bool,
     canvas_kind: Option<glass::Canvas>,
 }
 impl Frame<'_> {
@@ -400,6 +403,24 @@ impl Frame<'_> {
         if fill_color.alpha() <= 0.0 && edge_color.is_none() {
             return;
         }
+        let shape = if self.repaint {
+            panel::Shape::new(
+                &self.pixels,
+                area,
+                r,
+                self.scale,
+                fill_color,
+                edge_color,
+                self.theme.high_contrast,
+            )
+        } else {
+            None
+        };
+        if let Some(shape) = &shape {
+            if self.renderer.panels.restore(shape, &mut self.pixels) {
+                return;
+            }
+        }
         let path = area.path(r);
         let mut paint = Paint::default();
         if fill_color.alpha() > 0.0 {
@@ -419,6 +440,9 @@ impl Frame<'_> {
                 self.transform(),
                 None,
             );
+        }
+        if let Some(shape) = shape {
+            self.renderer.panels.capture(shape, &self.pixels);
         }
     }
     /// Fill a rounded surface from top to bottom. The first color extends
@@ -679,7 +703,7 @@ impl Frame<'_> {
                     let t = Transform::from_scale(factor, -factor)
                         .post_translate(tx, ty)
                         .post_scale(self.scale, self.scale);
-                    if self.reuse_glyphs
+                    if self.repaint
                         && self
                             .renderer
                             .coverage

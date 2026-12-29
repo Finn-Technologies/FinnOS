@@ -1161,6 +1161,38 @@ on a private 1× and 2× seat. Wait for a frame callback before sampling
 the restored corners. On emulated ARM64 a configure could precede the
 new buffer by more than two seconds. Physical outputs remain untested.
 
+#### Rounded controls on a flat background
+
+Settings and Calculator draw each control normally on first paint and
+after a resize. On later repaints at 1× and 2× the integrated SDK can
+reuse a rounded control over a solid background. It checks every pixel
+in the target and the two-pixel border. A single different pixel, a
+clipped edge, an unsupported size or a fractional scale sends the draw
+through the original path.
+
+The key includes the exact coordinates, size, radius, scale, resolved
+fill, outline, contrast mode and background. Only runs of identical
+pixels and identical rows are shortened. The SDK keeps the original
+antialiasing. It never saves a nonuniform background. It discards
+unused entries at the end of the paint. Each window holds at most
+128 entries and 128 KiB of runs and rows, plus bookkeeping. Offscreen
+frames and viewports still call the vector renderer.
+
+Run `cargo test --locked --manifest-path rust/Cargo.toml -p finn-native panel::tests`
+to check mixed backgrounds, changes to the palette, strokes, resizing
+and both cache limits. Use the combined seat test for input and focus,
+including the gallery, and `--contrast-fixture` for palette changes.
+
+A separate comparison generated 48,000 shapes on x86_64 and
+8,000 on emulated AArch64. All 50,400 cached draws and 8,001
+additional trials on a resized surface matched the vector output
+byte for byte. Each architecture matched all 88 settled pointer
+captures and 42 scale, resize and theme captures in Sway. The
+intervening repaint requests covered every observed pixel change.
+The combined input test matched 159 earlier images for each
+architecture and for the extracted x86_64 package. All three
+also matched the ten contrast images and window lists.
+
 ### Text rendering
 
 - [x] The integrated native SDK keeps Fixel Display for existing text glyphs.
@@ -4150,6 +4182,82 @@ No ownership changes were posted.
 | Hardware and SDK | Host tests and virtual devices only | Physical displays, radios, input, power, GPU, printers, accessibility, localization and third-party SDK consumers |
 
 ### Performance
+
+#### Reusing rounded controls during pointer motion
+
+Repeat the [Appearance pointer test](#small-repaint-requests-during-pointer-motion)
+against `176065c`. Both versions include the glyph cache and partial
+ABGR8888 repaints. Only the SDK changed between these x86_64 client
+builds.
+
+For each condition run eight pairs of new Weston sessions, alternating
+which build starts first. Each session has two warmup moves and eight
+measured moves. First and last are the times of the first and last
+change at the two sampled pixels. PSS is the median paired change in
+Settings proportional memory (KiB) after the last move. Read memory
+outside the timed interval.
+
+Separately, use the Rust review compositor with an 800×500 window
+on a light 1280×832 logical desktop. Alternate between (958, 186)
+and (988, 186). Run four pairs per condition, with two warmups and
+six measured moves each. Include the pointer request and a wait
+of 650 ms at 1× or 820 ms at 2×. Read the JPEG outside the timed
+window. All 288 decoded endpoints matched their reference images.
+
+Times are medians in milliseconds, previous → updated. CPU adds the
+client and compositor process times. Each Lower column counts pairs
+with lower median CPU time after the change. Compare within each
+compositor. The input paths and observation windows differ.
+
+| Motion | Weston CPU | Lower | First | Last | PSS | Rust CPU | Lower |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× standard | 41.9 → 22.4 | 8/8 | 34.3 → 34.3 | 160.3 → 160.4 | +18.0 | 59.3 → 35.1 | 4/4 |
+| 1× reduced | 8.5 → 5.0 | 7/8 | 9.2 → 9.2 | 9.2 → 9.2 | +20.0 | 9.7 → 6.5 | 4/4 |
+| 2× standard | 84.2 → 46.2 | 8/8 | 34.5 → 34.5 | 161.0 → 160.8 | -58.0 | 124.6 → 73.4 | 4/4 |
+| 2× reduced | 17.6 → 9.3 | 8/8 | 34.6 → 9.3 | 34.6 → 9.3 | -36.5 | 18.8 → 12.4 | 4/4 |
+
+Combined CPU time fell in 31 of 32 paired Weston runs. At standard
+motion the sampled pixels still changed six times in the median move.
+The 95th percentile time to the last change went from 167.1 to
+168.7 ms at 1× and from 183.0 to 177.1 ms at 2×. At 2× with reduced
+motion the median change came one repaint earlier.
+
+Starting memory differed between the builds. Subtracting each
+client's ready PSS from its final PSS before pairing gave 44 KiB
+more growth at 1× and 4 KiB more at 2× in both motion settings.
+These observations cover the clients and virtual outputs only.
+
+On the Rust review compositor, combined CPU fell in all 16 pairs.
+At 2× with standard motion the compositor's own 95th percentile
+rose from 30.8 to 41.6 ms. With reduced motion at 2× the compositor
+used more CPU in each pair, with a median of 4.1 ms up from 3.6 ms.
+
+The [Sway launch check](#settings-launch-and-memory) used 30
+alternating pairs per scale and app, then 30 more starting in the
+opposite order. It timed the interval from just before process creation
+to Sway's window event, which can precede a complete frame.
+All 480 measured launches and 32
+warmups closed normally with identical RGB output for both builds
+within each condition. The paired columns give the median difference
+in map time (updated minus previous) in milliseconds. Each Lower column
+counts how often the updated client mapped earlier. The last two columns
+show the 95th percentile map times in milliseconds, previous → updated.
+
+| App | Scale | Paired | Lower | Repeat paired | Lower | p95 | Repeat p95 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Settings | 1× | +1.44 | 10/30 | -0.55 | 16/30 | 35.0 → 41.3 | 47.7 → 42.9 |
+| Settings | 2× | -0.54 | 17/30 | +2.61 | 12/30 | 28.2 → 32.1 | 41.7 → 38.6 |
+| Calculator | 1× | -1.17 | 17/30 | +1.53 | 14/30 | 30.1 → 28.5 | 33.5 → 29.8 |
+| Calculator | 2× | +0.95 | 13/30 | +0.52 | 12/30 | 39.5 → 39.2 | 30.1 → 31.6 |
+
+The paired difference changed sign on repeat in three conditions.
+Calculator mapped later at 2× in 35 of 60 pairs. Check this possible
+cost on installed systems. CPU time through the 1.5-second sample
+had a median paired change of zero in all eight series at 10 ms
+resolution. Across the 60 pairs per condition, median paired client
+PSS changes were −48 and −28 KiB in Settings and +6 and +8 KiB in
+Calculator at 1× and 2×. These warm launches did not show a consistent
+startup gain.
 
 #### Window repaints with repeated glyphs
 

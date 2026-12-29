@@ -1403,7 +1403,7 @@ impl<C: Client> App<C> {
         let window_radius = self.input.mode.radius();
         f.window_radius = window_radius;
         // First paint and resize stay on the ordinary vector path.
-        f.reuse_glyphs = reused;
+        f.repaint = reused;
         // An unblurred desktop under small text makes the content unreadable.
         #[cfg(target_os = "linux")]
         let canvas = if self.surface.as_ref().is_some_and(|s| s.blur_supported()) {
@@ -1461,6 +1461,7 @@ impl<C: Client> App<C> {
         }
         let pixels = f.pixels;
         self.renderer.coverage.finish();
+        self.renderer.panels.finish();
         #[cfg(target_os = "linux")]
         {
             // Pointer retargeting below can clear a highlight. A frame

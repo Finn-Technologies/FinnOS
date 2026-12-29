@@ -233,8 +233,8 @@ mod tests {
                     },
                 )
                 .unwrap();
-            assert!(!f.reuse_glyphs);
-            f.reuse_glyphs = reuse;
+            assert!(!f.repaint);
+            f.repaint = reuse;
             f.pixels
                 .fill(Color::from_rgba8(230, 112, 64, if dark { 80 } else { 255 }));
             let ink = Pair(0xff204060, 0x7fd6e4ff);
