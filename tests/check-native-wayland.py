@@ -144,6 +144,22 @@ def click(x, y):
     return dict(action="pointer", x=x, y=y, button="left")
 
 
+def settings_restore_ready(data):
+    """The window geometry can arrive before Maximize loses its highlight."""
+    from PIL import Image, ImageStat
+    with Image.open(io.BytesIO(data)) as image:
+        # The review captures both output scales at 1280 × 832. Check the
+        # restore glyph and compare the fill above it with the adjacent
+        # Minimize button. Neither button is under the pointer at (960,186).
+        if image.size != (1280, 832):
+            return False
+        strip = image.crop((1184, 0, 1248, 40)).convert("L")
+        low, high = strip.crop((9, 13, 25, 27)).getextrema()
+        restore = ImageStat.Stat(strip.crop((5, 8, 27, 12))).mean[0]
+        minimize = ImageStat.Stat(strip.crop((35, 8, 57, 12))).mean[0]
+        return high - low > 120 and abs(restore - minimize) < 3
+
+
 def check_switch_descriptions(data, *centers):
     """Check below the title and clear of the knob in a normal Settings window."""
     from PIL import Image
@@ -6759,12 +6775,15 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         sound = desktop.capture("sound", sound_ready)
         # The title and left column identify the page. About refreshes
         # available RAM and disk space on the right every time it opens.
+        # The content can return before the Sound row loses its highlight.
+        # Compare it with the initial About page, before the hover.
+        sound_highlight = changed(about, (252, 540, 478, 578), 1)
         for x, label, reference in ((890, "back", hover), (922, "forward", sound)):
             differs = changed(reference, page, 1)
             desktop.act(click(x, 186))
             pause(1.3)
-            desktop.capture(label, lambda frame: not differs(frame)
-                            and (label == "back" or sound_ready(frame)))
+            desktop.still(label, lambda frame: not differs(frame)
+                          and (not sound_highlight(frame) if label == "back" else sound_ready(frame)))
         desktop.act(click(330, 247), dict(action="type", text="abo"))
         pause(0.6)
         # A focused search box alone also changes the JPEG. Wait for the
@@ -6775,7 +6794,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop.act(dict(action="key", chord="Enter"), click(960, 186))
         desktop.expect(x=0, y=0, width=1280, height=832, maximized=True)
         pause(0.8)
-        desktop.capture("maximized")
+        desktop.still("maximized", settings_restore_ready)
         desktop.act(click(1200, 20))
         desktop.expect(**normal)
         pause(0.8)

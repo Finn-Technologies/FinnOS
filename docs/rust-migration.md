@@ -432,6 +432,20 @@ value separately. Across light and dark modes at 1× and 2×, all 28
 x86_64 and emulated ARM64 frame pairs matched. The initial zero and
 all five intermediate inputs were rejected in each sequence.
 
+The same review can return to About before the Sound row finishes
+fading. Compare that row with its original appearance on About. When
+maximizing Settings, check for the restore glyph and compare the fill
+above it with the adjacent Minimize button. The pointer remains at its
+original position, away from both buttons. Wait for a stable image in
+both cases.
+
+In 93 previous light and dark runs, the old checks had accepted one
+Back image with a fading Sound highlight and two maximized images with
+the old highlight still visible. Replaying the saved frames kept all
+92 settled Back images and 91 settled maximized images. Holding any of
+the three transitional frames indefinitely timed out without saving a
+reference. Repeat the default Wayland review at both output scales.
+
 Sway can report the tiled width before it presents the fitted keys.
 One ARM64 run still showed a clipped equals sign at the edge of the
 reference area after a second. Wait for both horizontal bars in the
