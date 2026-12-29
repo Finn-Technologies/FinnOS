@@ -3655,7 +3655,57 @@ def focus_ring(frame, rect):
         return sum(b - r > 55 and b - g > 18 for r, g, b in pixels) >= crop.width
 
 
-def wallpaper_trash(client, desktop, env, root, dark, pause, changed):
+def recover_photo(env, root, photo, moved, info, expected):
+    """Restore this fixture through GIO, never through the desktop's session bus."""
+    import shutil
+    from urllib.parse import quote
+
+    daemon = shutil.which("gvfsd", path=env["PATH"])
+    if not daemon:
+        daemon = next((p for p in (Path("/usr/libexec/gvfsd"), Path("/usr/lib/gvfs/gvfsd"))
+                       if p.is_file() and os.access(p, os.X_OK)), None)
+    if not daemon:
+        raise RuntimeError("Photo recovery requires gvfsd with its Trash backend")
+    gio = env["FINN_REVIEW_GIO"]  # Use the actual tool, not the application's test wrapper.
+    uri = "trash:///" + quote(moved.name, safe="")
+    private = dict(env, GIO_USE_VOLUME_MONITOR="unix", GVFS_DISABLE_FUSE="1")
+    private.pop("GIO_USE_VFS", None)
+    private.pop("DBUS_SESSION_BUS_ADDRESS", None)
+    with process(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                 private, stdout=subprocess.PIPE, text=True) as bus:
+        if not select.select([bus.stdout], [], [], 10)[0]:
+            raise RuntimeError("The private recovery bus did not start")
+        address = bus.stdout.readline().strip()
+        if not address.startswith("unix:"):
+            raise RuntimeError("Expected a private Unix session bus")
+        private["DBUS_SESSION_BUS_ADDRESS"] = address
+        with process([daemon, "--no-fuse"], private) as service:
+            subprocess.run(["gdbus", "wait", "--session", "--timeout", "10", "org.gtk.vfs.Daemon"],
+                           env=private, check=True, timeout=15)
+            private["GIO_USE_VFS"] = "gvfs"
+            if (service.poll() is not None
+                    or subprocess.check_output([gio, "cat", uri], env=private, timeout=15) != expected):
+                raise RuntimeError("GIO could not read the expected photo from the private Trash")
+
+            # A second file at the original location must survive a restore.
+            conflict = b"keep this file"
+            with photo.open("xb") as f:
+                f.write(conflict)
+            command = [gio, "trash", "--restore", "--", uri]
+            metadata = info.read_bytes()
+            rejected = subprocess.run(command, env=private, stderr=subprocess.PIPE, timeout=15)
+            if (rejected.returncode <= 0 or photo.read_bytes() != conflict
+                    or moved.read_bytes() != expected or info.read_bytes() != metadata):
+                raise RuntimeError("Recovery failed to preserve a name conflict and its Trash entry")
+            other = root / "kept-conflict"
+            photo.rename(other)
+            subprocess.run(command, env=private, check=True, timeout=15)
+            if (photo.is_symlink() or photo.read_bytes() != expected or other.read_bytes() != conflict
+                    or os.path.lexists(moved) or os.path.lexists(info)):
+                raise RuntimeError("GIO did not restore the original bytes and retire the Trash entry")
+
+
+def wallpaper_trash(client, desktop, env, root, dark, pause, changed, restore=False):
     """Exercise only files created here, including a real move to a private Trash."""
     import fcntl
     import shutil
@@ -3982,6 +4032,20 @@ esac
                    "The draft was lost or the wrong image was selected after moving a photo")
         (desktop.destination / "saved.txt").write_text(prefs.read_text().replace(str(folder), "GALLERY"))
         wait_until(lambda: not color(desktop.screenshot(), 585, sea), "Save did not finish")
+        if restore:
+            before = prefs.read_text()
+            # Save closes the gallery. Reopen it while the photo is
+            # still in Trash, then refresh only after external recovery.
+            desktop.act(click(934, 596), park())
+            desktop.still("before-restore", lambda d: color(d, 585, sea) and color(d, 765, blue))
+            verify(before)
+            recover_photo(env, root, candidate, copy, info, saved[original])
+            refresh("restored")
+            verify(before)
+            if (candidate.read_bytes() != saved[original] or old.read_bytes() != saved[original]
+                    or set(folder.iterdir()) != {candidate, old, current, locked}):
+                raise RuntimeError("Unexpected library contents after recovery")
+            print("Verified conflict refusal, GIO restoration and reappearance in the gallery")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings exited abnormally after Trash review")
@@ -6447,7 +6511,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False, interfaces=False, sign_in=None, wired=False, small_png=False):
+           forget=False, interfaces=False, sign_in=None, wired=False, small_png=False, restore=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -6529,7 +6593,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                      root, dark, pause)
         if trash:
             return wallpaper_trash(bin_dir / "finn-settings-native", desktop, env,
-                                   root, dark, pause, changed)
+                                   root, dark, pause, changed, restore)
         if photos or formats or bitmaps or folders or small_png:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
                                     root, dark, pause, changed, formats, bitmaps, folders, small_png)
@@ -6772,6 +6836,8 @@ if __name__ == "__main__":
                         help="check Your Photos sources and direct application without importing")
     parser.add_argument("--photo-trash", action="store_true",
                         help="check reversible library removal with a real, isolated GIO Trash")
+    parser.add_argument("--restore-photo", action="store_true",
+                        help="also restore the --photo-trash fixture using a private GVfs session")
     parser.add_argument("--wallpaper-options", action="store_true",
                         help="review lock screen sync, independent images and default reset")
     parser.add_argument("--photo-formats", action="store_true",
@@ -6819,6 +6885,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not os.getuid():
         parser.error("Use an unprivileged Linux review account")
+    if args.restore_photo and not args.photo_trash:
+        parser.error("--restore-photo requires --photo-trash")
     if args.cycles is not None and (not args.qt_compositor or args.cycles < 1):
         parser.error("--cycles requires --qt-compositor and a positive count")
     if args.qt_pairs is not None and not args.qt_compositor:
@@ -6856,4 +6924,4 @@ if __name__ == "__main__":
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
                    args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
-                   small_png=args.small_png)
+                   small_png=args.small_png, restore=args.restore_photo)

@@ -504,6 +504,12 @@ photos, cancellation, replacements, permission failure and ambiguous
 success. Active photos need a separate reset before a move. The test
 checks the reset leaves the photo intact, returns focus and requires
 a new review before the move. No installed wallpaper changes are required.
+For a round trip, add `--restore-photo` to `--photo-trash` and use a new
+capture directory. This also needs dbus-daemon, gdbus, gvfsd, the GVfs
+GIO module and its Trash backend. Review before-restore and restored-gallery.
+The test starts a separate session bus without FUSE, checks that a name
+conflict leaves both copies intact and restores the photo without force.
+Refresh should show all three photos and keep the active one selected.
 Run `python3 check-native-wayland.py bin formats --photo-formats` with
 cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and

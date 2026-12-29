@@ -5766,6 +5766,34 @@ presentation latency and sustained frame rate still need measurement.
   RGB level inside the default thumbnail, as in earlier reviews. Both
   C++ readers and serializers accepted all 66 settings files from
   the two architectures and the extracted package.
+
+- [x] To check recovery, add `--restore-photo` to `--photo-trash`
+  with a new capture directory. This needs dbus-daemon, gdbus,
+  gvfsd, the GVfs GIO module and its Trash backend. The test runs
+  a separate session bus and starts GVfs without FUSE. The app
+  still sends its original request to the local GIO backend.
+
+  Save closes the gallery. Reopen it with only two photos present
+  and check `before-restore.jpg`. The test reads the moved photo
+  from its Trash URI. It puts a different file at the original
+  path and requires GIO to refuse the restore without changing
+  either file or the recovery metadata. It sets the other file
+  aside and retries without force. Check the bytes, the removal
+  of the Trash entry and the saved preferences. After Refresh,
+  `restored-gallery.jpg` should show the recovered A Göl photo
+  first and the same C Lock wallpaper selected.
+
+  The first run waited for Refresh on the Appearance page after
+  Save. Reopening the gallery before recovery fixed the timeout.
+  In the German 1× and Turkish dark 2× reviews the original 192
+  captures were unchanged. All 196 captures with recovery matched
+  between the individual x86_64 release, its extracted package and
+  emulated ARM64. All three used GIO 2.84.4 and GVfs 1.57.2 on the
+  Linux x86_64 host. Separate tests restored names containing spaces,
+  accents, percent signs, # and mixed scripts. A bus warning
+  appeared when stopping the private session after the checks passed.
+  Repeat through the installed Files and Trash interface separately.
+
 - [x] Review a mixed folder with
   `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
   This requires Pillow with PNG, JPEG and WebP support and both `cwebp`
