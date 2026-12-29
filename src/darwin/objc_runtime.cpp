@@ -20,6 +20,7 @@
 #include <pthread.h>
 #elif defined(__linux__)
 #include <sys/uio.h>
+#include <fcntl.h>
 #endif
 
 #include <algorithm>
@@ -216,6 +217,18 @@ void import_mach_method_list(ObjcClass* target_cls, std::uintptr_t list_addr) {
     }
 }
 
+static bool plausible_class_name(const char* name) {
+    const auto addr = reinterpret_cast<std::uintptr_t>(name);
+    for (unsigned i = 0; i < 64; ++i) {
+        if (!guest_pointer_is_mapped(addr + i)) return false;
+        const char ch = name[i];
+        if (!ch) return true;
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '$')) return false;
+    }
+    return true;
+}
+
 // A guest Mach-O's ObjC sections can contain pointers whose target was not
 // mapped (e.g. a class reference into a weak-framework dylib we don't load).
 // Never dereference such a pointer: validate that the byte is readable
@@ -238,14 +251,16 @@ static bool guest_pointer_is_mapped(std::uintptr_t value) {
     struct iovec remote{reinterpret_cast<void*>(value), 1};
     const ssize_t n = ::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0);
     if (n == 1) return true;
-    if (n < 0 && errno != EPERM && errno != ESRCH) return false;
-    const long page_size = ::sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) return false;
-    const std::uintptr_t page = value & ~static_cast<std::uintptr_t>(page_size - 1);
-    unsigned char vec = 0;
-    return ::mincore(reinterpret_cast<void*>(page), static_cast<std::size_t>(page_size),
-                     &vec) == 0 &&
-           vec != 0;
+    if (n >= 0 || (errno != EPERM && errno != ESRCH && errno != ENOSYS)) return false;
+    // Some containers disable process_vm_readv. Residency (mincore) does
+    // not imply readability. A private pipe asks the kernel to copy one
+    // byte and returns EFAULT for unreadable or past-EOF mappings.
+    int ends[2];
+    if (::pipe2(ends, O_CLOEXEC) != 0) return false;
+    const ssize_t copied = ::write(ends[1], remote.iov_base, 1);
+    ::close(ends[1]);
+    ::close(ends[0]);
+    return copied == 1;
 #else
     const long page_size = ::sysconf(_SC_PAGESIZE);
     if (page_size <= 0) return false;
@@ -321,19 +336,7 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                 for (std::uintptr_t nm_addr :
                      {reinterpret_cast<std::uintptr_t>(ro->name),
                       rebase_guest_va(reinterpret_cast<std::uintptr_t>(ro->name))}) {
-                    if (!nm_addr || !guest_pointer_is_mapped(nm_addr) ||
-                        !guest_pointer_is_mapped(nm_addr + 63)) {
-                        continue;
-                    }
-                    const char* nm = reinterpret_cast<const char*>(nm_addr);
-                    bool printable = true;
-                    for (int i = 0; i < 64 && nm[i]; ++i) {
-                        const char ch = nm[i];
-                        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
-                        if (!ok) printable = false;
-                    }
-                    if (printable) return true;
+                    if (plausible_class_name(reinterpret_cast<const char*>(nm_addr))) return true;
                 }
             }
             return false;
@@ -396,18 +399,7 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                 const std::uint32_t entsize = mh[0] & 0xffffu;
                 if (entsize < 12 || entsize > 32 || mh[1] > 100000) return false;
             }
-            const char* nm = ro->name;
-            if (!nm || !guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm)) ||
-                !guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm) + 63)) {
-                return false;
-            }
-            for (int i = 0; i < 64 && nm[i]; ++i) {
-                const char ch = nm[i];
-                const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                                (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
-                if (!ok) return false;
-            }
-            return true;
+            return plausible_class_name(ro->name);
         };
         void* raw_indirect = *reinterpret_cast<void**>(raw_ptr);
         if (raw_indirect && raw_indirect != reinterpret_cast<void*>(raw_ptr) &&
@@ -1282,9 +1274,15 @@ std::string finn_class_framework_path(ObjcClass* cls) {
 static char property_type(const char* types, bool getter) {
     if (!types) return 0;
     const auto addr = reinterpret_cast<std::uintptr_t>(types);
-    if (!guest_pointer_is_mapped(addr) || !guest_pointer_is_mapped(addr + 31)) return 0;
+    if (!guest_pointer_is_mapped(addr)) return 0;
     if (getter) return types[0];
-    std::string_view encoded(types, strnlen(types, 32));
+    std::size_t length = 0;
+    while (length < 32) {
+        if (length && !guest_pointer_is_mapped(addr + length)) return 0;
+        if (!types[length]) break;
+        ++length;
+    }
+    std::string_view encoded(types, length);
     for (const char part : {'v', '@', ':'}) {
         if (encoded.empty() || encoded.front() != part) return 0;
         encoded.remove_prefix(1);
