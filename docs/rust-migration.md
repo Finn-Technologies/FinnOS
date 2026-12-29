@@ -703,6 +703,20 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   restores input to the current shell. Text size is shared, and opening
   another tab leaves the first PTY's dimensions unchanged.
 
+  When a zoom command has not reached the foreground PTY yet, the
+  check repeats only `stty size` for up to five more seconds. The
+  shortcut is sent once per requested step. The first tab must have
+  fewer rows and columns for larger text and more for smaller text.
+  Reset must restore the starting grid. The second tab must reach the
+  same enlarged grid as the first.
+
+  On a busy emulated AArch64 host the first zoom reached 17×76 after
+  2.047 seconds. At the old two-second check the grid was still 19×95.
+  In a separate pair of runs, three zoom, shrink and reset sequences
+  in each of two tabs produced 18 correct final grids on each target.
+  This measures the host test environment. Check device latency on
+  real hardware.
+
   `--terminal-controls` checks distinct shell PIDs, the PTY grid,
   foreground input after tab changes, confirmation cancellation and
   removal of the closed tab's shell on Linux. In a separate Sway test,

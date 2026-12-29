@@ -493,19 +493,30 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
     def command(text):
         desktop.act(dict(action="type", text=text), dict(action="key", chord="Enter"))
 
-    def size(name, chord=None, count=1):
+    def size(name, chord=None, count=1, *, expected=None):
         if chord:
             desktop.act(*(dict(action="key", chord=chord) for _ in range(count)))
             pause(0.4)
             # A preview missing the shortcut can leave literal characters
             # on the shell prompt. Measure the grid even in this case.
             desktop.act(dict(action="key", chord="Ctrl+U"))
-        path = root / name
-        command(f"stty size > {name}")
-        wait_checked(lambda: path.exists() and len(path.read_text().split()) == 2,
-                     "The terminal did not return its dimensions")
-        grid = tuple(map(int, path.read_text().split()))
-        (output / f"{name}.txt").write_text(path.read_text())
+        # The key event can be processed before GTK allocates the new grid.
+        # Query the foreground PTY again on a mismatch, never repeat a key.
+        deadline = time.monotonic() + 5
+        attempt = 0
+        while True:
+            path = root / (name if not attempt else f"{name}-{attempt}")
+            command(f"stty size > {path.name}")
+            wait_checked(lambda: path.exists() and len(path.read_text().split()) == 2,
+                         "The terminal did not return its dimensions")
+            body = path.read_text()
+            grid = tuple(map(int, body.split()))
+            if expected is None or expected(grid) or time.monotonic() >= deadline:
+                break
+            print(name, "waiting for resize", grid, flush=True)
+            attempt += 1
+            time.sleep(0.2)
+        (output / f"{name}.txt").write_text(body)
         print(name, grid, flush=True)
         return grid
 
@@ -610,9 +621,9 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
             raise RuntimeError("A progress report resized the shell")
         print("Verified two progress levels, pause, error, reduced motion and reset on a live PTY")
 
-    large = size("larger", "Ctrl+=", 3)
-    small = size("smaller", "Ctrl+-", 6)
-    restored = size("restored", "Ctrl+0")
+    large = size("larger", "Ctrl+=", 3, expected=lambda grid: all(a < b for a, b in zip(grid, normal)))
+    small = size("smaller", "Ctrl+-", 6, expected=lambda grid: all(a > b for a, b in zip(grid, normal)))
+    restored = size("restored", "Ctrl+0", expected=lambda grid: grid == normal)
     if restored != normal or not all(a < b < c for a, b, c in zip(large, normal, small)):
         raise RuntimeError("Zoom did not resize the PTY and restore the original grid")
     command(r"printf '\033[41m%48s\033[0m\n' a b c d && touch stripes")
@@ -858,12 +869,12 @@ touch prompts-done
     if original == second:
         raise RuntimeError("New tab did not start its own shell")
     command(r"printf '\033]2;Editor\007'")
-    if size("tab-zoom", "Ctrl+=", 3) != large:
+    if size("tab-zoom", "Ctrl+=", 3, expected=lambda grid: grid == large) != large:
         raise RuntimeError("The second tab did not respond to zoom")
     shortcut("Ctrl+PageUp")
     directory("original-still-here", "tab project")
     directory("original-home", ".", "cd && ")
-    if shell("previous-tab") != original or size("tab-shared") != large:
+    if shell("previous-tab") != original or size("tab-shared", expected=lambda grid: grid == large) != large:
         raise RuntimeError("The first tab lost its shell or shared text size")
     shortcut("Ctrl+PageDown")
     # The size file can exist before the shell has redrawn its prompt.
@@ -884,7 +895,8 @@ touch prompts-done
     if shell("cancel-close") != second:
         raise RuntimeError("Cancelling Close All did not restore the active shell")
     shortcut("Ctrl+Shift+W")
-    if shell("remaining-tab") != original or size("tab-restored", "Ctrl+0") != normal:
+    if (shell("remaining-tab") != original
+            or size("tab-restored", "Ctrl+0", expected=lambda grid: grid == normal) != normal):
         raise RuntimeError("Closing the second tab lost the first shell or text size")
     wait_checked(lambda: not Path(f"/proc/{second}").exists(), "Closed tab shell still running")
     print("Verified independent tabs, shared zoom, input focus, close cancellation and shell exit")
