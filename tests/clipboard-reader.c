@@ -1186,12 +1186,19 @@ static void input_step(struct client *c, const char *cmd) {
         if (strcmp(cmd, "clusters\n") == 0) {
             wb_init(&wb, c->ime_id, 0); /* accent, flag, joined profession */
             wb_str(&wb, "ae\u0301🇹🇷👩🏽‍💻Z");
+        } else if (strcmp(cmd, "setclock\n") == 0) {
+            wb_init(&wb, c->ime_id, 0);
+            wb_str(&wb, "0625");
         } else if (strcmp(cmd, "commit\n") == 0 || strcmp(cmd, "invalid\n") == 0) {
             wb_init(&wb, c->ime_id, 0); /* commit_string */
             wb_str(&wb, strcmp(cmd, "commit\n") == 0 ? "東京" : "line\nbreak");
         } else {
             wb_init(&wb, c->ime_id, 1); /* set_preedit_string */
-            if (strcmp(cmd, "preview\n") == 0) {
+            if (strcmp(cmd, "clock\n") == 0) {
+                wb_str(&wb, "0625");
+                wb_u32(&wb, 2);
+                wb_u32(&wb, 2);
+            } else if (strcmp(cmd, "preview\n") == 0) {
                 wb_str(&wb, "Türkçe");
                 wb_u32(&wb, 3);
                 wb_u32(&wb, 7);

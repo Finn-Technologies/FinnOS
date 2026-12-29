@@ -808,6 +808,69 @@ PY
         wait "$client" || true
         echo 'Verified photo focus, keyboard selection and cancellation of a held thumbnail press'
     fi
+    if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
+        # Compose four digits without a separator in the first schedule
+        # field. The mask supplies the colon between the two components.
+        clock_home="$runtime/schedule"
+        clock_config="$clock_home/.config"
+        mkdir -p "$clock_config/finn"
+        # 19:23 distinguishes this home from the system fallback.
+        printf 'eye_start=1163\neye_end=420\nreduced_motion=1\ndark=0\ndark_schedule=0\n' > "$runtime/daily"
+        cp "$runtime/daily" "$clock_config/finn/settings"
+        swaymsg -q seat seat0 cursor set 1 1
+        # The focused window can already be in the Sway tree while
+        # the output still shows the empty desktop. Wait for its first
+        # presentation and then a pointer response on the opening button.
+        region="518,586 12x20"
+        grim -g "$region" "$dest/time-empty.png"
+        HOME="$clock_home" XDG_CONFIG_HOME="$clock_config" \
+            "$settings" --page=appearance >"$dest/schedule.log" 2>&1 &
+        client=$!
+        wait_for_size 800 500
+        wait_region time-idle time-empty different
+        swaymsg -q seat seat0 cursor set 732 596
+        wait_region time-hover time-idle different
+        swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1;
+                    seat seat0 cursor set 1 1'
+        # Schedules load on a worker. An early click can land on a
+        # placeholder while the input method still has no target.
+        python3 -B - "$fixtures" <<'PY'
+import runpy
+import subprocess
+import sys
+
+checks = runpy.run_path(sys.argv[1])
+checks["wait_until"](
+    lambda: checks["schedule_fields_visible"](subprocess.check_output(["grim", "-"], timeout=5)),
+    "Schedule fields did not appear")
+PY
+        swaymsg -q 'seat seat0 cursor set 714 406; seat seat0 cursor press button1;
+                    seat seat0 cursor release button1; seat seat0 cursor set 1 1'
+        wait_for_input_method ACTIVE
+        region="686,394 56x24"
+        grim -g "$region" "$dest/time-caret.png"
+        wtype -M ctrl -k a -m ctrl
+        expect_copy '19:23'
+        wait_region time-selected time-caret different
+        input_step clock ACTIVE
+        wait_region time-preview time-selected different
+        input_step clear ACTIVE
+        wait_region time-cancel time-selected same
+        input_step clock ACTIVE
+        wait_region time-repeat time-preview same
+        input_step setclock ACTIVE
+        wait_region time-commit time-preview different
+        wtype -M ctrl -k a -m ctrl
+        expect_copy '06:25'
+        wtype -M ctrl -k z -m ctrl
+        expect_copy '19:23'
+        wait_region time-undo time-selected same
+        cmp "$runtime/daily" "$clock_config/finn/settings"
+        kill "$client"
+        wait "$client" || true
+        wait_for_input_method INACTIVE
+        echo 'Verified schedule composition, cancellation, clipboard and undo before Save'
+    fi
     if [[ ${FINN_TEST_OUTPUT:-0} == 1 ]]; then
         # Change only the private headless output. Do not resize, click or
         # refresh Settings between mode changes. A new refresh rate need

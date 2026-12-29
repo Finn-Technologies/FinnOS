@@ -1948,6 +1948,19 @@ def schedule_fixture(bin_dir, desktop, env, root, dark, settle=0):
     print("Verified local midnight, unchanged settings and manual override in both clients")
 
 
+def schedule_fields_visible(data):
+    """All four time values in an 800×500 Settings window centered in a 1280×832 frame."""
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as img:
+        frame = img.convert("L")
+    for y in (406, 507):
+        for x in (714, 977):
+            low, high = frame.crop((x - 24, y - 10, x + 24, y + 10)).getextrema()
+            if high - low < 85:
+                return False
+    return True
+
+
 def schedule_editor(client, desktop, env, root, dark, pause, changed):
     """Use only the private user's preferences. This does not test tint output."""
     from PIL import Image
@@ -1964,15 +1977,7 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
     def type_time(value):
         return dict(action="type", text=value)
 
-    def fields(data):
-        with Image.open(io.BytesIO(data)) as img:
-            frame = img.convert("L")
-        for y in (406, 507):
-            for x in (714, 977):
-                low, high = frame.crop((x - 24, y - 10, x + 24, y + 10)).getextrema()
-                if high - low < 85:
-                    return False
-        return True
+    fields = schedule_fields_visible
 
     def notice(data):
         # The two lines below the schedule and wallpaper buttons stay

@@ -6619,6 +6619,21 @@ presentation latency and sustained frame rate still need measurement.
   across the three builds. With `--schedule-fixture` the six midnight
   and manual override frames also matched between architectures.
 
+- [x] Preview input method edits in each schedule field. The marked
+  digits are underlined. A cursor after the second digit of `0625` sits
+  at the start of the minutes in `06:25`. A hidden cursor leaves the
+  underline visible. Cancellation restores the draft and its selection.
+  Committing the composition adds one undo step. Changes still require
+  Save.
+
+  Run `FINN_TEST_IME=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`.
+  The private Sway test waits for a frame, a hover response and the four
+  time fields before selecting `19:23`. It previews and cancels `0625`,
+  commits it, copies `06:25` and undoes the change without saving. The
+  previous native build kept showing the old selection during composition.
+  The ten captures matched on x86_64, emulated ARM64 and the extracted
+  x86_64 package. This exercises a test input method on a private seat.
+
 - [ ] Check the installed compositor's warm tint and its transitions on
   a display. The software review can verify preference readback only.
   Run `python3 tests/check-native-wayland.py BIN_DIR build/schedules --schedule-editor`

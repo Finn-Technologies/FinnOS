@@ -14,6 +14,24 @@ pub struct Clock {
     press: Option<usize>,
 }
 
+// The input method addresses its own string. In "0625" the third
+// digit starts at byte two, but occupies byte three in the mask.
+struct Insertion {
+    text: String,
+    stops: [usize; END + 1],
+    len: usize,
+}
+
+impl Insertion {
+    fn marked(&self) -> Range<usize> {
+        self.stops[0]..self.stops[self.len]
+    }
+
+    fn cursor(&self, at: usize) -> usize {
+        self.stops[at.min(self.len)]
+    }
+}
+
 fn display(time: u16) -> String {
     format!("{:02}:{:02}", time / 60, time % 60)
 }
@@ -136,30 +154,56 @@ impl Clock {
         self.put(next, END, Edit::Single);
     }
 
-    pub fn type_text(&mut self, text: &str) {
-        if text.len() == END && text.as_bytes()[2] == b':' {
-            self.paste(text, None);
-            return;
+    // Preview and commit must fill exactly the same slots. Leave the
+    // selection, history and validation alone until a commit arrives.
+    fn insertion(&self, text: &str) -> Option<Insertion> {
+        if valid(text).is_some() {
+            return Some(Insertion {
+                text: text.to_owned(),
+                stops: [0, 1, 2, 3, 4, 5],
+                len: END,
+            });
         }
         if text.is_empty() || text.len() > 4 || !text.bytes().all(|b| b.is_ascii_digit()) {
-            return;
+            return None;
         }
         let mut r = self.field.range();
         if r.start == END || text.len() == 4 {
-            self.field.history.separate();
             r = ALL;
         }
         let mut next = self.field.text.clone();
         next.replace_range(r.clone(), &EMPTY[r.clone()]);
-        let mut pos = r.start;
+        let mut stops = [r.start; END + 1];
         for n in 0..text.len() {
+            let pos = stops[n];
             if pos == END {
-                return;
+                return None;
             }
             next.replace_range(pos..pos + 1, &text[n..n + 1]);
-            pos = stop(pos + 1);
+            stops[n + 1] = stop(pos + 1);
         }
-        self.put(next, pos, Edit::Type);
+        Some(Insertion {
+            text: next,
+            stops,
+            len: text.len(),
+        })
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        if let Some(change) = self.insertion(text) {
+            if self.field.range().start == END || text.len() >= 4 {
+                self.field.history.separate();
+            }
+            let end = change.marked().end;
+            self.put(change.text, end, Edit::Type);
+        }
+    }
+
+    pub fn commit(&mut self, text: &str) {
+        if let Some(change) = self.insertion(text) {
+            let end = change.marked().end;
+            self.put(change.text, end, Edit::Single);
+        }
     }
 
     fn step(&self, back: bool, part: bool) -> usize {
@@ -273,16 +317,36 @@ impl Clock {
         if let Some(fill) = i.highlight(action) {
             f.rect(area, R_SM, fill, None);
         }
+        let draft = i.preedit(id).and_then(|p| {
+            let change = self.insertion(&p.text)?;
+            let cursor = p.cursor.map(|(a, b)| (change.cursor(a), change.cursor(b)));
+            Some((change, cursor))
+        });
+        let text = draft.as_ref().map_or(text, |(v, _)| v.text.as_str());
         let x = area.0 + (area.2 - f.measure(text, BODY)) * 0.5;
         let line = TextLine::new(f, x, BODY, text, ALL);
-        let selection = self.field.range();
         if focused {
-            let caret = Area(line.edge(self.field.caret), center - 9., 1., 18.);
+            let (at, anchor, show) = if let Some((change, cursor)) = &draft {
+                let marked = change.marked();
+                let (at, anchor) = cursor.unwrap_or((marked.end, marked.end));
+                for span in line.highlights(marked) {
+                    f.rect(
+                        Area(span.start, center + 8., span.end - span.start, 1.),
+                        0.,
+                        f.theme.focus(),
+                        None,
+                    );
+                }
+                (at, anchor, cursor.is_some())
+            } else {
+                (self.field.caret, self.field.anchor, true)
+            };
+            let caret = Area(line.edge(at), center - 9., 1., 18.);
             i.text_cursor(id, caret);
-            if selection.is_empty() {
+            if show && at == anchor {
                 f.rect(caret, 0., f.theme.focus(), None);
             }
-            for span in line.highlights(selection.clone()) {
+            for span in line.highlights(at.min(anchor)..at.max(anchor)) {
                 f.rect(
                     Area(span.start, center - 9., span.end - span.start, 18.),
                     2.,
@@ -292,7 +356,7 @@ impl Clock {
             }
         }
         line.paint(f, text, center, BODY, WINDOW_INK);
-        i.register_editor(area, id, line, !selection.is_empty());
+        i.register_editor(area, id, line, !self.field.range().is_empty());
     }
 }
 
@@ -310,6 +374,57 @@ mod tests {
         let mut input = Input::default();
         input.shortcut = true;
         clock.key(&Key::Character(letter.into()), &mut input);
+    }
+
+    #[test]
+    fn preedit_tracks_mask_stops_without_changing_text_selection_or_history() {
+        let mut clock = Clock::new(1200);
+        clock.select(TextSelection::All);
+        for text in ["06:35", "0635"] {
+            let draft = clock.insertion(text).unwrap();
+            assert_eq!(draft.text, "06:35");
+            assert_eq!(draft.marked(), ALL);
+            assert_eq!(draft.cursor(2), if text == "0635" { 3 } else { 2 });
+            assert_eq!(draft.cursor(usize::MAX), END);
+            assert_eq!(clock.field.range(), ALL);
+            assert_eq!(clock.value(), Some(1200));
+        }
+        clock.select(TextSelection::Word(0));
+        let draft = clock.insertion("17").unwrap();
+        assert_eq!(draft.text, "17:00");
+        assert_eq!(draft.marked(), 0..MINUTES);
+        assert_eq!(draft.cursor(2), MINUTES);
+        clock.select(TextSelection::Word(4));
+        let draft = clock.insertion("4").unwrap();
+        assert_eq!(draft.text, "20:4-");
+        assert_eq!(draft.marked(), MINUTES..4);
+        assert_eq!(draft.cursor(0), MINUTES);
+        assert_eq!(draft.cursor(1), 4);
+        for bad in ["", "06:60", "20450", "123", "5\n", "２", "仮"] {
+            assert!(clock.insertion(bad).is_none());
+            clock.commit(bad);
+        }
+        shortcut(&mut clock, "z");
+        assert_eq!(clock.field.range(), MINUTES..END);
+        assert_eq!(clock.value(), Some(1200));
+    }
+
+    #[test]
+    fn committing_a_composition_is_one_step_after_keyboard_input() {
+        let mut clock = Clock::new(1200);
+        clock.type_text("1");
+        let draft = clock.insertion("735").unwrap();
+        assert_eq!(draft.text, "17:35");
+        assert_eq!(draft.marked(), 1..END);
+        assert_eq!(draft.cursor(1), MINUTES);
+        clock.commit("735");
+        assert_eq!(clock.value(), Some(1055));
+        shortcut(&mut clock, "z");
+        assert_eq!(clock.field.text(), "1-:--");
+        assert_eq!(clock.field.caret, 1);
+        shortcut(&mut clock, "y");
+        assert_eq!(clock.field.text(), draft.text);
+        assert_eq!(clock.field.caret, END);
     }
 
     #[test]

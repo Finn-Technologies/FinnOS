@@ -822,7 +822,7 @@ impl Client for Settings {
     #[cfg(feature = "sdk-preferences")]
     fn commit_text(&mut self, control: usize, text: &str) {
         if let Some(clock) = self.clock(control) {
-            return clock.type_text(text);
+            return clock.commit(text);
         }
         self.paste(control, text);
     }
