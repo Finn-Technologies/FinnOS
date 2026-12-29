@@ -504,6 +504,10 @@ Run `python3 check-native-wayland.py bin formats --photo-formats` with
 cwebp and dwebp plus PNG, JPEG and WebP support in Pillow. The mixed
 gallery includes a progressive JPEG, a PNG with the wrong extension and
 an unreadable file. Check the saved originals and disabled previews.
+Run `python3 check-native-wayland.py bin small --small-png` with Pillow.
+The client gets an empty command search path. Check palette, RGB and
+RGBA previews, both private copies and disabled tiles for animated and
+incomplete PNGs.
 Run `python3 check-native-wayland.py bin bitmaps --bitmap-formats` with
 Pillow for indexed (1, 4 and 8-bit), 24-bit and 32-bit BMP originals,
 both row orders and padding. Truncated data and an invalid colour

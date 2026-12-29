@@ -54,22 +54,62 @@ fn bounded(w: u32, h: u32) -> Option<Size> {
     })
 }
 
-fn png_size(header: &[u8]) -> Option<Size> {
+#[derive(Debug, PartialEq, Eq)]
+enum Preview {
+    Original,
+    Resize(Size),
+}
+
+fn next_chunk(chunks: &[u8]) -> Option<&[u8]> {
+    let len = u32::from_be_bytes(chunks.get(..4)?.try_into().ok()?) as usize;
+    chunks.get(len.checked_add(12)?..)
+}
+
+// The SDK reads one frame. Require the complete file so a truncated
+// image with enough pixel data cannot enable the Import button.
+fn complete_image_data(mut chunks: &[u8]) -> bool {
+    while chunks.get(4..8) == Some(b"IDAT") {
+        let Some(rest) = next_chunk(chunks) else {
+            return false;
+        };
+        chunks = rest;
+    }
+    chunks == b"\0\0\0\0IEND\xaeB\x60\x82"
+}
+
+fn png_preview(header: &[u8]) -> Option<Preview> {
     if header.get(..16)? != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" {
         return None;
     }
     let width = u32::from_be_bytes(header.get(16..20)?.try_into().ok()?);
     let height = u32::from_be_bytes(header.get(20..24)?.try_into().ok()?);
     let size = bounded(width, height)?;
+    let mut original = width <= 384
+        && height <= 512
+        && *header.get(24)? <= 8
+        && header.len() < PREFIX_LIMIT as usize;
     // Animation control must precede the first image data chunk. Never
     // silently import just the first frame of an animated wallpaper.
     let mut chunks = header.get(33..)?;
     loop {
-        let len = u32::from_be_bytes(chunks.get(..4)?.try_into().ok()?) as usize;
         match chunks.get(4..8)? {
-            b"IDAT" => return Some(size),
+            b"IDAT" => {
+                return Some(if original && complete_image_data(chunks) {
+                    Preview::Original
+                } else {
+                    Preview::Resize(size)
+                });
+            }
             b"acTL" | b"IEND" | b"IHDR" => return None,
-            _ => chunks = chunks.get(len.checked_add(12)?..)?,
+            // Keep profiles, compressed metadata and unusual chunk
+            // layouts on the existing time-limited helper path.
+            tag => {
+                original &= matches!(
+                    tag,
+                    b"PLTE" | b"tRNS" | b"sRGB" | b"gAMA" | b"pHYs" | b"cHRM" | b"bKGD"
+                );
+                chunks = next_chunk(chunks)?;
+            }
         }
     }
 }
@@ -155,12 +195,15 @@ pub(super) fn decode(
 
 fn decode_file(picture: &Picture, mut file: File) -> Result<Thumbnail, &'static str> {
     let ext = picture.extension();
-    if ext == "bmp" {
-        let thumbnail = Thumbnail::bmp(io::BufReader::new(&file)).ok_or(INVALID)?;
-        if !picture.matches_file(&file) || !picture.unchanged() {
+    let finish = |file: &File, image: Option<Thumbnail>| {
+        let thumbnail = image.ok_or(INVALID)?;
+        if !picture.matches_file(file) || !picture.unchanged() {
             return Err(INVALID);
         }
-        return Ok(thumbnail);
+        Ok(thumbnail)
+    };
+    if ext == "bmp" {
+        return finish(&file, Thumbnail::bmp(io::BufReader::new(&file)));
     }
     let limit = if ext == "webp" { 30 } else { PREFIX_LIMIT };
     let mut header = Vec::new();
@@ -168,13 +211,16 @@ fn decode_file(picture: &Picture, mut file: File) -> Result<Thumbnail, &'static 
         .take(limit)
         .read_to_end(&mut header)
         .map_err(|_| INVALID)?;
-    let [width, height] = match ext {
-        "webp" => webp_size(&header),
-        "png" => png_size(&header),
-        "jpg" | "jpeg" => jpeg_size(&header),
+    let plan = match ext {
+        "webp" => webp_size(&header).map(Preview::Resize),
+        "png" => png_preview(&header),
+        "jpg" | "jpeg" => jpeg_size(&header).map(Preview::Resize),
         _ => None,
     }
     .ok_or(INVALID)?;
+    let Preview::Resize([width, height]) = plan else {
+        return finish(&file, Thumbnail::png(&header));
+    };
     file.rewind().map_err(|_| INVALID)?;
     if !picture.matches_file(&file) {
         return Err(INVALID);
@@ -295,26 +341,84 @@ mod tests {
         header.extend(480u32.to_be_bytes());
         header.extend([0; 9]);
         header.extend(b"\0\0\0\x04tEXttext....\0\0\0\x04IDAT");
-        assert_eq!(png_size(&header), Some(["0", "512"]));
+        assert_eq!(png_preview(&header), Some(Preview::Resize(["0", "512"])));
         for end in 0..header.len() {
-            assert_eq!(png_size(&header[..end]), None);
+            assert_eq!(png_preview(&header[..end]), None);
         }
         assert!(jpeg_size(&header).is_none());
         header[37..41].copy_from_slice(b"acTL");
-        assert!(png_size(&header).is_none());
+        assert!(png_preview(&header).is_none());
         header[37..41].copy_from_slice(b"tEXt");
         header[16..20].copy_from_slice(&16385u32.to_be_bytes());
-        assert!(png_size(&header).is_none());
+        assert!(png_preview(&header).is_none());
         header[16..20].copy_from_slice(&270u32.to_be_bytes());
         header[33..37].fill(255);
-        assert!(png_size(&header).is_none());
+        assert!(png_preview(&header).is_none());
+    }
+
+    #[test]
+    fn only_complete_small_static_pngs_bypass_the_helpers() {
+        use finn_native::{Renderer, Theme};
+
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(384, 512, 1., Theme::default()).unwrap();
+        let photo = frame.pixels.encode_png().unwrap();
+        assert_eq!(png_preview(&photo), Some(Preview::Original));
+        assert!(Thumbnail::png(&photo).is_some());
+        for cut in 0..photo.len() {
+            assert_ne!(png_preview(&photo[..cut]), Some(Preview::Original));
+        }
+        let mut extra = photo.clone();
+        extra.extend([0; 4]);
+        assert_ne!(png_preview(&extra), Some(Preview::Original));
+        for (w, h) in [(385u32, 512u32), (384, 513)] {
+            let mut large = photo.clone();
+            large[16..20].copy_from_slice(&w.to_be_bytes());
+            large[20..24].copy_from_slice(&h.to_be_bytes());
+            assert_eq!(png_preview(&large), bounded(w, h).map(Preview::Resize));
+        }
+        let mut deep = photo.clone();
+        deep[24] = 16;
+        assert!(matches!(png_preview(&deep), Some(Preview::Resize(_))));
+        let mut animation = photo.clone();
+        animation.splice(33..33, *b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0....");
+        assert_eq!(png_preview(&animation), None);
+        animation[37..41].copy_from_slice(b"iCCP");
+        assert!(matches!(png_preview(&animation), Some(Preview::Resize(_))));
+    }
+
+    #[test]
+    fn png_plan_requires_every_data_chunk_and_the_end_marker() {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        bytes.extend(23u32.to_be_bytes());
+        bytes.extend(29u32.to_be_bytes());
+        bytes.extend([8, 3, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend(b"\0\0\0\x03PLTErgb....\0\0\0\x01tRNSx....");
+        bytes.extend(b"\0\0\0\x01bKGD\0....");
+        bytes.extend(b"\0\0\0\x03IDATabc....\0\0\0\x02IDATde....");
+        let end = b"\0\0\0\0IEND\xaeB\x60\x82";
+        bytes.extend(end);
+        assert_eq!(png_preview(&bytes), Some(Preview::Original));
+        // A full prefix could be followed by more data in the file.
+        let padding = PREFIX_LIMIT as usize - bytes.len() - 12;
+        let at = bytes.len() - end.len();
+        bytes.splice(
+            at..at,
+            (padding as u32)
+                .to_be_bytes()
+                .into_iter()
+                .chain(*b"IDAT")
+                .chain(std::iter::repeat_n(0, padding + 4)),
+        );
+        assert_eq!(bytes.len(), PREFIX_LIMIT as usize);
+        assert!(matches!(png_preview(&bytes), Some(Preview::Resize(_))));
     }
 
     #[test]
     fn jpeg_skips_app_data_and_rejects_truncation_or_unsupported_frames() {
         let mut header = b"\xff\xd8\xff\xe1\0\x06\xff\xc0\x00\x00\xff\xff\xc2\0\x0b\x08\x03\x00\x04\x00\x01\x01\x11\x00".to_vec();
         assert_eq!(jpeg_size(&header), Some(["384", "0"]));
-        assert!(png_size(&header).is_none());
+        assert!(png_preview(&header).is_none());
         for end in 0..header.len() {
             assert!(jpeg_size(&header[..end]).is_none());
         }

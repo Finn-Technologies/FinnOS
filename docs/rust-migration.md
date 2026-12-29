@@ -5664,8 +5664,9 @@ presentation latency and sustained frame rate still need measurement.
   `python3 tests/check-native-wayland.py BIN_DIR build/formats --photo-formats`.
   This requires Pillow with PNG, JPEG and WebP support and both `cwebp`
   and `dwebp`. Repeat with a new directory and `--dark --scale 2`.
-  Static PNG and 8-bit sequential or progressive JPEG previews use
-  `cwebp` to resize the image before decoding the preview with `dwebp`.
+  Large or complex static PNGs and 8-bit sequential or progressive
+  JPEGs use `cwebp` to resize the image before decoding the preview
+  with `dwebp`.
   Each helper has six seconds and a 1 MiB output limit. Header checks
   stop after 1 MiB. WebP only needs `dwebp`. The picker rejects animated
   images, mismatched extensions and malformed headers. Import preserves
@@ -5682,6 +5683,56 @@ presentation latency and sustained frame rate still need measurement.
   serializers checked 26 saved settings files from the mixed gallery,
   compact windows and WebP reviews. The packaged x86_64 review passed
   the mixed gallery test.
+
+- [x] Run
+  `python3 tests/check-native-wayland.py BIN_DIR build/small --small-png`
+  with Pillow. The test supplies an empty search path to Settings.
+  Check the palette, RGB and RGBA tiles and the original bytes of
+  both private copies. Animated and truncated files must remain
+  disabled. Repeat with a new output directory and `--dark --scale 2`.
+
+  Settings can now decode a complete static PNG in the SDK when the
+  original is at most 384×512, at most 8 bits per channel and strictly
+  smaller than the 1 MiB header limit. The original may include a
+  palette, transparency, a background colour, physical dimensions
+  and standard colour information. The reader checks the data chunk
+  boundaries and the final end marker before taking this path. Files
+  with profiles, text metadata or additional chunks after the image
+  data still use the external converters. Both paths recheck the
+  chosen photo before returning a preview. Import keeps the source
+  file intact.
+
+  The Qt 6.8.2 reference and Rust SDK agreed on all 1,601,411 pixels
+  in 35 generated photos on x86_64 and emulated AArch64 after alpha
+  premultiplication. They also agreed on 6,666 pixels in five small
+  images from the checkout. With no converters the previous Settings
+  decoder opened none of these files and the updated decoder opened
+  all 40 on each target. With converters available three emulated
+  requests reached the six-second deadline under concurrent load.
+  The same files passed on a separate run with the earlier decoder.
+
+  In the German 1× and Turkish dark 2× reviews, the native x86_64,
+  emulated AArch64 and packaged x86_64 clients agreed on all 26
+  captured states per configuration. Each review applied an original
+  to the lock screen and another to both screens. Two C++ builds
+  read and serialized the saved settings. This checks local storage
+  and preview behaviour. The installed screens still need review.
+
+  A separate x86_64 benchmark compared the preview code in `ff2d7a5`
+  with this change. Both builds used Rust 1.101.0 with size
+  optimization and thin LTO. WebP 1.5.0 tools were available. Time
+  each call to `preview::decode` on local files with warm caches.
+  Sum the durations for each sequential batch. Vary which build
+  runs first, giving each ten turns after two warmup pairs.
+
+  The median time for the five boot graphics fell from 207.4 ms to
+  0.26 ms. The 35 generated images took 5,477 ms and 26.4 ms
+  respectively. These are the medians from the run without concurrent
+  test jobs. The updated decoder took less time in all 120 measured
+  pairs across three runs, including one with reversed input order
+  and concurrent tests. The times include the savings from avoiding
+  upscaling and conversion. They exclude startup, drawing, large
+  photos and installed desktop performance.
 
 - [x] Settings waits for input or output on the helper pipes when neither
   can make progress. It used to sleep for 10 ms, sometimes repeatedly

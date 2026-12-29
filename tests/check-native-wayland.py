@@ -2767,11 +2767,16 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
 
 
 def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=False, bitmaps=False,
-                     folders=False):
+                     folders=False, small_png=False):
     """Drive a private photo picker. No real user folders are consulted."""
     import shutil
     from PIL import Image
-    if not bitmaps and not shutil.which("dwebp", path=env["PATH"]):
+    if small_png:
+        # Exercise the picker even on hosts with the converters installed.
+        empty = root / "no-image-helpers"
+        empty.mkdir()
+        env = dict(env, PATH=str(empty))
+    if not (bitmaps or small_png) and not shutil.which("dwebp", path=env["PATH"]):
         raise RuntimeError("Photo review needs dwebp on PATH")
     if formats and not shutil.which("cwebp", path=env["PATH"]):
         raise RuntimeError("PNG and JPEG review needs cwebp on PATH")
@@ -2812,6 +2817,16 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         suffix = path.suffix.lower()
         if suffix in (".jpg", ".jpeg"):
             Image.new("RGB", (270, 480), color).save(path, "JPEG", quality=95, progressive=True)
+        elif suffix == ".png" and small_png:
+            if path.stem == "0":
+                image = Image.new("P", (241, 103), 0)
+                image.putpalette(bytes((*color, 0, 0, 0)))
+                image.info["transparency"] = 1
+            elif path.stem == "1":
+                image = Image.new("RGB", (1, 1), color)
+            else:
+                image = Image.new("RGBA", (384, 512), (*color, 255))
+            image.save(path, "PNG")
         elif suffix == ".png":
             Image.new("RGBA", (640, 340), (*color, 255)).save(path, "PNG")
         elif suffix == ".bmp" and path.parent == pictures and path.stem in ("0", "1", "2"):
@@ -2835,16 +2850,20 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         os.utime(path, (100, 100))
         return path.read_bytes()
 
-    ext = "bmp" if bitmaps else "jpg" if formats else "webp"
+    if small_png:
+        ext, suffixes = "png", ("PNG", "png", "PnG", "png")
+    elif bitmaps:
+        ext, suffixes = "bmp", ("BMP", "bmp", "BmP", "bmp")
+    elif formats:
+        ext, suffixes = "jpg", ("PNG", "webp", "JPEG", "png")
+    else:
+        ext, suffixes = "webp", ("webp",) * 4
     original = gallery / f"Göl.{ext}"
     keep = sample(original, sea)
     occupied = gallery / f"Göl-2.{ext}"
     occupied.symlink_to(original)
-    source = downloads / (f"Göl.{ext.upper()}" if formats or bitmaps else original.name)
+    source = downloads / (original.name if ext == "webp" else f"Göl.{ext.upper()}")
     sample(source, gold)
-    suffixes = ("PNG", "webp", "JPEG", "png") if formats else ("webp",) * 4
-    if bitmaps:
-        suffixes = ("BMP", "bmp", "BmP", "bmp")
     for idx, color in enumerate((red, sea, gold, violet)):
         sample(pictures / f"{idx}.{suffixes[idx]}", color)
     if formats:
@@ -2852,6 +2871,14 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
             invalid = pictures / name
             invalid.write_bytes(data)
             os.utime(invalid, (100, 100))
+    if small_png:
+        # A decoded first frame must never make the animation selectable.
+        Image.new("RGB", (32, 16), sea).save(
+            pictures / "4.png", "PNG", save_all=True, duration=125,
+            append_images=[Image.new("RGB", (32, 16), red)])
+        (pictures / "5.png").write_bytes(keep[:-12])
+        for name in ("4.png", "5.png"):
+            os.utime(pictures / name, (100, 100))
     if bitmaps:
         (pictures / "4.bmp").write_bytes(keep[:-1])
         invalid = bytearray((pictures / "0.BMP").read_bytes())
@@ -3044,7 +3071,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.still("pictures", lambda d: tile(d, red) and tile(d, gold, 940) and not enabled(d))
         desktop.act(dict(action="key", chord="End"))
         desktop.still("pictures-last", lambda d: tile(d, violet))
-        if formats or bitmaps:
+        if formats or bitmaps or small_png:
             for col in (765, 940):
                 desktop.act(click(col, 360), click(915, 596))
                 pause(0.4)
@@ -3106,6 +3133,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
     if bitmaps:
         print("Verified indexed, BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
+    if small_png:
+        print("Verified small PNGs without helpers, disabled animation and truncation, and original imports")
 
 
 def photo_sources(client, desktop, env, root, dark, pause):
@@ -6293,7 +6322,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False, interfaces=False, sign_in=None, wired=False):
+           forget=False, interfaces=False, sign_in=None, wired=False, small_png=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -6376,9 +6405,9 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if trash:
             return wallpaper_trash(bin_dir / "finn-settings-native", desktop, env,
                                    root, dark, pause, changed)
-        if photos or formats or bitmaps or folders:
+        if photos or formats or bitmaps or folders or small_png:
             return wallpaper_import(bin_dir / "finn-settings-native", desktop, env,
-                                    root, dark, pause, changed, formats, bitmaps, folders)
+                                    root, dark, pause, changed, formats, bitmaps, folders, small_png)
         if wallpapers:
             return wallpaper_editor(bin_dir / "finn-settings-native", desktop, env, root,
                                     dark, pause, changed, wallpapers)
@@ -6624,6 +6653,8 @@ if __name__ == "__main__":
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
                         help="check indexed, 24-bit and 32-bit BMP thumbnails and private imports")
+    parser.add_argument("--small-png", action="store_true",
+                        help="check static PNG previews and imports without external converters")
     parser.add_argument("--security-editor", action="store_true",
                         help="check auto-lock preferences and conflicts in a temporary home")
     parser.add_argument("--proxy-editor", type=Path, metavar="HELPER",
@@ -6672,7 +6703,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.radio_fixture, args.wired_only, args.brightness_fixture,
-                     args.translation_fixture, args.wallpaper_import, args.photo_formats,
+                     args.translation_fixture, args.wallpaper_import, args.photo_formats, args.small_png,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
                      args.keyboard_brightness, args.wifi_scan, args.wifi_devices, args.avatar_fixture,
@@ -6699,4 +6730,5 @@ if __name__ == "__main__":
                    args.hostname_editor, args.keyboard_brightness, args.wifi_scan, args.wifi_devices,
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
-                   args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only)
+                   args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
+                   small_png=args.small_png)
