@@ -4141,8 +4141,8 @@ private devices and did not test playback.
   case. The window received keyboard focus before the clipboard
   worker requested its keyboard. Only the first keyboard received
   Enter, and the client made no offer. Twelve separate attempts at
-  the same edit passed. Check the order of the seat events if this
-  recurs. A later successful run does not explain the missed offer.
+  the same edit passed. The startup order check below now covers
+  this case for both Calculator and Settings.
 - [x] With `sdk-preferences`, right-click an editable field,
   [hold it on a touchscreen](#editing-by-touch), or focus it and
   use Shift+F10 or Menu. Cut and Copy require a selection and an
@@ -4346,8 +4346,49 @@ private devices and did not test playback.
   reader misses a valid copy, use `settings.log` to distinguish a
   missing `set_selection` from a missing `send` on that source. Read
   only the part of the trace after the shortcut. Wayland can reuse
-  source IDs. These checks do not explain the earlier isolated miss
-  after the pointer speed test.
+  source IDs.
+
+- [x] On Linux x86_64 and ARM64, register the clipboard keyboard
+  before showing the first buffer on a single seat. The SDK uses
+  one data device for Copy, Paste and file drops when the compositor
+  advertises version 2 or later of `wl_data_device_manager`. The
+  window and the clipboard watch the same surface. Cut checks
+  keyboard focus before deleting a selection. Losing focus prevents
+  a new offer but still lets another window read the current one.
+
+  On Sway with a keyboard, start Calculator, type a number and copy
+  it without switching windows. Repeat with new processes, including
+  a run pinned to one CPU. Compare `get_keyboard`, the first buffer
+  attachment, `enter` and `set_selection` in `client.log`. A previous
+  x86_64 build missed one of 60 first copies in Calculator. We also
+  saw this after selecting the whole search query on the Mouse page.
+  In both traces a separate worker requested a keyboard after the
+  window received Enter. That keyboard got key events but never
+  received Enter, so the worker discarded Copy even seconds later.
+
+  Each offer retains its own text until cancellation. In a burst
+  the SDK keeps up to eight offers and eight transfers. A partial
+  write continues at the next frame. The display thread never waits
+  for space in a pipe and drops a stalled transfer after two seconds.
+  Test a full pipe, an early close and a short write across UTF-8
+  bytes from `rust/` with `cargo test --locked -p finn-native wayland::copy`.
+
+  On separate Sway displays the first request returned the expected
+  bytes in all 120 x86_64, 16 emulated ARM64 and 16 packaged x86_64
+  starts across Settings and Calculator. Check the order even when
+  the read succeeds. In an earlier trace the second keyboard arrived
+  between attachment and focus, just in time to receive Enter. The
+  combined test rejects this order. In 18 additional starts each
+  offer served seven reads, including three concurrent readers after
+  an idle interval. The readers asked for `text/plain`, its UTF-8
+  variant and `UTF8_STRING`.
+
+  The earlier worker remains available at startup with multiple
+  seats, an older data device or another CPU. With a keyboard on
+  each of two virtual seats, use `wl-paste --seat` to name the seat
+  that supplied the input. The other seat had no offer in all 12
+  trials on x86_64 and emulated ARM64. Recheck keyboard hotplug,
+  multiple seats and older protocol versions on installed systems.
 
 - [x] The Calculator trace in `qt-calculator.log` distinguishes keyboard
   focus, a new clipboard offer, the first reader and Qt's request.

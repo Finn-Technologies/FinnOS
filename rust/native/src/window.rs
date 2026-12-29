@@ -1316,7 +1316,7 @@ impl<C: Client> App<C> {
                 self.client.wants_paste(),
                 self.client.primary_paste_limit().is_some(),
             )?;
-            self.input.clipboard_available = presenter.clipboard().is_some();
+            self.input.clipboard_available = presenter.can_copy();
             self.surface = Some(presenter);
         }
         #[cfg(not(target_os = "linux"))]
@@ -1555,6 +1555,7 @@ impl<C: Client> ApplicationHandler for App<C> {
         #[cfg(target_os = "linux")]
         let paste_pending = if let Some(surface) = self.surface.as_mut() {
             let reply = surface.poll_paste(now);
+            self.input.clipboard_available = surface.can_copy();
             let (over, path) = surface.poll_drop(now);
             let pending = surface.paste_pending();
             if self.input.file_over != over || path.is_some() {
@@ -1675,6 +1676,17 @@ impl<C: Client> ApplicationHandler for App<C> {
         let Some(win) = self.window.clone() else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        if let Some(surface) = self.surface.as_mut() {
+            // Keep the same controls on the first paint and in an
+            // inactive window. Only input needs a live focus serial.
+            self.input.clipboard_available = match event {
+                WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::Touch(_) => surface.can_offer(),
+                _ => surface.can_copy(),
+            };
+        }
         let now = Instant::now();
         let theme = self.theme;
         let cursor = content_point(self.cursor, self.fit);
@@ -2130,8 +2142,8 @@ impl<C: Client> ApplicationHandler for App<C> {
         };
         #[cfg(target_os = "linux")]
         if let Some(text) = i.pending_copy.take() {
-            if let Some(clipboard) = self.surface.as_ref().and_then(|s| s.clipboard()) {
-                clipboard.store(text);
+            if let Some(surface) = self.surface.as_mut() {
+                surface.copy(text);
             }
         }
         #[cfg(target_os = "linux")]

@@ -1,4 +1,4 @@
-//! A read-only data device for pastes and file drops. Clipboard::load waits for
+//! A shared data device for Copy, Paste and file drops. Clipboard::load waits for
 //! EOF and buffers the whole reply. Keep the display thread responsive even
 //! when the owner goes away mid-transfer or sends more than a field accepts.
 mod files;
@@ -232,6 +232,7 @@ impl Offers {
 }
 
 pub(super) struct Receiver {
+    pub(super) sender: Option<super::copy::Sender>,
     device: WlDataDevice,
     primary_device: Option<PrimaryDevice>,
     clipboard: Offers,
@@ -247,6 +248,7 @@ impl Receiver {
         seat: &WlSeat,
         surface: &wayland_client::protocol::wl_surface::WlSurface,
         wants_primary: bool,
+        copy: bool,
     ) -> Option<Self> {
         let manager = globals
             .bind::<WlDataDeviceManager, _, _>(qh, 2..=3, ())
@@ -265,6 +267,7 @@ impl Receiver {
             None
         };
         Some(Self {
+            sender: copy.then(|| super::copy::Sender::new(manager, &device)),
             device,
             primary_device,
             clipboard: Offers::default(),
@@ -311,6 +314,7 @@ impl Receiver {
 
 impl Drop for Receiver {
     fn drop(&mut self) {
+        self.sender = None;
         self.device.release();
         if let Some(device) = &self.primary_device {
             device.destroy();

@@ -187,6 +187,35 @@ expect_offer() {
     echo "Clipboard did not receive $1" >&2
     exit 1
 }
+# A clipboard keyboard created after the first buffer can miss Enter.
+# A lucky run still copies successfully if Sway maps the window late.
+# Check the keyboard on the actual source seat before switching focus.
+check_copy_focus() {
+    python3 -B - "$copy_log" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+trace = Path(sys.argv[1]).read_text()
+
+
+def event(pattern):
+    match = re.search(pattern, trace)
+    if not match:
+        raise SystemExit(f"Missing first Copy event in {sys.argv[1]}: {pattern}")
+    return match
+
+
+offer = event(r"(wl_data_device[#@]\d+)\.set_selection\(wl_data_source")
+device = re.escape(offer[1])
+seat = event(r"\.get_data_device\(new id " + device + r", (wl_seat[#@]\d+)\)")[1]
+request = event(re.escape(seat) + r"\.get_keyboard\(new id (wl_keyboard[#@]\d+)\)")
+focus = event(re.escape(request[1]) + r"\.enter\(\d+, (wl_surface[#@]\d+),")
+attach = event(re.escape(focus[1]) + r"\.attach\(wl_buffer")
+if not request.start() < attach.start() < focus.start() < offer.start():
+    raise SystemExit(f"Clipboard keyboard missed startup order in {sys.argv[1]}")
+PY
+}
 capture_calculation() {
     # A clipboard request can complete while Sway still presents the
     # previous calculation. Keep the exact frame that passes the check.
@@ -288,6 +317,7 @@ wait_for_size 380
 wait_for_keyboard "$copy_log"
 wtype '2+3*4' -k Return
 expect_copy 14
+check_copy_focus
 wtype -M ctrl -k s -m ctrl
 wait_for_size 560
 wtype 'pow(3,4)' -k Return
@@ -1421,6 +1451,7 @@ visit(json.load(sys.stdin))'
         # Verify the entire line before the double click. Under emulation
         # a delayed frame can otherwise leave the old hit map in place.
         expect_copy 'café nord 42'
+        check_copy_focus
         wait_region search-loaded search-empty different
         # A clipboard transfer can finish while the previous selection
         # is still on screen. Wait for the field to settle before keeping

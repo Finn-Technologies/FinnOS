@@ -1,5 +1,6 @@
 //! Present premultiplied pixels to winit's existing surface. The shared memory
 //! slots become writable again only after the compositor releases them.
+mod copy;
 mod damage;
 mod paste;
 mod seat;
@@ -41,6 +42,12 @@ struct Events {
     pixels: PixelOrder,
     paste: Option<paste::Receiver>,
     seat: Option<seat::Seat>,
+}
+
+impl Events {
+    fn sender(&mut self) -> Option<&mut copy::Sender> {
+        self.paste.as_mut()?.sender.as_mut()
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -185,7 +192,8 @@ fn use_initial_scale(
 
 pub(super) struct Presenter {
     initial_double: bool,
-    clipboard: Option<smithay_clipboard::Clipboard>,
+    fallback: Option<smithay_clipboard::Clipboard>,
+    wants_paste: bool,
     buffers: Vec<FrameBuffer>,
     mapping: Option<(f32, f32)>,
     shm: Shm,
@@ -230,19 +238,23 @@ impl Presenter {
             seat: seat::Seat::bind(&globals, &qh, &surface),
             ..Events::default()
         };
-        let effect = if let Ok(manager) = globals.bind::<Manager, _, _>(&qh, 1..=1, ()) {
-            queue.roundtrip(&mut events)?;
-            let effect = manager.get_background_effect(&surface, &qh, ());
-            Some(effect)
-        } else {
-            None
-        };
-        if wants_paste {
+        let copy = wants_clipboard && copy::SUPPORTED;
+        if wants_paste || copy {
             events.paste = events.seat.as_ref().and_then(|s| {
-                paste::Receiver::bind(&globals, &qh, &s.seat, &surface, wants_primary)
+                paste::Receiver::bind(&globals, &qh, &s.seat, &surface, wants_primary, copy)
             });
         }
-        let clipboard = if wants_clipboard
+        let manager = globals.bind::<Manager, _, _>(&qh, 1..=1, ()).ok();
+        // Get the seat capabilities and request its keyboard before
+        // the first buffer. A listener added after mapping can miss
+        // the only Enter until the user switches to another window.
+        if manager.is_some() || events.sender().is_some() {
+            queue.roundtrip(&mut events)?;
+        }
+        let effect = manager.map(|m| m.get_background_effect(&surface, &qh, ()));
+        // Keep the existing worker for multiple seats and older devices.
+        let fallback = if wants_clipboard
+            && events.sender().is_none()
             && globals.contents().with_list(|list| {
                 list.iter().any(|g| g.interface == "wl_data_device_manager")
                     && list.iter().any(|g| g.interface == "wl_seat")
@@ -268,7 +280,8 @@ impl Presenter {
         });
         Ok(Self {
             initial_double,
-            clipboard,
+            fallback,
+            wants_paste,
             buffers: Vec::new(),
             mapping: None,
             shm: Shm::from(shm),
@@ -283,8 +296,38 @@ impl Presenter {
         })
     }
 
-    pub(super) fn clipboard(&self) -> Option<&smithay_clipboard::Clipboard> {
-        self.clipboard.as_ref()
+    pub(super) fn can_copy(&self) -> bool {
+        self.fallback.is_some()
+            || self
+                .events
+                .paste
+                .as_ref()
+                .is_some_and(|p| p.sender.is_some())
+    }
+
+    // Check before routing an edit. Cut must leave the text alone
+    // when keyboard focus or the seat has just gone away.
+    pub(super) fn can_offer(&mut self) -> bool {
+        self.fallback.is_some()
+            || (self.queue.dispatch_pending(&mut self.events).is_ok()
+                && self
+                    .events
+                    .seat
+                    .as_ref()
+                    .is_some_and(|s| s.serial.is_some()))
+    }
+
+    pub(super) fn copy(&mut self, text: String) {
+        if let Some(clipboard) = &self.fallback {
+            clipboard.store(text);
+            return;
+        }
+        if let Some(serial) = self.events.seat.as_ref().and_then(|s| s.serial) {
+            if let Some(sender) = self.events.sender() {
+                sender.store(text, serial, &self.queue.handle());
+                let _ = self.queue.flush();
+            }
+        }
     }
 
     pub(super) fn press_time(&mut self) -> Option<u32> {
@@ -295,7 +338,8 @@ impl Presenter {
     /// Inspect only the seat's announced MIME types. The menu must not
     /// start a transfer until the user activates Paste.
     pub(super) fn offers_text(&mut self) -> bool {
-        self.queue.dispatch_pending(&mut self.events).is_ok()
+        self.wants_paste
+            && self.queue.dispatch_pending(&mut self.events).is_ok()
             && self
                 .events
                 .paste
@@ -304,7 +348,7 @@ impl Presenter {
     }
 
     pub(super) fn request_paste(&mut self, target: usize, limit: usize, source: Source) -> bool {
-        if self.queue.dispatch_pending(&mut self.events).is_err() {
+        if !self.wants_paste || self.queue.dispatch_pending(&mut self.events).is_err() {
             return false;
         }
         if let Some(paste) = self.events.paste.as_mut() {
@@ -323,6 +367,9 @@ impl Presenter {
     }
 
     pub(super) fn file_target(&mut self, area: Option<crate::Area>) {
+        if !self.wants_paste {
+            return;
+        }
         if let Some(paste) = &mut self.events.paste {
             paste.files.target(area);
         }
@@ -352,10 +399,11 @@ impl Presenter {
     }
 
     pub(super) fn paste_pending(&self) -> bool {
-        self.events
-            .paste
-            .as_ref()
-            .is_some_and(|p| p.transfer.is_some() || p.files.pending())
+        self.events.paste.as_ref().is_some_and(|p| {
+            p.transfer.is_some()
+                || p.files.pending()
+                || p.sender.as_ref().is_some_and(copy::Sender::pending)
+        })
     }
 
     pub(super) fn poll_paste(
@@ -367,6 +415,9 @@ impl Presenter {
             self.cancel_paste();
             self.cancel_drop();
             return None;
+        }
+        if let Some(sender) = self.events.sender() {
+            sender.poll(now);
         }
         self.events.paste.as_mut()?.poll(now)
     }

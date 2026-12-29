@@ -1,11 +1,13 @@
 //! Winit delivers button presses without their timestamps. Two clicks far
 //! apart can arrive in one dispatch after a slow paint. Keep just the times
-//! of primary presses on our surface, in protocol order, for click counting.
+//! of primary presses on our surface for click counting. Copy also needs
+//! a recent serial while this same surface has keyboard focus.
 use super::Events;
 use std::collections::VecDeque;
 use wayland_client::{
     globals::GlobalList,
     protocol::{
+        wl_keyboard::{self, WlKeyboard},
         wl_pointer::{self, WlPointer},
         wl_seat::{self, WlSeat},
         wl_surface::WlSurface,
@@ -20,6 +22,8 @@ pub(super) struct Seat {
     pub(super) seat: WlSeat,
     surface: WlSurface,
     pointer: Option<WlPointer>,
+    keyboard: Option<WlKeyboard>,
+    pub(super) serial: Option<u32>,
     inside: bool,
     times: PressTimes,
 }
@@ -42,6 +46,8 @@ impl Seat {
             seat: globals.bind(qh, 1..=5, ()).ok()?,
             surface: surface.clone(),
             pointer: None,
+            keyboard: None,
+            serial: None,
             inside: false,
             times: PressTimes::default(),
         })
@@ -52,7 +58,16 @@ impl Seat {
         self.times.pop()
     }
 
-    fn disconnect(&mut self) {
+    fn drop_keyboard(&mut self) {
+        if let Some(keyboard) = self.keyboard.take() {
+            if keyboard.version() >= 3 {
+                keyboard.release();
+            }
+        }
+        self.serial = None;
+    }
+
+    fn drop_pointer(&mut self) {
         if let Some(pointer) = self.pointer.take() {
             if pointer.version() >= 3 {
                 pointer.release();
@@ -65,7 +80,8 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.disconnect();
+        self.drop_keyboard();
+        self.drop_pointer();
         if self.seat.version() >= 5 {
             self.seat.release();
         }
@@ -81,16 +97,52 @@ impl Dispatch<WlSeat, ()> for Events {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
+        let copy = state.sender().is_some();
         let Some(s) = state.seat.as_mut() else { return };
         if let wl_seat::Event::Capabilities { capabilities } = event {
-            if capabilities
-                .into_result()
-                .is_ok_and(|c| c.contains(wl_seat::Capability::Pointer))
-            {
+            let caps = match capabilities {
+                WEnum::Value(caps) => caps,
+                WEnum::Unknown(bits) => wl_seat::Capability::from_bits_truncate(bits),
+            };
+            if caps.contains(wl_seat::Capability::Pointer) {
                 s.pointer.get_or_insert_with(|| seat.get_pointer(qh, ()));
             } else {
-                s.disconnect();
+                s.drop_pointer();
             }
+            if copy && caps.contains(wl_seat::Capability::Keyboard) {
+                s.keyboard.get_or_insert_with(|| seat.get_keyboard(qh, ()));
+            } else {
+                s.drop_keyboard();
+            }
+        }
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Events {
+    fn event(
+        state: &mut Self,
+        keyboard: &WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(s) = state.seat.as_mut() else { return };
+        if s.keyboard.as_ref() != Some(keyboard) {
+            return;
+        }
+        use wl_keyboard::Event;
+        match event {
+            Event::Enter {
+                surface, serial, ..
+            } => {
+                s.serial = (surface == s.surface).then_some(serial);
+            }
+            Event::Leave { .. } => s.serial = None,
+            Event::Key { serial, .. } | Event::Modifiers { serial, .. } if s.serial.is_some() => {
+                s.serial = Some(serial);
+            }
+            _ => {}
         }
     }
 }
@@ -112,11 +164,18 @@ impl Dispatch<WlPointer, ()> for Events {
             wl_pointer::Event::Enter { surface, .. } => s.inside = surface == s.surface,
             wl_pointer::Event::Leave { .. } => s.inside = false,
             wl_pointer::Event::Button {
-                button: BTN_LEFT,
-                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                button,
+                state,
                 time,
-                ..
-            } if s.inside => s.times.push(time),
+                serial,
+            } if s.inside => {
+                if s.serial.is_some() {
+                    s.serial = Some(serial);
+                }
+                if button == BTN_LEFT && state == WEnum::Value(wl_pointer::ButtonState::Pressed) {
+                    s.times.push(time);
+                }
+            }
             _ => {}
         }
     }
