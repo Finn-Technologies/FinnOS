@@ -711,9 +711,14 @@ NATIVE = {
 }
 
 
-def generate():
-    catalogs = [json.loads((SOURCE / f"{lang}.json").read_text(encoding="utf-8"))
-                for lang in ("de", "tr")]
+def generate(source=SOURCE):
+    german, turkish = (json.loads((source / f"{lang}.json").read_text(encoding="utf-8"))
+                       for lang in ("de", "tr"))
+    # These two FinnUI entries still repeat the English source. Prefer a
+    # translated catalog entry as soon as one is available.
+    for key, text in {"Hardware": "Donanım", "Applying…": "Uygulanıyor…"}.items():
+        if turkish[key] == key:
+            turkish[key] = text
     if set(SHARED) & NATIVE.keys() or len(set(SHARED)) != len(SHARED):
         raise ValueError("Duplicate Settings key")
     rows = [
@@ -723,7 +728,7 @@ def generate():
     ]
     for key in sorted(SHARED + list(NATIVE)):
         row = [key]
-        for i, catalog in enumerate(catalogs):
+        for i, catalog in enumerate((german, turkish)):
             value = catalog[key] if key in catalog else NATIVE[key][i]
             if not value.strip() or not value.isprintable():
                 raise ValueError(f"Invalid translation for {key!r}")
@@ -737,13 +742,18 @@ def generate():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catalog-dir", type=Path, default=SOURCE,
+                        help="FinnUI directory containing de.json and tr.json (defaults to src/ui/i18n)")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    output = generate()
+    try:
+        output = generate(args.catalog_dir)
+    except FileNotFoundError as exc:
+        parser.error(f"Missing {exc.filename}. Pass --catalog-dir with the FinnUI catalog directory.")
     if args.check:
-        if TARGET.read_text(encoding="utf-8") != output:
-            raise SystemExit("Refresh the catalog with python3 rust/native-settings/translations.py")
+        if not TARGET.is_file() or TARGET.read_text(encoding="utf-8") != output:
+            raise SystemExit("Run the same command without --check to refresh the Settings catalog.")
     else:
-        TARGET.parent.mkdir(exist_ok=True)
+        TARGET.parent.mkdir(parents=True, exist_ok=True)
         TARGET.write_text(output, encoding="utf-8")
     print(f"Checked {len(SHARED) + len(NATIVE)} Settings messages in German and Turkish")

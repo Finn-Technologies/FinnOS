@@ -3368,6 +3368,29 @@ reopen Appearance and Network with the same detail panes as before.
 Returning to Network triggers a fresh reading. Changing language
 and scrolling do not initiate a query.
 
+To check an exported Settings tree, run
+`python3 rust/native-settings/translations.py --catalog-dir /path/to/FinnOS/src/ui/i18n --check`
+from the export. Use the matching FinnOS checkout. The export ships
+the generated Rust table and builds without the shared JSON files.
+Omit `--check` to regenerate from the same directory. The checker
+leaves a missing or stale table untouched.
+
+In Turkish, the Network Details fallback row now shows **Donanım**
+when a device reading is unavailable. Applying a proxy change shows
+**Uygulanıyor…**. For these two keys only, the generator supplies a
+Turkish label when the shared entry still repeats the English source.
+A translated FinnUI entry takes precedence. A connection named
+`Hardware` keeps its original name.
+
+For a visual check, use an isolated profile and make the device
+helper return no hardware data. Page to the last row of Network
+Details. Next, pause the private proxy helper during Apply and
+inspect the status before allowing it to finish. On Sway, only the
+two labels changed at 1× light and 2× dark. The English and German
+controls matched their earlier frames. All 32 captures per build
+matched across x86_64, emulated AArch64 and the extracted x86_64
+package. The tests saved and cleared only temporary preferences.
+
 In a separate virtual seat test, 19 alternate spellings originally
 failed to show the same first result as their ten exact labels on
 both targets. After the change the first results matched for all

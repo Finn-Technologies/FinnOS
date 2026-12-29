@@ -641,6 +641,17 @@ mod tests {
     }
 
     #[test]
+    fn turkish_network_labels_leave_matching_profile_names_alone() {
+        use crate::details::Cell;
+
+        for key in ["Hardware", "Applying…"] {
+            assert_ne!(Cell::Label(key).render(Language::Turkish), key);
+            assert_eq!(Cell::Literal(key.into()).render(Language::Turkish), key);
+        }
+        assert_eq!(Language::German.text("Hardware"), "Hardware");
+    }
+
+    #[test]
     fn privacy_search_names_the_available_security_button() {
         use Language::{English, German, Turkish};
         for (language, query) in [
