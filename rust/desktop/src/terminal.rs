@@ -1307,6 +1307,9 @@ impl View {
         self.smaller.set_sensitive(px > MIN_PX);
         self.larger.set_sensitive(px < MAX_PX);
         self.reset.set_label(&format!("{px} px"));
+        if let Some(control) = self.reset.accessible() {
+            control.set_name(&format!("Reset text size, {px} px"));
+        }
         self.reset.set_sensitive(px != DEFAULT_PX);
     }
 
@@ -1356,14 +1359,21 @@ impl View {
         bar.connect_size_allocate(move |row, rect| {
             zoom.set_visible(rect.width() >= 560.max(needed + row.preferred_width().1));
         });
-        for (action, hint) in [
-            (ViewAction::Smaller, "Zoom out (Ctrl+-)"),
-            (ViewAction::Reset, "Reset text size (Ctrl+0)"),
-            (ViewAction::Larger, "Zoom in (Ctrl+=)"),
-            (ViewAction::Clear, "Clear screen (Ctrl+Shift+K)"),
+        for (action, name, shortcut) in [
+            (ViewAction::Smaller, "Zoom out", "Ctrl+-"),
+            (ViewAction::Reset, "Reset text size", "Ctrl+0"),
+            (ViewAction::Larger, "Zoom in", "Ctrl+="),
+            (ViewAction::Clear, "Clear screen", "Ctrl+Shift+K"),
         ] {
             let button = view.button(action);
-            button.set_tooltip_text(Some(hint));
+            button.set_tooltip_text(Some(&format!("{name} ({shortcut})")));
+            if let Some(control) = button.accessible() {
+                // The reset name follows the size of every open pane.
+                if action != ViewAction::Reset {
+                    control.set_name(name);
+                }
+                control.set_description(shortcut);
+            }
             let size = size.clone();
             let widget = terminal.downgrade();
             let owner = Rc::downgrade(&view);
@@ -2278,6 +2288,10 @@ impl Tabs {
         let (pane, label, terminal) = self.shell(false);
         let close = Button::with_label("×");
         close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
+        if let Some(control) = close.accessible() {
+            control.set_name("Close tab");
+            control.set_description("Ctrl+Shift+W");
+        }
         close.set_no_show_all(true);
         label.add(&close);
         let book = Rc::downgrade(self);
@@ -2668,6 +2682,16 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     book.set_show_border(false);
     let add = Button::with_label("+");
     add.set_tooltip_text(Some("New tab (Ctrl+Shift+T)"));
+    if let Some(control) = add.accessible() {
+        control.set_name("New tab");
+        control.set_description("Ctrl+Shift+T");
+    }
+    // GTK 3 can omit the action widget and close buttons from the
+    // notebook's accessible children. Keep both shortcuts discoverable.
+    if let Some(tabs) = book.accessible() {
+        tabs.set_name("Terminal tabs");
+        tabs.set_description("New tab (Ctrl+Shift+T). Close tab (Ctrl+Shift+W).");
+    }
     let strip = Panel::new(Orientation::Horizontal, 6);
     let split = Button::with_label("Split");
     split.set_tooltip_text(Some("Split pane (Ctrl+Shift+D)"));
@@ -2677,6 +2701,10 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     book.set_action_widget(&strip, gtk::PackType::End);
     strip.show_all();
     let side = gtk::Notebook::new();
+    if let Some(tabs) = side.accessible() {
+        tabs.set_name("Split pane");
+        tabs.set_description("Toggle split pane (Ctrl+Shift+D)");
+    }
     side.set_no_show_all(true);
     side.set_show_border(false);
     let hide = Button::with_label("Hide Split");
@@ -3022,20 +3050,56 @@ fn launch_shell() {
     };
     assert!(zoom.is_visible());
     assert_eq!(toolbar.preferred_width().0, bar.preferred_width().0);
-    assert_eq!(reset.label().as_deref(), Some("13 px"));
+    let check_control = |button: &Button, name: &str, shortcut: &str| {
+        let accessible = button.accessible().expect("GTK button accessible");
+        assert_eq!(accessible.name().as_deref(), Some(name));
+        assert_eq!(accessible.description().as_deref(), Some(shortcut));
+    };
+    let check_size = |px| {
+        assert_eq!(reset.label().unwrap().as_str(), format!("{px} px"));
+        check_control(reset, &format!("Reset text size, {px} px"), "Ctrl+0");
+    };
+    check_control(smaller, "Zoom out", "Ctrl+-");
+    check_control(larger, "Zoom in", "Ctrl+=");
+    check_control(&tabs.tabs.borrow()[0].close, "Close tab", "Ctrl+Shift+W");
+    let actions = tabs
+        .book
+        .action_widget(gtk::PackType::End)
+        .unwrap()
+        .downcast::<Panel>()
+        .unwrap();
+    let new_tab = actions
+        .children()
+        .into_iter()
+        .find_map(|w| {
+            w.downcast::<Button>()
+                .ok()
+                .filter(|b| b.label().as_deref() == Some("+"))
+        })
+        .unwrap();
+    check_control(&new_tab, "New tab", "Ctrl+Shift+T");
+    assert_eq!(
+        tabs.book.accessible().unwrap().name().as_deref(),
+        Some("Terminal tabs")
+    );
+    assert_eq!(
+        tabs.side.accessible().unwrap().name().as_deref(),
+        Some("Split pane")
+    );
+    check_size(13);
     assert!(!reset.is_sensitive());
     for _ in 0..4 {
         smaller.emit_clicked();
     }
-    assert_eq!(reset.label().as_deref(), Some("10 px"));
+    check_size(10);
     assert!(!smaller.is_sensitive());
     for _ in 0..15 {
         larger.emit_clicked();
     }
-    assert_eq!(reset.label().as_deref(), Some("24 px"));
+    check_size(24);
     assert!(!larger.is_sensitive());
     reset.emit_clicked();
-    assert_eq!(reset.label().as_deref(), Some("13 px"));
+    check_size(13);
     assert!(larger.is_sensitive() && smaller.is_sensitive());
     assert!(!reset.is_sensitive());
     window.close();

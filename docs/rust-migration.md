@@ -555,6 +555,33 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   marker after Clear. The separate Sway check used the toolbar at
   800×500 and the keyboard at 360×480. The narrow PTY changed from
   18×40 to 16×32 and returned to 18×40 on both architectures.
+- [x] The GTK preview exposes Zoom out, Zoom in, Clear screen and the
+  reset action by name. The reset name includes the current size, for
+  example “Reset text size, 14 px”. The shortcut is in the description.
+  The visible labels, tooltips and size limits stay the same.
+
+  The main notebook identifies itself as Terminal tabs and lists
+  Ctrl+Shift+T for a new tab and Ctrl+Shift+W to close a tab. GTK 3
+  can omit the add and close buttons from its accessible tree. Both
+  buttons have names in GTK and the display test checks them there.
+  The second notebook identifies the split pane and its shortcut.
+
+  Run the display test with `tests/check-native-terminal.py`, the
+  desktop test binary and the US and German layouts. For a separate
+  assistive technology check, start Terminal on a private Wayland
+  display and session bus with the GTK accessibility bridge enabled.
+  Use AT-SPI button actions to step from 13 px down to 10, reset,
+  step up to 24 and reset again. Check the disabled state at each
+  limit and at the default size. Open a tab, search scrollback,
+  switch to a split pane and check both panes after changing size.
+
+  On x86_64 and emulated AArch64 the 16 button actions per target
+  preserved the previous size and sensitivity changes. Ten states
+  per target covered 283 entries in the accessibility tree. Only
+  the expected names and descriptions changed. In 20 toolbar
+  captures the only changed pixels were a single column at the
+  blinking caret in one ARM64 search field. Spoken feedback with an
+  installed screen reader and the production Terminal remain open.
 - [x] The GTK Terminal uses the live FinnUI window ink and background
   for the default grid. The cursor and selection follow the accent.
   If the cursor would nearly disappear against the background, it uses
