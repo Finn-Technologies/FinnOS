@@ -5866,10 +5866,11 @@ presentation latency and sustained frame rate still need measurement.
 - [x] For Windows bitmaps run
   `python3 tests/check-native-wayland.py BIN_DIR build/bitmaps --bitmap-formats`
   with Pillow. Repeat in a fresh directory with `--dark --scale 2`.
-  The SDK reads uncompressed 1-, 4- and 8-bit indexed images, 24-bit
-  BGR and 32-bit BGRX with a 40-byte information header. It checks
-  palette length, pixel offset, row stride, file length and dimensions,
-  then averages colours one scanline at a time into the preview.
+  The SDK reads uncompressed 1-, 4- and 8-bit indexed images, 16-bit
+  RGB555, 24-bit BGR and 32-bit BGRX with a 40-byte information
+  header. It checks palette length, pixel offset, row stride,
+  file length and dimensions, then averages colours one scanline
+  at a time into the preview.
   Top-down and bottom-up files use the same crop. No external converter
   is needed. The original is copied unchanged. Compression,
   bitfields, extended headers and truncated files remain unavailable.
@@ -5879,8 +5880,33 @@ presentation latency and sustained frame rate still need measurement.
   decoding work, even a one-bit file must fit the same pixel budget
   as a 24-bit photo in 32 MiB.
 
+  For 16-bit BI_RGB, the high bit is unused. Expand each five-bit
+  channel by repeating its three highest bits before downsampling.
+  This agrees with Qt 6.8.2 at all 32 levels. Rounding a scaled
+  fraction instead changes four levels. RGB565 requires explicit
+  masks and remains outside this reader.
+
+  Both x86_64 and emulated ARM64 Qt decoded 28 RGB555 fixtures
+  containing 951,100 pixels in total, including every 16-bit word,
+  both row orders, nonzero padding and nonintegral scale factors.
+  The previous SDK rejected all 28. On each target all 663,650
+  Rust preview pixels matched the averaged Qt colours. The first
+  comparison script still expected 80 inputs from the indexed test.
+  After correcting that count we repeated the check on both targets.
+
+  In Settings the previous build timed out on the last page of
+  Pictures. The new build showed the top-down RGB555 photo there,
+  returned to the gallery on cancel, and imported a bottom-up
+  RGB555 file from Downloads for the lock screen without changing
+  its bytes. The final import set an indexed photo for both screens.
+  All 52 frames (German light 1× and Turkish dark 2×), window states
+  and saved preferences matched the previous build with equivalent
+  24-bit colours on x86_64, emulated ARM64 and in the extracted
+  x86_64 package. Both C++ readers and serializers accepted all
+  16 preference files from these runs, including the controls.
+
   Qt 6.8.2 decoded all 80 indexed samples on x86_64 and emulated
-  AArch64. The previous SDK declined all 80. On each target the Rust
+  AArch64. Before indexed support the SDK declined all 80. The Rust
   preview matched all 119,184 pixels after averaging the Qt reference
   colours. The fixtures include short and full palettes, nonzero
   padding, odd widths, both row orders and downscaling.

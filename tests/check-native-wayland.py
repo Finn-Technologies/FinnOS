@@ -2828,6 +2828,21 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         upper, lower = band(0, 168), band(1, 167)
         path.write_bytes(header + info + palette + (upper + lower if top_down else lower + upper))
 
+    def rgb555_photo(path, color, top_down):
+        # Uncompressed RGB555, two nonzero padding bytes per scanline.
+        # Set the reserved high bit in just one of the two colour bands.
+        import struct
+        width, height = 643, 335
+        size = (2 * width + 2) * height
+        header = struct.pack("<2sI4xI", b"BM", 54 + size, 54)
+        info = struct.pack("<IiiHHIIiiII", 40, width, -height if top_down else height,
+                           1, 16, 0, size, 0, 0, 0, 0)
+        r, g, b = (c >> 3 for c in color)
+        pixel = (r << 10) | (g << 5) | b
+        upper = (struct.pack("<H", pixel) * width + b"\xff\xff") * 168
+        lower = (struct.pack("<H", pixel ^ 0xffff) * width + b"\xff\xff") * 167
+        path.write_bytes(header + info + (upper + lower if top_down else lower + upper))
+
     def sample(path, color):
         suffix = path.suffix.lower()
         if suffix in (".jpg", ".jpeg"):
@@ -2846,6 +2861,8 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
             Image.new("RGBA", (640, 340), (*color, 255)).save(path, "PNG")
         elif suffix == ".bmp" and path.parent == pictures and path.stem in ("0", "1", "2"):
             indexed_photo(path, color, (8, 4, 1)[int(path.stem)])
+        elif suffix == ".bmp" and path.stem in ("3", "new"):
+            rgb555_photo(path, color, top_down=path.parent == pictures)
         elif suffix == ".bmp":
             # Odd-width BGR rows need padding. The alternate BGRX samples
             # are top-down and have arbitrary values in their unused byte.
@@ -3147,7 +3164,7 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
     if formats:
         print("Verified PNG, progressive JPEG and WebP previews, invalid tiles and original encodings")
     if bitmaps:
-        print("Verified indexed, BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
+        print("Verified indexed, RGB555, BGR and top-down BGRX previews, disabled invalid tiles and original BMPs")
     if small_png:
         print("Verified small PNGs without helpers, disabled animation and truncation, and original imports")
 
@@ -6707,7 +6724,7 @@ if __name__ == "__main__":
     parser.add_argument("--photo-formats", action="store_true",
                         help="check PNG, progressive JPEG, WebP and invalid photo imports")
     parser.add_argument("--bitmap-formats", action="store_true",
-                        help="check indexed, 24-bit and 32-bit BMP thumbnails and private imports")
+                        help="check indexed, 16-bit, 24-bit and 32-bit BMP thumbnails and private imports")
     parser.add_argument("--small-png", action="store_true",
                         help="check static PNG previews and imports without external converters")
     parser.add_argument("--security-editor", action="store_true",

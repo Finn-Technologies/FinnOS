@@ -33,7 +33,7 @@ impl Bitmap {
         let bits = usize::from(word(28));
         let used = dword(46) as usize;
         let colors = match bits {
-            24 | 32 if used == 0 => 0,
+            16 | 24 | 32 if used == 0 => 0,
             1 | 4 | 8 if used == 0 => 1 << bits,
             1 | 4 | 8 if used <= 1 << bits => used,
             _ => return None,
@@ -78,7 +78,18 @@ impl Bitmap {
             sum[1] += u32::from(bgr[1]);
             sum[2] += u32::from(bgr[0]);
         };
-        if self.palette.is_empty() {
+        if self.bits == 16 {
+            // BI_RGB stores X1R5G5B5. RGB565 needs explicit masks.
+            // Replicate the high bits before averaging, as in QImage.
+            let expand = |value: u16| {
+                let five = (value & 31) as u8;
+                (five << 3) | (five >> 2)
+            };
+            for &bytes in row[start * 2..end * 2].as_chunks::<2>().0 {
+                let word = u16::from_le_bytes(bytes);
+                add(&[expand(word), expand(word >> 5), expand(word >> 10)]);
+            }
+        } else if self.palette.is_empty() {
             let step = self.bits / 8;
             for pixel in row[start * step..end * step].chunks_exact(step) {
                 add(pixel);
@@ -110,7 +121,7 @@ impl Bitmap {
 }
 
 impl Thumbnail {
-    /// Read uncompressed indexed (1/4/8-bit), 24-bit BGR or 32-bit BGRX.
+    /// Read uncompressed indexed (1/4/8-bit), RGB555, BGR or BGRX bitmaps.
     /// Stream the source once, retaining just one scanline and one row of
     /// colour sums alongside the preview. No full-size pixmap is allocated.
     pub fn bmp(mut input: impl Read) -> Option<Self> {
@@ -211,6 +222,53 @@ mod tests {
             if w == 768 {
                 assert_eq!(&image.data()[..8], &[1, 1, 1, 255, 3, 3, 1, 255]);
             }
+        }
+    }
+
+    #[test]
+    fn rgb555_uses_five_bits_per_channel_in_both_row_orders() {
+        // Every possible word, with two padding bytes on each row.
+        const LEVELS: [u8; 32] = [
+            0, 8, 16, 24, 33, 41, 49, 57, 66, 74, 82, 90, 99, 107, 115, 123, 132, 140, 148, 156,
+            165, 173, 181, 189, 198, 206, 214, 222, 231, 239, 247, 255,
+        ];
+        for top_down in [true, false] {
+            let mut source = fixture(257, 256, top_down, 2);
+            for (i, row) in source[HEADER..]
+                .as_chunks_mut::<516>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let y = if top_down { i } else { 255 - i };
+                for (x, pixel) in row[..514].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    *pixel = ((256 * y + x) as u16).to_le_bytes();
+                }
+            }
+            let image = Thumbnail::bmp(source.as_slice()).unwrap().0;
+            assert_eq!((image.width(), image.height()), (257, 256));
+            for (i, rgba) in image.data().as_chunks::<4>().0.iter().enumerate() {
+                let word = 256 * (i / 257) + i % 257;
+                let channel = |shift: usize| LEVELS[(word >> shift) & 31];
+                assert_eq!(*rgba, [channel(10), channel(5), channel(0), 255]);
+            }
+        }
+    }
+
+    #[test]
+    fn rgb555_expands_before_averaging_and_rejects_ambiguous_layouts() {
+        let mut source = fixture(768, 1, false, 2);
+        source[HEADER..]
+            .as_chunks_mut::<4>()
+            .0
+            .fill([0x00, 0xfc, 0x9f, 0x00]);
+        let image = Thumbnail::bmp(source.as_slice()).unwrap().0;
+        assert_eq!(image.data().as_chunks::<4>().0, &[[128, 17, 128, 255]; 384]);
+        assert!(Thumbnail::bmp(&source[..source.len() - 1]).is_none());
+        for (offset, value) in [(10, 66), (28, 15), (30, 3), (46, 1), (50, 1)] {
+            let mut other = source.clone();
+            other[offset] = value;
+            assert!(Thumbnail::bmp(other.as_slice()).is_none());
         }
     }
 
