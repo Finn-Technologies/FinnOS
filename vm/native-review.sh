@@ -80,6 +80,11 @@ frames for History, error and selection feedback separately from the
 copied values. It also drags all four sides and corners of Calculator.
 Use `resize.txt` to check the origin changes and sizes, and `client.log`
 for Wayland requests and callbacks in this private session.
+Each Ctrl+C check requires a fresh offer from the client and a read
+from that source. The pasted bytes must match, including line endings.
+Use `settings.log`, `schedule.log` and `fitted-client.log` for the search,
+clock and tiled Calculator transfers. Compare the source in
+`set_selection` with the `send` event for that copy. IDs can be reused.
 In `fullscreen.png` all four Calculator corners should be filled. The
 restore button must then exit fullscreen and return to the floating size.
 The optional Settings argument checks wheel navigation with a private

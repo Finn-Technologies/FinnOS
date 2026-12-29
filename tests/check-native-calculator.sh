@@ -107,7 +107,8 @@ else:
 PY
 # Only this isolated Calculator receives the synthetic expressions. Keep
 # its protocol trace so resize gestures can wait for the compositor grab.
-WAYLAND_DEBUG=client "$bin" >"$dest/client.log" 2>&1 &
+copy_log="$dest/client.log"
+WAYLAND_DEBUG=client "$bin" >"$copy_log" 2>&1 &
 client=$!
 wait_for_size() {
     for _ in {1..100}; do
@@ -139,13 +140,48 @@ wait_for_event() {
 wait_for_keyboard() {
     wait_for_event "$1" 'wl_keyboard[#@][0-9]+\.enter\(' 'Calculator did not receive keyboard focus'
 }
+# These traces contain only the fixtures on the private seat. Wayland can
+# reuse object IDs. Count an offer and its reads only after the new action.
+require_read() {
+    if ! tail -c "+$1" "$copy_log" | grep -F "$2.send(" >/dev/null; then
+        echo "$copy_log did not serve $3 from $2" >&2
+        exit 1
+    fi
+}
 expect_copy() {
-    wtype -M ctrl -k c -m ctrl -s 250
-    expect_offer "$1"
+    expect_transfer Ctrl+C "$1" wtype -M ctrl -k c -m ctrl
+}
+expect_transfer() {
+    local action=$1 expected=$2 start
+    shift 2
+    start=$(( $(wc -c <"$copy_log") + 1 ))
+    "$@"
+    for _ in {1..100}; do
+        copy_source=$(tail -c "+$start" "$copy_log" |
+            sed -nE 's/.*wl_data_device[#@][0-9]+\.set_selection\((wl_data_source[#@][0-9]+),.*/\1/p' |
+            tail -n 1)
+        if [[ -n $copy_source ]]; then break; fi
+        kill -0 "$client" 2>/dev/null || break
+        sleep .05
+    done
+    if [[ -z $copy_source ]]; then
+        echo "$copy_log has no new clipboard offer after $action" >&2
+        exit 1
+    fi
+    expect_offer "$expected" "$copy_source"
 }
 expect_offer() {
+    local read_start
+    # Command substitution drops trailing newlines from the pasted data.
+    printf '%s' "$1" >"$runtime/expected"
     for _ in {1..30}; do
-        if [[ $(timeout 1 wl-paste -n) == "$1" ]]; then return; fi
+        # Only the request that returned the right bytes counts. A client
+        # may have served a different value before ownership changed.
+        if [[ -n ${2:-} ]]; then read_start=$(( $(wc -c <"$copy_log") + 1 )); fi
+        if timeout 1 wl-paste -n >"$runtime/pasted" && cmp -s "$runtime/expected" "$runtime/pasted"; then
+            if [[ -n ${2:-} ]]; then require_read "$read_start" "$2" wl-paste; fi
+            return
+        fi
         sleep .1
     done
     echo "Clipboard did not receive $1" >&2
@@ -249,7 +285,7 @@ else:
 PY
 }
 wait_for_size 380
-wait_for_keyboard "$dest/client.log"
+wait_for_keyboard "$copy_log"
 wtype '2+3*4' -k Return
 expect_copy 14
 wtype -M ctrl -k s -m ctrl
@@ -279,7 +315,9 @@ expect_copy 34
 capture_calculation selection
 wtype '9' -k Return
 expect_copy 1295
-wtype -M ctrl -k a -m ctrl -M ctrl -k x -m ctrl
+# Cut and the next Copy each publish an offer. On a slower client
+# the Cut can still be in flight when the clipboard already reads 1295.
+expect_transfer Ctrl+X 1295 wtype -M ctrl -k a -m ctrl -M ctrl -k x -m ctrl
 expect_copy 0
 echo 'Verified keyboard selection, replacement and cut'
 echo 'Verified arithmetic, copy, scientific resize, recovery after error and repeated equals'
@@ -514,7 +552,8 @@ CPP
                 wait_for_event "$dest/qt-settings.log" "$1[#@][0-9]+\.receive\(" "Settings did not request $1"
             }
 
-            WAYLAND_DEBUG=client "$settings" --page=appearance >"$dest/qt-settings.log" 2>&1 &
+            copy_log="$dest/qt-settings.log"
+            WAYLAND_DEBUG=client "$settings" --page=appearance >"$copy_log" 2>&1 &
             client=$!
             wait_for_size 800 500
             wtype -s 350 -M ctrl -k f -m ctrl -s 200 -M ctrl -k v -m ctrl
@@ -540,27 +579,16 @@ CPP
 
             # The previous owner could be offering the expected value.
             # Check the source and both transfers on this private seat.
-            calc_log="$dest/qt-calculator.log"
-            WAYLAND_DEBUG=client "$bin" >"$calc_log" 2>&1 &
+            copy_log="$dest/qt-calculator.log"
+            WAYLAND_DEBUG=client "$bin" >"$copy_log" 2>&1 &
             client=$!
             wait_for_size 380 540
-            wait_for_keyboard "$calc_log"
+            wait_for_keyboard "$copy_log"
             wtype '6*7' -k Return
-            wtype -M ctrl -k c -m ctrl
-            wait_for_event "$calc_log" 'wl_data_device[#@][0-9]+\.set_selection\(wl_data_source' \
-                'Calculator did not publish a clipboard offer'
-            expect_offer 42
-            transfer='wl_data_source[#@][0-9]+\.send\('
-            reads=$(grep -Ec "$transfer" "$calc_log" || true)
-            if (( reads == 0 )); then
-                echo 'Calculator did not serve the clipboard reader' >&2
-                exit 1
-            fi
+            expect_copy 42
+            qt_start=$(( $(wc -c <"$copy_log") + 1 ))
             qt_read 42
-            if (( $(grep -Ec "$transfer" "$calc_log") <= reads )); then
-                echo 'Calculator did not serve Qt' >&2
-                exit 1
-            fi
+            require_read "$qt_start" "$copy_source" Qt
             kill "$client" "$qt_field"
             wait "$client" || true
             wait "$qt_field" || true
@@ -842,8 +870,9 @@ PY
         # presentation and then a pointer response on the opening button.
         region="518,586 12x20"
         grim -g "$region" "$dest/time-empty.png"
-        HOME="$clock_home" XDG_CONFIG_HOME="$clock_config" \
-            "$settings" --page=appearance >"$dest/schedule.log" 2>&1 &
+        copy_log="$dest/schedule.log"
+        WAYLAND_DEBUG=client HOME="$clock_home" XDG_CONFIG_HOME="$clock_config" \
+            "$settings" --page=appearance >"$copy_log" 2>&1 &
         client=$!
         wait_for_size 800 500
         wait_region time-idle time-empty different
@@ -943,7 +972,8 @@ PY
         wait "$client" || true
         echo 'Verified live output refresh without a window resize'
     fi
-    python3 -B - "$fixtures" "$settings" >"$dest/settings.log" 2>&1 <<'PY' &
+    copy_log="$dest/settings.log"
+    WAYLAND_DEBUG=client python3 -B - "$fixtures" "$settings" >"$copy_log" 2>&1 <<'PY' &
 import os, runpy, sys
 from pathlib import Path
 fixture = runpy.run_path(sys.argv[1])["radio_fixtures"]
@@ -1599,16 +1629,14 @@ PY
         }
         wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700
         edit_popup edit-copy select-and-open
-        wtype -k Down -k Down -k Return
-        expect_offer 'café 86'
+        expect_transfer Copy 'café 86' wtype -k Down -k Down -k Return
         wait_region edit-copied edit-copy-base same
         wtype -k End -s 150 Z
         edit_popup edit-select pointer
         edit_click 360 373
         wait_region edit-selected edit-select-base same
         edit_popup edit-cut pointer
-        edit_click 360 266
-        expect_offer 'café 86Z'
+        expect_transfer Cut 'café 86Z' edit_click 360 266
         # Paste into a different value so a missing Cut or a stale offer
         # cannot satisfy the independent reader's final assertion.
         wtype -s 350 X
@@ -1649,13 +1677,12 @@ PY
 
         # Holding a paste chord must not insert copies or cancel the
         # transfer. A repeating Cut must not consume the trailing Z.
-        wtype 'abc' -M ctrl -k a -k Insert -m ctrl
-        expect_offer abc
+        expect_transfer Ctrl+Insert abc wtype 'abc' -M ctrl -k a -k Insert -m ctrl
         wtype 'XZ' -k Left -M shift -P Insert -s 1400 -p Insert -m shift
         wtype -M ctrl -k a -m ctrl
         expect_copy XabcZ
-        wtype -k End -k Left -M shift -k Left -k Left -k Left -P Delete -s 1400 -p Delete -m shift
-        expect_offer abc
+        expect_transfer Shift+Delete abc wtype -k End -k Left -M shift -k Left -k Left -k Left \
+            -P Delete -s 1400 -p Delete -m shift
         wtype -M ctrl -k a -m ctrl
         expect_copy XZ
         wtype -k End -k Left -M shift -k Delete -m shift
@@ -1801,7 +1828,8 @@ PY
         # The previous pointer position is over MR in the tiled calculator.
         # Park it beside the keypad before launch, as for the result below.
         swaymsg -q seat seat0 cursor set 100 250
-        "$bin" >"$dest/fitted-client.log" 2>&1 &
+        copy_log="$dest/fitted-client.log"
+        WAYLAND_DEBUG=client "$bin" >"$copy_log" 2>&1 &
         client=$!
         wait_for_size 380
         swaymsg -q 'floating disable'

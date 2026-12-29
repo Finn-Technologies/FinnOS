@@ -4258,6 +4258,24 @@ private devices and did not test playback.
   run that kept Qt as the offer owner failed as expected.
   Check real keyboard and pointer behavior on installed systems.
 
+- [x] Each native Copy and Cut in the combined Sway test must now
+  publish a fresh offer. The independent reader must get the exact
+  bytes from that source, including any trailing line break. For
+  example, the Calculator cuts 1295 and then copies 0. Check both
+  transfers in `client.log`. An early ARM64 test confused the two
+  offers when it started checking Copy before Cut finished. Twenty
+  repeated sequences passed per target after separating the reads.
+
+  In a private copy of the test, select “café nord 42” twice in
+  Settings. Skip the second Copy or let another owner supply the same
+  text before the read. Both cases used to pass on x86_64 and emulated
+  ARM64. Both now fail, as does a value with an extra newline. If the
+  reader misses a valid copy, use `settings.log` to distinguish a
+  missing `set_selection` from a missing `send` on that source. Read
+  only the part of the trace after the shortcut. Wayland can reuse
+  source IDs. These checks do not explain the earlier isolated miss
+  after the pointer speed test.
+
 - [x] The Calculator trace in `qt-calculator.log` distinguishes keyboard
   focus, a new clipboard offer, the first reader and Qt's request.
   A prior packaged run received no `42`. That failure did not recur in
