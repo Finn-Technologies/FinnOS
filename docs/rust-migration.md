@@ -3900,7 +3900,22 @@ a cache hit. The other checked 1,830 size and shape cases near the
 corner and 4,096-pixel cutoffs. The pixels matched throughout.
 
 For a direct comparison, run the previous optimized Rust clients
-(`9f958a5`), this change and the Qt 6.8.2 apps from `8a72b4c`.
+(`9f958a5`), the canvas change (`e6b3131`) and the Qt 6.8.2 apps
+from `8a72b4c`. Build both Rust revisions with the same command.
+
+```sh
+cargo build --release --locked --manifest-path rust/Cargo.toml \
+    -p finn-settings-native -p finn-calculator-native \
+    --features finn-settings-native/sdk-preferences
+```
+
+Record the executable hashes before building the review bundle.
+Cargo can replace the binaries in the same target directory. Building
+the clients with the compositor and tools also enables more features
+of shared dependencies. On this host, `cargo tree` showed extra text,
+font and raster support in the bundled SVG renderer. Keep the two
+builds separate when comparing launch times or memory use.
+
 Use English Settings on Appearance and the standard Calculator keypad.
 On the x86_64 Linux host, a separate Weston 14.0.2 headless Pixman
 session for each launch used an 800×540 logical output. Each client
@@ -5207,6 +5222,35 @@ presentation latency and sustained frame rate still need measurement.
   schedule and checks both directions, preserving start and end times,
   Eye Care, comments and unrelated preferences. Changing motion or
   accent alone leaves the schedule enabled.
+- [x] With the integrated SDK, Appearance shows the local start and end
+  of an enabled Dark Mode schedule and explains the effect of choosing
+  Light or Dark. The hours come from the same read as the live theme.
+  A change to just the hours now updates the notice, even when the
+  colors stay the same. The hint uses the SDK's `WINDOW_HINT` color
+  below the existing controls. It stays out of the editor, progress
+  and error messages. The pinned SDK keeps the earlier layout.
+  Eye Care still has its own switch and times in Schedules.
+
+  The interaction reference was FinnOS Qt Settings 6.8.2 on Linux,
+  offscreen at 800×850. On x86_64 and emulated ARM64 the schedule
+  region matched, including the warning and the 22:15 to 05:45
+  interval. Other regions differed. Qt logged missing script support
+  for some fonts. There was no direct macOS comparison.
+
+  Run the schedule editor test below in both appearances and at
+  both scales. It replaces the start time outside the form, checks
+  the live notice, tests conflicts and chooses Light while already
+  light. The Dark Mode schedule must turn off, while both sets of
+  hours and the separate Eye Care preference must survive.
+
+  A separate headless Weston 14 check covered English, German and
+  Turkish in light and dark windows between 360×480 and 800×540.
+  On each target it captured the disabled state, 22:15 to 05:45,
+  a live change to 23:00 and a manual override in each of six layouts.
+  The 24 pairs of complete RGBA frames matched between x86_64 and
+  emulated ARM64. At 2×, wait for the full buffer dimensions. In one
+  early capture the window entered its output after the first 360×480
+  buffer, then switched to 720×960 when it learned the scale.
 - [x] Follow daily dark mode in local time on 64-bit Linux x86_64 and
   AArch64. The SDK uses the user's complete schedule when a user file
   exists, retaining fallback colors and motion. It includes the start
@@ -5216,6 +5260,22 @@ presentation latency and sustained frame rate still need measurement.
   manual mode.
 - [x] Run `python3 tests/check-native-wayland.py BIN_DIR build/midnight --schedule-fixture`
   and repeat with a separate output directory and `--dark --scale 2`.
+  On slower guests, add up to 30 seconds of startup time with
+  `--settle 30`. This moves the boundary later in the test. The
+  initial capture must still show both windows before local midnight.
+  An early 2× emulated ARM64 run missed the original 22-second
+  window under load. With 30 extra seconds, the initial capture
+  passed 7.79 seconds before midnight. At 1× the test used 20 extra
+  seconds. Both x86_64 checks passed with the original startup window.
+
+  Comparing the first desktop captures exposed the opening animation
+  and real device readings on About. The test now opens Appearance
+  and waits for a steady frame at each step. Repeating both directions
+  with the same startup allowances gave six matching pairs of decoded
+  RGB frames at 1280×832, including the two manual overrides. A
+  separate simulation checked 336 combinations of local time and
+  startup delay. The test still rejects a late initial capture.
+
   A process-local timezone places midnight inside the test. Settings
   and Calculator remain open, change together without rewriting the
   settings file and follow a manual override. Both directions passed

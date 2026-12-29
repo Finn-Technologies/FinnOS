@@ -87,7 +87,7 @@ impl Theme {
     pub fn load() -> Self {
         Self::sample().0
     }
-    fn sample() -> (Self, Avatar) {
+    fn sample() -> (Self, Avatar, Option<schedule::Daily>) {
         let user = preferences::user_path();
         let mut avatar = Avatar::default();
         let sources = [Some(std::path::PathBuf::from(env!("kSettingsPath"))), user]
@@ -95,7 +95,7 @@ impl Theme {
             .flatten()
             .filter_map(|p| std::fs::read_to_string(p).ok())
             .inspect(|text| avatar = Avatar::parse(text));
-        let mut theme = Self::from_sources(sources, schedule::local_minute);
+        let (mut theme, daily) = Self::with_schedule(sources, schedule::local_minute);
         if matches!(
             std::env::var("FINN_REDUCED_MOTION").as_deref(),
             Ok(v) if {
@@ -105,12 +105,19 @@ impl Theme {
         ) {
             theme.reduced = true;
         }
-        (theme, avatar)
+        (theme, avatar, daily)
     }
+    #[cfg(test)]
     fn from_sources(
         sources: impl IntoIterator<Item = impl AsRef<str>>,
         now: impl FnOnce() -> Option<u16>,
     ) -> Self {
+        Self::with_schedule(sources, now).0
+    }
+    fn with_schedule(
+        sources: impl IntoIterator<Item = impl AsRef<str>>,
+        now: impl FnOnce() -> Option<u16>,
+    ) -> (Self, Option<schedule::Daily>) {
         let mut theme = Self::default();
         let mut schedule = None;
         for data in sources {
@@ -123,7 +130,7 @@ impl Theme {
         if let Some(schedule) = schedule {
             theme.dark = schedule.resolve(theme.dark, now);
         }
-        theme
+        (theme, schedule.filter(|d| d.enabled))
     }
     fn merge(&mut self, data: &str) {
         for (key, v) in data.lines().filter_map(|s| s.split_once('=')) {
@@ -232,6 +239,7 @@ struct TintedIcon {
 pub struct Renderer {
     primary: font::Primary,
     avatar: Avatar,
+    dark_schedule: Option<schedule::Daily>,
     icons: HashMap<&'static str, Icon>,
     glyphs: HashMap<(&'static str, u16), Option<Path>>,
     emoji: emoji::Cache,
@@ -298,6 +306,7 @@ impl Renderer {
         Ok(Self {
             primary: font::Primary::new(face),
             avatar: Avatar::default(),
+            dark_schedule: None,
             icons,
             glyphs: HashMap::new(),
             emoji: emoji::Cache::default(),
@@ -336,6 +345,12 @@ pub struct Frame<'a> {
     canvas_kind: Option<glass::Canvas>,
 }
 impl Frame<'_> {
+    /// The enabled dark appearance schedule sampled with this window's
+    /// theme. Its hours stay in local time even across midnight.
+    pub fn dark_schedule(&self) -> Option<preferences::display::Daily> {
+        self.renderer.dark_schedule
+    }
+
     fn transform(&self) -> Transform {
         Transform::from_scale(self.scale, self.scale)
     }
@@ -812,6 +827,28 @@ mod tests {
             assert!((105..=150).contains(&at(24., 34.).red()));
             assert!(at(24., 42.).red() < 40);
             assert_eq!(at(24., 45.).alpha(), 0);
+        }
+    }
+
+    #[test]
+    fn schedule_hours_come_from_the_same_source_as_the_effective_theme() {
+        let system = "dark_schedule=1\ndark_start=1260\ndark_end=420";
+        let (a, evening) = Theme::with_schedule([system], || Some(722));
+        let (b, later) = Theme::with_schedule(
+            [system, "dark_schedule=yes\ndark_start=1320\ndark_end=480"],
+            || Some(722),
+        );
+        assert_eq!(a, b);
+        assert!(!a.dark);
+        assert_ne!(evening, later);
+        let mut renderer = Renderer::new().unwrap();
+        renderer.dark_schedule = later;
+        let f = renderer.frame(200, 160, 1., b).unwrap();
+        let span = f.dark_schedule().unwrap();
+        assert_eq!((span.start, span.end), (1320, 480));
+        for user in ["", "dark=1", "dark_schedule=0", "eye_schedule=1"] {
+            let (_, disabled) = Theme::with_schedule([system, user], || Some(13));
+            assert!(disabled.is_none());
         }
     }
 

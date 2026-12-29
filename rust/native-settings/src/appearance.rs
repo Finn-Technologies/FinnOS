@@ -44,6 +44,100 @@ pub fn preference(id: usize) -> Option<Preference> {
     })
 }
 
+#[cfg(feature = "sdk-preferences")]
+fn interval(
+    daily: finn_native::preferences::display::Daily,
+    labels: crate::i18n::Language,
+) -> String {
+    let title = labels.text("Dark Mode");
+    if !daily.valid() {
+        return title.into();
+    }
+    let (start, end) = (daily.start, daily.end);
+    format!(
+        "{title}   {:02}:{:02} – {:02}:{:02}",
+        start / 60,
+        start % 60,
+        end / 60,
+        end % 60
+    )
+}
+
+#[cfg(feature = "sdk-preferences")]
+pub(super) fn schedule_notice(
+    f: &mut Frame,
+    left: f32,
+    width: f32,
+    h: f32,
+    labels: crate::i18n::Language,
+) {
+    let Some(daily) = f.dark_schedule() else {
+        return;
+    };
+    // Either appearance button overrides an enabled daily switch.
+    // Leave its timing visible alongside the warning, even at 360×480.
+    let center = 448. + (h - 448.).min(56.) / 2.;
+    let available = width - SP_6;
+    let hint = labels.text("Choosing a mode manually turns off its schedule.");
+    let size = if f.measure(hint, LABEL) <= available {
+        LABEL
+    } else {
+        LABEL_SM
+    };
+    f.label(
+        &interval(daily, labels),
+        left + SP_3,
+        center - SP_2,
+        LABEL,
+        available,
+        WINDOW_INK,
+    );
+    f.label(
+        hint,
+        left + SP_3,
+        center + SP_2,
+        size,
+        available,
+        WINDOW_HINT,
+    );
+}
+
+#[cfg(all(feature = "sdk-preferences", test))]
+#[test]
+fn appearance_warning_and_overnight_times_fit_the_smallest_window() {
+    use crate::i18n::Language::*;
+    use finn_native::{preferences::display::Daily, Renderer, Theme};
+    let mut renderer = Renderer::new().unwrap();
+    let f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+    let night = Daily {
+        manual: false,
+        enabled: true,
+        start: 1335,
+        end: 345,
+    };
+    for label in [English, German, Turkish] {
+        let title = interval(night, label);
+        assert!(title.ends_with("22:15 – 05:45"));
+        assert!(f.measure(&title, LABEL) <= 360. - SP_6);
+        assert!(
+            f.measure(
+                label.text("Choosing a mode manually turns off its schedule."),
+                LABEL_SM
+            ) <= 360. - SP_6
+        );
+        assert_eq!(
+            interval(
+                Daily {
+                    end: night.start,
+                    ..night
+                },
+                label
+            ),
+            label.text("Dark Mode")
+        );
+    }
+}
+
 pub fn paint(
     f: &mut Frame,
     i: &mut Input,

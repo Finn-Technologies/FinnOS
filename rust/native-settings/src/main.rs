@@ -940,6 +940,10 @@ impl Client for Settings {
                 }
                 if !editing {
                     appearance::paint(f, i, sidebar, w - sidebar, busy, self.labels);
+                    #[cfg(feature = "sdk-preferences")]
+                    if !busy && self.error.is_none() {
+                        appearance::schedule_notice(f, sidebar, w - sidebar, h, self.labels);
+                    }
                 }
             } else if self.page == SOUND {
                 self.audio.paint(

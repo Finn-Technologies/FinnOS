@@ -95,6 +95,7 @@ Default
 Daily, local time (24-hour)
 Schedule Eye Care
 Schedule Dark Mode
+Choosing a mode manually turns off its schedule.
 Profile
 Open
 FinnIntelligence unavailable
@@ -696,6 +697,7 @@ NATIVE = {
     "Reduced": ("Reduziert", "Azaltılmış"),
     "Accent color": ("Akzentfarbe", "Vurgu rengi"),
     "Schedules…": ("Zeitpläne…", "Zamanlamalar…"),
+    "Dark Mode": ("Dunkelmodus", "Koyu mod"),
     "Eye Care and Dark Mode…": ("Augenschonen und Dunkelmodus…", "Göz konforu ve koyu mod…"),
     "%1 free": ("%1 frei", "%1 boş"),
     "Saving appearance…": ("Darstellung wird gespeichert…", "Görünüm kaydediliyor…"),

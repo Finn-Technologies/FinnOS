@@ -1126,9 +1126,10 @@ struct App<C> {
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub fn run(title: &'static str, client: impl Client) -> Result<()> {
     let now = Instant::now();
-    let (theme, avatar) = Theme::sample();
+    let (theme, avatar, schedule) = Theme::sample();
     let mut renderer = Renderer::new()?;
     renderer.set_avatar(avatar);
+    renderer.dark_schedule = schedule;
     let mut app = App {
         client,
         menu: None,
@@ -1380,8 +1381,12 @@ impl<C: Client> ApplicationHandler for App<C> {
         let polled = (due || self.client.work_pending()) && self.client.poll();
         if due || polled {
             self.scheduler.next_check = now + POLL_INTERVAL;
-            let (theme, avatar) = Theme::sample();
+            let (theme, avatar, schedule) = Theme::sample();
             let avatar_changed = self.renderer.set_avatar(avatar);
+            // Editing the hours need not change the current light or
+            // dark mode. Keep the displayed interval up to date too.
+            let schedule_changed = self.renderer.dark_schedule != schedule;
+            self.renderer.dark_schedule = schedule;
             let theme_changed = theme != self.theme;
             if theme_changed {
                 self.theme = theme;
@@ -1398,7 +1403,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                     .window
                     .as_ref()
                     .is_some_and(|win| OutputMode::read(win) != self.input.output_mode);
-            if polled || theme_changed || avatar_changed || output_changed {
+            if polled || theme_changed || avatar_changed || schedule_changed || output_changed {
                 if let Some(w) = self.window.clone() {
                     if let Some(title) = self.client.window_title().filter(|&s| s != self.title) {
                         self.title = title;

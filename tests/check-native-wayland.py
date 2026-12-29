@@ -1888,7 +1888,7 @@ if mode == "denied" and args[0].startswith("set-"):
         print("Verified gain, unmute ordering, write failures, stale edits and keyboard adjustment")
 
 
-def schedule_fixture(bin_dir, desktop, env, root, dark):
+def schedule_fixture(bin_dir, desktop, env, root, dark, settle=0):
     """Cross midnight in a private process timezone without changing the host clock."""
     from PIL import Image, ImageStat
 
@@ -1898,8 +1898,10 @@ def schedule_fixture(bin_dir, desktop, env, root, dark):
                 f"dark_end={end}\neye_schedule=1\nother=preserve\n")
     prefs.write_text(original)
     stamp = prefs.stat().st_mtime_ns
+    # Allow slower guests time to map both windows before the transition.
+    # The clients must stay open across the same clock boundary.
+    midnight = int(time.time()) + 22 + settle
     # POSIX TZ gives the amount to add to local civil time to obtain UTC.
-    midnight = int(time.time()) + 22
     offset = (midnight + 43200) % 86400 - 43200
     h, rem = divmod(abs(offset), 3600)
     m, s = divmod(rem, 60)
@@ -1916,21 +1918,25 @@ def schedule_fixture(bin_dir, desktop, env, root, dark):
         return visible
 
     with contextlib.ExitStack() as stack:
-        settings = stack.enter_context(process([bin_dir / "finn-settings-native"], clients))
+        # Keep live device readings out of the comparison and let both
+        # opening animations finish before checking the initial theme.
+        settings = stack.enter_context(process([bin_dir / "finn-settings-native", "--page=appearance"], clients))
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         calc = stack.enter_context(process([bin_dir / "finn-calculator-native"], clients))
         wait_until(lambda: len(desktop.windows()) == 2, "Expected both scheduled clients")
-        desktop.capture("schedule-before", both(dark))
-        if time.time() >= midnight:
-            raise RuntimeError("Missed the initial schedule window")
+        desktop.still("schedule-before", both(dark))
+        remaining = midnight - time.time()
+        if remaining <= 0:
+            raise RuntimeError("Missed the initial schedule window. Try a larger --settle value.")
+        print(f"Verified both initial appearances {remaining:.2f} s before local midnight")
         time.sleep(max(0, midnight - time.time()))
-        desktop.capture("schedule-after", both(not dark))
+        desktop.still("schedule-after", both(not dark))
         if (prefs.read_text() != original or prefs.stat().st_mtime_ns != stamp):
             raise RuntimeError("Scheduled transition wrote the shared preferences")
         manual = prefs.with_name("manual")
         manual.write_text(f"dark={int(dark)}\ndark_schedule=0\n")
         manual.replace(prefs)
-        desktop.capture("schedule-manual", both(dark))
+        desktop.still("schedule-manual", both(dark))
         desktop.act(click(810, 166))
         if calc.wait(timeout=30):
             raise RuntimeError("Scheduled Calculator exited abnormally")
@@ -1968,6 +1974,17 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
                     return False
         return True
 
+    def notice(data):
+        # The two lines below the schedule and wallpaper buttons stay
+        # visible even when the current theme is already light.
+        with Image.open(io.BytesIO(data)) as img:
+            gray = img.convert("L")
+        for y in (632, 648):
+            low, high = gray.crop((502, y - 6, 668, y + 6)).getextrema()
+            if high - low < 55:
+                return False
+        return True
+
     def saved(**expected):
         def match():
             text = prefs.read_text()
@@ -2003,7 +2020,22 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         saved(eye_care=0, eye_schedule=1, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1335, dark_end=345)
         wait_until(lambda: not fields(desktop.screenshot()), "Schedule editor did not close")
-        pause(0.5)
+        first = desktop.still("editor-notice", notice)
+        # A second writer changes only the start time. No other part
+        # of the theme changes and there is no input to force a repaint.
+        hours = (551, 624, 715, 640)
+        old = prefs.read_text()
+        revised = old.replace("dark_start=1335", "dark_start=1365")
+        pending = prefs.with_name("new-hours")
+        pending.write_text(revised)
+        pending.replace(prefs)
+        updated = changed(first, hours, 1)
+        desktop.still("editor-later", lambda data: notice(data) and updated(data))
+        if prefs.read_text() != revised:
+            raise RuntimeError("Reading the changed hours modified the schedule")
+        pending.write_text(old)
+        pending.replace(prefs)
+        desktop.still("editor-original", lambda data: notice(data) and not updated(data))
         desktop.act(click(732, 596))
         desktop.still("editor-reopened", fields)
         before = prefs.read_text()
@@ -2032,10 +2064,18 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         saved(eye_care=1, eye_schedule=0, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1380, dark_end=345)
         (desktop.destination / "editor-saved.txt").write_text(prefs.read_text())
+        wait_until(lambda: not fields(desktop.screenshot()), "Editor did not close after refresh")
+        desktop.still("editor-active", notice)
+        # Choosing Light while it is already light overrides only Dark Mode.
+        desktop.act(click(630, 286))
+        saved(eye_care=1, eye_schedule=0, eye_start=1230, eye_end=436,
+              dark=0, dark_schedule=0, dark_start=1380, dark_end=345)
+        desktop.still("editor-overridden", lambda data: not notice(data))
+        (desktop.destination / "editor-override.txt").write_text(prefs.read_text())
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Editor exited abnormally")
-    print("Verified schedule validation, save, cancel, conflicts, refresh and Eye Care override")
+    print("Verified validation, save, cancel, conflicts, live hours and both manual overrides")
 
 
 def has_network_overview(frame):
@@ -6306,7 +6346,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
             return language_editor(bin_dir / "finn-settings-native", desktop, env,
                                    root, dark, changed)
         if schedule:
-            return schedule_fixture(bin_dir, desktop, env, root, dark)
+            return schedule_fixture(bin_dir, desktop, env, root, dark, settle)
         if editor:
             return schedule_editor(bin_dir / "finn-settings-native", desktop, env,
                                    root, dark, pause, changed)
@@ -6578,7 +6618,8 @@ if __name__ == "__main__":
     parser.add_argument("--live-scale", action="store_true",
                         help="require live fractional preferences and callbacks on offscreen Qt")
     parser.add_argument("--settle", type=int, choices=range(0, 31), default=0,
-                        help="minimum seconds between input and capture on slow emulators")
+                        help="minimum seconds between input and capture on slow emulators, "
+                             "or extra startup seconds before midnight for --schedule-fixture")
     args = parser.parse_args()
     if not os.getuid():
         parser.error("Use an unprivileged Linux review account")
