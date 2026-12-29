@@ -93,6 +93,11 @@ Wi-Fi fixture. After holding Scan, pressing Page Up and releasing,
 discovery request fails the test. In the private photo picker,
 compare `gallery-focus.png` with `gallery-released.png`. Only the fresh
 click in `gallery-selected.png` should enable Import.
+On a page with more than three photos, drag a thumbnail 80 logical
+pixels up or down. The picker should advance one page. Move back to
+the starting position before releasing. `gallery-pan-next-released.png`
+and `gallery-pan-previous-released.png` must match the keyboard results,
+including focus after Tab. No photo should become selected on release.
 The test keeps the detail page fixed while scrolling the sidebar
 and checks Home and End on a focused row. A 24-pixel touchpad
 step must move the Wi-Fi list, saved profiles, Network addresses or sidebar by exactly

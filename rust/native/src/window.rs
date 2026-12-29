@@ -315,7 +315,7 @@ pub struct Input {
     sliders: Vec<(usize, Area)>,
     fields: text::Fields,
     touch: touch::Contacts,
-    pan_areas: Vec<Area>,
+    pan_areas: Vec<pan::Region>,
     pan: Option<pan::Pan>,
     edit_labels: Option<EditLabels>,
     ime: ime::Composition,
@@ -1055,6 +1055,8 @@ struct PageScroll {
 }
 
 impl PageScroll {
+    const PIXELS: f64 = 80.;
+
     fn vertical_pixels(delta: MouseScrollDelta, phase: TouchPhase, scale: f64) -> Option<f32> {
         let MouseScrollDelta::PixelDelta(p) = delta else {
             return None;
@@ -1093,7 +1095,7 @@ impl PageScroll {
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
             MouseScrollDelta::PixelDelta(p) if scale.is_finite() && scale > 0. => {
-                let pixels = 80. * scale;
+                let pixels = Self::PIXELS * scale;
                 (p.x / pixels, p.y / pixels)
             }
             _ => return None,
@@ -1177,7 +1179,7 @@ struct InitialLayout {
     targets: Vec<(Area, Action)>,
     buttons: Vec<Action>,
     sliders: Vec<(usize, Area)>,
-    pan_areas: Vec<Area>,
+    pan_areas: Vec<pan::Region>,
     fields: text::Fields,
     resize_bounds: Option<(f32, f32)>,
 }
@@ -1855,10 +1857,15 @@ impl<C: Client> ApplicationHandler for App<C> {
                 let (x, y) = content_point(self.cursor, self.fit);
                 let mut dragging = i.slide(x);
                 let pressed = i.pressed;
-                if let Some((at, distance)) = i.pan_motion((x, y), self.fit) {
+                if let Some(motion) = i.pan_motion((x, y), self.fit) {
                     i.ime.cancel_draft(&win);
-                    if !self.client.scroll_pixels(at, distance, i) {
-                        i.cancel_pan();
+                    match motion {
+                        pan::Motion::Page(id) => self.client.activate(id, i),
+                        pan::Motion::Pixels(at, distance) => {
+                            if !self.client.scroll_pixels(at, distance, i) {
+                                i.cancel_pan();
+                            }
+                        }
                     }
                     dragging = true;
                 }

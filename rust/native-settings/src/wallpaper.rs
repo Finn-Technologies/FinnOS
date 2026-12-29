@@ -913,6 +913,9 @@ impl Editor {
             }
         }
         let top = if picking { 170. } else { 151. };
+        if !busy && g.len() > PAGE {
+            input.drag_page_area(Area(x, top, w, 267. - top), PREV, NEXT);
+        }
         #[cfg(target_os = "linux")]
         let file_over = can_add && input.file_drop_target(Area(x, top, w, 267. - top));
         if g.len() == 0 {

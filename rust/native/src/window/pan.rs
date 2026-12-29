@@ -1,5 +1,5 @@
 //! A mouse press in a scrollable list may still turn into a row click.
-use super::{Action, Area, ElementState, Input, MouseButton, WindowEvent};
+use super::{Action, Area, ElementState, Input, MouseButton, PageScroll, WindowEvent};
 
 type Point = (f32, f32);
 
@@ -7,9 +7,21 @@ type Point = (f32, f32);
 // pixels on the Linux reference). Fit scales content, not pointer slop.
 const THRESHOLD: f32 = 10.;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Region {
+    area: Area,
+    pages: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Motion {
+    Pixels(Point, f32),
+    Page(usize),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Pan {
-    region: Area,
+    region: Region,
     origin: Point,
     target: Action,
     last: Option<f32>,
@@ -20,7 +32,20 @@ impl Input {
     /// the viewport in window coordinates outside button_viewport. The
     /// client must accept scroll_pixels at the original press position.
     pub fn drag_scroll_area(&mut self, region: Area) {
-        self.pan_areas.push(region);
+        self.pan_areas.push(Region {
+            area: region,
+            pages: None,
+        });
+    }
+
+    /// Let a vertical drag trigger the registered previous or next
+    /// button once. Use this for discrete pages loaded on demand.
+    /// As with drag_scroll_area, register the viewport on each paint.
+    pub fn drag_page_area(&mut self, area: Area, previous: usize, next: usize) {
+        self.pan_areas.push(Region {
+            area,
+            pages: Some((previous, next)),
+        });
     }
 
     pub(super) fn begin_pan(&mut self, at: Point) {
@@ -32,7 +57,12 @@ impl Input {
         {
             return;
         }
-        let Some(&region) = self.pan_areas.iter().rev().find(|r| r.contains(at.0, at.1)) else {
+        let Some(&region) = self
+            .pan_areas
+            .iter()
+            .rev()
+            .find(|r| r.area.contains(at.0, at.1))
+        else {
             return;
         };
         self.pan = Some(Pan {
@@ -66,7 +96,7 @@ impl Input {
         }
     }
 
-    pub(super) fn pan_motion(&mut self, at: Point, fit: f32) -> Option<(Point, f32)> {
+    pub(super) fn pan_motion(&mut self, at: Point, fit: f32) -> Option<Motion> {
         let pan = self.pan.as_mut()?;
         if !at.0.is_finite() || !at.1.is_finite() || !fit.is_finite() || fit <= 0. {
             self.cancel_pan();
@@ -87,7 +117,24 @@ impl Input {
             }
         }
         let distance = pan.last.replace(at.1).unwrap_or(pan.origin.1) - at.1;
-        (distance != 0.).then_some((pan.origin, distance))
+        if let Some((previous, next)) = pan.region.pages {
+            // Count displacement from the press, so a reversal below the
+            // page threshold can still cancel the gesture.
+            let delta = (pan.origin.1 - at.1) * fit;
+            if delta.abs() < PageScroll::PIXELS as f32 {
+                return None;
+            }
+            // A new page may already occupy this rectangle before release.
+            // End the drag even if the requested direction is unavailable.
+            self.pan = None;
+            let id = if delta > 0. { next } else { previous };
+            return self
+                .targets
+                .iter()
+                .any(|(_, action)| *action == Action::Control(id))
+                .then_some(Motion::Page(id));
+        }
+        (distance != 0.).then_some(Motion::Pixels(pan.origin, distance))
     }
 
     pub(super) fn interrupts_pan(&self, event: &WindowEvent) -> bool {
@@ -133,13 +180,19 @@ mod tests {
         let mut i = list();
         assert_eq!(i.pan_motion((32., 130.), 0.5), None);
         assert_eq!(i.pressed, ROW);
-        assert_eq!(i.pan_motion((33., 126.), 0.5), Some((AT, 24.)));
+        assert_eq!(
+            i.pan_motion((33., 126.), 0.5),
+            Some(Motion::Pixels(AT, 24.))
+        );
         assert!(i.panning());
         assert_eq!(i.pressed, Action::None);
         i.targets.clear();
         i.prune_pan();
-        assert_eq!(i.pan_motion((450., 139.), 0.5), Some((AT, -13.)));
-        assert_eq!(i.pan_motion(AT, 0.5), Some((AT, -11.)));
+        assert_eq!(
+            i.pan_motion((450., 139.), 0.5),
+            Some(Motion::Pixels(AT, -13.))
+        );
+        assert_eq!(i.pan_motion(AT, 0.5), Some(Motion::Pixels(AT, -11.)));
         assert_eq!(i.pressed, Action::None);
         i.pan_areas.clear();
         i.prune_pan();
@@ -178,7 +231,54 @@ mod tests {
         i.sliding = None;
         i.pressed = Action::None;
         i.begin_pan((32., 170.));
-        assert_eq!(i.pan_motion((32., 155.), 1.), Some(((32., 170.), 15.)));
+        assert_eq!(
+            i.pan_motion((32., 155.), 1.),
+            Some(Motion::Pixels((32., 170.), 15.))
+        );
+    }
+
+    fn gallery() -> Input {
+        let mut i = list();
+        i.register(Area(10., 360., 64., 28.), Action::Control(8));
+        i.register(Area(120., 360., 64., 28.), Action::Control(9));
+        i.drag_page_area(PANE, 8, 9);
+        i.begin_pan(AT);
+        i
+    }
+
+    #[test]
+    fn a_page_uses_net_distance_and_only_turns_once() {
+        let mut i = gallery();
+        assert_eq!(i.pan_motion((32., 141.), 1.), None);
+        assert_eq!(i.pressed, ROW);
+        for y in [100., 130., 71., 150.] {
+            assert_eq!(i.pan_motion((32., y), 1.), None);
+            assert_eq!(i.pressed, Action::None);
+        }
+        assert_eq!(i.pan_motion((32., 230.), 1.), Some(Motion::Page(8)));
+        assert_eq!(i.pan_motion((32., 40.), 1.), None);
+        assert_eq!(i.pressed, Action::None);
+        let mut i = gallery();
+        assert_eq!(i.pan_motion((32., 50.), 0.5), None);
+        assert_eq!(i.pan_motion((32., -10.), 0.5), Some(Motion::Page(9)));
+        assert_eq!(i.pan_motion(AT, 0.5), None);
+    }
+
+    #[test]
+    fn paging_requires_a_live_button_and_the_same_region() {
+        let mut i = gallery();
+        i.targets
+            .retain(|(_, action)| *action != Action::Control(9));
+        assert_eq!(i.pan_motion((32., 40.), 1.), None);
+        assert_eq!(i.pan_motion((32., 290.), 1.), None);
+        assert_eq!(i.pressed, Action::None);
+        let mut i = gallery();
+        i.pan_motion((32., 120.), 1.);
+        i.pan_areas.clear();
+        i.drag_scroll_area(PANE);
+        i.prune_pan();
+        assert!(i.pan.is_none());
+        assert_eq!(i.pan_motion((32., 40.), 1.), None);
     }
 
     #[test]

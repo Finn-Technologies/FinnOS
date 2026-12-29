@@ -6050,6 +6050,36 @@ presentation latency and sustained frame rate still need measurement.
   or Back returns to the previous gallery draft without copying. F5 or
   Refresh discards both drafts and reloads the library and preferences.
 
+  When the library or Add picker has more than three entries, drag
+  the row of thumbnails up to see the next page. Drag down to go
+  back. A drag starts after 10 logical pixels. Page changes use
+  the same 80-pixel threshold as touchpad scrolling, measured from
+  the initial press.
+  Returning to the starting point before reaching 80 cancels the
+  turn. Each press can turn at most one page, including at the ends
+  of the list. Releasing a drag over a folder, picture or × leaves
+  it alone. A movement of five pixels still counts as a click.
+
+  On Linux, the Qt 6.8.2 photo picker scrolled its grid 104 pixels
+  during a 136-pixel upward drag and stayed in Pictures. The native
+  picker keeps the existing layout and loads one page at a time.
+  Before this change, dragging up 80 pixels and returning to the
+  first thumbnail before release opened its folder or selected its
+  wallpaper. The same test now matches Page Down followed by Tab
+  in the virtual seat test. Reverse the gesture and compare with
+  Page Up followed by Tab. Both tests run before the Qt file drop.
+
+  In separate Sway checks, use ten entries to leave just one on
+  page four. Try reversing after 79 pixels, dragging sideways,
+  interrupting with a key, pulling past either end, and starting a
+  drag on ×. The saved photos and preferences must remain unchanged.
+  All 128 new captures matched on x86_64 and emulated AArch64 in
+  English at 800×500 light 1× and Turkish at 360×480 dark 2×.
+  The library checks ran with and without dwebp. In one earlier
+  ARM64 run the first compact capture still showed the wide layout
+  during resize. Both older builds matched after settling. Check
+  the physical mouse and installed desktop separately.
+
   A thumbnail press belongs to the visible photo or folder. In an
   earlier private seat run, holding the middle thumbnail across Page
   Down and releasing it selected the next page's middle photo. Holding

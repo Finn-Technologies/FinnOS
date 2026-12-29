@@ -642,6 +642,14 @@ def cursor(*actions):
     command = "; ".join("seat seat0 cursor " + action for action in actions)
     subprocess.run(["swaymsg", "-q", command], check=True, timeout=5)
 
+def motion(step):
+    # Resize and select reply on the same pipe as later input method
+    # checks. Consume each reply here so the next command gets its own.
+    print(step, file=pointer, flush=True)
+    if step != "drag":
+        if not select.select([sys.stdin], [], [], 5)[0] or sys.stdin.readline() != "MOVED\n":
+            raise RuntimeError(f"Missing virtual pointer reply for {step}")
+
 def click(x, y):
     cursor(f"set {x} {y}", "press button1", "release button1", "set 1 1")
 
@@ -735,7 +743,25 @@ key("space")
 by_key = frame("space", lambda image: preview("green")(image) and
                image.crop((540, 416, 575, 440)).tobytes() != clean.crop((540, 416, 575, 440)).tobytes())
 key("Page_Up")
-frame("return", preview("orange"))
+original_page = frame("return", preview("orange"))
+
+def swipe(step, amount, color, expected):
+    cursor("set 765 360", "press button1")
+    motion(f"move 0 {amount}")
+    frame("pan-" + step, preview(color))
+    # Return the pointer to the same slot on the new page without
+    # releasing it. This must neither page again nor select that tile.
+    motion(f"move 0 {-amount}")
+    cursor("release button1", "set 1 1")
+    key("Tab")
+    frame("pan-" + step + "-released", lambda image: image.tobytes() == expected.tobytes())
+
+key("Tab")
+first = frame("return-tab", lambda image: thumb(image, 1) != thumb(original_page, 1))
+swipe("next", -80, "green", clean)
+swipe("previous", 80, "orange", first)
+print("Verified one gallery page per vertical drag and no selection on release")
+
 cursor("set 765 360", "press button1")
 key("Page_Down")
 # The cursor stays over the middle tile. Wait for hit testing to
@@ -788,14 +814,6 @@ if os.getenv("FINN_TEST_QT") == "1":
                 return
             time.sleep(.05)
         raise RuntimeError(f"Qt drag did not report {state!r} {count} times")
-
-    def motion(step):
-        # Resize and select reply on the same pipe as later input method
-        # checks. Consume each reply here so the next command gets its own.
-        print(step, file=pointer, flush=True)
-        if step != "drag":
-            if not select.select([sys.stdin], [], [], 5)[0] or sys.stdin.readline() != "MOVED\n":
-                raise RuntimeError(f"Missing virtual pointer reply for {step}")
 
     def send(n, outside=False):
         cursor("set 130 278")
