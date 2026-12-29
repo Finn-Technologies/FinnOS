@@ -6584,6 +6584,41 @@ presentation latency and sustained frame rate still need measurement.
   turns off its own schedule. A conflicting edit requires a refresh
   with F5 or the Refresh button. The existing full Settings path is
   still available.
+- [x] Select and edit hours or minutes in all four native time fields.
+  A first click leaves the caret at the end. Backspace removes the last
+  digit. Drag or hold Shift with Left or Right to select digits. A
+  double-click selects one component. Ctrl+A selects the entire time.
+  Cut, Copy and Paste work from the keyboard and the context menu.
+  Each field has its own undo and redo history. A cut leaves dashes in
+  the empty slots. Save stays disabled until both intervals are valid.
+
+  Paste a valid 24-hour time such as `06:35` or `2215`. To replace a
+  selected hour or minute, paste two digits. An hour copied with its
+  trailing colon also fits the hour selection. Invalid clipboard text
+  leaves the draft and selection intact. Middle-click accepts a full
+  time or a pair of digits for the part under the pointer.
+
+  In FinnOS Qt Settings 6.8.2 running offscreen on Linux, Home and two
+  Shift+Right presses selected `20:` in `20:00`. Typing `19` kept
+  the minutes. Cutting the last two digits and undoing restored the
+  selection. Both paste formats worked. At `bef0d2e` native Settings
+  left the previous clipboard offer in place and ignored paste.
+
+  The private Sway runs on x86_64, emulated ARM64 and the extracted
+  x86_64 package matched on 35 clipboard reads and 27 frames each.
+  They included Turkish at 360×480 and 2× scale. The preference and
+  photo files kept their contents, timestamps and identities across
+  edits, cancellation and reopening. The unfocused 800×500 editor
+  matched its prior frame.
+
+  Run `--schedule-editor` at 1× and with `--dark --scale 2`. The test
+  changes the hour in `19:30`, enters invalid minutes and undoes that
+  edit. Save must store 1230 minutes for the start of Eye Care. Run
+  `--translation-fixture` to delete just the last digit in German and
+  finish the time after switching to Turkish. All 55 frames matched
+  across the three builds. With `--schedule-fixture` the six midnight
+  and manual override frames also matched between architectures.
+
 - [ ] Check the installed compositor's warm tint and its transitions on
   a display. The software review can verify preference readback only.
   Run `python3 tests/check-native-wayland.py BIN_DIR build/schedules --schedule-editor`

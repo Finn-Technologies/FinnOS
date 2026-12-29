@@ -418,6 +418,13 @@ impl Settings {
             && self.list().is_some_and(|list| list.edit_accounts(edit))
     }
     #[cfg(feature = "sdk-preferences")]
+    fn clock(&mut self, control: usize) -> Option<&mut search::Clock> {
+        if self.menu || self.pending.is_some() {
+            return None;
+        }
+        self.schedules.as_mut()?.field(control)
+    }
+    #[cfg(feature = "sdk-preferences")]
     fn paste_into(&mut self, control: usize, insert: impl Fn(&mut search::Search)) {
         if control == SEARCH {
             insert(&mut self.search);
@@ -747,10 +754,16 @@ impl Client for Settings {
     }
     #[cfg(feature = "sdk-preferences")]
     fn paste_at(&mut self, control: usize, at: usize, text: &str) {
+        if let Some(clock) = self.clock(control) {
+            return clock.paste(text, Some(at));
+        }
         self.paste_into(control, |field| field.paste_at(at, text));
     }
     #[cfg(feature = "sdk-preferences")]
     fn edit_state(&mut self, control: usize, _: window::EditState) -> Option<window::EditState> {
+        if let Some(clock) = self.clock(control) {
+            return Some(clock.edit_state());
+        }
         if control == SEARCH {
             return Some(self.search.edit_state());
         }
@@ -782,6 +795,14 @@ impl Client for Settings {
             self.search.select(selection);
         } else if control == users::directory::FILTER {
             self.edit_accounts(|field| field.select(selection));
+        } else if let Some(clock) = self
+            .schedules
+            .as_mut()
+            .filter(|_| self.pending.is_none())
+            .and_then(|panel| panel.field(control))
+        {
+            self.menu = false;
+            clock.select(selection);
         } else if let Some(editor) = &mut self.form {
             self.menu = false;
             editor.select_text(control, selection);
@@ -800,10 +821,16 @@ impl Client for Settings {
     }
     #[cfg(feature = "sdk-preferences")]
     fn commit_text(&mut self, control: usize, text: &str) {
+        if let Some(clock) = self.clock(control) {
+            return clock.type_text(text);
+        }
         self.paste(control, text);
     }
     #[cfg(feature = "sdk-preferences")]
     fn paste(&mut self, control: usize, text: &str) {
+        if let Some(clock) = self.clock(control) {
+            return clock.paste(text, None);
+        }
         self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
@@ -1642,10 +1669,16 @@ impl Client for Settings {
         #[cfg(feature = "sdk-preferences")]
         if !self.menu
             && self.pending.is_none()
-            && search::edits_text(key)
+            && (search::edits_text(key)
+                || (self.schedules.is_some()
+                    && matches!(key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown))))
             && !(i.shortcut && matches!(key,Key::Character(s) if s.eq_ignore_ascii_case("f")))
         {
             if let Action::Control(id) = i.focus {
+                if let Some(clock) = self.clock(id) {
+                    clock.key(key, i);
+                    return;
+                }
                 if id == users::directory::FILTER && self.edit_accounts(|field| field.edit(key, i))
                 {
                     return;

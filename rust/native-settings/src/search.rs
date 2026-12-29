@@ -1,4 +1,8 @@
 //! Single-line Settings search. Both ends of the selection are UTF-8 boundaries.
+#[cfg(feature = "sdk-preferences")]
+mod clock;
+#[cfg(feature = "sdk-preferences")]
+pub use clock::Clock;
 mod history;
 use super::{Action, Area, Frame, Input, Key, NamedKey, SEARCH};
 #[cfg(feature = "sdk-preferences")]

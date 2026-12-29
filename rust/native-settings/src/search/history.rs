@@ -75,13 +75,21 @@ impl Search {
         {
             return;
         }
+        let end = range.start + insert.len();
+        self.record(edit, |field| {
+            field.text.replace_range(range, insert);
+            // Insertion or deletion can join a mark or emoji on the right
+            // to its new neighbour on the left.
+            at_or_after(&field.text, end)
+        });
+    }
+
+    // A masked field can overwrite several slots while advancing by one
+    // digit. Snapshot the actual caret, including on redo.
+    pub(super) fn record(&mut self, edit: Edit, apply: impl FnOnce(&mut Self) -> usize) {
         let join = edit != Edit::Single && self.history.group == Some(edit);
         let before = (!join).then(|| self.snapshot());
-        let end = range.start + insert.len();
-        self.text.replace_range(range, insert);
-        // Insertion or deletion can join a mark or emoji on the right
-        // to its new neighbour on the left.
-        self.caret = at_or_after(&self.text, end);
+        self.caret = apply(self);
         self.anchor = self.caret;
         let after = self.snapshot();
         let history = &mut self.history;

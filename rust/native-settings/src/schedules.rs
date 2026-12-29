@@ -1,5 +1,8 @@
 //! An explicit Save lets both ends of a daily interval change together.
-use crate::i18n::{self, Language};
+use crate::{
+    i18n::{self, Language},
+    search::Clock,
+};
 use finn_native::{
     preferences::display::{Daily, Schedules},
     tokens::*,
@@ -20,53 +23,10 @@ const EYE_TIMER: usize = 85;
 const DARK_TIMER: usize = 86;
 const FIRST_TIME: usize = 87;
 
-fn digits(minute: u16) -> String {
-    format!("{:02}{:02}", minute / 60, minute % 60)
-}
-
-fn parse(text: &str) -> Option<u16> {
-    if text.len() != 4 || !text.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let hour: u16 = text[..2].parse().ok()?;
-    let minute: u16 = text[2..].parse().ok()?;
-    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
-}
-
-fn edit(text: &mut String, key: &Key, shift: bool) -> bool {
-    match key {
-        Key::Character(s) => {
-            for c in s.chars().filter(char::is_ascii_digit) {
-                if text.len() == 4 {
-                    text.clear();
-                }
-                text.push(c);
-            }
-        }
-        Key::Named(NamedKey::Backspace) => {
-            text.pop();
-        }
-        Key::Named(NamedKey::Delete) => text.clear(),
-        Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
-            if let Some(time) = parse(text) {
-                let step = if shift { 60 } else { 1 };
-                let delta = if *key == NamedKey::ArrowUp {
-                    step
-                } else {
-                    1440 - step
-                };
-                *text = digits((time + delta) % 1440);
-            }
-        }
-        _ => return false,
-    }
-    true
-}
-
 struct Draft {
     saved: Schedules,
     next: Schedules,
-    times: [String; 4],
+    times: [Clock; 4],
 }
 
 impl Draft {
@@ -75,7 +35,7 @@ impl Draft {
         Self {
             saved,
             next: saved,
-            times: [eye.start, eye.end, dark.start, dark.end].map(digits),
+            times: [eye.start, eye.end, dark.start, dark.end].map(Clock::new),
         }
     }
 
@@ -85,8 +45,8 @@ impl Draft {
             .into_iter()
             .zip(self.times.as_chunks::<2>().0)
         {
-            row.start = parse(&fields[0])?;
-            row.end = parse(&fields[1])?;
+            row.start = fields[0].value()?;
+            row.end = fields[1].value()?;
             if !row.valid() {
                 return None;
             }
@@ -176,16 +136,17 @@ impl Editor {
         None
     }
 
+    pub fn field(&mut self, id: usize) -> Option<&mut Clock> {
+        self.draft
+            .as_mut()?
+            .times
+            .get_mut(id.checked_sub(FIRST_TIME)?)
+    }
+
     pub fn key(&mut self, key: &Key, i: &Input) -> bool {
         let (Action::Control(id), Some(draft)) = (i.focus, &mut self.draft) else {
             return false;
         };
-        if let Some(text) = id
-            .checked_sub(FIRST_TIME)
-            .and_then(|n| draft.times.get_mut(n))
-        {
-            return edit(text, key, i.shift);
-        }
         if matches!(key, Key::Named(NamedKey::Space)) && matches!(id, EYE | EYE_TIMER | DARK_TIMER)
         {
             draft.toggle(id);
@@ -261,14 +222,7 @@ impl Editor {
                         LABEL
                     };
                     f.label(label, start + SP_3, y + 64., size, space, WINDOW_INK);
-                    let mut text = draft.times[n].clone();
-                    text.push_str(&"----"[text.len()..]);
-                    text.insert(2, ':');
-                    if busy {
-                        f.label(&text, field.0 + SP_3, y + 64., BODY, 66., WINDOW_CAPTION);
-                    } else {
-                        i.button(f, field, FIRST_TIME + n, &text, false);
-                    }
+                    draft.times[n].paint(f, i, field, FIRST_TIME + n, busy);
                 }
             }
             can_save = values.is_some_and(|v| v != draft.saved);
@@ -371,7 +325,7 @@ mod tests {
             let (before, after) = editor.activate(SAVE).unwrap();
             assert_eq!(before, saved);
             assert!(after.eye.enabled && !after.dark.enabled);
-            editor.draft.as_mut().unwrap().times[0] = "0700".into();
+            editor.field(FIRST_TIME).unwrap().type_text("0700");
             assert_eq!(paint(&mut editor, false), Action::None);
             assert_eq!(editor.activate(SAVE), None);
             assert!(!editor.poll());
@@ -381,19 +335,18 @@ mod tests {
     #[test]
     fn clock_accepts_only_complete_times_and_wraps_at_midnight() {
         for t in 0..1440 {
-            assert_eq!(parse(&digits(t)), Some(t));
+            assert_eq!(Clock::new(t).value(), Some(t));
         }
-        for invalid in ["0", "19:12", "2460", "210", "2400", "1260", "１２", "1٢3"] {
-            assert_eq!(parse(invalid), None);
-        }
-        let mut text = "2359".to_string();
-        edit(&mut text, &Key::Named(NamedKey::ArrowUp), false);
-        assert_eq!(text, "0000");
-        edit(&mut text, &Key::Named(NamedKey::ArrowDown), true);
-        assert_eq!(text, "2300");
-        edit(&mut text, &Key::Character("12:34".into()), false);
-        assert_eq!(text, "1234");
-        edit(&mut text, &Key::Named(NamedKey::Backspace), false);
-        assert_eq!(parse(&text), None);
+        let mut field = Clock::new(1439);
+        let mut i = Input::default();
+        field.key(&Key::Named(NamedKey::ArrowUp), &mut i);
+        assert_eq!(field.value(), Some(0));
+        i.shift = true;
+        field.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+        assert_eq!(field.value(), Some(1380));
+        field.key(&Key::Character("12:34".into()), &mut i);
+        assert_eq!(field.value(), Some(754));
+        field.key(&Key::Named(NamedKey::Backspace), &mut i);
+        assert_eq!(field.value(), None);
     }
 }

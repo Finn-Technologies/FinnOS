@@ -2012,7 +2012,16 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         pause(0.5)
         if prefs.read_text() != original:
             raise RuntimeError("Invalid or equal times were saved")
-        desktop.act(click(714, 406), type_time("2030"), click(977, 406), key("Up"),
+        # Replace just the hours, then make the minutes invalid. Undo must
+        # restore the untouched minutes and keep the edited hours for Save.
+        desktop.act(click(714, 406), type_time("1930"), key("Home"),
+                    key("Shift+Right"), key("Shift+Right"), type_time("20"))
+        ready = desktop.still("editor-hours", changed(invalid, warning, 1))
+        desktop.act(key("End"), key("Shift+Left"), key("Shift+Left"), type_time("99"))
+        desktop.still("editor-minutes", changed(ready, warning, 1))
+        if prefs.read_text() != original:
+            raise RuntimeError("A partial time edit wrote preferences before Save")
+        desktop.act(key("Ctrl+Z"), click(977, 406), key("Up"),
                     click(980, 465), click(714, 507), type_time("2215"),
                     click(977, 507), type_time("0545"))
         desktop.still("editor-valid", changed(invalid, (876, 579, 1010, 605), 45))
