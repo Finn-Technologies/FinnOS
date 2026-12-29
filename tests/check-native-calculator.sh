@@ -275,6 +275,12 @@ def presented(frame, state, x, y):
         colors = button.getcolors(button.width * button.height)
         if sum(n for n, (r, g, b) in colors if b > r + 50 and b > g + 22) < 150:
             return False
+        # Focus can reach equals while 3 still has its previous hover
+        # fill. Wait for the rows used by 7 × 3 to lose that feedback.
+        keys = (244, 376, 556, 606)
+        with Image.open(Path(folder) / "fitted-idle.png") as initial:
+            if frame.crop(keys).convert("RGB").tobytes() != initial.crop(keys).convert("RGB").tobytes():
+                return False
         with Image.open(Path(folder) / "fitted-equals-idle.png") as idle:
             fill = frame.crop((498, 630, 536, 666)).convert("RGB")
             if fill.tobytes() != idle.convert("RGB").tobytes():

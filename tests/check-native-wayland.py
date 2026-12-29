@@ -6839,7 +6839,21 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         pause(0.8)
         desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
         pause(0.8)
-        result = desktop.capture("calculator")
+
+        def calculated(data):
+            # A restored window must match the completed calculation.
+            # The first frame can still show RAD and a zero. The small
+            # expression reaches further left, and only the final two
+            # digits of the readout should be occupied at both scales.
+            with Image.open(io.BytesIO(data)) as frame:
+                def ink(box):
+                    low, high = frame.crop(box).convert("L").getextrema()
+                    return high - low > 85
+
+                return (ink((758, 237, 778, 252)) and ink((772, 263, 784, 297))
+                        and ink((786, 263, 808, 297)) and not ink((693, 263, 770, 297)))
+
+        result = desktop.capture("calculator", calculated)
         title_round_trip(calc, "calculator", keypad, result, (462, 224, 818, 308))
         calc_id = desktop.windows()[0]["id"]
         other = stack.enter_context(process([bin_dir / "finn-settings-native"], env))

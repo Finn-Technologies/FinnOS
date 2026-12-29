@@ -416,6 +416,22 @@ Require the focus ring around that key and the restored fill in the
 same 800×700 capture. Replaying 47 saved frames rejected the intermediate
 operation and accepted the 46 completed captures.
 
+In one later run the result was already correct and equals had focus,
+but the 3 key was still highlighted. Compare the keypad rows used by
+7 × 3 with their idle state as well. Replaying the paired tiled images
+kept 136 settled results and rejected that extra hover frame. Six
+starting frames were already invalid. Another 161 historical result
+images lacked a matching idle capture and were excluded.
+
+In the private Rust compositor, an ARM64 run at 2× captured the initial
+zero before the calculation appeared. The title bar restore check
+then waited for that stale image. At both scales, wait for the small
+expression and the two-digit readout before taking the reference.
+This tests presentation timing. The clipboard check still verifies the
+value separately. Across light and dark modes at 1× and 2×, all 28
+x86_64 and emulated ARM64 frame pairs matched. The initial zero and
+all five intermediate inputs were rejected in each sequence.
+
 Sway can report the tiled width before it presents the fitted keys.
 One ARM64 run still showed a clipped equals sign at the edge of the
 reference area after a second. Wait for both horizontal bars in the
