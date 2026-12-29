@@ -477,8 +477,10 @@ the library, Home and End navigation and replacement conflicts in a temporary
 home. The portrait fixture stays unchanged after saving the lock choice.
 Run `python3 check-native-wayland.py bin options --wallpaper-options` with
 dwebp and Pillow WebP support to check sync, pinning the desktop image to
-the lock screen, stale settings, a replaced file, reset and undo. The test
-uses a temporary home. Repeat in a fresh folder with `--dark --scale 2`.
+the lock screen, stale settings, a replaced file, reset and undo. It also
+previews a dimming change and a new desktop beside the pinned lock photo.
+Light and Dark change the preview only. Check Escape returns to the draft.
+The test uses a temporary home. Repeat in a fresh folder with `--dark --scale 2`.
 Run `python3 check-native-wayland.py bin photos --wallpaper-import` to
 check Add, folder switching, cancel, source changes, conflicts and private
 copies with localized XDG folders in a temporary home. This uses dwebp

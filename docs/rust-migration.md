@@ -5361,9 +5361,49 @@ presentation latency and sustained frame rate still need measurement.
   the 360×480 views, matched exactly. The packaged x86_64 build
   matched both x86_64 sets. One loaded ARM64 run timed out reopening
   the gallery in German. The full rerun passed with the same timeout.
-- [x] In Appearance → Wallpaper, choose Options to review the desktop
-  and lock pictures side by side. Finish a pending picture or dimming
-  change first. The controls use the existing Settings preference keys.
+- [x] In Appearance → Wallpaper, select a picture or change **Dim
+  wallpaper in Dark Mode**, then choose **Preview**. The two 16:10
+  cards show how the draft affects Desktop and Lock Screen. An
+  independent lock screen keeps its photo when the desktop changes,
+  even if both originally showed the same file. A linked lock screen
+  follows the new desktop. Choosing Both links them. A dimming-only
+  draft leaves both assignments alone.
+
+  The preview starts in the current appearance. Choose Light or Dark
+  to see the effect on the photos without changing the window theme.
+  Left and Right move focus and Space selects the focused sample.
+  In the dark sample the lock screen always has a 45% shade. The
+  desktop uses it only when dimming is selected. Missing previews
+  stay labeled. Back and Escape return to the same gallery draft.
+  F5, page keys and Delete have no effect inside Preview. Save is
+  available only in the gallery. Adding photos still uses the picker.
+
+  Run `--wallpaper-options` with the usual WebP tools and repeat
+  with `--dark --scale 2`. Check a dimming-only edit, a pinned lock
+  photo, the Light and Dark controls, focus changes and saved files.
+  A previous build timed out on the first draft preview. The focus
+  check waits for the ring because Light may already be selected.
+  The check originally sent only an arrow key and stopped before
+  applying the choice. It now checks focus and activation separately.
+
+  On x86_64 and emulated ARM64, all 153 desktop and 156 compact
+  preview and options frames matched across English, German and
+  Turkish. The extracted x86_64 package also matched the individual
+  build in those views and 78 gallery views. Compared with the
+  previous x86_64 build, 108 of 111 existing options frames and 51
+  of 78 gallery frames were identical. The remaining changes stayed
+  inside the Preview button region. Across architectures, 50 of 78
+  gallery frames differed inside the photo tiles by at most four
+  levels per channel on up to 164 pixels per frame. The C++
+  preference readers and serializers on both targets agreed with
+  the saved settings in all 155 samples, including the earlier runs.
+  The compact fixtures use Sway and solid colours. The full-window
+  checks use the headless review compositor. Verify the final result
+  on the installed desktop and lock screen separately.
+
+- [x] In Appearance → Wallpaper, choose Options to review the saved
+  desktop and lock pictures side by side when there is no pending
+  gallery change. The controls use the existing Settings preference keys.
   Show on Lock Screen clears the lock override on Save. With the two
   linked, turning it off pins the reviewed desktop file to the lock
   screen. Later desktop changes leave that path alone. Pinning requires
@@ -5752,6 +5792,41 @@ presentation latency and sustained frame rate still need measurement.
   and concurrent tests. The times include the savings from avoiding
   upscaling and conversion. They exclude startup, drawing, large
   photos and installed desktop performance.
+
+  A second x86_64 check compared `ff2d7a5` with `44ed967` in the
+  running Settings client. Start each process in Appearance, wait
+  for a stable hover, then time the press on Wallpaper to the first
+  Weston software repaint with the entire gallery surface matching
+  the reference. Each row lists medians from 20 paired opens at
+  each scale, after two warm-up pairs. The 800×540 logical window
+  used reduced motion. Each build ran first in ten pairs per group.
+
+  | Three pictures | 1× before | 1× after | 2× before | 2× after |
+  | --- | ---: | ---: | ---: | ---: |
+  | 384×512 PNG patterns | 273.2 ms | 64.0 ms | 353.5 ms | 111.0 ms |
+  | 121×241 PNG patterns | 1,052.0 ms | 62.5 ms | 1,219.3 ms | 103.6 ms |
+  | Stock WebP photos | 352.8 ms | 370.9 ms | 532.3 ms | 490.1 ms |
+
+  The larger PNG gallery matched byte for byte and opened sooner in
+  39 of 40 pairs. The smaller PNGs differed only within the photos.
+  Each PNG gallery previously started three encoders and three
+  decoders. Neither was needed afterward. The WebP path still used
+  three decoders. Its paired change reversed with launch order.
+
+  The first run lost a Weston process while hovering before a click.
+  We excluded that series and retained it separately. All 264 opens
+  in the repeat matched the expected frames. A shorter check lost
+  another Weston process before a click. Three hover-only checks
+  also stopped when the x86_64 Weston 14.0.2 server received signal
+  11 during a Pixman repaint. All five exits occurred with the
+  earlier build. We have no confirmed cause.
+
+  With Weston's GL renderer and Mesa llvmpipe, all 160 hover visits
+  matched the original frames before and after pointer motion. A
+  further 12 clicks matched the gallery references across both scales,
+  both builds and all three sets of images. These checks contribute
+  no timings. Neither software renderer tests physical presentation
+  or explains the installed ARM64 compositor failure.
 
 - [x] Settings waits for input or output on the helper pipes when neither
   can make progress. It used to sleep for 10 ms, sometimes repeatedly

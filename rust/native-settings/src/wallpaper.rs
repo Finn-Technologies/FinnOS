@@ -415,8 +415,8 @@ impl Editor {
         };
         // Stay in the visible row. In particular, a photo and its trash
         // badge are separate controls even when their targets overlap.
-        let row = if self.options.is_some() {
-            options::FOLLOW..options::FOLLOW + 1
+        let row = if let Some(options) = &self.options {
+            options.choices()
         } else if (FIRST_PLACE..=UP).contains(&id) {
             let start = FIRST_PLACE + (id - FIRST_PLACE) / PAGE * PAGE;
             start..start + PAGE
@@ -540,17 +540,21 @@ impl Editor {
         {
             return None;
         }
+        // A preview has no Refresh or Save. In particular F5 must not
+        // silently replace the gallery and discard the underlying draft.
+        if let Some(options) = &mut self.options {
+            if id != REFRESH || options.previewing() {
+                return options.activate(self.gallery.as_ref()?, id);
+            }
+        }
         if id == REFRESH {
             *self = Self::start(self.lock_first);
             self.focus_after_load = Some(REFRESH);
             return None;
         }
-        if let Some(options) = &mut self.options {
-            return options.activate(self.gallery.as_ref()?, id);
-        }
         if id == options::OPEN {
             let g = self.gallery.as_ref()?;
-            if g.place.is_none() && !g.can_save() {
+            if g.place.is_none() && self.tiles_presented {
                 self.options = Some(options::Options::open(g));
             }
             return None;
@@ -981,7 +985,6 @@ impl Editor {
             Target::Desktop if g.prefs.follows_desktop() => "The lock screen follows the desktop.",
             _ => "The lock screen uses a separate wallpaper.",
         };
-        let show_options = !picking && !g.can_save();
         if picking {
             input.button_enabled(
                 f,
@@ -991,12 +994,12 @@ impl Editor {
                 matches!(g.place, Some(Picker::Photos(_))),
                 !busy,
             );
-        } else if show_options {
+        } else {
             input.button_enabled(
                 f,
                 Area(x + w - 98., 370., 98., 32.),
                 options::OPEN,
-                labels.text("Options"),
+                labels.text(if g.can_save() { "Preview" } else { "Options" }),
                 false,
                 !busy,
             );
@@ -1011,13 +1014,7 @@ impl Editor {
             x,
             386.,
             LABEL,
-            if picking {
-                w - 118.
-            } else if show_options {
-                w - 106.
-            } else {
-                w
-            },
+            if picking { w - 118. } else { w - 106. },
             WINDOW_CAPTION,
         );
         let save = Area(x + half + SP_2, 412., half, 36.);

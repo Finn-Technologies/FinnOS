@@ -3384,15 +3384,15 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
 
     dim_desktop = False
 
-    def preview_color(rgb, dim=True):
-        if not dark or not dim:
+    def preview_color(rgb, dim=True, scheme=dark):
+        if not scheme or not dim:
             return rgb
         # The Qt Settings reference uses a 45% shade over the image.
         return tuple(round(0.55 * channel + 0.45 * shade) for channel, shade in zip(rgb, (9, 11, 16)))
 
-    def pair(frame, left, right):
-        return (pixel(frame, 631, 350, preview_color(left, dim_desktop))
-                and pixel(frame, 899, 350, preview_color(right)))
+    def pair(frame, left, right, scheme=dark):
+        return (pixel(frame, 631, 350, preview_color(left, dim_desktop, scheme))
+                and pixel(frame, 899, 350, preview_color(right, scheme=scheme)))
 
     def act(*steps):
         desktop.form_action(*steps)
@@ -3415,6 +3415,37 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         act(click(977, 551))
         return capture(name, lambda d: pair(d, left, right) and loaded(d) and not enabled(d)
                        and accent(d, 983, 463) == (left == right))
+
+    def preview(name, left, right):
+        before = prefs.read_bytes()
+
+        def sample(state, scheme, ring):
+            capture(name + "-" + state, lambda d:
+                    pair(d, left, right, scheme) and accent(d, 982, 511) == scheme
+                    and accent(d, 527, 511) != scheme and accent(d, *ring)
+                    and not enabled(d) and not form_error(d))
+            if prefs.read_bytes() != before:
+                raise RuntimeError("Preview changed the saved wallpaper or appearance")
+
+        act(click(977, 551))
+        # The scheme may already match. Wait for the new focus ring too.
+        back, light, night = (850, 576), (556, 492), (828, 492)
+        sample("open", dark, back)
+        act(click(617, 511))
+        sample("light", False, light)
+        desktop.act(key("Right"))
+        # Arrow keys move the SDK focus ring. Space applies the choice.
+        sample("focused", False, night)
+        desktop.act(key("Space"))
+        sample("dark", True, night)
+        # Refresh and the link action belong to Options.
+        # Neither may replace this draft or commit preferences.
+        act(key("F5"), click(977, 242), click(994, 462))
+        sample("retained", True, night)
+        desktop.act(key("Escape"))
+        capture(name + "-back", lambda d: gallery(d) and enabled(d))
+        if prefs.read_bytes() != before:
+            raise RuntimeError("Leaving the preview saved a draft")
 
     def open_gallery(name):
         act(click(934, 596))
@@ -3441,6 +3472,13 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         pause(0.5)
         capture("appearance", lambda d: accent(d, 539, 389))
         open_gallery("initial-gallery")
+        act(click(997, 506))
+        capture("dim-draft", lambda d: gallery(d) and enabled(d))
+        dim_desktop = True
+        preview("dim-only", sun, city)
+        act(click(997, 506))
+        capture("dim-reverted", lambda d: gallery(d) and not enabled(d))
+        dim_desktop = False
         show("separate", sun, city)
         desktop.act(key("Enter"))
         capture("cancelled", gallery)
@@ -3506,6 +3544,8 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
             frame = capture("next-page", lambda d: gallery(d) and ocean(d) is not None)
         act(click(ocean(frame), 360))
         capture("desktop-draft", lambda d: gallery(d) and enabled(d))
+        # A lock screen pinned to the previous desktop stays on Sun.
+        preview("pinned-draft", sea, sun)
         act(click(915, 596))
         changed = dict(pinned, wallpaper=str(other))
         verify("desktop-only", changed)
