@@ -152,6 +152,7 @@ struct Gallery {
     prefs: Wallpaper,
     place: Option<Picker>,
     folders: Vec<Folder>,
+    return_to: Option<Folder>,
     dim: bool,
     target: Target,
     items: Vec<Picture>,
@@ -172,6 +173,7 @@ impl Gallery {
             prefs,
             place: None,
             folders: Vec::new(),
+            return_to: None,
             items,
             offset: 0,
             target,
@@ -192,6 +194,7 @@ impl Gallery {
             target: self.target,
             place: Some(place),
             folders: Vec::new(),
+            return_to: None,
             items: Vec::new(),
             previews: Vec::new(),
             previous: Vec::new(),
@@ -229,7 +232,15 @@ impl Gallery {
                 Ok((folders, items)) => {
                     self.folders = folders;
                     self.items = items;
-                    self.offset = self.offset.min(self.len().saturating_sub(1) / PAGE * PAGE);
+                    if let Some(index) = self
+                        .return_to
+                        .as_ref()
+                        .and_then(|f| f.position(&self.folders))
+                    {
+                        self.offset = index / PAGE * PAGE;
+                    } else {
+                        self.offset = self.offset.min(self.len().saturating_sub(1) / PAGE * PAGE);
+                    }
                 }
                 Err(_) => {
                     self.message = Some("Cannot read photo folder.");
@@ -548,7 +559,18 @@ impl Editor {
         };
         match rx.try_recv() {
             Err(TryRecvError::Empty) => return false,
-            Ok(Ok(gallery)) => self.gallery = Some(gallery),
+            Ok(Ok(mut gallery)) => {
+                if let Some(folder) = gallery.return_to.take() {
+                    // Never let Return activate a replacement at the old
+                    // slot when the folder is no longer listed.
+                    self.focus_after_load = folder
+                        .position(&gallery.folders)
+                        .and_then(|n| n.checked_sub(gallery.offset))
+                        .filter(|&slot| slot < PAGE)
+                        .map(|slot| FIRST_IMAGE + slot);
+                }
+                self.gallery = Some(gallery);
+            }
             _ => self.failed = true,
         }
         self.loading = None;
@@ -616,7 +638,10 @@ impl Editor {
                 None
             };
             if let Some((place, offset)) = destination {
-                let picker = gallery.picker(place, offset);
+                let mut picker = gallery.picker(place, offset);
+                if id == UP {
+                    picker.return_to = current.and_then(Location::current_folder).cloned();
+                }
                 self.gallery = None;
                 self.focus_after_load = Some(if id == PHOTOS || (FIRST_PLACE..UP).contains(&id) {
                     id

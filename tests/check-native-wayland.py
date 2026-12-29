@@ -3074,6 +3074,46 @@ def wallpaper_import(client, desktop, env, root, dark, pause, changed, formats=F
         desktop.still("up-page", last)
         desktop.act(click(943, 312))
         desktop.still("up", mixed)
+        # A second-column folder must regain focus even if a fresh
+        # listing has moved it across a page boundary.
+        winter = pictures / "Winter"
+        sample(winter / "Snow.webp", violet)
+
+        def focus_edge(data, x):
+            return blue_pixels(data, (x - 72, 332, x + 72, 339)) > 180
+
+        def winter_photo(data):
+            return tile(data, violet) and not enabled(data)
+
+        def winter_page(data):
+            return folder(data, 587) and tile(data, red, 765) and not enabled(data)
+
+        desktop.form_action(click(765, 366))
+        desktop.still("winter", winter_photo)
+        desktop.form_action(dict(action="key", chord="BackSpace"))
+        desktop.still("winter-back", lambda d: mixed(d) and focus_edge(d, 765))
+        desktop.form_action(dict(action="key", chord="Enter"))
+        desktop.still("winter-return", winter_photo)
+
+        for name in ("Beach", "Lake"):
+            (pictures / name).mkdir()
+        desktop.form_action(click(943, 312))
+        desktop.still("winter-moved", lambda d: winter_page(d) and focus_edge(d, 587))
+        desktop.form_action(dict(action="key", chord="Enter"))
+        desktop.still("winter-reopen", winter_photo)
+
+        # A different directory at the same path must not inherit the
+        # action. Keep the original alive so its inode cannot be reused.
+        winter.rename(pictures / ".hidden" / "Winter")
+        winter.mkdir()
+        desktop.form_action(dict(action="key", chord="BackSpace"))
+        desktop.still("winter-replaced", lambda d: winter_page(d) and not focus_edge(d, 587))
+        # End can reach the parent's last two photos only if Enter
+        # stayed in the parent instead of opening the empty replacement.
+        desktop.form_action(dict(action="key", chord="Enter"), dict(action="key", chord="End"))
+        desktop.still("winter-stay", lambda d: tile(d, gold) and tile(d, violet, 765) and not enabled(d))
+        for name in ("Beach", "Lake"):
+            (pictures / name).rename(pictures / ".hidden" / name)
         desktop.act(click(585, 312))
         desktop.still("home", lambda d: folder(d, 587) and folder(d, 765) and tile(d, gold, 940))
         desktop.act(click(943, 312))

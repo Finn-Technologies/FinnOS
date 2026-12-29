@@ -160,6 +160,14 @@ impl Folder {
         Ok(())
     }
 
+    // A re-scan can move a folder to a different tile or list a
+    // different directory under the same name.
+    pub(super) fn position(&self, folders: &[Self]) -> Option<usize> {
+        folders
+            .iter()
+            .position(|f| f.path == self.path && f.identity == self.identity)
+    }
+
     pub(super) fn name(&self) -> &str {
         self.path
             .file_name()
@@ -209,6 +217,10 @@ impl Location {
             return format!("… / {}", self.trail.last().unwrap().name());
         }
         path
+    }
+
+    pub(super) fn current_folder(&self) -> Option<&Folder> {
+        self.trail.last()
     }
 
     pub(super) fn can_go_up(&self) -> bool {
@@ -498,6 +510,36 @@ mod tests {
         symlink(home.join("moved"), &pictures).unwrap();
         assert!(selected.unchanged() && open().is_err());
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn returning_to_a_parent_tracks_the_folder_across_insertions_only() {
+        let folder = Folder {
+            path: PathBuf::from("Pictures/Winter"),
+            identity: (1, 10),
+            offset: 0,
+        };
+        let changed = [
+            Folder {
+                identity: (1, 11),
+                ..folder.clone()
+            },
+            Folder {
+                identity: (2, 10),
+                ..folder.clone()
+            },
+            Folder {
+                path: PathBuf::from("Pictures/Snow"),
+                ..folder.clone()
+            },
+        ];
+        assert_eq!(folder.position(&changed), None);
+        let mut reordered = changed.to_vec();
+        reordered.push(Folder {
+            offset: 3,
+            ..folder.clone()
+        });
+        assert_eq!(folder.position(&reordered), Some(3));
     }
 
     #[test]

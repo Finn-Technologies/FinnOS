@@ -5817,8 +5817,8 @@ presentation latency and sustained frame rate still need measurement.
   targets read all 20 files from these reviews and the gallery rerun.
 - [x] The picker also offers Home folder and My Wallpapers. Home is
   opened only by explicit navigation. Up or Backspace returns to the
-  parent and restores the page. Home and the hidden library root are
-  boundaries. Apply reuses a library photo without making a second copy.
+  parent. Home and the hidden library root are boundaries. Apply reuses
+  a library photo without making a second copy.
   A dimming draft and the chosen target survive folder navigation.
 
   The listing shows up to 64 visible folders in name order before up to
@@ -5846,6 +5846,21 @@ presentation latency and sustained frame rate still need measurement.
   The keyboard test reopens a folder with Enter after paging and after
   Backspace. Focus must survive a loading frame without moving away
   from a control the user selected in the meantime.
+
+  Up and Backspace focus the folder just left, even when a new
+  listing puts it on another page. The picker matches its path, device
+  and inode. If no entry matches, no tile inherits focus. A keyboard
+  choice made while the listing loads still takes priority.
+
+  To reproduce the earlier failure, open Winter in the second column,
+  press Backspace, then Enter. The first folder, Landscapes, used to
+  open instead. The review also clicks Up after adding Beach and Lake,
+  reopens Winter, then replaces it with a different directory of the
+  same name. Enter must leave the parent open in the last case. All 38
+  captures and both saved preference files matched per locale across
+  Linux x86_64, its review package and emulated AArch64 on the private
+  Rust compositor. This covers English and German at 1× and dark Turkish
+  at 2×. The previous 31 captures per locale still match on x86_64.
 
   Park the pointer over the heading after opening the album and
   returning to Your Photos. After End, check the focus ring along
