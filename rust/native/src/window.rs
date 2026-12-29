@@ -1144,6 +1144,50 @@ impl FrameScheduler {
     }
 }
 
+// A scale confirmation can arrive with a configure even though the
+// first buffer is already at the requested size. Keep its hit regions
+// unavailable until repaint, just as for a real geometry change.
+#[cfg(target_os = "linux")]
+struct InitialLayout {
+    targets: Vec<(Area, Action)>,
+    buttons: Vec<Action>,
+    sliders: Vec<(usize, Area)>,
+    fields: text::Fields,
+    resize_bounds: Option<(f32, f32)>,
+}
+
+#[cfg(target_os = "linux")]
+impl InitialLayout {
+    fn idle(input: &Input) -> bool {
+        !input.inactive
+            && !input.has_active_transitions()
+            && input.focus == Action::None
+            && input.hover == Action::None
+            && input.pressed == Action::None
+            && input.sliding.is_none()
+            && input.fields.dragging.is_none()
+            && input.ime.requested.is_none()
+    }
+
+    fn take(input: &mut Input) -> Self {
+        input.fields.cancel();
+        Self {
+            targets: std::mem::take(&mut input.targets),
+            buttons: std::mem::take(&mut input.buttons),
+            sliders: std::mem::take(&mut input.sliders),
+            fields: std::mem::take(&mut input.fields),
+            resize_bounds: input.resize_bounds.take(),
+        }
+    }
+    fn restore(self, input: &mut Input) {
+        input.targets = self.targets;
+        input.buttons = self.buttons;
+        input.sliders = self.sliders;
+        input.fields = self.fields;
+        input.resize_bounds = self.resize_bounds;
+    }
+}
+
 struct App<C> {
     client: C,
     menu: Option<edit::Menu>,
@@ -1159,6 +1203,10 @@ struct App<C> {
     #[cfg(not(target_os = "linux"))]
     surface_size: (u32, u32),
     pixels: Option<Pixmap>,
+    #[cfg(target_os = "linux")]
+    initial_layout: Option<InitialLayout>,
+    #[cfg(target_os = "linux")]
+    initial_quiet: bool,
     fit: f32,
     cursor: (f32, f32),
     title_gesture: gesture::Title,
@@ -1187,6 +1235,10 @@ pub fn run(title: &'static str, client: impl Client) -> Result<()> {
         #[cfg(not(target_os = "linux"))]
         surface_size: (0, 0),
         pixels: None,
+        #[cfg(target_os = "linux")]
+        initial_layout: None,
+        #[cfg(target_os = "linux")]
+        initial_quiet: false,
         fit: 1.,
         cursor: (-1., -1.),
         title_gesture: gesture::Title::default(),
@@ -1246,13 +1298,45 @@ impl<C: Client> App<C> {
         self.window = Some(win);
         Ok(())
     }
+    #[cfg(target_os = "linux")]
+    fn can_confirm(&self, win: &Window) -> bool {
+        self.initial_quiet
+            && win.scale_factor() == 2.
+            && win.current_monitor().is_some()
+            && !self.scheduler.redraw_pending
+            && self.scheduler.next_frame.is_none()
+            && self.menu.is_none()
+            && !self.menu_motion.active()
+            && InitialLayout::idle(&self.input)
+            && !self.client.wants_output_mode()
+            && !self.client.work_pending()
+            && self.input.mode == WindowMode::read(win)
+            && self.pixels.as_ref().is_some_and(|px| {
+                let size = win.inner_size();
+                px.width() == size.width && px.height() == size.height
+            })
+    }
+
     fn paint(&mut self, win: &Window) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        let replay = self.initial_layout.take().filter(|_| self.can_confirm(win));
         self.scheduler.begin_paint();
+        #[cfg(target_os = "linux")]
+        if let Some(layout) = replay {
+            self.initial_quiet = false;
+            layout.restore(&mut self.input);
+            self.finish_layout(win, Instant::now());
+            if let (Some(surface), Some(px)) = (self.surface.as_mut(), self.pixels.as_ref()) {
+                return surface.present(px, 2., self.input.mode.radius() * self.fit);
+            }
+        }
         if self.surface.is_none() {
             return Ok(());
         }
         let size = win.inner_size();
         let surface_scale = win.scale_factor() as f32;
+        #[cfg(target_os = "linux")]
+        let first_unscaled = self.pixels.is_none() && surface_scale == 1.;
         #[cfg(target_os = "linux")]
         let (size, surface_scale) = if self
             .surface
@@ -1344,22 +1428,14 @@ impl<C: Client> App<C> {
             }
         }
         let pixels = f.pixels;
-        // A filter or resize can move a target without a pointer event.
-        if self.menu.is_none()
-            && self.input.update_pointer(win, self.cursor, self.fit)
-            && self.input.sync_transitions(now, self.theme)
+        #[cfg(target_os = "linux")]
         {
-            self.request_redraw(win);
+            // Pointer retargeting below can clear a highlight. A frame
+            // drawn with one must never be replayed as an idle window.
+            self.initial_quiet =
+                first_unscaled && surface_scale == 2. && InitialLayout::idle(&self.input);
         }
-        self.input.prune_missing_targets();
-        if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
-            self.input.focus = Action::None;
-        }
-        self.input.sync_ime(win, self.fit);
-        self.scheduler.finish_paint(
-            now,
-            self.input.has_active_transitions() || self.menu_motion.active(),
-        );
+        self.finish_layout(win, now);
         let Some(surface) = self.surface.as_mut() else {
             return Ok(());
         };
@@ -1380,6 +1456,25 @@ impl<C: Client> App<C> {
         }
         self.pixels = Some(pixels);
         Ok(())
+    }
+
+    fn finish_layout(&mut self, win: &Window, now: Instant) {
+        // A filter or resize can move a target without a pointer event.
+        if self.menu.is_none()
+            && self.input.update_pointer(win, self.cursor, self.fit)
+            && self.input.sync_transitions(now, self.theme)
+        {
+            self.request_redraw(win);
+        }
+        self.input.prune_missing_targets();
+        if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
+            self.input.focus = Action::None;
+        }
+        self.input.sync_ime(win, self.fit);
+        self.scheduler.finish_paint(
+            now,
+            self.input.has_active_transitions() || self.menu_motion.active(),
+        );
     }
 }
 impl<C: Client> ApplicationHandler for App<C> {
@@ -1602,6 +1697,13 @@ impl<C: Client> ApplicationHandler for App<C> {
             edit::Route::Redraw => true,
             edit::Route::Forward => false,
         };
+        #[cfg(target_os = "linux")]
+        let confirm = !menu_redraw
+            && matches!(
+                event,
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+            )
+            && self.can_confirm(&win);
         let i = &mut self.input;
         let redraw = match event {
             _ if menu_redraw => true,
@@ -1639,6 +1741,10 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
                 // Ignore pointer presses between configure and repaint. The
                 // old hit targets may now be under entirely different controls.
+                #[cfg(target_os = "linux")]
+                if confirm && self.initial_layout.is_none() {
+                    self.initial_layout = Some(InitialLayout::take(i));
+                }
                 i.targets.clear();
                 i.buttons.clear();
                 i.sliders.clear();
@@ -1937,6 +2043,13 @@ impl<C: Client> ApplicationHandler for App<C> {
             let _ = win.request_inner_size(LogicalSize::new(width, height));
         }
         if redraw {
+            #[cfg(target_os = "linux")]
+            if confirm {
+                // A separate app redraw overrides this confirmation even
+                // when it arrives in the same dispatch as the resize.
+                win.request_redraw();
+                return;
+            }
             self.request_redraw(&win);
         } else if self.input.has_active_transitions() || self.menu_motion.active() {
             self.scheduler.schedule_frame(now);
@@ -2043,6 +2156,77 @@ mod tests {
             assert_eq!(pixels, plain.pixels.data());
             input = Input::default();
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn confirmation_restores_hit_regions_only_when_the_buffer_is_presented() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 540, 2., Theme::default()).unwrap();
+        let mut input = Input {
+            resize_bounds: Some((400., 270.)),
+            ..Input::default()
+        };
+        input.button(&mut frame, Area(12., 20., 96., 32.), 1, "Go", false);
+        input.slider(&mut frame, Area(12., 72., 150., 32.), 2, 0.5, true);
+        input.register_text(
+            Area(12., 120., 160., 32.),
+            3,
+            TextLine::new(&frame, 16., LABEL, "abc", 0..3),
+        );
+        let buttons = input.buttons.clone();
+        let tap = input.fields.tap(3, 28.).unwrap();
+        assert!(InitialLayout::idle(&input));
+        for y in [36., 88., 136.] {
+            assert_ne!(input.hit(52., y), Action::None);
+        }
+        let saved = InitialLayout::take(&mut input);
+        for y in [36., 88., 136.] {
+            assert_eq!(input.hit(52., y), Action::None);
+        }
+        assert!(input.buttons.is_empty() && input.sliders.is_empty());
+        assert_eq!(input.fields.tap(3, 28.), None);
+        assert!(input.resize_bounds.is_none());
+        // Modifier events can arrive between configure and redraw.
+        input.shift = true;
+        saved.restore(&mut input);
+        assert!(input.shift);
+        assert_eq!(input.buttons, buttons);
+        assert_eq!(input.sliders[0].0, 2);
+        assert_eq!(input.hit(52., 36.), Action::Control(1));
+        assert_eq!(input.hit(52., 88.), Action::Control(2));
+        assert_eq!(input.hit(52., 136.), Action::Control(3));
+        assert_eq!(input.fields.tap(3, 28.), Some(tap));
+        assert_eq!(input.resize_bounds, Some((400., 270.)));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn active_controls_disallow_first_frame_reuse() {
+        let mut i = Input::default();
+        assert!(InitialLayout::idle(&i));
+        i.hover = Action::Control(1);
+        assert!(!InitialLayout::idle(&i));
+        i.hover = Action::None;
+        i.focus = Action::Control(1);
+        assert!(!InitialLayout::idle(&i));
+        i.focus = Action::None;
+        i.pressed = Action::Control(1);
+        assert!(!InitialLayout::idle(&i));
+        i.pressed = Action::None;
+        i.sliding = Some((1, 0.25));
+        assert!(!InitialLayout::idle(&i));
+        i.sliding = None;
+        i.fields.dragging = Some((1, 0));
+        assert!(!InitialLayout::idle(&i));
+        i.fields.cancel();
+        i.ime.requested = Some((1, Area(20., 20., 2., 24.)));
+        assert!(!InitialLayout::idle(&i));
+        i.ime.requested = None;
+        i.inactive = true;
+        assert!(!InitialLayout::idle(&i));
+        i.inactive = false;
+        assert!(InitialLayout::idle(&i));
     }
 
     #[test]

@@ -251,6 +251,62 @@ against their earlier references. The host suite passed 616 tests
 and skipped 26. Installed desktop and physical GPU checks remain
 open.
 
+### Confirming a full-size first frame
+
+At 2×, Settings and Calculator can receive the same size and scale
+they already used to draw the first window. The SDK can now present
+the first pixmap again once, without repeating the application paint.
+The two Wayland attachments still follow the normal buffer release
+rules. Reusing pixels never authorizes writing to a busy buffer.
+
+A resize still removes all hit targets until the next paint. If the
+size, mode or scale changes, the app needs output information, a read
+is pending, or a separate redraw is due, the app draws a new frame.
+Also check for active input, animation and menus. Check the input
+at the original draw as well as at confirmation. Pointer retargeting
+can clear a hover highlight while its pixels are still visible.
+A quiet confirmation restores the original controls, text positions
+and resize bounds, then checks the pointer and text input again.
+
+A test server held the first buffer until the second attachment.
+For surface versions 3, 4 and 5, compare the idle clients and a mode
+change against `ec5d9a9`. A separate instrumented build also ran a
+test client with a completed read, active controls, pending work and
+display changes. It reused the first frame in nine of 36 sessions
+and redrew in the other 27. All 180 frames matched a control built
+in a separate target directory. An earlier shared build directory
+returned a stale test executable and was excluded.
+
+Each release target matched 60 frame and buffer comparisons against
+`ec5d9a9` for the two apps. Repeat the scaling and early and delayed
+release checks above. Test the first input at 800×540 and 2× with a
+private Weston seat. Tap 7, click +, type 3, tap = and press Tab.
+Check for 10 and visible focus. In Appearance switch to Dark, enable
+high contrast, return to Light and turn high contrast off. Only the
+focus outline on High contrast should differ from the initial image.
+Both releases and the packaged x86_64 apps matched all 11 reference
+frames and saved the same preferences as the earlier build.
+
+For a delayed read, open Network with a test `ip` command that waits
+for the initial frame. Return `enp2s0 UP 192.0.2.13/24` as soon as
+the fixture receives the pixels. Waiting until PNG encoding finished
+exceeded the fixture deadline on emulated AArch64. All four builds
+showed the loading state and then the same address. Traces showed
+three 1600×1080 attachments to one window in each run. This uses
+the actual Settings client with simulated services.
+
+The integrated suites passed 177 SDK, 326 Settings and 17 Calculator
+tests per target. The default x86_64 Settings tests passed 131 cases.
+The separate export passed 177 SDK and 131 Settings tests. Qt passed
+six paired disconnects on x86_64 and four under AArch64 emulation
+with live scaling. Both targets matched 80 earlier images. The first
+emulated tiled run missed the last Calculator copy. The repeat passed
+all 29 checks, as did x86_64, but both emulated runs accepted the
+floating frame too early. A seat test with a delayed resize reproduced
+the missed copy with both builds. The host suite passed 616 tests
+and skipped 26. Installed systems, hardware presentation and mixed
+displays still need testing.
+
 ### Live scaling and small windows
 
 Offscreen Qt configured an 800×700 output at 200% as a 400×350 logical
@@ -4358,14 +4414,82 @@ usage. In a separate trace at both scales, each of 16 launches
 attached two buffers for the main window. Across both builds, all
 43 repaints matched the reference for the observed buffer size.
 At 2× the updated clients attached two full-size buffers with the
-same content. Check whether the second can reuse the pixels from
-the first while keeping input, scale changes and live updates intact.
+same content. The next comparison measures the cost of drawing
+those pixels a second time.
 
 This test times the client on a single software display. It does
 not measure GPU presentation or input readiness. Keep it separate
 from the earlier Qt comparison and the Sway memory samples.
 Repeat both applications on installed x86_64 and AArch64 systems
 with mixed displays, normal motion and working session services.
+
+##### CPU cost of confirming the first frame
+
+Use the full-size startup from `ec5d9a9` as the immediate baseline.
+Compare it to a client that can reuse the first pixels on a quiet
+confirmation. Keep `c8c4b6b`, which starts with a smaller buffer
+at 2×, as a third control. Launch Calculator and Settings Appearance
+in separate headless Weston 14.0.2 kiosk sessions with Pixman at
+800×540, in English with Light and reduced motion. Use fresh homes
+and a separate shared cache per app in each run.
+
+Start the clock immediately before spawning the client. Record
+Weston's first output repaint with a client surface covering the
+center and its first repaint with the full buffer dimensions.
+These events come after software rendering and before the flip.
+At 1.5 seconds after the full-size event, read the application
+and Weston process CPU clocks. Subtract Weston's prelaunch reading.
+Combine the clock values per launch before calculating differences
+or medians. Wait until after sampling to copy and check the settled
+pixels. This keeps the copy out of the CPU values.
+
+Run 1 used both scales and run 2 repeated 2×. Each combination of
+app, scale and run had three warmup blocks followed by 30 measured
+blocks, each containing one launch per build. Use all six orders
+five times in each measured set. All 594 launches matched their
+settled RGBA reference. The table shows median changes in ms
+within a block for reuse minus `ec5d9a9` on Linux x86_64.
+The final column counts lower combined CPU values.
+
+| App | Scale | Run | Full repaint | App CPU | Weston CPU | Combined CPU | Lower |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Calculator | 2× | 1 | −1.1 | −18.6 | +0.3 | −19.3 | 27/30 |
+| Settings | 2× | 1 | +4.1 | −22.0 | −0.3 | −23.6 | 23/30 |
+| Calculator | 2× | 2 | −3.7 | −18.0 | −1.1 | −21.2 | 23/30 |
+| Settings | 2× | 2 | −4.6 | −28.8 | −2.1 | −32.3 | 26/30 |
+| Calculator | 1× | 1 | −0.6 | +0.8 | −0.1 | +0.1 | 14/30 |
+| Settings | 1× | 1 | +3.3 | +1.7 | +0.1 | +2.1 | 11/30 |
+
+At 2×, reuse saved application CPU time in 108 of 120 matched
+launches and combined CPU time in 99. The full-size repaint was
+earlier in only 65. Settings went from 4.1 ms later in the first
+run to 4.6 ms earlier in the repeat. The first run's 95th percentile
+for Calculator full size rose from 118.6 to 155.0 ms. In the repeat
+it fell from 132.6 to 121.6 ms. Treat this as an improvement in
+CPU cost. The time to first content still varies. At 1× the new
+path is inactive. Combined CPU was lower in 25 of 60 comparisons.
+
+Against the original smaller first buffer in `c8c4b6b`, the reuse
+build reached full size sooner in 119 of 120 matched 2× launches.
+The four paired median changes ranged from −96.8 to −83.0 ms.
+First content came sooner in 107 of 120. The paired median change
+in combined CPU ranged from −77.4 to −58.1 ms. This comparison
+includes the change in initial scale as well as frame reuse.
+
+An earlier attempt stopped during launch 212 when a timing check
+failed. Exclude that attempt in full. For both reported runs,
+resolve process clock IDs before waiting for the sampling deadline.
+Keep the same 10 ms bound for reading the clocks and 100 ms bound
+for the complete sample. Recomputing from the raw integer clocks
+confirmed all 180 timing and CPU medians. Both runs rejected 36
+altered inputs each.
+
+The two process clocks omit any other processes. The observation
+window includes startup and runs through the settling interval,
+so it lasts longer for a slower launch. These results apply to
+warm launches in this software session. Check both physical
+architectures before drawing conclusions about installed systems,
+first input or display latency.
 
 #### First Settings frame with the earlier canvas strip
 
