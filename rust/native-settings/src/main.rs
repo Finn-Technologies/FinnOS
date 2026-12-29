@@ -1913,13 +1913,15 @@ impl Client for Settings {
                     if id <= SEARCH && self.pending.is_none() {
                         // Keyboard events can arrive before the filtered targets
                         // are repainted. Traverse only current search results.
-                        let mut pages = self.results().pages.into_iter();
-                        let next = if up {
-                            pages.rev().find(|&n| n < id)
-                        } else {
-                            pages.find(|&n| id == SEARCH || n > id)
+                        let pages = self.results().pages;
+                        let row = pages.iter().position(|&page| page == id);
+                        let next = match (row, up) {
+                            (None, true) => pages.last(),
+                            (None, false) => pages.first(),
+                            (Some(n), true) => pages[..n].last(),
+                            (Some(n), false) => pages.get(n + 1),
                         };
-                        i.focus = Action::Control(next.unwrap_or(SEARCH));
+                        i.focus = Action::Control(next.copied().unwrap_or(SEARCH));
                         return;
                     }
                 }
@@ -2404,6 +2406,53 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn exact_wallpaper_translations_lead_partial_results_in_visual_and_key_order() {
+        use i18n::Language::German;
+        use NamedKey::{ArrowDown, ArrowUp, End, Home};
+        let mut s = Settings::new();
+        let mut input = Input::default();
+        let mut r = Renderer::new().unwrap();
+        s.labels = German;
+        s.key(&Key::Character("Hintergrund".into()), &mut input);
+        // A partial query still uses sidebar order for the two matches.
+        assert_eq!(s.results().pages, [GENERAL, APPEARANCE]);
+        s.key(&Key::Character("bild".into()), &mut input);
+        let results = s.results();
+        assert_eq!(results.pages, [APPEARANCE, GENERAL]);
+        assert_eq!(results.captions[APPEARANCE], Some("Wallpaper"));
+        assert_eq!(results.captions[GENERAL], Some("Lock screen wallpaper"));
+        // Traverse before painting the updated list. Page IDs decrease
+        // on the second Down, and increase on the way back up.
+        for (key, id) in [
+            (ArrowDown, APPEARANCE),
+            (ArrowDown, GENERAL),
+            (ArrowUp, APPEARANCE),
+            (ArrowUp, SEARCH),
+            (ArrowUp, GENERAL),
+            (ArrowDown, SEARCH),
+            (ArrowDown, APPEARANCE),
+            (End, GENERAL),
+            (Home, APPEARANCE),
+        ] {
+            s.key(&Key::Named(key), &mut input);
+            assert_eq!(input.focus, Action::Control(id));
+        }
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut f, &mut input, 360., 480.);
+        let visible: Vec<_> = s.sidebar.targets().collect();
+        assert_eq!(visible.len(), 2);
+        for ((id, rect), expected) in visible.into_iter().zip([APPEARANCE, GENERAL]) {
+            assert_eq!(id, expected);
+            for y in [rect.1 + 6., rect.1 + rect.3 - 6.] {
+                assert_eq!(input.hit(65., y), Action::Control(expected));
+            }
+        }
+        assert_eq!(s.page, ABOUT);
+        assert!(s.pending.is_none());
+    }
+
+    #[test]
     fn search_caption_and_title_open_only_the_page_shown() {
         use i18n::Language::{English, German, Turkish};
         let mut renderer = Renderer::new().unwrap();
@@ -2414,6 +2463,16 @@ mod tests {
             (Turkish, "cikis sesi duzeyi", "Output volume"),
             (Turkish, "Output volume", "Output volume"),
             (Turkish, "UYARI SESİ", "Alert sound"),
+            (English, "alert volume", "Alert volume"),
+            (German, "Signallautstaerke", "Alert volume"),
+            (Turkish, "uyari sesi duzeyi", "Alert volume"),
+            (English, "play UI sound effects", "Play UI sound effects"),
+            (
+                German,
+                "Oberflaechentoene abspielen",
+                "Play UI sound effects",
+            ),
+            (Turkish, "Arayuz seslerini cal", "Play UI sound effects"),
         ] {
             let mut s = Settings::new();
             let mut i = Input::default();
@@ -2439,7 +2498,16 @@ mod tests {
                 for y in [124., 140.] {
                     assert_eq!(i.hit(65., y), Action::Control(SOUND));
                 }
-                assert_eq!(i.hit(65., 160.), Action::None);
+                let targets: Vec<_> = s.sidebar.targets().collect();
+                let [(SOUND, area)] = targets.as_slice() else {
+                    panic!("expected only Sound for {query}");
+                };
+                let bottom = area.1 + area.3;
+                assert_eq!(i.hit(65., bottom - 1.), Action::Control(SOUND));
+                assert_eq!(i.hit(65., bottom + 1.), Action::None);
+                if matches!(caption, "Output volume" | "Alert sound") {
+                    assert_eq!(i.hit(65., 160.), Action::None);
+                }
                 // A queued click from the unfiltered list must not open About.
                 s.activate(ABOUT, &mut i);
                 assert_eq!(s.search.text(), query);

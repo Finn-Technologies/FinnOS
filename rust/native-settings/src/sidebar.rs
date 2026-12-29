@@ -1,7 +1,7 @@
 //! Reveal whole rows for keyboard navigation. A touchpad can stop
 //! between rows without moving the search field or detail pane.
 use super::{
-    i18n::{matches_label, normalized, Language},
+    i18n::{exact_label, matches_label, normalized, Language},
     is_native, ABOUT, GENERAL, PAGES,
 };
 use finn_native::{tokens::*, window::Action, Area, Frame};
@@ -78,6 +78,22 @@ pub fn filter(text: &str, labels: Language) -> Results {
         if related.split_whitespace().any(|s| s.starts_with(&query)) {
             results.pages.push(id);
         }
+    }
+    // "Hintergrundbild" names the wallpaper and also starts the German
+    // label for the lock screen. Put full names above partial matches
+    // while preserving sidebar order among results of equal rank.
+    if multi && results.pages.len() > 1 {
+        let exact = |name| exact_label(name, &query) || exact_label(labels.text(name), &query);
+        results.pages.sort_by_key(|&id| {
+            let (title, key, ..) = PAGES[id];
+            if key == query || exact(title) {
+                0
+            } else if results.captions[id].is_some_and(exact) {
+                1
+            } else {
+                2
+            }
+        });
     }
     results
 }

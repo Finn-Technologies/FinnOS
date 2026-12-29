@@ -152,8 +152,10 @@ impl Language {
                 "Output volume",
                 "Mute",
                 "Alert sound",
+                "Alert volume",
                 #[cfg(feature = "sdk-preferences")]
                 "Play sound on startup",
+                "Play UI sound effects",
                 #[cfg(feature = "sdk-preferences")]
                 "Play feedback when volume is changed",
             ],
@@ -308,6 +310,7 @@ fn spelling(text: &str, umlaut_e: bool) -> impl Iterator<Item = char> + '_ {
 enum Match {
     Contains,
     Prefix,
+    Exact,
 }
 
 impl Match {
@@ -315,6 +318,7 @@ impl Match {
         match self {
             Self::Contains => letters.collect::<String>().contains(query),
             Self::Prefix => query.chars().all(|c| letters.next() == Some(c)),
+            Self::Exact => letters.eq(query.chars()),
         }
     }
 
@@ -330,6 +334,10 @@ impl Match {
 
 pub fn matches_label(label: &str, query: &str) -> bool {
     Match::Contains.accepts(label, query)
+}
+
+pub(super) fn exact_label(label: &str, query: &str) -> bool {
+    Match::Exact.accepts(label, query)
 }
 
 /// Fit a translated control name without moving its input area. Prefer

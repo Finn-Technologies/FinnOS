@@ -3875,6 +3875,25 @@ private devices and did not test playback.
   Compare these interactions on an installed desktop and with macOS
   System Settings when available.
 
+- [x] With two or more letters, a whole page title or page key ranks
+  first, followed by a matching control's full name, then partial
+  matches in sidebar order. Up and Down follow the displayed list.
+  Home and End select its first and last rows while the list has focus.
+  In German, “Hintergrundbild” now leads with Wallpaper in Appearance.
+  Previously Enter chose General because the longer name for the lock
+  screen wallpaper starts with the same word. “Hintergrund” still gives
+  both results in the original order.
+
+  On private Sway seats, Enter and Down, Down, Up, End, Home, Enter
+  reached the same destination. All 11 frames matched on x86_64,
+  emulated ARM64 and the x86_64 review package. Another 29 German and
+  Turkish searches agreed across architectures. Also try “Alert volume”
+  and “Play UI sound effects”. Both now find Sound, where the rows
+  remain unavailable. Checks in English, German and Turkish compared
+  the keyboard and pointer routes with opening Sound by its title.
+  The 21 frames matched across CPUs at 800×500, 360×480 and 360×480
+  at 2×. Preference and photo files stayed unchanged.
+
 - [x] In Settings, Ctrl+Z undoes a text edit. Ctrl+Shift+Z and Ctrl+Y
   redo it. Each field keeps up to 64 changes in memory, including both
   ends of the selection. Consecutive typing, Backspace or Delete forms
