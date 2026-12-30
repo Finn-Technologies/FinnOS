@@ -1880,6 +1880,59 @@ if mode == "denied" and args[0].startswith("set-"):
     expected = ["set-default 22", "set-volume --limit 1.0 22 5%+",
                 "set-mute 22 1", "set-volume 22 5%-"]
 
+    prefs = root / ".config/finn/settings"
+
+    def saved_sounds(name, enabled, low):
+        # The disabled preview has a 150 px alert bar, independent of
+        # wpctl's live output gain. Both scales produce 1280 px captures.
+        def shown(data):
+            with Image.open(io.BytesIO(data)) as image:
+                def tone(x, y):
+                    patch = image.crop((x - 2, y - 2, x + 3, y + 3)).convert("L")
+                    return sum(patch.tobytes()) / 25
+
+                # The low and high volume glyphs are loaded lazily. A
+                # missing glyph leaves its end of the bar blank.
+                for x in (817, 1004):
+                    low_ink, high_ink = image.crop((x, 270, x + 16, 286)).convert("L").getextrema()
+                    if high_ink - low_ink < 60:
+                        return False
+                for y, on in zip((310, 342, 374), enabled):
+                    # The white knob moves between the two ends of the track.
+                    delta = tone(1012, y) - tone(1000, y)
+                    if (delta if on else -delta) < 18:
+                        return False
+                start, middle, end = (tone(x, 278) for x in (858, 920, 978))
+                # Surfaces invert between light and dark palettes.
+                return (abs(start - end) > 18
+                        and abs(middle - (end if low else start)) < 12)
+
+        data = desktop.still("fixture-saved-" + name, shown)
+        with Image.open(io.BytesIO(data)) as image:
+            return image.crop((502, 230, 1028, 390)).tobytes()
+
+    def check_saved_sounds():
+        desktop.act(away)
+        initial = prefs.read_bytes()
+        baseline = saved_sounds("default", (True, True, True), False)
+        # The rendered glyphs are indicators only. Check both ends of the
+        # card, including the space reserved for alert playback.
+        for x, y in ((1008, 246), (910, 278), (1008, 310), (1008, 342), (1008, 374)):
+            desktop.act(click(x, y), away)
+        if saved_sounds("inert", (True, True, True), False) != baseline or prefs.read_bytes() != initial:
+            raise RuntimeError("An unavailable interface sound control was activated")
+        alternate = initial + (b"alert_sound=Glass\nalert_volume=25\nstartup_sound=0\n"
+                               b"ui_sounds=1\nvolume_feedback=0\n")
+        tmp = prefs.with_suffix(".next")
+        tmp.write_bytes(alternate)
+        tmp.replace(prefs)
+        desktop.act(dict(action="key", chord="F5"), away)
+        saved_sounds("alternate", (False, True, False), True)
+        if prefs.read_bytes() != alternate:
+            raise RuntimeError("Sound refresh wrote preferences")
+        print("Verified disabled interface sound controls and manual preference reload")
+        return alternate
+
     def level(name, action, value, muted, *commands, mode="normal", warning=False):
         original = json.loads(state.read_text())
         original["mode"] = mode
@@ -1895,6 +1948,8 @@ if mode == "denied" and args[0].startswith("set-"):
     with process([client, "--page=sound"], isolated) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         ready("audio", 0)
+        if slider:
+            alternate = check_saved_sounds()
         # Simulate a hardware key, a second client and a hot-unplug.
         # No input to Settings here. The 0% and 100% limits are visible
         # even in a standalone build without a slider.
@@ -1970,6 +2025,7 @@ if mode == "denied" and args[0].startswith("set-"):
                 level(chord.lower(), dict(action="key", chord=chord),
                       value, False, gain + f"{value / 100:.2f}")
             level("remute", click(832, 473), 100, True, "set-mute 22 1")
+            saved_sounds("remute", (False, True, False), True)
             data = json.loads(state.read_text())
         choose("new-default")
         # Simulate unplug and id reuse after the picker was drawn.
@@ -1983,6 +2039,10 @@ if mode == "denied" and args[0].startswith("set-"):
         before = count()
         desktop.act(dict(action="key", chord="F5"))
         ready("unplug", before, can_change=False)
+        if slider:
+            saved_sounds("after-output-changes", (False, True, False), True)
+            if prefs.read_bytes() != alternate:
+                raise RuntimeError("Output controls changed interface sound preferences")
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Sound fixture client exited abnormally")

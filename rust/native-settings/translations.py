@@ -478,6 +478,7 @@ NATIVE = {
     "Cannot save appearance": ("Darstellung konnte nicht gesichert werden", "Görünüm kaydedilemedi"),
     "Session request interrupted": ("Sitzungsanfrage unterbrochen", "Oturum isteği kesildi"),
     "Checking outputs…": ("Ausgaben werden geprüft…", "Çıkışlar denetleniyor…"),
+    "System sounds unavailable": ("Systemtöne nicht verfügbar", "Sistem sesleri kullanılamıyor"),
     "Back to Sound": ("Zurück zu Ton", "Ses ayarlarına dön"),
     "Checking output…": ("Ausgabe wird geprüft…", "Çıkış denetleniyor…"),
     "Output unavailable": ("Ausgabe nicht verfügbar", "Çıkış kullanılamıyor"),

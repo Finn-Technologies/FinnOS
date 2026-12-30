@@ -23,11 +23,13 @@ components.lock intact until each replacement passes installed tests.
   interactive setup. Complete x86_64 builds and run clean installs on both
   architectures. Virtual outputs and firmware handoff checks cover only
   part of the installed system.
-- [ ] Preserve the existing FinnOS layouts, features, SDK styling and motion.
-  Skip Figma access. Where available, use the closest macOS application to
-  check interactions, keyboard shortcuts and layout for remaining work.
-  Compare new captures against existing FinnOS baselines at matching scales.
-  Record which application, system and states were actually observed.
+- [ ] Use the Desktop page in Figma as the shared visual reference. Compare
+  each implemented screen with its corresponding frame at the same size
+  and scale. Check spacing, type, icons, wallpaper, blur and colors side
+  by side. Record the app, system, theme, state and any differences. Keep
+  existing FinnOS features, SDK styling and motion. Where available, use
+  the closest macOS application to check interactions and shortcuts.
+  Verify launch paths as well as direct runs before declaring parity.
 - [ ] Finish every row in [Remaining parity gates](#remaining-parity-gates),
   including the Rust compositor, shell, SDK, all Settings pages and apps,
   session, hardware, services, tools, boot and compatibility layers. Use
@@ -1746,6 +1748,14 @@ Settings labels in Home and Search opened About. Clicking the image
 above a label did not reliably launch the app. Recheck pointer and
 keyboard activation with the installed shell. Test delegated actions
 separately with a full Settings target.
+
+Repeating the shortcut against the current Qt target of the production
+registry opened About on both architectures. The broker delivered
+`display` unchanged. The Qt client accepts `--page=displays`, which also
+works with the native client. Retest that spelling from Search when
+the shell is updated. Check the Wayland app ID as well as the page
+heading. The Qt client uses `finn-settings` and the native preview uses
+`finn-settings-native`. These tests used private registrations.
 
 #### Available pages
 
@@ -4643,6 +4653,37 @@ older SDK retains the existing handoff.
 
 ### Sound
 
+Open Sound with the integrated SDK. The top card shows the saved alert,
+volume and three switches under “System sounds unavailable”.
+The values come from the same settings file and defaults as the Qt
+controller. Change the file in a disposable profile and press F5 to read
+it again. The native client never plays an alert or writes these values.
+Unknown alert names show as unavailable. A failed read or an older
+standalone SDK keeps the unavailable labels.
+
+Compare with the 1280 × 832 Sound frame. Preserve the 800 × 500 window,
+250 px sidebar, five 32 px rows, 150 × 18 volume bar and 30 × 18 switches.
+The bar can shrink beside long translations. The actual settings determine
+the fill and switch positions. The unavailable notice and disabled colors
+are deliberate. The alert selector and playback button remain absent.
+Live output controls and the full Settings link remain below the card.
+The integrated renderer uses the SDK speaker icons, whose silhouettes
+differ from the frame. Recheck audio and blur on an installed system.
+
+In a disposable Sway session the three switches matched the frame at
+x 991 and y 301, 333 and 365. Six 800 × 500 Sound window captures
+matched across x86_64 and emulated AArch64. These covered the default
+state, clicks on the disabled rows, a saved 25% level with Glass selected,
+a value over 100%, a zero level and an unreadable profile. German
+high-contrast 1× and Turkish dark 2× runs also matched at widths of
+320, 360, 620 and 800. The Qt reference showed the same alert, level
+and first two switch states in the visible area. The Qt comparison
+did not cover the last switch.
+
+Run `tests/check-native-wayland.py` with `--sound-fixture` in an
+isolated session to test the disabled rows, F5 reload and live output
+controls with a simulated audio service.
+
 In the integrated build, searching for Output device opens the picker
 when there is another output. Output volume focuses the enabled slider
 without moving it. Both wait for the output inventory and level, never
@@ -4688,7 +4729,7 @@ differed only within the Mute button. The release package matched
 the 68 English Sound and adapter frames. These checks exercised
 private devices and did not test playback.
 
-- [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five system sound rows in frame 71:54 are unavailable until an interface sound service and sound set ship. No preference writes are made by these rows.
+- [x] Query the default output with wpctl, expose mute and 5% volume steps, cap increases at 100%, and read back the actual level. An unavailable output retains Refresh but exposes no mutating targets. The five interface sound rows in frame 71:54 remain disabled until a player and sound set ship.
 - [x] When WirePlumber reports other audio sinks, Change opens the output
   picker. The current output cannot be selected again. Page Up, Page Down,
   Escape and F5 are available. The client rechecks the name, numeric ID

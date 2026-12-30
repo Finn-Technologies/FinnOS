@@ -1,13 +1,15 @@
 //! Keep device I/O off the Wayland thread and confirm every write with a fresh query.
+mod interface;
 mod outputs;
 mod picker;
 mod speakers;
-use crate::i18n::{self, Language};
+use crate::i18n::Language;
 use finn_native::{
     tokens::*,
     window::{Action, Input, NamedKey},
     Area, Frame,
 };
+use interface::Interface;
 use outputs::{Change, Reading, Sink};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
@@ -78,19 +80,23 @@ fn interrupted() -> Reading {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Request {
     Refresh,
     Change,
 }
 
+type Reply = (Reading, Interface);
+
 #[derive(Default)]
 pub struct Sound {
+    interface: Interface,
     speakers: speakers::Guard,
     samples: crate::sampling::Sampler<Reading>,
     incoming: Option<Reading>,
     output: Option<Output>,
     devices: Vec<Sink>,
-    pending: Option<(Request, Receiver<Reading>)>,
+    pending: Option<(Request, Receiver<Reply>)>,
     message: Option<&'static str>,
     choosing: bool,
     picker: picker::Picker,
@@ -329,7 +335,13 @@ impl Sound {
         let (tx, rx) = mpsc::channel();
         self.pending = Some((request, rx));
         std::thread::spawn(move || {
-            let _ = tx.send(operation());
+            // Reload saved sounds on entry and manual refresh. Passive device
+            // probes and volume changes must not replace this snapshot.
+            let saved = match request {
+                Request::Refresh => Interface::load(),
+                Request::Change => Interface::default(),
+            };
+            let _ = tx.send((operation(), saved));
         });
     }
 
@@ -397,14 +409,17 @@ impl Sound {
         let now = Instant::now();
         let mut changed = self.speakers.poll(visible, now);
         changed |= self.watch(visible, now);
-        let Some((_, rx)) = &self.pending else {
+        let Some((request, rx)) = &self.pending else {
             return changed;
         };
-        let reading = match rx.try_recv() {
+        let (reading, saved) = match rx.try_recv() {
             Err(TryRecvError::Empty) => return changed,
-            Err(_) => interrupted(),
+            Err(_) => (interrupted(), Interface::default()),
             Ok(result) => result,
         };
+        if matches!(request, Request::Refresh) {
+            self.interface = saved;
+        }
         self.output = Some(reading.volume);
         self.devices = reading.sinks;
         self.message = reading.message;
@@ -589,42 +604,7 @@ impl Sound {
         if !broker_busy && self.pending.is_none() {
             self.picker.set_bounds(x, picker::TOP, w);
         }
-        let row_height = 32.;
-        f.card(Area(x, 64., w, row_height * 5.), false);
-        let status = labels.text("Unavailable");
-        let status_width = f.measure(status, LABEL).ceil();
-        let status_x = x + w - 10. - status_width;
-        // No interface sound service or packaged alerts exist. Disabled rows have no input targets.
-        for (n, title) in [
-            "Alert sound",
-            "Alert volume",
-            "Play sound on startup",
-            "Play UI sound effects",
-            "Play feedback when volume is changed",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let y = 64. + row_height * (n as f32 + 0.5);
-            i18n::wrapped(
-                f,
-                labels.text(title),
-                x + 10.,
-                y,
-                LABEL,
-                status_x - x - 20.,
-                WINDOW_HINT,
-            );
-            f.label(status, status_x, y, LABEL, status_width, WINDOW_CAPTION);
-            if n < 4 {
-                f.rect(
-                    Area(x + 1., y + row_height * 0.5, w - 2., 0.5),
-                    0.,
-                    WINDOW_DIVIDER,
-                    None,
-                )
-            }
-        }
+        self.interface.paint(f, x, w, labels);
         f.card(Area(x, 236., w, 105.), false);
         let change = !broker_busy && self.enabled(SELECT);
         let available = w - 24. - if change { 92. } else { 0. };
@@ -772,7 +752,7 @@ mod tests {
                         selected: false,
                     });
                 }
-                sender.send(reading).unwrap();
+                sender.send((reading, Interface::default())).unwrap();
                 assert!(s.audio.poll(true));
                 s.paint(&mut frame, &mut input, 360., 480.);
                 assert!(s.pending_panel.is_none());
@@ -953,7 +933,8 @@ mod tests {
         assert!(sound.stage(sample("Retired", 10., true)));
         let (tx, rx) = mpsc::channel();
         sound.pending = Some((Request::Refresh, rx));
-        tx.send(sample("New device", 90., false)).unwrap();
+        tx.send((sample("New device", 90., false), Interface::default()))
+            .unwrap();
         assert!(sound.poll(true));
         sound.present(&mut input);
         assert_eq!(sound.devices, [device("New device")]);

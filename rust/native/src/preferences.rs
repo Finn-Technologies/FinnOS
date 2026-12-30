@@ -3,6 +3,7 @@ pub mod display;
 pub mod language;
 pub mod pointer;
 pub mod security;
+pub mod sounds;
 pub mod wallpaper;
 use std::{
     fs::{self, File, OpenOptions},

@@ -624,6 +624,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Swedish", "Schwedisch", "İsveççe"),
     ("Swiss", "Schweizerisch", "İsviçre"),
     ("System language", "Systemsprache", "Sistem dili"),
+    ("System sounds unavailable", "Systemtöne nicht verfügbar", "Sistem sesleri kullanılamıyor"),
     ("Tap to click", "Tippen zum Klicken", "Dokunarak tıkla"),
     ("Teal", "Petrol", "Deniz yeşili"),
     ("Test keyboard layout", "Tastaturlayout testen", "Klavye düzenini dene"),
