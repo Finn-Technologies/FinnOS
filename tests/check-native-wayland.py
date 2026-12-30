@@ -2462,7 +2462,9 @@ def language_editor(client, desktop, env, root, dark, changed):
     keep = f"dark={int(dark)}\n# keep\ncustom=retained\n"
     base = keep + "kb_layout=us\nkb_variant=intl\n"
     prefs.write_text(base)
-    other = "# keep\nLC_TIME=C\n"
+    # These spaces are part of the key. Saving a new language must
+    # preserve the unrelated entries, including their exact spelling.
+    other = "# keep\nLC_TIME=C\n\u00a0LANG=en_US.UTF-8\nLC_ALL\u202f=tr_TR.UTF-8\n"
     original = other + "LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n"
     locale.write_text(original)
 

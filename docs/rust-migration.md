@@ -3851,6 +3851,30 @@ again before saving. It refuses a stale edit if either member changed.
 Missing helpers disable the corresponding controls. Language and layout
 preferences are per user. The full Settings button remains available.
 
+The desktop trims space, tab, carriage return and newline when it
+reads a locale assignment. A nonbreaking space before `LANG` or after
+`LC_ALL` belongs to the key. The native reader used to count those
+lines as real settings and the writer dropped them. The reader, stale
+edit check and writer now use the desktop separators. Saving a language
+still replaces actual `LANG` and `LC_ALL` entries together.
+
+In a disposable home, put U+00A0 before `LANG=tr_TR.UTF-8` and write
+`LANG=de_DE.UTF-8` on the next line. Both clients should open in German.
+Check the visible Settings heading when changing the file while the
+window stays open. Qt can keep the initial window title. Five of the
+13 personal settings cases disagreed before this change. All 13 now
+match the Qt heading language on x86_64, emulated ARM64 and the x86_64
+review package. The separate system default check still fails at
+startup and after removal of the personal file. With the current path
+definitions the preview falls back to the session language.
+
+Run `--language-editor` to check a save with both unusual keys present.
+The old binaries failed the file comparison on both targets. The new
+ones preserved both keys and `LC_TIME`, rejected a stale edit and
+showed all five save confirmations. The 45 corresponding captures
+matched pixel for pixel at 1×. The packaged client also passed in dark
+mode at 2×. These checks use private Wayland sessions.
+
 **Keyboard brightness** appears next to Refresh when `brightnessctl`
 reports a keyboard light. This page uses the same slider and keyboard
 controls as Display → Brightness. Choose a named device to adjust it

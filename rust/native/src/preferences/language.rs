@@ -1,6 +1,6 @@
 //! User preferences only. Locale installation and system-wide keyboard
 //! configuration belong to the installed system tools.
-use super::{home_file, location, read, settings, system, update};
+use super::{home_file, location, read, setting_part, settings, system, update};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -39,7 +39,7 @@ impl Locale {
             .lines()
             .filter(|line| {
                 line.split_once('=')
-                    .is_some_and(|(k, _)| matches!(k.trim(), "LANG" | "LC_ALL"))
+                    .is_some_and(|(k, _)| matches!(setting_part(k), "LANG" | "LC_ALL"))
             })
             .map(str::to_owned)
             .collect();
@@ -54,7 +54,7 @@ impl Locale {
     /// No override is different from an English language selection.
     pub fn preference(&self) -> Option<&str> {
         self.entries.iter().find_map(|line| {
-            let raw = line.trim().strip_prefix("LANG=")?.trim();
+            let raw = setting_part(setting_part(line).strip_prefix("LANG=")?);
             let code = raw
                 .strip_prefix('"')
                 .and_then(|s| s.strip_suffix('"'))
@@ -198,6 +198,44 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "LANG=de_DE.UTF-8\nLC_ALL=C\n"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn locale_uses_desktop_separators_before_selecting_an_assignment() {
+        for first in [
+            "\u{a0}LANG=tr_TR.UTF-8",
+            "LANG='tr_TR.UTF-8'\u{a0}",
+            "LANG=\u{202f}tr_TR.UTF-8",
+            "\u{3000}LANG=tr_TR.UTF-8",
+            "LANG=\u{2003}tr_TR.UTF-8",
+            "LANG\u{a0}=tr_TR.UTF-8",
+        ] {
+            let source = format!("{first}\n \tLANG= \t'de_AT.UTF-8'\t\r\nLANG=C\n");
+            assert_eq!(
+                Locale::parse(&source).preference(),
+                Some("de_AT.UTF-8"),
+                "{first:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn locale_save_preserves_lookalike_keys_and_latest_unrelated_edits() {
+        let dir = workspace("language-keys");
+        let file = dir.join("prefs");
+        let original = "LANG=en_US.UTF-8\nLC_ALL=C\n";
+        let other = "\u{a0}LANG=tr_TR.UTF-8\r\nLC_ALL\u{202f}=fr_FR.UTF-8\nLC_TIME=C\n";
+        let source = format!("{other}{original}");
+        fs::write(&file, &source).unwrap();
+        let old = Locale::parse(&source);
+        let saved = old.write_to(&file, "de_DE.UTF-8").unwrap();
+        assert_eq!(saved.preference(), Some("de_DE.UTF-8"));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            format!("{other}LANG=de_DE.UTF-8\nLC_ALL=de_DE.UTF-8\n")
+        );
+        assert_eq!(old, Locale::parse(original));
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -115,11 +115,7 @@ fn update(
     let mut next = String::new();
     for line in source.split_inclusive('\n') {
         let replaced = line.split_once('=').is_some_and(|(k, _)| {
-            let name = if fallback.is_some() {
-                setting_part(k)
-            } else {
-                k.trim()
-            };
+            let name = setting_part(k);
             changes.iter().any(|(key, _)| name == *key)
         });
         if !replaced {
