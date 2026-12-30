@@ -30,6 +30,17 @@ const SAVE: usize = 122;
 const FIRST: usize = 123;
 const LIST_TOP: f32 = 132.;
 
+pub(super) fn picker_for(caption: &str) -> Option<usize> {
+    let title = match caption {
+        "System language" => Field::Language.title(),
+        _ => caption,
+    };
+    FIELDS
+        .iter()
+        .position(|field| field.title() == title)
+        .map(|index| OPEN + index)
+}
+
 struct Picker {
     labels: Language,
     field: Field,
@@ -226,6 +237,10 @@ impl Page {
     // or display a save message on the preferences page.
     pub fn pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn loading(&self) -> bool {
+        self.pending() && self.current.is_none()
     }
 
     fn keyboard_available(&self) -> bool {
@@ -900,6 +915,61 @@ mod tests {
         let mut input = Input::default();
         page.paint(&mut f, &mut input, 0., width as f32, busy);
         input
+    }
+
+    #[test]
+    fn language_search_waits_for_the_loaded_row_and_never_queues_a_save() {
+        use crate::{navigation, Settings, LANGUAGE, SEARCH};
+        use finn_native::window::Client;
+
+        let mut renderer = Renderer::new().unwrap();
+        for case in [
+            "open", "absent", "save", "failed", "escape", "back", "refocus", "leave",
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let mut settings = Settings::new();
+            settings.language.pending = Some(rx);
+            if case == "save" {
+                settings.language.current = Some(catalog::fixture(true));
+            }
+            let mut input = Input::default();
+            settings.key(&Key::Character("Keyboard layout".into()), &mut input);
+            settings.key(&Key::Named(NamedKey::Enter), &mut input);
+            assert_eq!(settings.page, LANGUAGE);
+            assert_eq!(settings.language_picker.is_some(), case != "save");
+            assert!(!settings.language.editing());
+            match case {
+                "escape" => settings.key(&Key::Named(NamedKey::Escape), &mut input),
+                "back" => settings.activate(navigation::BACK, &mut input),
+                "refocus" => input.focus = Action::Control(SEARCH),
+                "leave" => settings.activate(crate::GENERAL, &mut input),
+                _ => {}
+            }
+            let result = if case == "failed" {
+                Err("No preferences".into())
+            } else {
+                Ok(catalog::fixture(case != "absent"))
+            };
+            assert!(tx.send(result).is_ok());
+            assert!(settings.language.poll(settings.page == LANGUAGE));
+            let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+            settings.paint(&mut frame, &mut input, 800., 500.);
+            assert!(settings.language_picker.is_none(), "{case}");
+            assert_eq!(settings.page == LANGUAGE, case != "leave");
+            assert_eq!(settings.language.editing(), case == "open", "{case}");
+            assert!(!settings.language.pending());
+            if case == "refocus" {
+                assert_eq!(input.focus, Action::Control(SEARCH));
+            }
+            if case == "open" {
+                let picker = settings.language.picker.as_ref().unwrap();
+                assert_eq!(picker.field, Field::Layout);
+                assert!(picker.selected.is_none());
+                assert_eq!(input.focus, Action::Control(FILTER));
+                settings.key(&Key::Named(NamedKey::Escape), &mut input);
+                assert_eq!(input.focus, Action::Control(OPEN + 1));
+            }
+        }
     }
 
     #[test]

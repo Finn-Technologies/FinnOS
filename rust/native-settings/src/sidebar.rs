@@ -23,6 +23,7 @@ impl Results {
     pub(super) fn editor(&self, page: usize) -> Option<usize> {
         use super::{network, proxy, schedules, security, wallpaper, APPEARANCE, NETWORK};
         match (page, self.captions.get(page).copied().flatten()?) {
+            (super::LANGUAGE, caption) => super::language::picker_for(caption),
             (NETWORK, "Network Details") => Some(network::DETAILS),
             (NETWORK, "Proxy") => Some(proxy::OPEN),
             (NETWORK, "VPN") => Some(network::VPN),
@@ -410,6 +411,40 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn language_search_links_only_to_named_preferences() {
+        use crate::{language::OPEN, LANGUAGE};
+        use Language::{English, German, Turkish};
+
+        for (locale, query, index) in [
+            (English, "System language", 0),
+            (German, "bevorzugte Sprache", 0),
+            (Turkish, "sistem dili", 0),
+            (English, "Keyboard layout", 1),
+            (German, "Tastaturlayout", 1),
+            (Turkish, "klavye duzeni", 1),
+            (English, "Variant", 2),
+            (German, "Variante", 2),
+            (Turkish, "duzen cesidi", 2),
+        ] {
+            let result = filter(query, locale);
+            assert_eq!(result.pages.first(), Some(&LANGUAGE), "{query}");
+            assert_eq!(result.editor(LANGUAGE), Some(OPEN + index), "{query}");
+        }
+        for query in [
+            "language",
+            "keyboard",
+            "Keyboard brightness",
+            "layout",
+            "region",
+        ] {
+            let result = filter(query, English);
+            assert!(result.pages.contains(&LANGUAGE), "{query}");
+            assert_eq!(result.editor(LANGUAGE), None, "{query}");
+        }
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

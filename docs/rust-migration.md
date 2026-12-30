@@ -3386,6 +3386,29 @@ descriptor counts when the test stopped sampling.
 
 ### Language & Keyboard
 
+With the integrated SDK, press Ctrl+F and enter “Preferred language”,
+“System language”, “Keyboard layout” or “Variant”. Select the result
+to open the corresponding picker with the filter focused and no
+selection. If the page is still reading the available choices, wait
+for the filter before typing. A new search, navigation away, Escape
+or Back cancels the request. An unavailable picker leaves the
+overview in place. Search does not choose a language, change the
+active keymap or save anything. A page title still opens the overview.
+
+Try “Tastaturlayout” or “Klavye düzeni” in the corresponding
+language. Type `de` in the picker, then press Escape. Check that the
+keyboard row has focus. With the previous build, all 48 searches
+stopped at the overview. On x86_64 and emulated ARM64 the new
+results and focus rings matched manual entry at 360×480 and
+800×500 in English and German at 1× and Turkish dark at 2×.
+The compact frame after resizing retained the last row's focus.
+
+Another 70 captures covered clicking the result, typing in the filter,
+interrupting a delayed response and handling unavailable helpers.
+The checks used private Wayland seats, a fixed list of available locales
+and the host XKB compiler. They also covered the x86_64 review package.
+Both preference files stayed unchanged.
+
 Escape and Cancel return focus to the row that opened the picker.
 Space opens the focused row again. A successful save restores focus
 to an available row if focus has not moved. The confirmation uses

@@ -288,6 +288,8 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     language: language::Page,
     #[cfg(feature = "sdk-preferences")]
+    language_picker: Option<usize>,
+    #[cfg(feature = "sdk-preferences")]
     mouse: mouse::Page,
     #[cfg(feature = "sdk-preferences")]
     scale: scale::Panel,
@@ -338,6 +340,8 @@ impl Settings {
             draft: None,
             #[cfg(feature = "sdk-preferences")]
             language: language::Page::default(),
+            #[cfg(feature = "sdk-preferences")]
+            language_picker: None,
             #[cfg(feature = "sdk-preferences")]
             mouse: mouse::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -496,6 +500,7 @@ impl Settings {
             self.brightness.visible = false;
             self.modes.visible = false;
             self.mouse.leave();
+            self.language_picker = None;
             self.language.leave();
         }
         self.page = page;
@@ -966,6 +971,22 @@ impl Client for Settings {
         // The sidebar badge and Sound controls must use the same reading.
         if self.page == SOUND && !self.menu {
             self.audio.present(i);
+        }
+        // A search result may arrive before the installed locale and XKB
+        // choices. Reuse the row's capability checks once, on the first
+        // available frame, without taking focus back from another control.
+        #[cfg(feature = "sdk-preferences")]
+        if let Some(target) = self.language_picker {
+            if self.page != LANGUAGE
+                || self.menu
+                || self.pending.is_some()
+                || i.focus != Action::None
+            {
+                self.language_picker = None;
+            } else if !self.language.pending() {
+                self.language_picker = None;
+                self.language.activate(target, i);
+            }
         }
         let compact = w < 620.;
         // The SDK clears focus when a pending save removes its targets.
@@ -1461,6 +1482,9 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == LANGUAGE && self.pending.is_none() {
+            if id == navigation::BACK && self.language_picker.take().is_some() {
+                return;
+            }
             if id == navigation::BACK && self.language.editing() {
                 self.language.key(&Key::Named(NamedKey::Escape), i);
                 return;
@@ -1657,7 +1681,12 @@ impl Client for Settings {
             self.visit(id, i);
             #[cfg(feature = "sdk-preferences")]
             if let Some(action) = results.and_then(|r| r.editor(id)) {
-                self.activate(action, i);
+                if id == LANGUAGE {
+                    // Never attach a search to a pending Save.
+                    self.language_picker = self.language.loading().then_some(action);
+                } else {
+                    self.activate(action, i);
+                }
             }
             return;
         }
@@ -1839,6 +1868,10 @@ impl Client for Settings {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
             return;
+        }
+        #[cfg(feature = "sdk-preferences")]
+        if matches!(key, Key::Named(NamedKey::Escape) | Key::Character(_)) {
+            self.language_picker = None;
         }
         #[cfg(feature = "sdk-preferences")]
         if self.network.is_some()
