@@ -89,6 +89,43 @@ impl Picker {
         self.selected = None;
     }
 
+    fn navigate(&mut self, key: NamedKey, input: &mut Input, data: &Snapshot) -> bool {
+        let Action::Control(id) = input.focus else {
+            return false;
+        };
+        if input.shortcut || input.shift {
+            return false;
+        }
+        let count = self.options(data).len();
+        if count == 0 {
+            return false;
+        }
+        let index = if id == FILTER && key == NamedKey::ArrowDown {
+            let start = self.rows.offset();
+            start + usize::from(!self.rows.contains(start))
+        } else {
+            let Some(index) = self.rows.focused_index(id) else {
+                return false;
+            };
+            match key {
+                NamedKey::ArrowUp => index.saturating_sub(1),
+                NamedKey::ArrowDown => (index + 1).min(count - 1),
+                NamedKey::Home => 0,
+                NamedKey::End => count - 1,
+                _ => return false,
+            }
+        };
+        if index >= count {
+            return false;
+        }
+        self.rows.focus_row(index, input);
+        if self.selected.is_some() && self.choice(data).is_none() {
+            self.selected = None;
+            input.forget_buttons(|id| id == SAVE);
+        }
+        true
+    }
+
     fn step(&mut self, forward: bool, snapshot: &Snapshot) {
         if (forward && self.rows.next(self.options(snapshot).len()))
             || (!forward && self.rows.previous())
@@ -523,6 +560,14 @@ impl Page {
                 _ if input.focus == Action::Control(FILTER) && edits_text(key) => {
                     self.edit_filter(|query| query.edit(key, input));
                 }
+                Key::Named(
+                    k @ (NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Home | NamedKey::End),
+                ) => {
+                    let (Some(picker), Some(data)) = (&mut self.picker, &self.current) else {
+                        return false;
+                    };
+                    return picker.navigate(*k, input, data);
+                }
                 Key::Named(NamedKey::Space) if !input.shortcut => {
                     if let Action::Control(id) = input.focus {
                         if (FIRST..=FIRST + PAGE).contains(&id) {
@@ -939,6 +984,145 @@ mod tests {
         let mut input = Input::default();
         page.paint(&mut f, &mut input, 0., width as f32, busy);
         input
+    }
+
+    #[test]
+    fn picker_navigation_keeps_focus_on_choices_across_pages() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.activate(OPEN + 1, &mut input);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let last = page
+            .current
+            .as_ref()
+            .unwrap()
+            .options(Field::Layout)
+            .unwrap()
+            .len()
+            - 1;
+        for (key, index) in [
+            (NamedKey::ArrowDown, 0),
+            (NamedKey::ArrowUp, 0),
+            (NamedKey::ArrowDown, 1),
+            (NamedKey::ArrowDown, 2),
+            (NamedKey::ArrowDown, 3),
+            (NamedKey::ArrowDown, 4),
+            (NamedKey::ArrowUp, 3),
+            (NamedKey::End, last),
+            (NamedKey::ArrowDown, last),
+            (NamedKey::Home, 0),
+        ] {
+            let focus = input.focus;
+            input = Input::default();
+            input.focus = focus;
+            page.paint(&mut frame, &mut input, 0., 360., false);
+            input.pressed = Action::Control(FIRST + 1);
+            assert!(page.key(&Key::Named(key), &mut input));
+            assert_eq!(input.pressed, Action::None);
+            let picker = page.picker.as_ref().unwrap();
+            assert!(picker.selected.is_none());
+            assert_eq!(input.focus, Action::Control(FIRST + index % PAGE));
+            assert_eq!(picker.rows.offset(), index / PAGE * PAGE);
+            assert!(!page.pending());
+        }
+        page.activate(CANCEL, &mut input);
+        assert_eq!(input.focus, Action::Control(OPEN + 1));
+        assert!(!page.editing());
+    }
+
+    #[test]
+    fn picker_navigation_cannot_select_a_reused_slot_before_paint() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.activate(OPEN + 1, &mut input);
+        let mut input = paint(&mut page, 360, false);
+        page.activate(FIRST + 2, &mut input);
+        assert_eq!(input.focus, Action::Control(SAVE));
+        input.focus = Action::Control(FIRST + 3);
+        for _ in 0..2 {
+            assert!(page.key(&Key::Named(NamedKey::ArrowDown), &mut input));
+        }
+        assert_eq!(input.focus, Action::Control(FIRST + 1));
+        assert!(page.picker.as_ref().unwrap().selected.is_none());
+        page.activate(FIRST + 1, &mut input);
+        assert!(page.picker.as_ref().unwrap().selected.is_none());
+        page.activate(SAVE, &mut input);
+        assert!(!page.pending());
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(550, 480, 1., Theme::default()).unwrap();
+        page.paint(&mut frame, &mut input, 0., 550., false);
+        assert_eq!(input.focus, Action::Control(FIRST + 1));
+        assert!(page.key(&Key::Named(NamedKey::Space), &mut input));
+        assert_eq!(input.focus, Action::Control(SAVE));
+        assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "it");
+        assert!(!page.pending());
+    }
+
+    #[test]
+    fn picker_navigation_waits_for_filtered_rows_and_respects_text_keys() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut input = Input::default();
+        page.activate(OPEN + 1, &mut input);
+        page.paste(FILTER, "azerty");
+        for key in [NamedKey::Home, NamedKey::End] {
+            assert!(page.key(&Key::Named(key), &mut input));
+            assert_eq!(input.focus, Action::Control(FILTER));
+        }
+        input.shift = true;
+        assert!(!page.key(&Key::Named(NamedKey::ArrowDown), &mut input));
+        assert_eq!(input.focus, Action::Control(FILTER));
+        input.shift = false;
+        assert!(page.key(&Key::Named(NamedKey::ArrowDown), &mut input));
+        page.activate(FIRST, &mut input);
+        assert!(page.picker.as_ref().unwrap().selected.is_none());
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        page.paint(&mut frame, &mut input, 0., 360., false);
+        for key in [NamedKey::End, NamedKey::ArrowDown, NamedKey::Home] {
+            assert!(page.key(&Key::Named(key), &mut input));
+            assert_eq!(input.focus, Action::Control(FIRST));
+        }
+        page.activate(FIRST, &mut input);
+        assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "fr");
+        assert!(!page.pending());
+    }
+
+    #[test]
+    fn picker_navigation_drops_queued_focus_after_a_scroll_or_filter_change() {
+        let mut renderer = Renderer::new().unwrap();
+        for scroll in [true, false] {
+            let mut page = Page {
+                current: Some(catalog::fixture(true)),
+                ..Page::default()
+            };
+            let mut input = Input::default();
+            page.activate(OPEN + 1, &mut input);
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            page.paint(&mut frame, &mut input, 0., 360., false);
+            input.focus = Action::Control(FIRST + PAGE - 1);
+            assert!(page.key(&Key::Named(NamedKey::ArrowDown), &mut input));
+            if scroll {
+                assert!(page.scroll_by((125., LIST_TOP + 5.), 16.));
+            } else {
+                page.paste(FILTER, "azerty");
+            }
+            input.chrome(&mut frame, 360.);
+            page.paint(&mut frame, &mut input, 0., 360., false);
+            assert_eq!(input.focus, Action::None);
+            assert!(page.picker.as_ref().unwrap().selected.is_none());
+        }
     }
 
     #[test]

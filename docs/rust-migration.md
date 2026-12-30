@@ -3796,6 +3796,25 @@ requires a new choice if the results changed. Escape cancels and F5
 reloads the preferences. The typing sample uses the window's active
 keymap. Leaving the page clears it.
 
+Press Down in the filter to enter the visible results. On a row,
+Up and Down follow the list across pages. Home and End reach the
+first and last matches. In the filter they still move the caret.
+Moving focus leaves the saved preferences alone. Successive keys can
+move past a page break before the next frame, but a reused row cannot
+be selected until its new label has appeared. Scrolling or changing
+the filter cancels that pending focus.
+
+Previously, pressing Down five times in Keyboard layout focused
+Next. Home and End left it there. In headless Wayland at 800×500
+the fifth press now reaches Spanish. The 54 `--language-editor`
+views matched on x86_64 and emulated AArch64. Both and the packaged
+x86_64 client retained all 45 earlier views at their original theme
+and scale. In German at 360×480, holding Down reached Korean and
+holding Up returned to US English. All 23 compact captures matched
+across the three clients, including selecting a filtered result and
+cancelling. The original preferences survived both cancellations.
+These checks used private profiles and did not switch a live keymap.
+
 The preferred language row and the window labels now use the same
 half-second locale check. A change between English regions updates
 the value even when every label stays in English. The editor keeps

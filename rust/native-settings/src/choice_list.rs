@@ -15,6 +15,7 @@ pub struct ChoiceList<const FIRST: usize, const ROW: usize, const GAP: usize = 0
     offset: usize,
     shift: f32,
     drawn: bool,
+    next_focus: Option<usize>,
     #[cfg(feature = "sdk-preferences")]
     bounds: Option<Area>,
 }
@@ -45,6 +46,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
 
     pub fn reset(&mut self) {
         self.offset = 0;
+        self.next_focus = None;
         self.shift = 0.;
         self.drawn = false;
     }
@@ -76,6 +78,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     }
 
     pub fn page(&mut self, forward: bool) {
+        self.next_focus = None;
         if forward {
             self.offset += PAGE - self.offset % PAGE;
         } else {
@@ -102,6 +105,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         if next != current {
             self.offset = (next / stride).floor() as usize;
             self.shift = next % stride;
+            self.next_focus = None;
             self.drawn = false;
         }
         true
@@ -114,6 +118,27 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         let inset = if GAP == 0 { 1. } else { 0. };
         let top = slot as f32 * Self::STRIDE - self.shift;
         top + ROW as f32 - inset > 0. && top + inset < Self::HEIGHT
+    }
+
+    // Only a keyboard move can be extended before the next paint.
+    // Activation still goes through index(), which rejects stale targets.
+    #[cfg(feature = "sdk-preferences")]
+    pub fn focused_index(&self, id: usize) -> Option<usize> {
+        self.index(id)
+            .or_else(|| (self.next_focus == Some(id)).then(|| self.offset + (id - FIRST)))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn focus_row(&mut self, index: usize, input: &mut Input) {
+        if self.contains(index) {
+            self.reveal(index);
+        } else {
+            self.return_to(index);
+        }
+        let id = FIRST + (index - self.offset);
+        input.pressed = Action::None;
+        input.focus = Action::Control(id);
+        self.next_focus = (!self.drawn).then_some(id);
     }
 
     pub fn index(&self, id: usize) -> Option<usize> {
@@ -135,6 +160,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
 
     #[cfg(feature = "sdk-preferences")]
     pub fn invalidate(&mut self) {
+        self.next_focus = None;
         self.drawn = false;
     }
 
@@ -160,7 +186,9 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     }
 
     fn prepare(&mut self, i: &mut Input) {
+        let requested = self.next_focus.take();
         let focus = match i.focus {
+            Action::Control(id) if i.pressed == Action::None && requested == Some(id) => requested,
             Action::Control(id) if i.pressed == Action::None => {
                 self.index(id).and_then(|index| self.reveal(index))
             }
@@ -193,6 +221,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         row: impl Fn(&mut Frame, &mut Input, Area, usize, Option<usize>),
     ) {
         if busy {
+            self.next_focus = None;
             self.drawn = false;
         }
         self.prepare(i);

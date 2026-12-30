@@ -2557,6 +2557,32 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.still("keyboard-general", lambda data: general(data, long=True))
         desktop.form_action(click(955, 313))
         desktop.still("language", overview)
+        # Reach the next layout without tabbing through paging controls.
+        # The first page starts with US, UK, German and French.
+        desktop.form_action(click(668, 317))
+        first = picker("layout-key-options")
+        previous = (576, 485, 690, 506)
+        following = (851, 485, 939, 506)
+        fourth = changed(first, (604, 418, 907, 420), 18)
+        desktop.act(*(key("Down") for _ in range(4)))
+        at_edge = desktop.still("layout-key-fourth", lambda d: fourth(d) and not ink(d, previous))
+        desktop.act(key("Down"))
+        desktop.still("layout-key-fifth", lambda d: ink(d, previous) and ink(d, following))
+        desktop.act(key("End"))
+        desktop.still("layout-key-end", lambda d: ink(d, previous) and not ink(d, following))
+        desktop.act(key("Home"))
+        desktop.still("layout-key-home", lambda d: not ink(d, previous) and ink(d, following))
+        desktop.act(*(key("Down") for _ in range(4)))
+        desktop.still("layout-key-fifth-again", lambda d: ink(d, previous) and ink(d, following))
+        desktop.act(key("Up"))
+        desktop.still("layout-key-back", lambda d: not ink(d, previous) and fourth(d))
+        desktop.act(key("Space"))
+        desktop.still("layout-key-draft", changed(at_edge, (799, 530, 1000, 549), 35))
+        desktop.act(key("Escape"))
+        desktop.still("layout-key-cancelled", overview)
+        if prefs.read_text() != base or locale.read_text() != original:
+            raise RuntimeError("Keyboard navigation or cancellation changed the layout")
+
         # The test field must never redirect typing to sidebar search.
         desktop.form_action(click(633, 437), dict(action="type", text="qwertz"))
         # A final pixel of window animation also changes this area. Wait
@@ -2674,6 +2700,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         wait_until(lambda: not desktop.windows(), "Language window leaked")
     print("Verified live language, keyboard test, layout, variant, cancel and stale edit rejection")
     print("Verified keyboard reopening after cancel and after saving each preference")
+    print("Verified arrow navigation across layout pages, Home, End and cancellation")
     print("Observed all five save confirmations and their dismissal")
 
 
