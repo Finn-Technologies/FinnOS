@@ -216,6 +216,8 @@ impl Language {
             "general" => &[
                 "Device name",
                 "Hostname",
+                "Current hostname",
+                "Static hostname",
                 "Security",
                 "Auto-lock after inactivity",
                 "Lock screen wallpaper",

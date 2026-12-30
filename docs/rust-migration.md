@@ -3271,6 +3271,23 @@ device value changed. The normal builds had 24 matching capture and
 preference pairs across architectures and the fixture had 33. A physical
 machine with meaningful firmware data still needs a check.
 
+Press Ctrl+F, type “Static hostname” and press Enter. The integrated
+client opens Details. “Hostname” and “Current hostname” lead to the
+same view. Escape returns focus to Details. “Device name” still opens
+General. The page title and firmware label do not request the saved
+hostname.
+
+Previously the Hostname result stopped at General. On private Sway
+seats, 42 searches now matched the editor and return path opened by
+hand. The checks covered English, German and Turkish at 800×500 and
+360×480 on x86_64 and emulated ARM64, plus the English x86_64 package.
+One early Turkish 2× capture still showed the editor after Escape.
+Repeating the sequence and checking focus after each return matched
+all 28 reference frames. A mock
+service recorded one read per opening and no writes, including seven
+failed reads. The 36 separate hostname editor steps also matched
+across the two targets and the package.
+
 With the integrated SDK, open General → Hostname → Details. The current
 name comes from the kernel. The saved name comes from the system
 hostname service and can be empty or different. Use a single label of
@@ -3885,6 +3902,21 @@ page one and preserves the signed-in card. Clear or press Escape in the
 field to reset it. Page Up and Page Down navigate the results. F5 applies
 the query to the new list. If the field disappears the query clears too.
 The pinned SDK retains the original paged list.
+
+In sidebar search, choose “Filter accounts”, “Konten filtern” or
+“Hesapları filtrele”. Once the list loads, typing continues in the
+account filter. Selecting the result again keeps the current query.
+Escape during loading or moving focus elsewhere cancels the request.
+A short or unavailable list has no filter to focus. Searching for
+“Accounts” still opens the overview.
+
+In private Sway sessions the earlier result left the filter unfocused.
+With a synthetic directory, direct entry, typing and Escape matched
+manual entry in 12 combinations of language, width and architecture.
+Five accounts kept the field hidden. Six exposed it and typing
+`木` narrowed the list to a single match. With eight, reopening the
+result retained `river`. The checks used English and German at 1×
+and Turkish dark at 2× on x86_64 and emulated ARM64.
 
 In the integrated client, scroll over the other accounts to move the
 rows by the touchpad distance. The filter stays in place, along with

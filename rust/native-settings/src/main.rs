@@ -980,6 +980,7 @@ impl Client for Settings {
                 (LANGUAGE, _) => self.language.waiting_for(target),
                 (DISPLAY, modes::OPEN) => self.modes.pending(),
                 (DISPLAY, brightness::OPEN) => self.brightness.pending(),
+                (USERS, users::directory::FILTER) => self.list().is_some_and(|list| list.pending()),
                 _ => false,
             };
             if self.menu || self.pending.is_some() || i.focus != Action::None {
@@ -1596,6 +1597,14 @@ impl Client for Settings {
                 }
                 return;
             }
+            if id == users::directory::FILTER {
+                // A short or unavailable account list has no filter. Keep
+                // an existing query intact when returning through search.
+                if self.edit_accounts(|_| {}) {
+                    i.focus = Action::Control(id);
+                }
+                return;
+            }
             if id == users::directory::CLEAR && self.edit_accounts(search::Search::clear) {
                 i.focus = Action::Control(users::directory::FILTER);
                 return;
@@ -1688,7 +1697,9 @@ impl Client for Settings {
                     (LANGUAGE, _) => {
                         self.pending_panel = self.language.loading_for(action).then_some(action);
                     }
-                    (DISPLAY, modes::OPEN) => self.pending_panel = Some(action),
+                    (DISPLAY, modes::OPEN) | (USERS, users::directory::FILTER) => {
+                        self.pending_panel = Some(action);
+                    }
                     (DISPLAY, brightness::OPEN) => {
                         self.pending_panel = (!self.brightness.saving()).then_some(action);
                     }

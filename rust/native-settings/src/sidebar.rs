@@ -39,6 +39,10 @@ impl Results {
             (APPEARANCE, "Eye Care" | "Schedule Eye Care" | "Schedule Dark Mode") => {
                 Some(schedules::OPEN)
             }
+            (GENERAL, "Hostname" | "Current hostname" | "Static hostname") => {
+                Some(super::hostname::OPEN)
+            }
+            (super::USERS, "Filter accounts") => Some(super::users::directory::FILTER),
             (GENERAL, "Security" | "Auto-lock after inactivity" | "Lock screen wallpaper") => {
                 Some(security::OPEN)
             }
@@ -508,6 +512,38 @@ mod tests {
             let result = filter(query, English);
             assert!(result.pages.contains(&DISPLAY), "{query}");
             assert_eq!(result.editor(DISPLAY), None, "{query}");
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn hostname_and_account_search_keep_overviews_separate_from_editors() {
+        use crate::{hostname, users::directory, USERS};
+        use Language::{English, German, Turkish};
+        for lang in [English, German, Turkish] {
+            for label in ["Hostname", "Current hostname", "Static hostname"] {
+                for query in [label, lang.text(label)] {
+                    let result = filter(query, lang);
+                    assert_eq!(result.pages.first(), Some(&GENERAL), "{query}");
+                    assert_eq!(result.editor(GENERAL), Some(hostname::OPEN), "{query}");
+                }
+            }
+            for query in ["Filter accounts", lang.text("Filter accounts")] {
+                let result = filter(query, lang);
+                assert_eq!(result.pages.first(), Some(&USERS), "{query}");
+                assert_eq!(result.editor(USERS), Some(directory::FILTER), "{query}");
+            }
+            for (page, label) in [
+                (GENERAL, "Device name"),
+                (GENERAL, "General"),
+                (USERS, "Accounts"),
+                (USERS, "Users"),
+            ] {
+                let query = lang.text(label);
+                let result = filter(query, lang);
+                assert!(result.pages.contains(&page), "{query}");
+                assert_eq!(result.editor(page), None, "{query}");
+            }
         }
     }
 

@@ -720,6 +720,64 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
     }
 
     #[test]
+    fn users_search_waits_for_a_filter_and_does_not_open_a_person() {
+        use crate::{
+            details::{List, Reader, Source},
+            Settings, USERS,
+        };
+        use finn_native::window::{Client, Key, NamedKey};
+
+        let mut renderer = Renderer::new().unwrap();
+        for case in ["ready", "short", "unavailable", "cancel", "other"] {
+            let mut settings = Settings::new();
+            let read = match case {
+                "short" => Reader::Accounts(|| Ok(data(1010).into_iter().take(5).collect())),
+                "unavailable" => Reader::Accounts(|| Err("Could not read the account list")),
+                _ => Reader::Accounts(|| Ok(data(1010))),
+            };
+            settings.lists[USERS] = Some(List::new(Source {
+                read,
+                ..crate::users::SOURCE
+            }));
+            let mut input = Input::default();
+            settings.key(&Key::Character("Filter accounts".into()), &mut input);
+            settings.key(&Key::Named(NamedKey::Enter), &mut input);
+            assert_eq!(settings.page, USERS);
+            assert_eq!(settings.pending_panel, Some(FILTER));
+            assert_eq!(input.focus, Action::None);
+            if case == "cancel" {
+                settings.key(&Key::Named(NamedKey::Escape), &mut input);
+            }
+            if case == "other" {
+                input.focus = Action::Control(crate::SEARCH);
+            }
+            let list = settings.list().unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !list.poll() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            settings.paint(&mut frame, &mut input, 360., 480.);
+            assert!(settings.pending_panel.is_none());
+            assert_eq!(
+                input.focus,
+                match case {
+                    "ready" => Action::Control(FILTER),
+                    "other" => Action::Control(crate::SEARCH),
+                    _ => Action::None,
+                },
+                "{case}"
+            );
+            if case == "ready" {
+                assert!(settings.edit_accounts(|field| assert!(field.text().is_empty())));
+                settings.key(&Key::Character("river".into()), &mut input);
+                assert!(settings.edit_accounts(|field| assert_eq!(field.text(), "river")));
+            }
+        }
+    }
+
+    #[test]
     fn account_field_targets_follow_the_visible_page_and_availability() {
         let rows = data(1010);
         let mut directory = Directory::default();
