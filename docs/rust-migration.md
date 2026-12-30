@@ -1177,6 +1177,27 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   over a private GTK settings file in this test. Of 29 updated window
   pairs, 26 matched exactly, one differed in the 8×17 cursor and two
   differed in the narrow tab strip's arrow glyphs.
+- [x] Set `copyOnSelect=true` in `finn/finn-terminal.conf` under the
+  XDG configuration directory to copy a left-button drag on release.
+  Each new GTK Terminal pane reads this preference once. The preview
+  keeps its normal PRIMARY-only behavior when the setting is missing,
+  malformed or off. On VTE before 0.70 use Copy explicitly. On newer
+  versions the drag uses the same three UTF-8 offers as Copy.
+
+  A click, a held drag, Find and Select All leave the regular clipboard
+  alone. A key press or loss of focus cancels the pending copy. A
+  foreground program handling the drag still receives its own mouse
+  reports. The drag does not send clipboard text to the program.
+
+  Run `--terminal-primary` with `FINN_TEST_VTE_SELECT=1`, then repeat
+  with `0` and `default` for disabled and missing preferences. With
+  GTK 3 and VTE 0.80.1, both previous builds placed the selection only
+  in PRIMARY even with copying enabled. Updated x86_64 and emulated
+  ARM64 builds matched across 83 window pairs. These included a new
+  tab with a different preference, a 360 px dark window, Find, a key
+  during a drag and a foreground reader with mouse reporting enabled.
+  A separate System UI build and the extracted x86_64 review package
+  each matched the 19 enabled captures.
 - [x] In the GTK preview, open the pane menu and choose **Copy All
   Output** to copy the active screen and its retained scrollback.
   This works without selecting first. Switching to the alternate

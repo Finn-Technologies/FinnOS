@@ -425,6 +425,47 @@ def verify_terminal_links(root, output, run, rect, settle, check):
     print("Verified link targets, copy, cancellation and one confirmed request to a private opener")
 
 
+def verify_terminal_drag(run, seat, rect, check, offer, sample, enabled):
+    """Only a user drag with an explicit preference should replace CLIPBOARD."""
+    cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
+    run(*cursor, "set", str(rect["x"] + 18), str(rect["y"] + 152))
+    run(*cursor, "press", "button1")
+    # Pointer warps can skip motion during an implicit Wayland grab.
+    for dx in (20, 40, 60):
+        if seat.cmd(f"move {dx} 0") != "MOVED":
+            raise RuntimeError("Terminal selection motion failed")
+        time.sleep(.1)
+    check("select-dragging", b"")
+    if run("wl-paste", "-n") != b"ordinary clipboard":
+        raise RuntimeError("Clipboard changed before releasing the mouse")
+    run(*cursor, "release", "button1")
+    run(*cursor, "set", "1", "1")
+    check("select-released", b"")
+    selected = run("wl-paste", "-n", "-p")
+    if len(selected) < 4 or len(selected) >= len(sample) or not sample.startswith(selected):
+        raise RuntimeError(f"Unexpected Terminal drag selection {selected!r}")
+    expected = selected if enabled else b"ordinary clipboard"
+    if run("wl-paste", "-n") != expected:
+        raise RuntimeError("Terminal drag did not respect copyOnSelect")
+    if enabled:
+        for mime in (UTF8_MIME, "UTF8_STRING", "text/plain"):
+            if run("wl-paste", "-n", "-t", mime) != selected:
+                raise RuntimeError(f"Terminal drag changed the text for {mime}")
+        offer(b"ordinary clipboard")
+
+    # A click clears the selection. Selecting all from the keyboard sets
+    # PRIMARY, but neither operation should repeat the clipboard offer.
+    run(*cursor, "set", str(rect["x"] + 97), str(rect["y"] + 152))
+    for action in ("press", "release"):
+        run(*cursor, action, "button1")
+    run("wtype", "-M", "ctrl", "-M", "shift", "-k", "a", "-m", "shift", "-m", "ctrl")
+    check("select-all", b"")
+    if (run("wl-paste", "-n") != b"ordinary clipboard"
+            or run("wl-paste", "-n", "-p").rstrip(b"\n") != sample):
+        raise RuntimeError("Select All changed CLIPBOARD or lost the terminal selection")
+    print(f"Verified drag selection, release, Select All and copyOnSelect={enabled}")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -494,10 +535,16 @@ with open("received", "wb", buffering=0) as out:
         start("wtype", "-s", "180000")
         term_env = dict(env, G_DEBUG="fatal-criticals")
         tabs = os.getenv("FINN_TEST_VTE_TABS") == "1"
-        if tabs:
+        selection = os.getenv("FINN_TEST_VTE_SELECT")
+        if selection not in (None, "default", "0", "1"):
+            raise ValueError("FINN_TEST_VTE_SELECT accepts default, 0 or 1")
+        if tabs or selection:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
-            profile.write_text("cursorBlink=false\n")
+            settings = "cursorBlink=false\n"
+            if selection in ("0", "1"):
+                settings += f"copyOnSelect={selection}\n"
+            profile.write_text(settings)
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
             # No desktop opener or network access for this test.
@@ -527,8 +574,9 @@ with open("received", "wb", buffering=0) as out:
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
-        if review:
-            sample = "Draft <sample> & Σ --action test".encode()
+        if review or selection:
+            sample = ("Draft <sample> & Σ --action test" if review
+                      else "Café Terminal selection and trailing text").encode()
             (root / "draft-input").write_bytes(sample)
         run("wtype", "cd && exec python3 -B sink.py", "-k", "Return")
         wait_until((root / "ready").exists, "Raw foreground reader did not start")
@@ -607,6 +655,8 @@ with open("received", "wb", buffering=0) as out:
             if not ImageChops.difference(center("draft-review"), center("summary-review")).getbbox():
                 raise RuntimeError("Draft and summary must have distinct reviews")
             print("Verified draft and summary review, cancellation, shell input and both selections")
+        if selection:
+            verify_terminal_drag(run, seat, rect, check, offer, sample, selection == "1")
         offer(b"primary\nsecond\n", "-p")
         if links:
             verify_terminal_links(root, output, run, rect, settle, check)
@@ -674,8 +724,8 @@ with open("received", "wb", buffering=0) as out:
         check("explicit", approved)
         if tabs:
             verify_tab_order(root, output, run, seat, rect, settle, approved)
-            if profile.read_text() != "cursorBlink=false\n":
-                raise RuntimeError("The tab test modified the Terminal profile")
+        if (tabs or selection) and profile.read_text() != settings:
+            raise RuntimeError("Terminal modified the private profile")
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 
 

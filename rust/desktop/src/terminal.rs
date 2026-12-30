@@ -916,6 +916,7 @@ mod preferences {
     pub(super) struct Pane {
         pub scrollback_rows: u32,
         pub cursor_blink: bool,
+        pub copy_on_select: bool,
     }
 
     pub(super) fn pane() -> Pane {
@@ -923,6 +924,8 @@ mod preferences {
         Pane {
             scrollback_rows: rows(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
+            // Preserve PRIMARY-only selection unless the profile opts in.
+            copy_on_select: flag(&text, "copyOnSelect", false),
         }
     }
 
@@ -1341,6 +1344,78 @@ impl CopyNotice {
     }
 }
 
+// VTE also changes its selection for Find and Select All. Only offer a
+// fresh mouse selection, once, after VTE has handled the left release.
+fn bind_drag_copy(terminal: &Widget, read: SelectedText, notice: Rc<CopyNotice>) {
+    use gtk::gdk::{EventType, ModifierType};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Drag {
+        Idle,
+        Pressed,
+        Moving,
+        Selected,
+    }
+    let drag = Rc::new(Cell::new(Drag::Idle));
+    terminal.connect_event({
+        let drag = drag.clone();
+        move |_, event| {
+            match event.event_type() {
+                EventType::ButtonPress if event.button() == Some(1) => drag.set(Drag::Pressed),
+                EventType::MotionNotify if drag.get() == Drag::Pressed => {
+                    if event
+                        .state()
+                        .is_some_and(|s| s.contains(ModifierType::BUTTON1_MASK))
+                    {
+                        drag.set(Drag::Moving);
+                    }
+                }
+                EventType::ButtonPress
+                | EventType::DoubleButtonPress
+                | EventType::TripleButtonPress
+                | EventType::GrabBroken
+                | EventType::KeyPress => drag.set(Drag::Idle),
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    terminal.connect_focus_out_event({
+        let drag = drag.clone();
+        move |_, _| {
+            drag.set(Drag::Idle);
+            glib::Propagation::Proceed
+        }
+    });
+    terminal.connect_local("selection-changed", false, {
+        let drag = drag.clone();
+        move |_| {
+            if drag.get() == Drag::Moving {
+                drag.set(Drag::Selected);
+            }
+            None
+        }
+    });
+    terminal.connect_event_after(move |widget, event| {
+        if event.event_type() == EventType::ButtonRelease
+            && event.button() == Some(1)
+            && drag.replace(Drag::Idle) == Drag::Selected
+            && widget.has_focus()
+            && widget.is_sensitive()
+        {
+            // This callback only runs on the VTE widget that installed it.
+            if let Some(text) =
+                unsafe { selection(widget.as_ptr(), read) }.filter(|s| !s.is_empty())
+            {
+                notice.clear();
+                if !offer_text(text) {
+                    notice.show("Cannot offer the selected terminal text");
+                }
+            }
+        }
+    });
+}
+
 fn offer_text(text: glib::GString) -> bool {
     // The GTK persistence hint appends SAVE_TARGETS to a source already
     // in use. Offer the immutable text once, without requesting storage.
@@ -1593,6 +1668,11 @@ fn start(
     };
     update_cursor(&terminal, finn_ui::preferences::reduced_motion());
     let (screen, notice) = CopyNotice::wrap(&terminal);
+    if profile.copy_on_select {
+        if let Some(read) = api.selected_text {
+            bind_drag_copy(&terminal, read, notice.clone());
+        }
+    }
     let copy = Button::with_label("Copy");
     let paste = Button::with_label("Paste");
     let select_all = Button::with_label("Select All");
