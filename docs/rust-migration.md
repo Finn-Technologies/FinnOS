@@ -1170,6 +1170,27 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] The GTK Terminal preview reads `tabPosition=vertical` when
+  opening a window. Otherwise tabs stay across the top. Allow 236
+  logical pixels for the left strip plus 480 for the terminal or
+  640 for a split. On narrower windows the same tabs move back to
+  the top. The split ratio applies to the space left for the two
+  grids. The preview does not change the profile.
+
+  Run `python3 tests/check-native-clipboard.py rust/target/debug --terminal-vertical build/vertical`
+  with a fresh output directory. This private Sway check starts two
+  tabs and one split, sends a different key at each step and checks
+  the reader and grid that received it. Try dragging the second tab
+  above the first. Click both titles in their new positions. Try
+  shrinking to 380×480 both directly and after hiding a bottom split.
+  An early version stopped at 557 pixels. Another left the strip at
+  the top until the next resize.
+
+  On x86_64 and emulated ARM64 the 800×500 window showed 65 columns
+  and 22 rows with the left strip. At 1000×620 a 60% split gave the
+  two shells 54 and 36 columns. Both compact checks returned 43
+  columns and 18 rows. All 17 windows matched between targets and
+  with the x86_64 review scripts. Build the GTK executable separately.
 - [x] New GTK Terminal panes read `showScrollbar` from the same profile.
   The default is on. An indicator three logical pixels wide appears
   at the right edge when VTE has history. It brightens when you scroll

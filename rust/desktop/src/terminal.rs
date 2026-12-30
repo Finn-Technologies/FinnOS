@@ -1080,9 +1080,30 @@ mod preferences {
             .map_or_else(|| DEFAULT_FAMILY.to_owned(), |f| f.name().to_string())
     }
 
-    pub(super) fn window_font(context: &gtk::pango::Context) -> (super::Zoom, String) {
+    fn vertical_tabs(text: &str) -> bool {
+        value(text, "tabPosition").is_some_and(|v| v.eq_ignore_ascii_case("vertical"))
+    }
+
+    #[test]
+    fn vertical_tabs_require_an_explicit_preference() {
+        for (profile, expected) in [
+            ("", false),
+            ("[Tabs]\ntabPosition=vertical", true),
+            ("tabPosition = 'VeRTiCal' # left", true),
+            ("tabPosition=vertical\ntabPosition=horizontal", false),
+            ("tabPosition=vertical\ntabPosition=left", false),
+        ] {
+            assert_eq!(vertical_tabs(profile), expected, "{profile}");
+        }
+    }
+
+    pub(super) fn window(context: &gtk::pango::Context) -> (super::Zoom, String, bool) {
         let text = load();
-        (text_size(&text), family(&text, context))
+        (
+            text_size(&text),
+            family(&text, context),
+            vertical_tabs(&text),
+        )
     }
 
     #[cfg(test)]
@@ -3327,8 +3348,28 @@ impl Paste {
     }
 }
 
+fn tab_rail(vertical: bool, split: bool, width: i32) -> i32 {
+    const RAIL: i32 = 236;
+    let content = if split { 640 } else { 480 };
+    if vertical && width >= RAIL + content {
+        RAIL
+    } else {
+        0
+    }
+}
+
+#[test]
+fn left_tabs_reserve_a_usable_grid_and_room_for_split_toolbars() {
+    assert_eq!(tab_rail(false, false, 1600), 0);
+    assert_eq!(tab_rail(true, false, 715), 0);
+    assert_eq!(tab_rail(true, false, 716), 236);
+    assert_eq!(tab_rail(true, true, 875), 0);
+    assert_eq!(tab_rail(true, true, 876), 236);
+}
+
 struct Tabs {
     book: gtk::Notebook,
+    vertical_tabs: bool,
     tabs: RefCell<Vec<Tab>>,
     pair: gtk::Paned,
     side: gtk::Notebook,
@@ -3617,7 +3658,11 @@ impl Tabs {
         title.set_width_chars(8);
         title.set_max_width_chars(16);
         title.set_xalign(0.);
-        label.add(&title);
+        if self.vertical_tabs && !side {
+            label.pack_start(&title, true, true, 0);
+        } else {
+            label.add(&title);
+        }
         let status = Label::new(Some("Starting shell…"));
         status.set_no_show_all(true);
         status.show();
@@ -3723,6 +3768,11 @@ impl Tabs {
         // switches and hide/show. Only start it on explicit request.
         if self.side.is_visible() {
             self.side.hide();
+            if self.vertical_tabs {
+                // Paned applies shrink along its current axis. A hidden
+                // bottom split must not pin the width of the left tabs.
+                self.pair.set_orientation(Orientation::Horizontal);
+            }
             self.pair.set_size_request(-1, -1);
             if self.side_ended.get() {
                 self.side_terminal.take();
@@ -3774,28 +3824,63 @@ impl Tabs {
     }
 
     fn arrange(&self, rect: gtk::Allocation, reset: bool) {
+        // Keep the 236 px rail from the FinnOS Terminal when both the
+        // tabs and the grid fit. Moving the strip leaves the VTEs and
+        // their foreground processes in the same notebook.
+        let rail = tab_rail(self.vertical_tabs, self.side.is_visible(), rect.width());
+        let changed = (rail > 0) != (self.book.tab_pos() == gtk::PositionType::Left);
+        if changed {
+            // The rail can disappear on the next allocation. Do not
+            // include it in the minimum width advertised to Wayland.
+            self.pair.set_child_shrink(&self.book, rail > 0);
+            self.book.set_tab_pos(if rail > 0 {
+                gtk::PositionType::Left
+            } else {
+                gtk::PositionType::Top
+            });
+            if let Some(strip) = self.book.action_widget(gtk::PackType::End) {
+                strip.set_width_request(if rail > 0 { rail } else { -1 });
+            }
+            // GTK can coalesce a resize requested inside allocation.
+            // Apply the new orientation even if this is the last frame.
+            let book = self.book.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(book) = book.upgrade() {
+                    book.queue_resize();
+                }
+            });
+        }
         if !self.side.is_visible() {
+            if changed {
+                let min = if rail > 0 {
+                    self.book.preferred_width().0 - rail
+                } else {
+                    -1
+                };
+                self.pair.set_size_request(min, -1);
+            }
             return;
         }
-        // Stack on compact displays so both toolbars and PTYs stay
-        // usable. Reset the divider only on reveal or axis change.
-        let width = self
-            .book
-            .preferred_width()
-            .0
-            .max(self.side.preferred_width().0);
+        // Reserve the rail before dividing the space between PTYs.
+        let available = rect.width() - rail;
+        let width = (self.book.preferred_width().0 - rail).max(self.side.preferred_width().0);
         let height = self
             .book
             .preferred_height()
             .0
             .max(self.side.preferred_height().0);
         self.pair.set_size_request(width, 2 * height + 1);
-        let (axis, length, minimum) = if rect.width() >= 640.max(2 * width + 1) {
-            (Orientation::Horizontal, rect.width(), width)
+        let (axis, length, minimum) = if available >= 640.max(2 * width + 1) {
+            (Orientation::Horizontal, available, width)
         } else {
             (Orientation::Vertical, rect.height(), height)
         };
-        let balance = reset || self.pair.orientation() != axis;
+        let offset = if axis == Orientation::Horizontal {
+            rail
+        } else {
+            0
+        };
+        let balance = reset || changed || self.pair.orientation() != axis;
         if balance {
             // GTK scales an existing divider position relative to the
             // last allocation, which belongs to the other axis here.
@@ -3817,13 +3902,14 @@ impl Tabs {
             };
             saved_divider(length, inset, ratio)
         } else {
-            self.pair.position()
+            self.pair.position() - offset
         };
-        let pos = if length > minimum * 2 {
-            desired.clamp(minimum, length - minimum - 1)
-        } else {
-            length / 2
-        };
+        let pos = offset
+            + if length > minimum * 2 {
+                desired.clamp(minimum, length - minimum - 1)
+            } else {
+                length / 2
+            };
         if balance || self.pair.position() != pos {
             let pair = self.pair.downgrade();
             glib::idle_add_local_once(move || {
@@ -4570,9 +4656,10 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
-    let (zoom, family) = preferences::window_font(&book.pango_context());
+    let (zoom, family, vertical_tabs) = preferences::window(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
+        vertical_tabs,
         tabs: RefCell::new(Vec::new()),
         pair: pair.clone(),
         menu: menu.clone(),

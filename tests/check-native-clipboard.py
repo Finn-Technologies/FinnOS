@@ -583,8 +583,134 @@ def verify_terminal_scrollbar(output, enabled):
     print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
 
 
-def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
-    """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
+def verify_vertical_tabs(root, output, run, window, pointer, settle):
+    """Track three live readers while the tab strip changes sides."""
+    (root / "grid.py").write_text(r"""
+import os, sys, tty
+from pathlib import Path
+name = sys.argv[1]
+tty.setraw(0)
+os.write(1, f'\x1b]2;Pane {name}\a\x1b[2J\x1b[3J\x1b[HPane {name}'.encode())
+with (Path.home() / name).open("x", buffering=1) as log:
+    while key := os.read(0, 1):
+        cols, rows = os.get_terminal_size()
+        print(key.hex(), rows, cols, file=log)
+""")
+    pause = max(.6, settle)
+    signals = {}
+
+    def start(name):
+        signals[name] = []
+        run("wtype", f'exec python3 -B "$HOME/grid.py" {name}', "-k", "Return")
+        wait_until((root / name).exists, f"Missing foreground reader {name}")
+
+    def probe(name, step):
+        time.sleep(pause)
+        rect = window()
+        run("grim", "-g", f'{rect["x"]},{rect["y"]} {rect["width"]}x{rect["height"]}',
+            output / f"{step}.png")
+        key = chr(ord("a") + sum(map(len, signals.values())))
+        run("wtype", key)
+        code = key.encode().hex()
+        signals[name].append(code)
+
+        def received():
+            return any(code in (root / r).read_text().split()[::3] for r in signals)
+
+        wait_until(received, f"Missing {key} on {name} at {step}")
+        for reader, wanted in signals.items():
+            data = (root / reader).read_text()
+            (output / f"{reader}.txt").write_text(data)
+            if [line.split()[0] for line in data.splitlines()] != wanted:
+                raise RuntimeError(f"Input went to the wrong pane at {step}: {reader} {data!r}")
+        size = tuple(map(int, (root / name).read_text().splitlines()[-1].split()[1:]))
+        print(step, name, size)
+        return size
+
+    def resize(width, height):
+        run("swaymsg", "-q", f'[title="^Terminal$"] resize set {width} {height}, move position center')
+
+        def ready():
+            rect = window()
+            return rect and (rect["width"], rect["height"]) == (width, height)
+
+        wait_until(ready, f"Terminal did not resize to {width}x{height}")
+        time.sleep(pause)
+        if not ready():
+            raise RuntimeError(f"Terminal changed size after reaching {width}x{height}")
+
+    def shortcut(key):
+        run("wtype", "-M", "ctrl", "-M", "shift", "-k", key)
+        time.sleep(pause)
+
+    def tab(y, drag=False):
+        rect = window()
+        cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
+        run(*cursor, "set", str(rect["x"] + 65), str(rect["y"] + y))
+        run(*cursor, "press", "button1")
+        if drag:
+            # Deliver motion during the grab through the virtual pointer.
+            for _ in range(2):
+                if pointer.cmd("move 0 -27") != "MOVED":
+                    raise RuntimeError("Missing vertical drag motion")
+                time.sleep(.25)
+        run(*cursor, "release", "button1")
+        run(*cursor, "set", "1", "1")
+
+    start("first")
+    normal = probe("first", "initial")
+    shortcut("t")
+    start("second")
+    if probe("second", "new-tab") != normal:
+        raise RuntimeError("Adding a tab resized the vertical layout")
+    resize(380, 480)
+    compact = probe("second", "compact")
+    resize(800, 500)
+    if probe("second", "restored") != normal:
+        raise RuntimeError("The left strip did not return on resize")
+    tab(92)
+    probe("first", "selected-first")
+    tab(140)
+    probe("second", "selected-second")
+    shortcut("d")
+    start("side")
+    middle = probe("side", "split")
+    shortcut("d")
+    if probe("second", "hidden") != normal:
+        raise RuntimeError("Hiding the split failed to restore the selected tab")
+    resize(1000, 620)
+    wide = probe("second", "wide")
+    shortcut("d")
+    right = probe("side", "reused")
+    tab(92)
+    left = probe("first", "left")
+    if not (normal[0] > middle[0] and compact[1] < normal[1] < wide[1]
+            and left[0] == wide[0] > right[0] and left[1] > right[1]
+            and abs(wide[1] - left[1] - right[1]) <= 2):
+        raise RuntimeError("Expected the tab strip on the left only where both grids fit")
+    shortcut("d")
+    tab(140, drag=True)
+    probe("second", "reordered")
+    tab(140)
+    probe("first", "moved-down")
+    tab(92)
+    probe("second", "moved-up")
+    resize(520, 760)
+    shortcut("d")
+    probe("side", "stacked")
+    shortcut("d")
+    resize(800, 500)
+    if probe("second", "after-stack") != normal:
+        raise RuntimeError("The left strip did not return after a bottom split")
+    resize(380, 480)
+    if probe("second", "compact-again") != compact:
+        raise RuntimeError("A hidden bottom split changed the compact grid")
+    print("Verified vertical tabs, compact fallback, split widths and input on three PTYs")
+    print("Verified vertical drag order and focus after hiding the split")
+
+
+def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical):
+    """Run the requested Terminal checks on a private seat with PRIMARY support."""
     import json
 
     output.mkdir(parents=True, exist_ok=False)
@@ -675,7 +801,7 @@ with open("received", "wb", buffering=0) as out:
         scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
         if scrollbar not in (None, "default", "0", "1"):
             raise ValueError("FINN_TEST_VTE_SCROLLBAR accepts default, 0 or 1")
-        if tabs or selection or cursor or scrollbar:
+        if tabs or selection or cursor or scrollbar or vertical:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
@@ -689,6 +815,8 @@ with open("received", "wb", buffering=0) as out:
             if colors:
                 settings += ("cursorColor=#ca1464\ncursorOpacity=0.8\n"
                              "selectionColor=00a66f\nselectionOpacity=0.5\n")
+            if vertical:
+                settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
             profile.write_text(settings)
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
@@ -718,6 +846,11 @@ with open("received", "wb", buffering=0) as out:
         rect = window()
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
+        if vertical:
+            verify_vertical_tabs(root, output, run, window, seat, settle)
+            if profile.read_text() != settings:
+                raise RuntimeError("Terminal modified its vertical tab settings")
+            return
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
         if review or selection:
             sample = ("Draft <sample> & Σ --action test" if review
@@ -2529,7 +2662,14 @@ def parse_args(argv=None):
         action="store_true",
         help="test About copy and the integrated Settings paste receiver and cancellation",
     )
-    parser.add_argument(
+    sway = parser.add_mutually_exclusive_group()
+    sway.add_argument(
+        "--terminal-vertical",
+        type=Path,
+        metavar="DIR",
+        help="check vertical tabs, resizes and split focus on private Sway, saving evidence in DIR",
+    )
+    sway.add_argument(
         "--terminal-primary",
         type=Path,
         metavar="DIR",
@@ -2565,7 +2705,8 @@ def parse_args(argv=None):
         help="minimum seconds before input on slow emulators",
     )
     args = parser.parse_args(argv)
-    if args.shortcut_layout and (args.terminal_primary or args.terminal_controls or args.settings_paste):
+    args.sway_output = args.terminal_primary or args.terminal_vertical
+    if args.shortcut_layout and (args.sway_output or args.terminal_controls or args.settings_paste):
         parser.error("--shortcut-layout runs independently of paste and terminal control tests")
     if args.shortcut_layout and args.no_terminal and args.terminal_bin:
         parser.error("Cannot request and skip Terminal shortcuts")
@@ -2573,9 +2714,9 @@ def parse_args(argv=None):
         parser.error("Cannot pass both --no-terminal and --require-terminal")
     if args.terminal_controls and args.no_terminal:
         parser.error("--terminal-controls needs the GTK VTE terminal")
-    if args.terminal_primary and (args.no_terminal or args.terminal_controls or args.settings_paste
-                                  or args.calculator_bin):
-        parser.error("--terminal-primary runs independently of software compositor checks")
+    if args.sway_output and (args.no_terminal or args.terminal_controls or args.settings_paste
+                             or args.calculator_bin):
+        parser.error("Sway Terminal tests run independently of software compositor checks")
     return args
 
 
@@ -2587,14 +2728,15 @@ def main(argv=None):
         raise SystemExit("Use an unprivileged Linux review account")
 
     bin_dir = args.bin_dir.resolve()
-    if args.terminal_primary:
+    if args.sway_output:
         terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
         if not terminal.is_file():
             raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
         with tempfile.TemporaryDirectory() as runtime:
-            verify_terminal_primary(Path(runtime), args.terminal_primary.resolve(), terminal,
-                                    resolve_compiler(args.cc), args.settle,
-                                    args.vte_lib_dir.resolve() if args.vte_lib_dir else None)
+            verify_terminal_sway(Path(runtime), args.sway_output.resolve(), terminal,
+                                 resolve_compiler(args.cc), args.settle,
+                                 args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
+                                 args.terminal_vertical is not None)
         return
     calc_bin = (
         args.calculator_bin.resolve()
