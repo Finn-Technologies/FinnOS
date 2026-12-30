@@ -1170,6 +1170,22 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] In the GTK Terminal preview, right-click a main tab and choose
+  **Close Other Tabs…**. The sheet gives the position of the tab to
+  keep and the number to close. Cancel has focus. Escape and a click
+  outside also cancel. If the pages change while the sheet is open,
+  the old confirmation cannot close their replacements.
+
+  The preview tracks its split separately. Closing other tabs keeps
+  that shell even if the split is hidden. The split menu has no bulk
+  close action. Both close actions in the main tab menu are disabled
+  with one tab.
+
+  The vertical tab check below now opens a third main tab after the
+  drag. It targets the inactive tab in the second position and checks
+  that pressing Return keeps input on the third. After confirmation it
+  waits for both other readers to exit, sends a key to the retained
+  reader and verifies input on the reopened split.
 - [x] The GTK Terminal preview reads `tabPosition=vertical` when
   opening a window. Otherwise tabs stay across the top. Allow 236
   logical pixels for the left strip plus 480 for the terminal or

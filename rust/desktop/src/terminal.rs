@@ -3151,6 +3151,7 @@ enum Confirmation {
     Draft(draft::Draft),
     Link(OpenLink),
     CloseAll,
+    CloseOthers { keep: u32, pages: Vec<Widget> },
     Paste(Paste),
     Rename(Rc<TabTitle>),
 }
@@ -3537,6 +3538,7 @@ impl Tabs {
         enum Action {
             Rename,
             Split,
+            CloseOthers,
             Close,
         }
         let add = |action, label: &str, shortcut: &str| {
@@ -3568,6 +3570,7 @@ impl Tabs {
                         }
                         tabs.toggle_split();
                     }
+                    Action::CloseOthers => tabs.ask_close_others(index),
                     Action::Close if tabs.book.n_pages() > 1 => tabs.close_tab(index),
                     Action::Close => {}
                 }
@@ -3577,7 +3580,9 @@ impl Tabs {
         add(Action::Rename, "Rename Tab…", "");
         add(Action::Split, &self.split_action(), "Ctrl+Shift+D");
         if !side {
-            add(Action::Close, "Close Tab", "Ctrl+Shift+W").set_sensitive(self.book.n_pages() > 1);
+            let multiple = self.book.n_pages() > 1;
+            add(Action::CloseOthers, "Close Other Tabs…", "").set_sensitive(multiple);
+            add(Action::Close, "Close Tab", "Ctrl+Shift+W").set_sensitive(multiple);
         }
         rows.show_all();
         self.show_menu(&rows, point.map(|(x, y)| MenuAnchor::Tab(x, y)));
@@ -3950,6 +3955,58 @@ impl Tabs {
         }
     }
 
+    fn ask_close_others(&self, keep: u32) {
+        let count = self.book.n_pages();
+        if count < 2 || keep >= count {
+            return;
+        }
+        // Labels can change while the sheet is open. Use the visible
+        // order for the message and page identities for confirmation.
+        let Some(pages) = (0..count)
+            .map(|i| self.book.nth_page(Some(i)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let other = if count == 2 { "tab" } else { "tabs" };
+        let split = if self.side.n_pages() > 0 {
+            " The split stays open."
+        } else {
+            ""
+        };
+        self.ask(
+            Confirmation::CloseOthers { keep, pages },
+            &format!(
+                "Keep tab {} and close {} other {other}.{split}",
+                keep + 1,
+                count - 1
+            ),
+        );
+    }
+
+    fn close_others(&self, keep: u32, pages: &[Widget]) {
+        let count = self.book.n_pages();
+        if count < 2
+            || keep >= count
+            || count as usize != pages.len()
+            || pages
+                .iter()
+                .enumerate()
+                .any(|(i, page)| self.book.page_num(page) != Some(i as u32))
+        {
+            return;
+        }
+        self.side_active.set(false);
+        self.book.set_current_page(Some(keep));
+        // Close from the end so indices below the removed page stay
+        // valid. The split belongs to a different notebook.
+        for i in (0..count).rev() {
+            if i != keep {
+                self.close_tab(i);
+            }
+        }
+    }
+
     fn close_tab(&self, index: u32) {
         self.find.close(false);
         if self.book.n_pages() == 1 {
@@ -4022,6 +4079,9 @@ impl Tabs {
             Confirmation::Draft(_) => ("FinnIntelligence", "Open Draft", "suggested-action"),
             Confirmation::Link(_) => ("Open this link?", "Open", "suggested-action"),
             Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
+            Confirmation::CloseOthers { .. } => {
+                ("Close Other Tabs?", "Close Others", "destructive-action")
+            }
             Confirmation::Paste(_) => ("Paste into Terminal?", "Paste", "suggested-action"),
             Confirmation::Rename(_) => ("Rename Tab", "Save", "suggested-action"),
         };
@@ -4050,7 +4110,10 @@ impl Tabs {
         }
         self.preview.set_visible(preview.is_some());
         self.preview.vadjustment().set_value(0.);
-        let closing = matches!(action, Confirmation::CloseAll);
+        let closing = matches!(
+            action,
+            Confirmation::CloseAll | Confirmation::CloseOthers { .. }
+        );
         self.shade_press.set(None);
         self.shade.set_visible(closing);
         if closing {
@@ -4110,6 +4173,10 @@ impl Tabs {
             Some(Confirmation::Paste(paste)) => {
                 self.dismiss_confirmation();
                 paste.deliver();
+            }
+            Some(Confirmation::CloseOthers { keep, pages }) => {
+                self.close_others(keep, &pages);
+                self.dismiss_confirmation();
             }
             Some(Confirmation::CloseAll) => {
                 if let Some(window) = self.book.toplevel().and_downcast::<gtk::Window>() {
@@ -5071,6 +5138,24 @@ fn launch_shell() {
     assert!(tabs.accept.style_context().has_class("destructive-action"));
     tabs.cancel.emit_clicked();
     assert!(!tabs.shade.is_visible() && tabs.pair.is_sensitive());
+    tabs.ask_close_others(0);
+    assert!(!tabs.shade.is_visible());
+    // Simulate a page replacement while the sheet is pending. The
+    // count is the same but the earlier confirmation no longer applies.
+    let extra = Label::new(None);
+    tabs.book.append_page(&extra, None::<&Label>);
+    tabs.ask_close_others(0);
+    assert!(tabs.shade.is_visible() && !tabs.pair.is_sensitive());
+    assert_eq!(action.name().as_deref(), Some("Close Others"));
+    assert!(tabs.accept.style_context().has_class("destructive-action"));
+    assert_eq!(tabs.message.text(), "Keep tab 1 and close 1 other tab.");
+    tabs.book.remove_page(Some(1));
+    let replacement = Label::new(None);
+    tabs.book.append_page(&replacement, None::<&Label>);
+    tabs.accept.emit_clicked();
+    assert_eq!(tabs.book.page_num(&replacement), Some(1));
+    assert!(!tabs.shade.is_visible() && tabs.pair.is_sensitive());
+    tabs.book.remove_page(Some(1));
     tabs.edit_title(tabs.current_session().unwrap().title);
     assert_eq!(action.name().as_deref(), Some("Save"));
     assert!(!tabs.shade.is_visible());

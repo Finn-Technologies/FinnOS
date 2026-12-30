@@ -589,6 +589,7 @@ def verify_vertical_tabs(root, output, run, window, pointer, settle):
 import os, sys, tty
 from pathlib import Path
 name = sys.argv[1]
+(Path.home() / f"{name}.pid").write_text(str(os.getpid()))
 tty.setraw(0)
 os.write(1, f'\x1b]2;Pane {name}\a\x1b[2J\x1b[3J\x1b[HPane {name}'.encode())
 with (Path.home() / name).open("x", buffering=1) as log:
@@ -643,18 +644,19 @@ with (Path.home() / name).open("x", buffering=1) as log:
         run("wtype", "-M", "ctrl", "-M", "shift", "-k", key)
         time.sleep(pause)
 
-    def tab(y, drag=False):
+    def tab(y, drag=False, menu=False):
         rect = window()
         cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
         run(*cursor, "set", str(rect["x"] + 65), str(rect["y"] + y))
-        run(*cursor, "press", "button1")
+        button = "button3" if menu else "button1"
+        run(*cursor, "press", button)
         if drag:
             # Deliver motion during the grab through the virtual pointer.
             for _ in range(2):
                 if pointer.cmd("move 0 -27") != "MOVED":
                     raise RuntimeError("Missing vertical drag motion")
                 time.sleep(.25)
-        run(*cursor, "release", "button1")
+        run(*cursor, "release", button)
         run(*cursor, "set", "1", "1")
 
     start("first")
@@ -707,6 +709,37 @@ with (Path.home() / name).open("x", buffering=1) as log:
         raise RuntimeError("A hidden bottom split changed the compact grid")
     print("Verified vertical tabs, compact fallback, split widths and input on three PTYs")
     print("Verified vertical drag order and focus after hiding the split")
+
+    # Tab order is second, first. Right-click the inactive first
+    # reader. Opening or cancelling must not switch the current job.
+    resize(1000, 620)
+    shortcut("t")
+    start("third")
+    probe("third", "before-close")
+
+    def review(tag):
+        tab(140, menu=True)
+        time.sleep(pause)
+        run("wtype", "-k", "End", "-k", "Up", "-k", "Return")
+        time.sleep(pause)
+        rect = window()
+        run("grim", "-g", f'{rect["x"]},{rect["y"]} {rect["width"]}x{rect["height"]}',
+            output / f"{tag}.png")
+
+    review("cancel-others")
+    run("wtype", "-k", "Return")
+    probe("third", "cancelled")
+    tab(92)
+    probe("second", "unaffected")
+    review("close-others")
+    run("wtype", "-k", "Tab", "-k", "Return")
+    for name in ("second", "third"):
+        pid = int((root / f"{name}.pid").read_text())
+        wait_until(lambda: not Path(f"/proc/{pid}").exists(), f"Closed tab {name} still running")
+    probe("first", "kept")
+    shortcut("d")
+    probe("side", "split-alive")
+    print("Verified Close Other Tabs cancellation, kept tab, shell exits and hidden split")
 
 
 def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical):
