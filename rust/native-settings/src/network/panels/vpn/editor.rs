@@ -36,6 +36,10 @@ impl Editor {
 }
 
 impl Form for Editor {
+    fn opener(&self) -> usize {
+        OPEN
+    }
+
     fn pending(&self) -> bool {
         self.query.is_some()
     }

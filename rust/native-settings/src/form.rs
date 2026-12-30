@@ -14,6 +14,7 @@ pub const CANCEL: usize = 241;
 pub const REFRESH: usize = 242;
 
 pub trait Form {
+    fn opener(&self) -> usize;
     fn pending(&self) -> bool;
     fn poll(&mut self) -> bool;
     fn finished(&mut self, error: Option<String>);

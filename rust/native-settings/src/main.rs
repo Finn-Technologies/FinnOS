@@ -1404,17 +1404,12 @@ impl Client for Settings {
             self.menu = false;
             self.error = None;
             if matches!(id, navigation::BACK | form::CANCEL) {
-                self.form = None;
+                if let Some(form) = self.form.take() {
+                    i.focus = Action::Control(form.opener());
+                }
                 if self.page == GENERAL {
                     self.general = general::read();
                 }
-                i.focus = Action::Control(if self.page == GENERAL {
-                    hostname::OPEN
-                } else if self.network.is_some() {
-                    network::IMPORT
-                } else {
-                    proxy::OPEN
-                });
             } else if let Some(editor) = &mut self.form {
                 if let Some(result) = editor.activate(id, i) {
                     self.operation = Operation::SaveForm;
@@ -1733,6 +1728,20 @@ impl Client for Settings {
         if is_native(id) && !more {
             #[cfg(feature = "sdk-preferences")]
             let editor = results.and_then(|r| r.editor(id));
+            // Searching for the current form should reveal its draft.
+            // Reopening it would replace unsaved text with a fresh read.
+            #[cfg(feature = "sdk-preferences")]
+            if id == self.page
+                && self
+                    .form
+                    .as_ref()
+                    .is_some_and(|form| editor == Some(form.opener()))
+            {
+                self.menu = false;
+                self.search.clear();
+                i.focus = Action::None;
+                return;
+            }
             // Refocus the visible sample without leaving the page. A fresh
             // visit would discard the text and start another layout read.
             #[cfg(feature = "sdk-preferences")]

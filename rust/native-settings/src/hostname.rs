@@ -144,6 +144,10 @@ impl Editor {
 }
 
 impl Form for Editor {
+    fn opener(&self) -> usize {
+        OPEN
+    }
+
     fn pending(&self) -> bool {
         self.query.is_some()
     }
@@ -405,6 +409,39 @@ mod tests {
         editor.paste(NAME, "ignored");
         assert!(editor.original.is_none() && editor.name.text().is_empty());
         assert!(editor.activate(APPLY, &mut i).is_none());
+    }
+
+    #[test]
+    fn repeated_editor_search_preserves_an_unfinished_name() {
+        use finn_native::window::{Client, Key, NamedKey};
+
+        let mut editor = Editor {
+            original: Some("review".into()),
+            ..Editor::default()
+        };
+        editor.paste(NAME, "review-");
+        assert_eq!(editor.draft(), Err(INVALID));
+        let mut settings = crate::Settings::new();
+        settings.page = crate::GENERAL;
+        settings.form = Some(Box::new(editor));
+        let mut i = Input::default();
+        for label in ["Hostname", "Static hostname", "Current hostname"] {
+            i.focus = Action::Control(NAME);
+            i.shortcut = true;
+            settings.key(&Key::Character("f".into()), &mut i);
+            i.shortcut = false;
+            settings.key(&Key::Character(label.into()), &mut i);
+            settings.key(&Key::Named(NamedKey::Enter), &mut i);
+            assert!(!settings.menu && settings.search.text().is_empty());
+            assert_eq!(i.focus, Action::None);
+            assert!(settings.pending.is_none());
+            let form = settings.form.as_mut().unwrap();
+            assert!(!form.pending(), "{label}");
+            assert_eq!(form.field(NAME).unwrap().text(), "review-");
+        }
+        settings.key(&Key::Named(NamedKey::Escape), &mut i);
+        assert!(settings.form.is_none());
+        assert_eq!(i.focus, Action::Control(OPEN));
     }
 
     #[test]

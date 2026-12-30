@@ -57,6 +57,10 @@ impl Editor {
 }
 
 impl Form for Editor {
+    fn opener(&self) -> usize {
+        OPEN
+    }
+
     fn pending(&self) -> bool {
         self.loading.is_some()
     }
@@ -312,6 +316,35 @@ mod tests {
         assert!(editor.poll());
         assert!(!editor.pending());
         editor
+    }
+
+    #[test]
+    fn repeated_editor_search_keeps_manual_proxy_fields_and_mode() {
+        use finn_native::window::Client;
+
+        let mut i = Input::default();
+        let mut editor = loaded(Config::Off);
+        editor.activate(MANUAL, &mut i);
+        editor.paste(HTTP, URL);
+        editor.paste(HTTP + 2, "localhost");
+        let mut settings = crate::Settings::new();
+        settings.page = crate::NETWORK;
+        settings.form = Some(Box::new(editor));
+        i.shortcut = true;
+        settings.key(&Key::Character("f".into()), &mut i);
+        i.shortcut = false;
+        settings.key(&Key::Character("prox".into()), &mut i);
+        settings.activate(crate::NETWORK, &mut i);
+        assert!(!settings.menu && settings.search.text().is_empty());
+        assert_eq!(i.focus, Action::None);
+        assert!(settings.pending.is_none());
+        let form = settings.form.as_mut().unwrap();
+        assert!(!form.pending());
+        assert_eq!(form.field(HTTP).unwrap().text(), URL);
+        assert_eq!(form.field(HTTP + 2).unwrap().text(), "localhost");
+        settings.activate(crate::navigation::BACK, &mut i);
+        assert!(settings.form.is_none());
+        assert_eq!(i.focus, Action::Control(OPEN));
     }
 
     #[test]

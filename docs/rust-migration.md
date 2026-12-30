@@ -1583,6 +1583,23 @@ Escape or Ctrl+[ returns to Network and focuses the corresponding
 button. The next Back returns to the previous page. Forward opens
 the overview without reopening an editor.
 
+If the active form is Proxy or Hostname, selecting that form again
+through search returns to the unfinished edit. Previously, another read
+replaced the draft. Returning to a form clears the search and leaves
+no control focused. F5 still reloads saved values. Escape and Back
+discard the draft. Choosing another page or a different editor starts
+a new visit.
+
+In private Wayland sessions, enter an unfinished hostname or choose
+Manual and type a proxy address and bypass list. Search for the same
+form by name, then repeat with an alternate caption or a partial name.
+A separate clipboard client read the edited text. No extra read or
+write reached either simulated service during these 56 returns.
+All 28 explicit refreshes restored the original values. The 136 paired
+captures matched at 360×480 and 800×500 across x86_64 and emulated
+ARM64 in English and German at 1× and Turkish dark at 2×, with a
+separate English check of the extracted x86_64 package.
+
 The previous client stopped at Network in all 36 keyboard cases.
 The new client matched the button in every case, including the focus
 ring on return. The headless Wayland checks covered 360×480 and
