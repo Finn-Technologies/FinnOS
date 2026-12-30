@@ -798,6 +798,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   during Ctrl+Tab and Ctrl+Shift+Tab. At 360×480 on both targets,
   cycling through five tabs in each direction reached the expected
   shells. Ctrl+Tab from the stacked split returned to the first tab.
+- [x] In the GTK Terminal preview, hold Escape while dismissing
+  Search or a pane menu. The running program should receive no bytes.
+  Holding Enter or keypad Enter on Rename Tab should leave the name
+  selected until the next action. Previously the first repeat could
+  submit the name. Holding Enter on Clear also sent carriage returns
+  to the job. These actions now ignore repeats of the same hardware
+  key until release or loss of window focus.
+
+  The `FINN_TEST_VTE_TABS=1` check below uses a raw foreground reader
+  after a tab drag. On x86_64 and emulated ARM64, the previous preview
+  sent 12 or 13 Escape bytes when closing Search. With the fix, no
+  extra bytes reached the reader on either target. The same check
+  passed with the standalone System UI source overlay and with the
+  extracted x86_64 test kit. Each run checked both Enter keys,
+  cancellation, fresh keystrokes and an ordinary repeating key.
+  Separate private Sway tests kept other keys working during dismissal
+  and checked the compact window at 360×480. Repeat on installed systems.
 - [x] Double-click a GTK Terminal tab label or choose Rename Tab from
   the pane's menu (Shift+F10). Enter or Save sets a local name for
   that session, including a hidden split. Save an empty name to follow

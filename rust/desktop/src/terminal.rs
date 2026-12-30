@@ -1792,6 +1792,7 @@ fn navigate_menu(
     rows: &Panel,
     key: gtk::gdk::keys::Key,
     mods: gtk::gdk::ModifierType,
+    code: u16,
 ) -> glib::Propagation {
     use gtk::gdk::keys::constants as k;
     if !mods.is_empty() {
@@ -1813,8 +1814,15 @@ fn navigate_menu(
         k::Up | k::KP_Up => items[(index + count - 1) % count].grab_focus(),
         k::Home => items[0].grab_focus(),
         k::End => items[count - 1].grab_focus(),
-        k::Return | k::KP_Enter => items[index].emit_clicked(),
-        k::Escape => tabs.dismiss_menu(),
+        k::Return | k::KP_Enter => {
+            // The action can focus another dialog or the foreground job.
+            tabs.held.set(Some(code));
+            items[index].emit_clicked();
+        }
+        k::Escape => {
+            tabs.held.set(Some(code));
+            tabs.dismiss_menu();
+        }
         _ => return glib::Propagation::Proceed,
     }
     glib::Propagation::Stop
@@ -2889,7 +2897,7 @@ impl Tabs {
             return glib::Propagation::Stop;
         }
         if let Some(rows) = self.menu_view.child().and_downcast::<Panel>() {
-            return navigate_menu(self, &rows, key, mods);
+            return navigate_menu(self, &rows, key, mods, code);
         }
         if self.confirm.is_visible() {
             // Keep focus in the sheet. Only the name field receives text.
@@ -2949,7 +2957,10 @@ impl Tabs {
         let both = Mod::CONTROL_MASK | Mod::SHIFT_MASK;
         if self.find.panel.is_visible() {
             match key {
-                k::Escape => self.find.close(true),
+                k::Escape => {
+                    self.held.set(Some(code));
+                    self.find.close(true);
+                }
                 k::F | k::f if mods == both => {
                     self.find.field.grab_focus();
                     self.find.field.select_region(0, -1);

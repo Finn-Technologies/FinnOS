@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import os
 from pathlib import Path
+import re
 import runpy
 import select
 import shutil
@@ -251,6 +252,48 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
         raise RuntimeError("Title editing affected foreground input")
     print("Verified double-click rename and restoring the latest shell title after a drag")
 
+    # The foreground is still a raw reader. One press may move focus
+    # twice, from the menu to a dialog and then back to the terminal.
+    run("swaymsg", "-q", "input", "type:keyboard", "repeat_delay", "330")
+    run("swaymsg", "-q", "input", "type:keyboard", "repeat_rate", "16")
+
+    def hold(name, shot):
+        run("wtype", "-P", name, "-s", "1100", "-p", name)
+        time.sleep(max(settle, .5))
+        capture(shot)
+        data = (root / "tab-3").read_bytes()
+        (output / f"{shot}.bin").write_bytes(data)
+        if data != b"ac!z":
+            raise RuntimeError(f"{shot} passed a held key to the job, got {data!r}")
+
+    key("f", True)
+    run("wtype", "Pane")
+    hold("Escape", "find-dismissed")
+    for action in ("Escape", "Return", "KP_Enter"):
+        run("wtype", "-M", "shift", "-k", "F10", "-m", "shift")
+        time.sleep(max(settle, .5))
+        if action != "Escape":
+            # End selects Search. Two steps back is Rename Tab.
+            run("wtype", "-k", "End", "-k", "Up", "-k", "Up")
+            time.sleep(max(settle, .5))
+        hold(action, f"menu-{action}")
+        if action != "Escape":
+            if run("wl-paste", "-n", "-p") != b"Sync 3":
+                raise RuntimeError("Holding Enter did not leave the rename field selected")
+            run("wtype", "-k", "Escape")
+            time.sleep(max(settle, .5))
+
+    # Key releases must rearm the same keys. Verify that this seat
+    # generates repeats by holding an ordinary key in the terminal.
+    run("wtype", "-k", "Escape", "-k", "Return", "-k", "KP_Enter",
+        "-P", "x", "-s", "1100", "-p", "x")
+    time.sleep(max(settle, .5))
+    data = (root / "tab-3").read_bytes()
+    (output / "repeat-control.bin").write_bytes(data)
+    if not re.fullmatch(rb"ac!z\x1b\r\rx{2,}", data):
+        raise RuntimeError(f"Unexpected foreground keys after release, got {data!r}")
+    print("Verified held menu and search keys, rename focus and foreground repeats after release")
+
 
 def verify_terminal_links(root, output, run, rect, settle, check):
     """The shell is a raw reader. Both possible URL launchers are private recorders."""
@@ -310,7 +353,6 @@ def verify_terminal_links(root, output, run, rect, settle, check):
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
-    import re
 
     output.mkdir(parents=True, exist_ok=False)
     pointer = build_reader(compiler, root / "seat")
