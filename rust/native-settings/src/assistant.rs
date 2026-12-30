@@ -421,6 +421,7 @@ printf '%s\n' "$#" "$@" >> "$0.out"
         let mut s = Settings::new();
         let binary = dir.join("test assistant");
         let output = dir.join("test assistant.out");
+        let received = dir.join("test assistant.received");
         s.assistant.binary = binary.clone();
         s.labels = Language::German;
         assert!(s.open_assistant());
@@ -434,7 +435,8 @@ printf '%s\n' "$#" "$@" >> "$0.out"
             r#"#!/bin/sh
 test -z "$FINN_DEEPSYSTEM_INSTRUCTION" || exit 1
 printf '%s\n' "$#" "$@" >> "$0.out"
-cat >> "$0.out"
+cat >> "$0.out" || exit 1
+: > "$0.received"
 "#,
         )
         .unwrap();
@@ -455,12 +457,15 @@ cat >> "$0.out"
             assert!(s.pending.is_none() && s.draft.is_some());
             assert!(s.error.is_none());
             let deadline = Instant::now() + Duration::from_secs(8);
-            while s.draft.is_some() {
+            // The launch reply confirms that Settings wrote the pipe.
+            // Wait separately for the helper to finish recording stdin.
+            while s.draft.is_some() || !received.exists() {
                 s.poll();
-                assert!(Instant::now() < deadline, "Launch timed out");
+                assert!(s.error.is_none(), "{:?}", s.error);
+                assert!(Instant::now() < deadline, "Missing draft receipt");
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert!(s.error.is_none(), "{:?}", s.error);
+            fs::remove_file(&received).unwrap();
             assert_eq!(s.page, page);
             assert_eq!(s.search.text(), "private search");
             assert_eq!(

@@ -365,6 +365,15 @@ elif command == "bluetoothctl show":
     powered = "unknown" if mode == "blocked" else "yes" if on else "no"
     cases[command] = f"Controller {address}\\n Alias: Test adapter\\n Powered: {powered}"
 """
+    # A passive sample can see the fixture go offline between the device
+    # inventory and the hardware check. Like wifi::with_power, distinguish
+    # a failed hardware query from a successful one before allowing the
+    # software-only fallback. Service may return before that read starts.
+    hardware = "nmcli -t -f WIFI-HW,WIFI general"
+    fallback = "nmcli -t -f WIFI general"
+    replies = dict(cases)
+    if not power:
+        replies[fallback] = "enabled"
     for name in sorted({command.split()[0] for command in cases}):
         script = directory / name
         script.write_text(
@@ -372,11 +381,13 @@ elif command == "bluetoothctl show":
             "import pathlib, sys\n"
             "me = pathlib.Path(__file__)\n"
             "command = ' '.join([me.name, *sys.argv[1:]])\n"
+            "offline = me.with_name('offline').exists()\n"
+            f"failed = offline and not {power!r} and command == {hardware!r}\n"
             "with me.with_name('calls').open('a') as log:\n"
-            "    print(command, file=log)\n"
-            "if me.with_name('offline').exists():\n"
+            "    print('offline ' + command if failed else command, file=log)\n"
+            "if offline:\n"
             "    sys.exit(1)\n"
-            f"cases = {cases!r}\n"
+            f"cases = {replies!r}\n"
             + (mutations if power else "")
             + "print(cases[command])\n"
         )
@@ -387,8 +398,17 @@ elif command == "bluetoothctl show":
         if power:
             # Ignore only known passive queries, including the legacy
             # hardware fallback. Every other command must be accounted for.
-            return [c for c in commands if c not in cases and c != "nmcli -t -f WIFI general"]
-        if set(commands) != set(cases):
+            return [c for c in commands if c not in cases and c != fallback]
+        failed = 0
+        observed = set()
+        for command in commands:
+            if command == "offline " + hardware:
+                failed += 1
+            elif command == fallback and failed:
+                failed -= 1
+            else:
+                observed.add(command)
+        if observed != set(cases):
             raise RuntimeError(f"Unexpected radio queries: {commands}")
 
     path = str(directory) if power else str(directory) + os.pathsep + env["PATH"]

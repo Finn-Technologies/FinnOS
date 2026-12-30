@@ -1667,6 +1667,13 @@ a second app. Opening a draft preserves the active field and selection.
 The launch result has its own channel so that a late reply cannot
 consume the next save result. Other SDK clients keep their key handling.
 
+The shortcut test waits for both the launch reply and a fresh marker
+from the temporary reader. A successful pipe write can arrive before
+the reader finishes recording the draft. Delaying the reader by 650 ms
+reproduced an incomplete log on x86_64 and emulated ARM64. With the
+marker both runs matched all three translated drafts byte for byte.
+The launch timeout and the installed app remain unchanged.
+
 The Profile, On-device models and API providers rows use the same
 user, CPU and globe symbols as the FinnOS Qt page. The SDK loads each
 symbol on demand. It keeps the original text inset if the export lacks
@@ -1706,6 +1713,14 @@ Check focus return, sandbox permissions and the installed chat app
 separately on both architectures.
 
 ### Wi-Fi and Bluetooth
+
+The offline broker test can lose its simulated radio service after
+listing devices. If the hardware status read fails, the client tries
+the older software status query. The test records each failed hardware
+read and allows one subsequent fallback per failure. It still requires
+the normal status queries and rejects unrequested radio changes.
+Forcing the first hardware read to fail exercised the fallback with
+the extracted x86_64 bundle and the emulated ARM64 client.
 
 The network panel test follows the disabled radio into Saved networks
 and back. It waits for a fresh adapter and power reading after Escape.
