@@ -4589,6 +4589,32 @@ private devices and did not test playback.
   Alt+Super. The SDK keeps Super as a command key and preserves the
   selection. Its Ctrl+Shift+X, C and V actions also differ from Qt.
 
+- [x] In a focused native text field, Space can start or finish an
+  XKB Compose sequence. On US International, type `s`, apostrophe,
+  Space and `f`. The old Settings search field showed `s f` where
+  the Qt controls showed `s'f`. On US with a Compose key, either
+  order of Space and minus after Compose now inserts one tilde.
+  The SDK reads the completed text from the key event. On Linux it
+  skips a Space consumed by XKB and its repeats until release. Menu
+  actions, ordinary Space, buttons and command shortcuts keep their
+  existing behavior.
+
+  On isolated Sway seats, 29 paced sequences covered German,
+  Turkish Q, US International and US with Menu mapped to Compose.
+  Both Qt 6.8.2 fields agreed on x86_64 and emulated ARM64. Native
+  Settings and the extracted x86_64 package matched all 87 results,
+  including AltGr, shifted accents and nonbreaking space. Run the
+  input check below with `FINN_TEST_IME=1` and a UTF-8 locale with
+  XKB Compose data. The clipboard must contain `A^ é~Z`.
+
+  Holding ordinary Space repeats in both clients. When Space is
+  the first symbol after Compose, the native field waits for the
+  next distinct press. Qt repeated Space into a nonbreaking space
+  and more spaces. Qt also reordered some characters when a whole
+  sequence was sent in one batch. The comparison used separate
+  key events at least 61 ms apart. Check installed keymaps and
+  physical keyboards separately.
+
 - [x] Native letter shortcuts follow the active Latin keyboard layout.
   A single non-Latin letter with Ctrl or Super uses the corresponding
   US letter position for shortcuts. The fallback leaves ordinary

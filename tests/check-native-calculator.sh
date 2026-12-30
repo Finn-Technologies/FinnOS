@@ -1913,6 +1913,14 @@ PY
         fi
 
         if [[ ${FINN_TEST_IME:-0} == 1 ]]; then
+            # Space can finish a dead-key sequence or be the first symbol
+            # after Compose. Only the completed sequence inserts text.
+            wtype -M ctrl -k a -m ctrl -s 120 'A' -k dead_circumflex -k space \
+                -k space -k dead_acute -k e -k Multi_key -k space -k minus 'Z' \
+                -s 220 -M ctrl -k a -m ctrl
+            expect_copy 'A^ é~Z'
+            echo 'Verified dead keys, Compose and plain Space'
+
             region="252,230 226x30"
             wtype -M ctrl -k a -m ctrl -s 200 'aBirdZ' -k Left -M shift -k Left -k Left -k Left -k Left -m shift -s 850
             expect_copy Bird

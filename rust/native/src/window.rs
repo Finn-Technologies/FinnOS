@@ -349,6 +349,27 @@ impl Input {
         self.output_mode
     }
 
+    // Space can start or finish a Compose sequence. Winit reports
+    // the named key even when XKB produces a different character.
+    fn space_key(&self, text: Option<&str>, mods: ModifiersState) -> Option<Key> {
+        let space = Some(Key::Named(NamedKey::Space));
+        if mods.intersects(ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER)
+            || !self.fields.contains(self.visible_focus())
+        {
+            return space;
+        }
+        match text {
+            // Linux XKB consumes the key while composing or cancelling.
+            // A regular press, including Shift+Space, supplies " ".
+            #[cfg(target_os = "linux")]
+            None => None,
+            Some(s) if !s.is_empty() && s != " " && !s.chars().any(char::is_control) => {
+                Some(Key::Character(s.into()))
+            }
+            _ => space,
+        }
+    }
+
     // A compositor may repeat the key after the first activation has
     // changed pages or replaced a switch with its opposite action.
     fn accepts_repeat(&self, key: &Key) -> bool {
@@ -1752,11 +1773,20 @@ impl<C: Client> ApplicationHandler for App<C> {
         };
         let stamp = gesture::Stamp(now, press_time);
         // Filter before cancelling a pending paste or interrupting a gesture.
-        let alternate = if let WindowEvent::KeyboardInput { event, .. } = &event {
-            let key = &event.logical_key;
-            let command = self.input.alternate(key, self.modifiers);
-            let blocked =
+        let alternate = if let WindowEvent::KeyboardInput { event, .. } = &mut event {
+            let key = &mut event.logical_key;
+            let mut blocked =
                 event.state.is_pressed() && self.input.mixed_edit_chord(key, self.modifiers);
+            if event.state.is_pressed()
+                && self.menu.is_none()
+                && matches!(key, Key::Named(NamedKey::Space))
+            {
+                match self.input.space_key(event.text.as_deref(), self.modifiers) {
+                    Some(resolved) => *key = resolved,
+                    None => blocked = true,
+                }
+            }
+            let command = self.input.alternate(key, self.modifiers);
             let once = blocked
                 || command.is_some()
                 || !self.input.accepts_repeat(key)
@@ -2739,6 +2769,54 @@ mod tests {
         i.button(&mut f, Area(217., 6., 28., 28.), ids.1, "›", false);
         assert_eq!(i.history_target(MouseButton::Forward, ids), Some(forward));
         assert_eq!(i.history_target(MouseButton::Back, ids), None);
+    }
+
+    #[test]
+    fn space_commits_composed_text_only_in_a_focused_field() {
+        let mut input = Input::default();
+        let mut r = Renderer::new().unwrap();
+        let frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        input.register_text(
+            Area(0., 0., 180., 30.),
+            5,
+            TextLine::new(&frame, 10., BODY, "Words", 0..5),
+        );
+        let plain = ModifiersState::empty();
+        let shift = ModifiersState::SHIFT;
+        let space = Some(Key::Named(NamedKey::Space));
+        for focus in [Action::None, Action::Control(6)] {
+            input.focus = focus;
+            assert_eq!(input.space_key(Some("^"), plain), space);
+            assert_eq!(input.space_key(None, plain), space);
+        }
+        input.focus = Action::Control(5);
+        input.inactive = true;
+        assert_eq!(input.space_key(Some("^"), plain), space);
+        input.inactive = false;
+        for mods in [plain, shift] {
+            for s in ["'", "^", "¨", "~", "΅", "\u{a0}", "\u{2008}"] {
+                assert_eq!(
+                    input.space_key(Some(s), mods),
+                    Some(Key::Character(s.into()))
+                );
+            }
+            for s in ["", " ", "x\n"] {
+                assert_eq!(input.space_key(Some(s), mods), space);
+            }
+            #[cfg(target_os = "linux")]
+            assert_eq!(input.space_key(None, mods), None);
+            #[cfg(not(target_os = "linux"))]
+            assert_eq!(input.space_key(None, mods), space);
+        }
+        for mods in [
+            ModifiersState::CONTROL,
+            ModifiersState::SUPER,
+            ModifiersState::ALT,
+            ModifiersState::CONTROL | shift,
+        ] {
+            assert_eq!(input.space_key(Some("^"), mods), space);
+            assert_eq!(input.space_key(None, mods), space);
+        }
     }
 
     #[test]
