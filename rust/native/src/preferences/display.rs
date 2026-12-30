@@ -53,10 +53,9 @@ impl Scale {
         // Read the older SettingsData range as well. Offer only the ten
         // choices accepted by the current Settings UI.
         let value = |name: &str| {
-            source.lines().rev().find_map(|line| {
-                let (k, v) = line.split_once('=')?;
-                (k.trim() == name).then(|| v.trim())
-            })
+            super::assignments(source)
+                .rev()
+                .find_map(|(k, v)| (k == name).then_some(v))
         };
         let factor = value("scale")
             .unwrap_or("1")
@@ -256,6 +255,18 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(&path).unwrap(), newer);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn desktop_separators_do_not_turn_an_unrelated_setting_into_a_zoom_request() {
+        let scale =
+            Scale::parse("\tscale = 1.25\r\nscale\u{a0}=2.5\n\u{3000}screen_zoom_enabled=1\n")
+                .unwrap();
+        assert!(scale.selected(125));
+        assert!(!scale.zoom_enabled());
+        assert!(!Scale::parse("screen_zoom_enabled=yes\u{a0}")
+            .unwrap()
+            .zoom_enabled());
     }
 
     #[test]

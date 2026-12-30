@@ -135,10 +135,9 @@ impl Theme {
         (theme, schedule.filter(|d| d.enabled))
     }
     fn merge(&mut self, data: &str) {
-        for (key, v) in data.lines().filter_map(|s| s.split_once('=')) {
-            let v = v.trim();
+        for (key, v) in preferences::assignments(data) {
             let enabled = matches!(v, "true" | "TRUE" | "1" | "yes" | "on");
-            match key.trim() {
+            match key {
                 "dark" => self.dark = enabled,
                 "high_contrast" => self.high_contrast = matches!(v, "true" | "TRUE" | "1" | "yes"),
                 "reduced_motion" => self.reduced = enabled,
@@ -923,6 +922,15 @@ mod tests {
             assert!(at(24., 42.).red() < 40);
             assert_eq!(at(24., 45.).alpha(), 0);
         }
+    }
+
+    #[test]
+    fn desktop_separators_distinguish_theme_keys_and_values() {
+        let source = "\tdark = 0\r\n\u{a0}dark=1\nreduced_motion=1\u{a0}\n\
+                      high_contrast=\u{202f}1\naccent=#123456\n\u{2003}accent=#abcdef\n";
+        let theme = Theme::from_sources([source], || Some(600));
+        assert!(!theme.dark && !theme.high_contrast && !theme.reduced);
+        assert_eq!(theme.accent, Some(0xff123456));
     }
 
     #[test]

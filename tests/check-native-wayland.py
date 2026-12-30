@@ -2459,8 +2459,11 @@ def language_editor(client, desktop, env, root, dark, changed):
                    env=env, timeout=10, check=True, stdout=subprocess.DEVNULL)
     prefs = root / ".config/finn/settings"
     locale = prefs.with_name("locale.conf")
-    keep = f"dark={int(dark)}\n# keep\ncustom=retained\n"
-    base = keep + "kb_layout=us\nkb_variant=intl\n"
+    prefix = f"dark={int(dark)}\n# keep\ncustom=retained\n"
+    # A second pair with extra Unicode spaces must not select Turkish F.
+    unrelated = "\u3000kb_layout=tr\nkb_variant\u00a0=f\n"
+    base = prefix + "kb_layout=us\nkb_variant=intl\n" + unrelated
+    keep = prefix + unrelated
     prefs.write_text(base)
     # These spaces are part of the key. Saving a new language must
     # preserve the unrelated entries, including their exact spelling.
@@ -2630,7 +2633,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         submit("layout", prefs, standard)
         reopen("layout-save")
         draft = choose("variant", 377, "turk")
-        external = standard.replace("kb_layout=tr", "kb_layout=de")
+        external = standard.replace("\nkb_layout=tr", "\nkb_layout=de")
         prefs.write_text(external)
         # Prove two preference checks have run with the picker open.
         # The layout must still be compared to the one we started on.

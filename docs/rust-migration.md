@@ -6803,6 +6803,24 @@ presentation latency and sustained frame rate still need measurement.
 
 ### Appearance and scaling
 
+- [x] The native theme, schedule, avatar, keyboard, scale, zoom,
+  pointer and wallpaper readers share the desktop rules for spaces in
+  settings files. They split at the first `=` and trim ordinary spaces,
+  tabs, carriage returns and line feeds around the key and value.
+  Other characters stay in the key or value. For example, a key with a
+  leading nonbreaking space cannot turn on dark mode. Spaces in a photo
+  filename survive. Each reader still validates its own values.
+  In a private Wayland session, General originally showed Turkish F
+  instead of US International when extra keyboard keys contained
+  Unicode spaces. The language editor now leaves those lines intact
+  when saving a new layout and variant. On x86_64 and user-mode ARM64,
+  the desktop parser and the original Qt General page agreed on all
+  17 test profiles. Comparing native windows before and after this
+  change at 800×500 corrected seven views across General, Appearance
+  and Users. The other 22 matched pixel for pixel on each architecture
+  and in the x86_64 review package. These checks use disposable
+  settings files and do not change an installed desktop.
+
 - [x] Open Appearance in native Settings and persist the scheme, motion
   preference and accent on a worker thread. The SDK handles invalid
   settings files, concurrent updates from cooperating writers and

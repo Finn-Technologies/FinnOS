@@ -34,10 +34,9 @@ impl Avatar {
     // Match parse_settings: a user file replaces system presets, the
     // last nonempty value wins and unknown IDs use the first color.
     pub(super) fn parse(text: &str) -> Self {
-        let value = text.lines().rev().find_map(|s| {
-            let (key, v) = s.split_once('=')?;
-            (key.trim() == "avatar_color" && !v.trim().is_empty()).then(|| v.trim())
-        });
+        let value = preferences::assignments(text)
+            .rev()
+            .find_map(|(key, value)| (key == "avatar_color" && !value.is_empty()).then_some(value));
         PRESETS
             .iter()
             .find(|p| Some(p.id) == value)
@@ -104,6 +103,16 @@ impl Frame<'_> {
 mod tests {
     use super::*;
     use crate::Theme;
+
+    #[test]
+    fn desktop_separators_distinguish_avatar_keys_and_ids() {
+        let value = Avatar::parse("avatar_color=teal\n\u{a0}avatar_color=coral\n");
+        assert_eq!(value.name(), "Teal");
+        assert_eq!(
+            Avatar::parse("avatar_color=mint\u{2003}"),
+            Avatar::default()
+        );
+    }
 
     #[test]
     fn last_nonempty_exact_id_wins_and_unknown_falls_back() {

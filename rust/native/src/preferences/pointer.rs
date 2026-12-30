@@ -1,6 +1,6 @@
 //! Per-user mouse and touchpad preferences. A saved setting does not
 //! imply a device is attached or that the current seat can apply it.
-use super::{io, location, read, setting_part, settings, system, update, Path};
+use super::{io, location, read, settings, system, update, Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Speed {
@@ -72,10 +72,9 @@ impl Pointer {
             tap: true,
             natural: true,
         };
-        for (key, value) in text.lines().filter_map(|s| s.split_once('=')) {
-            let value = setting_part(value);
+        for (key, value) in super::assignments(text) {
             let enabled = matches!(value, "true" | "TRUE" | "1" | "yes");
-            match setting_part(key) {
+            match key {
                 "cursor_size" => {
                     // strtol also skips leading vertical tabs and form
                     // feeds. The desktop rejects trailing characters.

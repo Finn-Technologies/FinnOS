@@ -95,6 +95,15 @@ fn setting_part(s: &str) -> &str {
     s.trim_matches([' ', '\t', '\r', '\n'])
 }
 
+// SettingsData separates a key and its value at the first '='. Do not
+// trim Unicode spaces from identifiers, paths, or preference values.
+pub(super) fn assignments(text: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
+    text.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        Some((setting_part(key), setting_part(value)))
+    })
+}
+
 fn update(
     path: &Path,
     fallback: Option<&Path>,

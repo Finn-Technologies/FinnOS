@@ -137,9 +137,8 @@ impl Wallpaper {
             lock: String::new(),
             dim: true,
         };
-        for (key, v) in text.lines().filter_map(|s| s.split_once('=')) {
-            let v = v.trim();
-            match key.trim() {
+        for (key, v) in super::assignments(text) {
+            match key {
                 "wallpaper" => value.desktop = v.into(),
                 "lock_wallpaper" => value.lock = v.into(),
                 "dim_wallpaper_in_dark_mode" => {
@@ -385,6 +384,17 @@ impl Wallpaper {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn desktop_separators_keep_unicode_in_picture_names_and_unrelated_keys() {
+        let picture = Wallpaper::parse(
+            " \twallpaper = landscape\u{a0}\t\r\n\u{3000}wallpaper=wrong\n\
+             lock_wallpaper\u{a0}=wrong\ndim_wallpaper_in_dark_mode=1\u{202f}\n",
+        );
+        assert_eq!(picture.desktop, "landscape\u{a0}");
+        assert!(picture.follows_desktop());
+        assert!(!picture.dim);
+    }
 
     #[test]
     fn removal_resets_only_literal_assignments_and_preserves_independent_choices() {

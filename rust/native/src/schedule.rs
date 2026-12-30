@@ -19,10 +19,9 @@ impl Daily {
             start: 1200,
             end: 420,
         };
-        for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
-            let value = value.trim();
+        for (key, value) in crate::preferences::assignments(text) {
             let enabled = matches!(value, "true" | "TRUE" | "1" | "yes");
-            match key.trim() {
+            match key {
                 k if k == keys[0] => schedule.manual = enabled,
                 k if k == keys[1] => schedule.enabled = enabled,
                 k if k == keys[2] || k == keys[3] => {
@@ -133,6 +132,16 @@ mod clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_separators_disambiguate_daily_schedules() {
+        let source = "\u{a0}dark_schedule=1\ndark_start=75\ndark_start=200\u{a0}\n\
+                      eye_schedule=\u{3000}yes\neye_end\u{2003}=1\n";
+        let dark = Daily::parse(source, DARK);
+        let eye = Daily::parse(source, EYE);
+        assert!(!dark.enabled && !eye.enabled);
+        assert_eq!((dark.start, eye.end), (75, 420));
+    }
 
     #[test]
     fn matches_daily_windows_across_midnight_and_at_both_edges() {

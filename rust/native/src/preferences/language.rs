@@ -124,12 +124,8 @@ fn valid_keymap(code: &str) -> bool {
 impl Keyboard {
     fn parse(source: &str) -> Self {
         let mut prefs = Self::default();
-        for line in source.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = value.trim();
-            match key.trim() {
+        for (key, value) in super::assignments(source) {
+            match key {
                 "kb_layout" if !value.is_empty() => prefs.layout = Some(value.to_owned()),
                 "kb_variant" => prefs.variant = value.to_owned(),
                 _ => {}
@@ -338,6 +334,24 @@ mod tests {
         std::os::unix::fs::symlink(&file, &link).unwrap();
         assert_eq!(prefs.with_system(&link), None);
         assert_eq!(prefs.with_system(&file).as_deref(), Some("C"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn desktop_separators_distinguish_saved_layout_and_variant() {
+        let dir = workspace("keyboard-keys");
+        let (file, system) = (dir.join("user"), dir.join("system"));
+        let unknown = "\u{3000}kb_layout=tr\nkb_variant\u{a0}=f\n";
+        let text = format!(" kb_layout = us\t\r\nkb_variant=intl\n{unknown}");
+        fs::write(&file, &text).unwrap();
+        let old = Keyboard::parse(&text);
+        assert_eq!(old.layout(), Some("us"));
+        assert_eq!(old.variant(), "intl");
+        old.write_to(&file, &system, "fr", "").unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            format!("{unknown}kb_layout=fr\nkb_variant=\n")
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
