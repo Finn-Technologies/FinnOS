@@ -1632,6 +1632,31 @@ The combined input test matched 159 earlier images for each
 architecture and for the extracted x86_64 package. All three
 also matched the ten contrast images and window lists.
 
+### Native card outlines
+
+- [x] The integrated SDK draws the half-pixel outline inside a card,
+  after the solid fill or gradient. A centred stroke had spilled into
+  the gap between cards, and the gradient covered its inner half on
+  About. The window buttons use the same card outline. Ordinary button
+  borders and the one-pixel high contrast outline retain their original
+  geometry. Repaints distinguish solid cards, gradient cards and
+  ordinary controls even when their bounds and colours match.
+
+  At 1×, the top of the device card now matches the Desktop reference
+  at #F8F8F8. Across its five About cards and the Sound alerts card,
+  the sum of absolute RGB differences from the English light reference
+  fell by 48.8% to 70.3% per card. Each measurement covers a band three
+  pixels inside and two outside the card bounds, including the corners.
+  The sidebar, disabled audio controls and dock still differ.
+
+  The SDK checks light and dark edges at 1×, 1.25×, 1.5× and 2×.
+  In headless Wayland, x86_64 and emulated ARM64 matched across 18
+  Settings window pairs, excluding live CPU, memory and storage values.
+  The only changes at 1× light and 2× dark were around the card edges
+  and the window buttons. High contrast About and Sound stayed unchanged.
+  Ten further capture pairs checked live contrast changes in Settings
+  and Calculator, including keyboard focus and palette restoration.
+
 ### Text rendering
 
 - [x] Settings aligns its page and sidebar headings, search field, sidebar

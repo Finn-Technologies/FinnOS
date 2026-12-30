@@ -9,8 +9,18 @@ const LIMIT: usize = 128 * 1024;
 const MAX_SHAPES: usize = 128;
 const MAX_RUNS: usize = 2048;
 
+// The same area and tokens can describe a centered stroke, an
+// interior card outline or a card with a gradient behind it.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub(super) enum Style {
+    Rect,
+    Card,
+    Hero,
+}
+
 #[derive(Hash, Eq, PartialEq)]
 struct Key {
+    style: Style,
     // Absolute position and scale affect corner coverage, even for
     // shapes with equal nominal dimensions. Resolve colors first.
     geometry: [u32; 6],
@@ -62,6 +72,11 @@ fn solid(line: &[Pixel]) -> bool {
 }
 
 impl Shape {
+    pub(super) fn styled(mut self, style: Style) -> Self {
+        self.key.style = style;
+        self
+    }
+
     pub(super) fn new(
         pixels: &Pixmap,
         area: Area,
@@ -110,6 +125,7 @@ impl Shape {
         }
         Some(Self {
             key: Key {
+                style: Style::Rect,
                 geometry: [x, y, w, h, radius, scale].map(f32::to_bits),
                 fill: pixel(fill),
                 edge: edge.map(pixel),
@@ -243,6 +259,52 @@ mod tests {
         f.rect(Area(39., 41., 3., 28.), 999., fill, None);
         f.rect(Area(53., 41., 88., 29.5), 11., Pair(0, 0), edge);
         f.pixels
+    }
+
+    #[test]
+    fn flat_controls_and_both_card_styles_repaint_independently() {
+        use crate::tokens::{HAIR_SOFT, R_SM, TILE};
+        let mut renderer = Renderer::new().unwrap();
+        let area = Area(8., 8., 52., 32.);
+        for (scale, dark, high_contrast) in [
+            (1., false, false),
+            (2., true, false),
+            (1., false, true),
+            (2., true, true),
+        ] {
+            let theme = Theme {
+                dark,
+                high_contrast,
+                ..Theme::default()
+            };
+            let mut images = Vec::new();
+            for repaint in [false, true, true] {
+                for (n, style) in [Style::Rect, Style::Card, Style::Hero]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut frame = renderer.frame(144, 96, scale, theme).unwrap();
+                    frame.repaint = repaint;
+                    match style {
+                        Style::Rect => frame.rect(area, R_SM, TILE, Some(HAIR_SOFT)),
+                        Style::Card => frame.card(area, false),
+                        Style::Hero => frame.card(area, true),
+                    }
+                    if repaint {
+                        assert!(frame.pixels.data() == images[n]);
+                    } else {
+                        images.push(frame.pixels.take());
+                    }
+                }
+                renderer.panels.finish();
+            }
+            assert_eq!(images[0] == images[1], high_contrast);
+            assert_eq!(images[1] == images[2], high_contrast);
+            assert_eq!(
+                renderer.panels.tiles.len(),
+                if high_contrast { 1 } else { 3 }
+            );
+        }
     }
 
     #[test]

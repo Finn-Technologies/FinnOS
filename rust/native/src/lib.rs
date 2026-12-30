@@ -395,6 +395,10 @@ impl Frame<'_> {
     }
 
     pub fn rect(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>) {
+        self.panel(area, r, fill, edge, panel::Style::Rect);
+    }
+
+    fn panel(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>, style: panel::Style) {
         let fill_color = self.theme.color(fill);
         let edge_color = edge
             .map(|e| self.theme.color(e))
@@ -412,6 +416,7 @@ impl Frame<'_> {
                 edge_color,
                 self.theme.high_contrast,
             )
+            .map(|shape| shape.styled(style))
         } else {
             None
         };
@@ -422,23 +427,42 @@ impl Frame<'_> {
         }
         let path = area.path(r);
         let mut paint = Paint::default();
-        if fill_color.alpha() > 0.0 {
+        if style == panel::Style::Hero {
+            self.vertical_gradient(area, r, 0.5, fill, HERO_TINT);
+        } else if fill_color.alpha() > 0.0 {
             paint.set_color(fill_color);
             self.pixels
                 .fill_path(&path, &paint, FillRule::Winding, self.transform(), None);
         }
         if let Some(edge_color) = edge_color {
             paint.set_color(edge_color);
-            self.pixels.stroke_path(
-                &path,
-                &paint,
-                &Stroke {
-                    width: if self.theme.high_contrast { 1. } else { 0.5 },
-                    ..Default::default()
-                },
-                self.transform(),
-                None,
-            );
+            if style == panel::Style::Rect {
+                self.pixels.stroke_path(
+                    &path,
+                    &paint,
+                    &Stroke {
+                        width: if self.theme.high_contrast { 1. } else { 0.5 },
+                        ..Default::default()
+                    },
+                    self.transform(),
+                    None,
+                );
+            } else {
+                // A centered subpixel stroke leaks into the space between
+                // cards. Fill the inner half-pixel over the finished surface.
+                let Area(x, y, w, h) = area;
+                let inside = Area(x + 0.5, y + 0.5, w - 1., h - 1.);
+                let mut ring = PathBuilder::new();
+                ring.push_path(&path);
+                ring.push_path(&inside.path(r - 0.5));
+                self.pixels.fill_path(
+                    &ring.finish().unwrap(),
+                    &paint,
+                    FillRule::EvenOdd,
+                    self.transform(),
+                    None,
+                );
+            }
         }
         if let Some(shape) = shape {
             self.renderer.panels.capture(shape, &self.pixels);
@@ -529,10 +553,14 @@ impl Frame<'_> {
     }
 
     pub fn card(&mut self, area: Area, hero: bool) {
-        self.rect(area, R_SM, TILE, Some(HAIR_SOFT));
-        if hero && !self.theme.high_contrast {
-            self.vertical_gradient(area, R_SM, 0.5, TILE, HERO_TINT);
-        }
+        let style = if self.theme.high_contrast || area.2 <= 1. || area.3 <= 1. {
+            panel::Style::Rect
+        } else if hero {
+            panel::Style::Hero
+        } else {
+            panel::Style::Card
+        };
+        self.panel(area, R_SM, TILE, Some(HAIR_SOFT), style);
     }
     pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
         if !self.glass_on_canvas(width, height, detail) {
@@ -896,6 +924,43 @@ mod tests {
         assert!(r.set_avatar(Avatar::CHOICES[1]));
         assert!(r.icons["Profile"].tinted.is_none());
         assert!(r.icons["Power"].tinted.is_some());
+    }
+
+    #[test]
+    fn card_edges_stay_inside_the_fill_and_above_the_gradient() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 1.5, 2.] {
+            let start = (8. * scale) as u32;
+            let end = (40. * scale) as u32;
+            let mid = (24. * scale) as u32;
+            for dark in [false, true] {
+                for hero in [false, true] {
+                    let theme = Theme {
+                        dark,
+                        ..Theme::default()
+                    };
+                    let mut frame = renderer.frame(96, 96, scale, theme).unwrap();
+                    frame.card(Area(8., 8., 32., 32.), hero);
+                    let at = |x, y| frame.pixels.pixel(x, y).unwrap();
+                    for n in [start - 1, end] {
+                        assert_eq!(at(n, mid).alpha(), 0);
+                        assert_eq!(at(mid, n).alpha(), 0);
+                    }
+                    let top = at(mid, start).red();
+                    if !dark && scale == 1. {
+                        assert_eq!(top, 248);
+                    }
+                    for (border, fill) in [
+                        (top, at(mid, start + 1).red()),
+                        (at(mid, end - 1).red(), at(mid, end - 2).red()),
+                        (at(start, mid).red(), at(start + 1, mid).red()),
+                        (at(end - 1, mid).red(), at(end - 2, mid).red()),
+                    ] {
+                        assert!(if dark { border > fill } else { border < fill });
+                    }
+                }
+            }
+        }
     }
 
     #[test]
