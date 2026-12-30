@@ -1523,6 +1523,12 @@ from PIL import Image
 import sys
 
 with Image.open(sys.argv[1]) as frame:
+    if sys.argv[2] == "preedit":
+        # The field at (252,230) has a blue underline below its draft.
+        # A bare caret or the earlier selection can also be stable.
+        text = frame.convert("RGB")
+        row = (text.getpixel((x, 23)) for x in range(35, 135))
+        sys.exit(sum(r < 100 and g >= r + 30 and b >= g + 40 for r, g, b in row) < 4)
     if sys.argv[2] in ("switch-on", "switch-off"):
         # Geometry can change before Settings redraws. A busy switch
         # also dims before its thumb moves. Check the actual thumb.
@@ -1982,6 +1988,37 @@ PY
             wtype -k Right -k BackSpace -M ctrl -k a -m ctrl
             expect_copy 'aZ'
             echo 'Verified grapheme selection and deletion of joined emoji, flags and accents'
+
+            # Fcitx can commit the previous syllable and immediately
+            # start another draft. Space then arrives as a normal key.
+            wtype 'sf' -k Left -M shift -k Left -m shift
+            expect_copy s
+            capture_change hangul-selected
+            input_step han-draft ACTIVE
+            capture_change hangul-first hangul-selected preedit
+            input_step clear ACTIVE
+            wait_region hangul-cancel hangul-selected same
+            input_step han-draft ACTIVE
+            wait_region hangul-again hangul-first same
+            input_step han ACTIVE
+            input_step geul-draft ACTIVE
+            capture_change hangul-next hangul-first preedit
+            expect_offer s "$copy_source"
+            input_step geul ACTIVE
+            wtype -k space -M ctrl -k a -m ctrl
+            expect_copy '한글 f'
+            for previous in '한글f' '한f'; do
+                wtype -M ctrl -k z -k a -m ctrl
+                expect_copy "$previous"
+            done
+            wtype -M ctrl -k z -m ctrl
+            expect_copy s
+            wait_region hangul-undo hangul-selected same
+            for revised in '한f' '한글f' '한글 f'; do
+                wtype -M ctrl -M shift -k z -m shift -k a -m ctrl
+                expect_copy "$revised"
+            done
+            echo 'Verified consecutive Hangul commits, cancellation, selection and separate undo steps'
         fi
 
         # A small tiled output can configure clients below the requested

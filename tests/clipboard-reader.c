@@ -1186,6 +1186,9 @@ static void input_step(struct client *c, const char *cmd) {
         if (strcmp(cmd, "clusters\n") == 0) {
             wb_init(&wb, c->ime_id, 0); /* accent, flag, joined profession */
             wb_str(&wb, "ae\u0301🇹🇷👩🏽‍💻Z");
+        } else if (strcmp(cmd, "han\n") == 0 || strcmp(cmd, "geul\n") == 0) {
+            wb_init(&wb, c->ime_id, 0); /* separate syllable commits */
+            wb_str(&wb, cmd[0] == 'h' ? "한" : "글");
         } else if (strcmp(cmd, "setclock\n") == 0) {
             wb_init(&wb, c->ime_id, 0);
             wb_str(&wb, "0625");
@@ -1194,7 +1197,11 @@ static void input_step(struct client *c, const char *cmd) {
             wb_str(&wb, strcmp(cmd, "commit\n") == 0 ? "東京" : "line\nbreak");
         } else {
             wb_init(&wb, c->ime_id, 1); /* set_preedit_string */
-            if (strcmp(cmd, "clock\n") == 0) {
+            if (strcmp(cmd, "han-draft\n") == 0 || strcmp(cmd, "geul-draft\n") == 0) {
+                wb_str(&wb, cmd[0] == 'h' ? "한" : "글");
+                wb_u32(&wb, 3); /* caret after one UTF-8 syllable */
+                wb_u32(&wb, 3);
+            } else if (strcmp(cmd, "clock\n") == 0) {
                 wb_str(&wb, "0625");
                 wb_u32(&wb, 2);
                 wb_u32(&wb, 2);

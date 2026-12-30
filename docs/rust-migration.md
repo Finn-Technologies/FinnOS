@@ -5221,6 +5221,36 @@ private devices and did not test playback.
   byte samples and 192 field captures matched their references. These
   checks leave the installed compositor and physical seats untested.
 
+- [x] Check a real input method with native Settings under headless
+  Sway. Fcitx 5.1.12 with Hangul 5.1.6 replaced a selected `s` in `sf`.
+  On the US keyboard, enable Hangul and type `gks`. Backspace changes
+  한 to 하. Type `s` to restore 한, then `rmf` to commit it and start
+  글. Space commits 글 and inserts a space. Turn Hangul off and copy
+  the line. A separate Wayland reader received `한글 f`. Three undo
+  steps returned `한글f`, `한f` and `sf`. Redo retraced those steps.
+  Backspacing through an entire draft also left the original line
+  intact. The client sent no surrounding text. In both Linux Qt 6.8.2
+  reference fields, one undo restored the whole original selection.
+  The native editor keeps a step per commit as described above.
+
+  With `FINN_TEST_IME=1` the headless check replays two syllable commits
+  without installing a service. It checks the underlines, cancellation,
+  clipboard, original selection and separate undo and redo steps.
+  The real service and the test helper need separate seats.
+
+- [x] Check on-screen typing with wvkbd-mobintl 0.15 on a private
+  Wayland seat. Clicks produced `Finn OS`, `sound`, `fán` and `sαn`.
+  Left, Backspace and `n` changed `souf` to `sonf`. The key labelled
+  `æ` produced `ç` in Settings and both Qt controls. The lowercase
+  entry in that version's `layout.mobintl.h` maps to U+00E7. Keep
+  the character actually sent by the keyboard.
+
+  The real input checks used x86_64 peers with x86_64, emulated
+  AArch64 and extracted x86_64 clients. All 42 field and keyboard
+  captures and 14 clipboard samples per client matched across runs.
+  The shipping compositor does not advertise Wayland text input v3.
+  These checks cover the clients on Sway.
+
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 
 ## Firmware verification
