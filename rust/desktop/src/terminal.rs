@@ -938,8 +938,77 @@ mod preferences {
         }
     }
 
-    pub(super) fn zoom() -> super::Zoom {
-        text_size(&load())
+    fn requested_family(text: &str) -> Option<&str> {
+        let name = value(text, "fontFamily")?.trim();
+        // Pango treats commas as separators in a list of fallback families.
+        (!name.is_empty()
+            && name.chars().count() <= 80
+            && !name.chars().any(char::is_control)
+            && !name.contains([',', '"', '\'']))
+        .then_some(name)
+    }
+
+    const DEFAULT_FAMILY: &str = "JetBrains Mono,monospace";
+
+    fn family(text: &str, context: &gtk::pango::Context) -> String {
+        use gtk::pango::prelude::FontFamilyExt;
+        // Consult the current display's fonts only for a named preference.
+        // A substituted proportional face can break the terminal cell grid.
+        requested_family(text)
+            .and_then(|name| {
+                context
+                    .list_families()
+                    .into_iter()
+                    .find(|f| f.name().eq_ignore_ascii_case(name) && f.is_monospace())
+            })
+            .map_or_else(|| DEFAULT_FAMILY.to_owned(), |f| f.name().to_string())
+    }
+
+    pub(super) fn window_font(context: &gtk::pango::Context) -> (super::Zoom, String) {
+        let text = load();
+        (text_size(&text), family(&text, context))
+    }
+
+    #[cfg(test)]
+    pub(super) fn check_window_fonts(context: &gtk::pango::Context) {
+        use gtk::pango::prelude::FontFamilyExt;
+        assert_eq!(family("", context), DEFAULT_FAMILY);
+        for fixed in [false, true] {
+            let Some(face) = context.list_families().into_iter().find(|f| {
+                f.is_monospace() == fixed
+                    && requested_family(&format!("fontFamily={}", f.name())).is_some()
+            }) else {
+                continue;
+            };
+            let name = face.name();
+            let profile = format!("fontFamily={name}");
+            let expected = if fixed { name.as_str() } else { DEFAULT_FAMILY };
+            assert_eq!(family(&profile, context), expected);
+        }
+    }
+
+    #[test]
+    fn saved_font_names_require_one_bounded_family() {
+        assert_eq!(
+            requested_family("fontFamily=Hack\nfontFamily = \"Liberation Mono\"  # preferred\r\n"),
+            Some("Liberation Mono")
+        );
+        assert_eq!(
+            requested_family("fontFamily='Écriture 2'"),
+            Some("Écriture 2")
+        );
+        for value in ["", "   ", "A,B", "A\"B", "A'B", "A\tB", "A\0B"] {
+            assert_eq!(
+                requested_family(&format!("fontFamily=Hack\nfontFamily={value}")),
+                None
+            );
+        }
+        let name = "字".repeat(80);
+        assert_eq!(
+            requested_family(&format!("fontFamily={name}")),
+            Some(name.as_str())
+        );
+        assert_eq!(requested_family(&format!("fontFamily={name}字")), None);
     }
 
     #[test]
@@ -1571,7 +1640,7 @@ fn start(
             }
         });
     }
-    let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size, tabs.zoom);
+    let (toolbar, clear) = View::toolbar(api, &terminal, &bar, tabs);
     panel.add(&toolbar);
     panel.pack_start(&screen, true, true, 0);
     context_actions(
@@ -1719,6 +1788,7 @@ impl ViewAction {
 
 struct View {
     zoom: Zoom,
+    family: String,
     smaller: Button,
     larger: Button,
     reset: Button,
@@ -1737,7 +1807,7 @@ impl View {
 
     fn resize(&self, api: &Api, terminal: &Widget, px: i32) {
         let mut font = gtk::pango::FontDescription::new();
-        font.set_family("JetBrains Mono,monospace");
+        font.set_family(&self.family);
         font.set_absolute_size(f64::from(px * gtk::pango::SCALE));
         // VTE copies the description and updates the PTY grid on allocation.
         unsafe { (api.set_font)(terminal.as_ptr(), font.to_glib_none().0) };
@@ -1754,11 +1824,12 @@ impl View {
         api: &'static Api,
         terminal: &Widget,
         bar: &Panel,
-        size: &gtk::Adjustment,
-        limits: Zoom,
+        tabs: &Tabs,
     ) -> (gtk::Overlay, Button) {
+        let size = &tabs.size;
         let view = Rc::new(Self {
-            zoom: limits,
+            zoom: tabs.zoom,
+            family: tabs.family.clone(),
             smaller: Button::with_label("−"),
             larger: Button::with_label("+"),
             reset: Button::new(),
@@ -2859,6 +2930,7 @@ struct Tabs {
     hide: Button,
     next_id: Cell<u64>,
     zoom: Zoom,
+    family: String,
     size: gtk::Adjustment,
     menu: gtk::EventBox,
     menu_scroll: gtk::ScrolledWindow,
@@ -4042,7 +4114,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
-    let zoom = preferences::zoom();
+    let (zoom, family) = preferences::window_font(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         tabs: RefCell::new(Vec::new()),
@@ -4059,6 +4131,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         hide: hide.clone(),
         next_id: Cell::new(1),
         zoom,
+        family,
         size: gtk::Adjustment::new(
             zoom.initial.into(),
             MIN_PX.into(),
@@ -4330,6 +4403,7 @@ fn launch_shell() {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_title("Terminal");
     window.set_default_size(800, 500);
+    preferences::check_window_fonts(&window.pango_context());
     let (panel, tabs) = sessions();
     let pane = tabs
         .book

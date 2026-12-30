@@ -1135,6 +1135,24 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   invalid last assignment, both upper limits and shortcuts in a 360 px
   window. All 40 updated x86_64 and emulated ARM64 window pairs matched.
   Five more captures matched a standalone build on x86_64.
+- [x] At window creation the GTK preview also reads `fontFamily`
+  from the same profile. Give one installed monospace family name,
+  for example `fontFamily=Liberation Mono`. The name can contain
+  spaces and up to 80 characters. The preview asks Pango for the
+  matching family on the display. An empty or unknown name, a
+  proportional face or a list of names leaves the JetBrains Mono
+  and generic monospace fallback in place. The preview does not
+  register private font files. Tabs, splits and zoom share the
+  original window's choice even after the profile changes.
+
+  In a private 800×500 Wayland window at 16 px, the previous GTK
+  client drew identical text with and without Liberation Mono
+  selected. Both updated builds drew the selected face. At 13 px
+  it fit 22 rows and 95 columns where the default fit 19 and 95.
+  Ctrl+0 restored 17 rows and 76 columns. These measurements depend
+  on the installed fonts. With VTE 0.80.1, 50 font and zoom captures
+  matched across x86_64 and emulated ARM64, including a 360 px dark
+  window. Four more matched a standalone System UI build on x86_64.
 - [x] The GTK preview also reads `cursorBlink` when it creates a pane
   and `searchCaseSensitive` whenever Find opens. Set either to `true`
   or `false` in the same profile. Search ignores case by default. The
