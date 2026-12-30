@@ -3774,11 +3774,24 @@ partial and unsupported runtime replies, paging, refresh and high
 contrast. The replies came from a test socket. No runtime, model or
 account was opened. macOS and installed hardware were unavailable.
 
-The normal light success text and fill match FinnBadge. In the Flatpak
-row the measured color ratio was 4.32 to 1 in light mode and 5.25 to 1
-in dark mode. The light pair is below 4.5 to 1 for small text. Review
-the shared badge palette before sign-off. The dark high-contrast sample
-used neutral text and fill at 16.44 to 1.
+The original FinnBadge green measured 4.32 to 1 against the light
+Flatpak badge, below 4.5 to 1 for small text. Integrated Settings
+now mixes 3% of the SDK window ink into the light success text.
+This keeps the original translucent fill, shape and spacing. The
+shared palette and Qt controls are unchanged. Test
+`success_badge_text_contrasts_with_the_composited_card` with
+`sdk-preferences` to check the paint over the card at 2×.
+
+On x86_64 and emulated ARM64 the new light pair measured 4.55 to 1.
+Dark stayed at 5.25 to 1. In high contrast the measured light and
+dark samples were 12.30 and 16.44 to 1 respectively. These are ratios
+for solid text and background pixels in the headless render.
+Of 36 Compatibility images on each target, 24 matched the previous
+build exactly. Changes in the other 12 were confined to the letters
+of 21 positive badges. The two targets matched each other throughout.
+The adapter check compared 38 frames per run. Only the connected
+label changed in light mode. All 38 dark images and the 105 simulated
+service calls per run matched the previous build.
 
 The broker review includes a private reply fixture, a refresh with an
 unsupported command and an executable that must stay unopened. A separate

@@ -141,14 +141,18 @@ fn paint_state_badge(f: &mut Frame, row: &Visible, Area(x, y, w, h): Area, posit
     let center = y + if compact { 15. } else { h * 0.5 };
     let left = x + w - 10. - badge;
     // High contrast uses the opaque SDK input surface and its outline.
-    let (fill, border, ink) = if positive && !f.theme.high_contrast {
-        (
-            SUCCESS.scale_alpha(if f.theme.dark { 0.20 } else { 0.11 }),
-            None,
-            SUCCESS,
-        )
-    } else {
+    let (fill, border, ink) = if !positive || f.theme.high_contrast {
         (SURFACE_INPUT, Some(HAIR_SOFT), DIM)
+    } else if f.theme.dark {
+        (SUCCESS.scale_alpha(0.20), None, SUCCESS)
+    } else {
+        // Keep the FinnBadge tint. On a light card the unmodified green
+        // reads at 4.32:1. A little window ink brings small text above 4.5:1.
+        (
+            SUCCESS.scale_alpha(0.11),
+            None,
+            SUCCESS.lerp(WINDOW_INK, 0.03),
+        )
     };
     f.rect(Area(left, center - 11., badge, 22.), R_PILL, fill, border);
     f.label(&row.state, left + 9., center, LABEL_SM, text, ink);
@@ -1333,6 +1337,51 @@ mod tests {
             for lang in [Language::English, Language::German, Language::Turkish] {
                 assert_eq!(state.render(lang), lang.text("Engine found"));
             }
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn success_badge_text_contrasts_with_the_composited_card() {
+        let mut renderer = Renderer::new().unwrap();
+        let row = Visible {
+            title: "Flatpak".into(),
+            detail: "".into(),
+            state: "Installed".into(),
+        };
+        let linear = |channel: u8| {
+            let v = f32::from(channel) / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        // Sample the actual fill, including the translucent green over TILE.
+        // At 2× the vertical stems have fully covered pixels.
+        for dark in [false, true] {
+            let theme = Theme {
+                dark,
+                ..Theme::default()
+            };
+            let mut f = renderer.frame(640, 108, 2., theme).unwrap();
+            let area = Area(0., 0., 320., 54.);
+            f.card(area, false);
+            assert!(paint_state_badge(&mut f, &row, area, true));
+            let luminance = |x, y| {
+                let p = f.pixels.pixel(x, y).unwrap();
+                assert_eq!(p.alpha(), 255);
+                0.2126 * linear(p.red()) + 0.7152 * linear(p.green()) + 0.0722 * linear(p.blue())
+            };
+            let fill = luminance(610, 54);
+            let mut ratio = 1.0_f32;
+            for y in 38..70 {
+                for x in 440..602 {
+                    let ink = luminance(x, y);
+                    ratio = ratio.max((ink.max(fill) + 0.05) / (ink.min(fill) + 0.05));
+                }
+            }
+            assert!(ratio >= 4.5, "dark={dark}, contrast={ratio}");
         }
     }
 
