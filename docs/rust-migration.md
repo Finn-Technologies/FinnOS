@@ -4254,6 +4254,21 @@ Tab reveals a clipped row before activation. A press held over a page
 change cannot select a different account. Refresh and filter changes
 discard partial movement and row targets from the previous view.
 
+Press Down in **Filter accounts** to focus the first visible match.
+With no matches, focus stays in the field. In the list, Up and Down
+move between accounts across page breaks. Home and End go to the first
+and last matching accounts. These keys still move the caret in the
+field. The signed-in card stays out of the result order. Fast repeats
+can request another page, but a row only opens after it is drawn.
+
+In a private Sway test, the third Down used to land on Next with eight
+synthetic users including the signed-in account. It now reaches the
+third other account. In English, German and Turkish at 360×480 and
+800×500, the keyboard opened the same details as a pointer click in
+the previous build. The comparisons covered filtered and unfiltered
+results. All 186 pairs of captures matched between x86_64 and
+emulated ARM64. The tests used the private reader described below.
+
 Select another account with a click, Enter or Space to see its username,
 numeric user ID and account type. The chevron and close icon come from
 the existing FinnOS artwork. The compact detail replaces the list in

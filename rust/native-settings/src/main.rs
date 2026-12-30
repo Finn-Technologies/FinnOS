@@ -2159,6 +2159,12 @@ impl Client for Settings {
                     i.focus = Action::None;
                     return;
                 }
+                if self
+                    .list()
+                    .is_some_and(|list| list.navigate_accounts(*k, i))
+                {
+                    return;
+                }
                 if users::avatar::navigate(*k, i) {
                     return;
                 }

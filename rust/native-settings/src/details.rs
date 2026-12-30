@@ -750,6 +750,17 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub fn navigate_accounts(&mut self, key: NamedKey, i: &mut Input) -> bool {
+        let size = self.page_size();
+        let (Some(directory), Some(Ok(rows)), None) =
+            (&mut self.directory, &self.data, &self.pending)
+        else {
+            return false;
+        };
+        directory.navigate(key, i, rows, size, &mut self.offset, &mut self.shift)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn account_action(&mut self, id: usize, i: &mut Input) -> bool {
         let (Some(directory), Some(Ok(rows)), None) =
             (&mut self.directory, &self.data, &self.pending)
@@ -981,7 +992,11 @@ impl List {
         if !self.changed_controls.is_empty()
             || self.painted_position != Some((self.offset, self.shift))
         {
+            let requested = self.directory.as_ref().and_then(|d| d.requested_focus(i));
             i.forget_buttons(|id| self.stale_action(id));
+            if let Some(id) = requested.filter(|_| !busy && self.pending.is_none()) {
+                i.focus = Action::Control(id);
+            }
         }
         #[cfg(not(feature = "sdk-preferences"))]
         for action in [&mut i.pressed, &mut i.hover, &mut i.focus] {

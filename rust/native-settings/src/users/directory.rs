@@ -7,7 +7,7 @@ use crate::{
 };
 use finn_native::{
     tokens::*,
-    window::{Action, Input},
+    window::{Action, Input, NamedKey},
     Area, Frame,
 };
 use std::ops::Range;
@@ -43,6 +43,9 @@ pub struct Directory {
     viewport: Option<(Area, f32)>,
     pinned: bool,
     selected: Option<Selected>,
+    // Keep key repeats in result order even before the new page is drawn.
+    // Only painted slots in `visible` can open an account.
+    next_focus: Option<Selected>,
 }
 
 fn matches(row: &Row, query: &str) -> bool {
@@ -111,6 +114,83 @@ impl Directory {
 
     pub fn clear_targets(&mut self) {
         self.visible.fill(None);
+        self.next_focus = None;
+    }
+
+    pub fn requested_focus(&self, i: &Input) -> Option<usize> {
+        self.next_focus
+            .filter(|s| i.focus == Action::Control(s.control) && i.pressed == Action::None)
+            .map(|s| s.control)
+    }
+
+    pub fn navigate(
+        &mut self,
+        key: NamedKey,
+        i: &mut Input,
+        rows: &[Row],
+        size: usize,
+        offset: &mut usize,
+        shift: &mut f32,
+    ) -> bool {
+        let Action::Control(id) = i.focus else {
+            return false;
+        };
+        if i.shift || i.shortcut {
+            return false;
+        }
+        if self.detail_open() {
+            // A repeat arriving just after Space must not follow the
+            // previous list's focus order into sidebar search.
+            return id == CLOSE && matches!(key, NamedKey::ArrowDown | NamedKey::ArrowUp);
+        }
+        let count = self.count(rows);
+        let first = usize::from(rows.first().is_some_and(|r| r.state == Cell::CurrentUser));
+        let target = if id == FILTER && key == NamedKey::ArrowDown && rows.len() > 5 {
+            if count <= first {
+                return true;
+            }
+            self.visible
+                .iter()
+                .flatten()
+                .copied()
+                .next()
+                .unwrap_or(first)
+        } else if row_slot(id) {
+            let Some(current) = self.visible[id - FIRST].or_else(|| {
+                self.next_focus
+                    .filter(|s| s.control == id)
+                    .map(|s| s.position)
+            }) else {
+                return false;
+            };
+            match key {
+                NamedKey::Home => first,
+                NamedKey::End => count - 1,
+                NamedKey::ArrowDown => (current + 1).min(count - 1),
+                NamedKey::ArrowUp => current.saturating_sub(1).max(first),
+                _ => return false,
+            }
+        } else {
+            return false;
+        };
+        i.pressed = Action::None;
+        if let Some(slot) = self.visible.iter().position(|n| *n == Some(target)) {
+            i.focus = Action::Control(FIRST + slot);
+        } else {
+            // Match explicit paging. The signed-in card takes one slot
+            // on the first page and is never a directory selection.
+            *offset = target / size * size;
+            *shift = 0.;
+            self.invalidate();
+            i.forget_buttons(row_slot);
+            let control = FIRST + target % size - if *offset == 0 { first } else { 0 };
+            self.next_focus = Some(Selected {
+                position: target,
+                control,
+            });
+            i.focus = Action::Control(control);
+        }
+        true
     }
 
     pub fn viewport(&self) -> Option<(Area, f32)> {
@@ -663,6 +743,101 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
         paint(&mut list, &mut i);
         assert_eq!(i.hit(140., 188.), Action::Control(FIRST + 1));
         assert_eq!(i.hit(140., 190.), Action::None);
+    }
+
+    #[test]
+    fn account_keys_follow_other_users_across_pages_and_back() {
+        use finn_native::window::{Client, Key, NamedKey::*};
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        for signed in [true, false] {
+            let mut s = crate::Settings::new();
+            s.page = crate::USERS;
+            s.lists[crate::USERS] = Some(loaded(signed));
+            let mut i = Input::default();
+            s.paint(&mut frame, &mut i, 800., 500.);
+            i.focus = Action::Control(FILTER);
+            let slots: &[usize] = if signed {
+                &[0, 1, 0, 1, 2, 0, 1]
+            } else {
+                &[0, 1, 2, 3, 0, 1, 2, 3]
+            };
+            let last = *slots.last().unwrap();
+            for (key, slot) in slots
+                .iter()
+                .map(|&n| (ArrowDown, n))
+                .chain([(ArrowDown, last), (Home, 0), (ArrowUp, 0), (End, last)])
+                .chain(slots.iter().rev().skip(1).map(|&n| (ArrowUp, n)))
+            {
+                s.key(&Key::Named(key), &mut i);
+                s.paint(&mut frame, &mut i, 800., 500.);
+                assert_eq!(i.focus, Action::Control(FIRST + slot), "{signed} {key:?}");
+            }
+            s.key(&Key::Named(Space), &mut i);
+            assert_eq!(i.focus, Action::Control(CLOSE));
+            s.key(&Key::Named(ArrowDown), &mut i);
+            assert_eq!(i.focus, Action::Control(CLOSE));
+            assert!(s.list().unwrap().account_detail());
+            s.key(&Key::Named(Escape), &mut i);
+            assert_eq!(i.focus, Action::Control(FIRST));
+        }
+    }
+
+    #[test]
+    fn account_keys_repeat_before_paint_without_opening_a_reused_slot() {
+        use finn_native::window::{Client, Key, NamedKey::*};
+        let mut s = crate::Settings::new();
+        s.page = crate::USERS;
+        s.lists[crate::USERS] = Some(loaded(true));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        i.focus = Action::Control(FIRST);
+        i.pressed = i.focus;
+        for key in [End, ArrowUp, ArrowUp, Space] {
+            s.key(&Key::Named(key), &mut i);
+        }
+        assert!(!s.list().unwrap().account_detail());
+        assert_eq!(i.pressed, Action::None);
+        s.paint(&mut frame, &mut i, 360., 480.);
+        assert_eq!(i.focus, Action::Control(FIRST + 2));
+        s.key(&Key::Named(Space), &mut i);
+        assert!(s.list().unwrap().account_detail());
+        s.key(&Key::Named(Escape), &mut i);
+        s.paint(&mut frame, &mut i, 360., 480.);
+        s.key(&Key::Named(End), &mut i);
+        s.key(&Key::Named(F5), &mut i);
+        assert_eq!(i.focus, Action::Control(crate::details::REFRESH));
+        assert!(!s.list().unwrap().account_action(FIRST + 1, &mut i));
+    }
+
+    #[test]
+    fn account_keys_keep_the_filter_caret_and_stop_at_matching_names() {
+        use finn_native::window::{Client, Key, NamedKey::*};
+        let mut s = crate::Settings::new();
+        s.page = crate::USERS;
+        s.lists[crate::USERS] = Some(loaded(true));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 800., 500.);
+        i.focus = Action::Control(FILTER);
+        assert!(s.edit_accounts(|field| field.paste("absent")));
+        s.paint(&mut frame, &mut i, 800., 500.);
+        for key in [Home, End, ArrowDown] {
+            s.key(&Key::Named(key), &mut i);
+            assert_eq!(i.focus, Action::Control(FILTER));
+        }
+        assert!(s.edit_accounts(|field| {
+            field.clear();
+            field.paste("éva");
+        }));
+        s.paint(&mut frame, &mut i, 800., 500.);
+        for (key, slot) in [(ArrowDown, 0), (End, 1), (ArrowDown, 1), (Home, 0)] {
+            s.key(&Key::Named(key), &mut i);
+            assert_eq!(i.focus, Action::Control(FIRST + slot));
+        }
     }
 
     #[test]
