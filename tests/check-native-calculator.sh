@@ -1764,7 +1764,9 @@ PY
         }
         wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700
         edit_popup edit-copy select-and-open
-        expect_transfer Copy 'café 86' wtype -k Down -k Down -k Return
+        # Space invokes Copy. Repeats after dismissal must leave the
+        # selected text intact for the edit and independent Cut below.
+        expect_transfer Copy 'café 86' wtype -k Down -k Down -P space -s 1400 -p space
         wait_region edit-copied edit-copy-base same
         wtype -k End -s 150 Z
         edit_popup edit-select pointer
@@ -1816,8 +1818,9 @@ PY
         wtype 'XZ' -k Left -M shift -P Insert -s 1400 -p Insert -m shift
         wtype -M ctrl -k a -m ctrl
         expect_copy XabcZ
+        # Release Shift first. The rest of the same press is still Cut.
         expect_transfer Shift+Delete abc wtype -k End -k Left -M shift -k Left -k Left -k Left \
-            -P Delete -s 1400 -p Delete -m shift
+            -P Delete -s 750 -m shift -s 850 -p Delete
         wtype -M ctrl -k a -m ctrl
         expect_copy XZ
         wtype -k End -k Left -M shift -k Delete -m shift

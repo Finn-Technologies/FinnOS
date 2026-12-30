@@ -4954,6 +4954,26 @@ private devices and did not test playback.
   Typing, focus loss, timeout and replacement of the primary owner
   cancelled late replies. A change to the ordinary clipboard preserved
   the pending primary request.
+- [x] In native Settings search, hold Space to choose Copy in the
+  edit menu. The selection must survive dismissal. Cut a selection
+  with Shift+Delete and release Shift first. Keep holding Delete.
+  The next character must stay in the field. Both checks are in
+  `tests/check-native-calculator.sh` with the Settings binary.
+
+  The SDK now filters repeats before they can cancel a paste. It
+  remembers which physical keys invoked single actions until release
+  or focus loss. On separate private Sway seats, a delayed clipboard
+  owner served one request per press. Before the change, only four
+  of 18 expected transfers reached the field intact. Holding Ctrl+V
+  could discard the reply, and releasing Ctrl first could insert
+  repeated letters instead.
+
+  After the change all 18 transfers reached the field on x86_64
+  and emulated ARM64. The extracted x86_64 package passed nine more.
+  These included Super+V, Shift+Insert and menu activation with
+  Return and Space. A new edit cancelled the delayed reply in all
+  three runs. Holding a letter or space in the editor still repeated.
+  Check physical keyboards and input methods on an installed seat.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests clipboard bytes on a shortcut or menu action with

@@ -28,7 +28,7 @@ use winit::{
     dpi::LogicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::ModifiersState,
+    keyboard::{ModifiersState, PhysicalKey},
     window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
@@ -297,6 +297,7 @@ pub struct Input {
     pub focus: Action,
     pub shortcut: bool,
     pub shift: bool,
+    single_press: Vec<PhysicalKey>,
     mode: WindowMode,
     resize_bounds: Option<(f32, f32)>,
     resize: Option<ResizeDirection>,
@@ -363,6 +364,26 @@ impl Input {
             Key::Character(_) => !self.shortcut,
             _ => true,
         }
+    }
+
+    // A shortcut can close a menu or lose its modifier while the
+    // activation key is still down. Its repeats belong to the original
+    // press, even if the focused editor would now accept that key.
+    fn ignore_repeat(
+        &mut self,
+        physical: PhysicalKey,
+        state: ElementState,
+        repeat: bool,
+        once: bool,
+    ) -> bool {
+        if state.is_pressed() && repeat {
+            return once || self.single_press.contains(&physical);
+        }
+        self.single_press.retain(|&key| key != physical);
+        if state.is_pressed() && once {
+            self.single_press.push(physical);
+        }
+        false
     }
 
     pub fn can_copy(&self) -> bool {
@@ -1730,6 +1751,23 @@ impl<C: Client> ApplicationHandler for App<C> {
             None
         };
         let stamp = gesture::Stamp(now, press_time);
+        // Filter before cancelling a pending paste or interrupting a gesture.
+        let alternate = if let WindowEvent::KeyboardInput { event, .. } = &event {
+            let key = &event.logical_key;
+            let command = self.input.alternate(key, self.modifiers);
+            let once = command.is_some()
+                || !self.input.accepts_repeat(key)
+                || (self.menu.is_some() && matches!(key, Key::Named(NamedKey::Space)));
+            if self
+                .input
+                .ignore_repeat(event.physical_key, event.state, event.repeat, once)
+            {
+                return;
+            }
+            command
+        } else {
+            None
+        };
         let interrupted_pan = self.input.interrupts_pan(&event);
         if interrupted_pan {
             self.input.cancel_pan();
@@ -1743,18 +1781,6 @@ impl<C: Client> ApplicationHandler for App<C> {
             self.input.sync_transitions(now, theme);
             self.request_redraw(&win);
         }
-        let alternate = match &event {
-            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
-                let command = self.input.alternate(&event.logical_key, self.modifiers);
-                // A held key must not cancel an outstanding paste or
-                // delete the text following a successful cut.
-                if event.repeat && command.is_some() {
-                    return;
-                }
-                command
-            }
-            _ => None,
-        };
         #[cfg(target_os = "linux")]
         if matches!(
             event,
@@ -1922,6 +1948,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 self.modifiers = ModifiersState::empty();
                 i.shift = false;
                 i.shortcut = false;
+                i.single_press.clear();
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
                 i.sync_transitions(now, theme) || cancelled || i.fields.contains(i.focus)
@@ -2118,9 +2145,6 @@ impl<C: Client> ApplicationHandler for App<C> {
                 is_synthetic,
                 ..
             } if event.state.is_pressed() => {
-                if event.repeat && !i.accepts_repeat(&event.logical_key) {
-                    return;
-                }
                 self.scroll = PageScroll::default();
                 if i.fields.dragging.is_some() {
                     i.pressed = Action::None;
@@ -2752,6 +2776,31 @@ mod tests {
                 assert_eq!(input.accepts_repeat(&Key::Character("v".into())), !shortcut);
             }
         }
+    }
+
+    #[test]
+    fn shortcut_repeats_stop_at_release_even_after_the_menu_or_modifier_is_gone() {
+        use winit::keyboard::KeyCode;
+        use ElementState::{Pressed, Released};
+
+        let mut input = Input::default();
+        let space = PhysicalKey::Code(KeyCode::Space);
+        let paste = PhysicalKey::Code(KeyCode::KeyV);
+        let letter = PhysicalKey::Code(KeyCode::KeyA);
+        assert!(!input.ignore_repeat(space, Pressed, false, true));
+        assert!(!input.ignore_repeat(paste, Pressed, false, true));
+        assert!(input.ignore_repeat(space, Pressed, true, false));
+        assert!(input.ignore_repeat(paste, Pressed, true, false));
+        assert!(!input.ignore_repeat(letter, Pressed, true, false));
+        assert!(!input.ignore_repeat(space, Released, false, false));
+        assert!(!input.ignore_repeat(space, Pressed, false, false));
+        assert!(!input.ignore_repeat(space, Pressed, true, false));
+        assert!(input.ignore_repeat(paste, Pressed, true, false));
+        // A new press also retires a stale entry if a release was missed.
+        assert!(!input.ignore_repeat(paste, Pressed, false, false));
+        assert!(!input.ignore_repeat(paste, Pressed, true, false));
+        assert!(input.ignore_repeat(paste, Pressed, true, true));
+        assert!(input.single_press.is_empty());
     }
 
     #[test]
