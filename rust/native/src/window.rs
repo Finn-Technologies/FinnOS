@@ -822,7 +822,8 @@ impl Input {
         }
         true
     }
-    /// Move focus within a row of choices numbered from left to right.
+    /// Move focus within a row numbered from left to right. Home and End
+    /// jump to the first and last available choices, respectively.
     /// Only controls registered for the displayed frame participate. Space
     /// returns the focused ID for activation through the usual client path.
     pub fn choice_key(&mut self, key: NamedKey, row: std::ops::Range<usize>) -> Option<usize> {
@@ -842,6 +843,8 @@ impl Input {
         let next = match key {
             NamedKey::ArrowLeft => choices.filter(|&n| n < id).max(),
             NamedKey::ArrowRight => choices.filter(|&n| n > id).min(),
+            NamedKey::Home => choices.min().filter(|&n| n != id),
+            NamedKey::End => choices.max().filter(|&n| n != id),
             NamedKey::Space => {
                 self.pressed = Action::None;
                 return Some(id);
@@ -3290,6 +3293,30 @@ mod tests {
     }
 
     #[test]
+    fn preset_keys_jump_to_available_ends_without_selecting_them() {
+        let mut input = Input {
+            focus: Action::Control(13),
+            pressed: Action::Control(10),
+            ..Input::default()
+        };
+        for n in [10, 14, 13, 12, 16] {
+            input.register(Area(n as f32, 0., 1., 1.), Action::Control(n));
+        }
+        for (key, end) in [(NamedKey::Home, 12), (NamedKey::End, 14)] {
+            assert_eq!(input.choice_key(key, 11..16), None);
+            assert_eq!(input.focus, Action::Control(end));
+            assert_eq!(input.pressed, Action::None);
+            input.pressed = Action::Control(10);
+            assert_eq!(input.choice_key(key, 11..16), None);
+            assert_eq!(input.pressed, Action::Control(10));
+        }
+        input.focus = Action::Control(11);
+        assert_eq!(input.choice_key(NamedKey::End, 11..16), None);
+        assert_eq!(input.focus, Action::Control(11));
+        assert_eq!(input.pressed, Action::Control(10));
+    }
+
+    #[test]
     fn modified_choice_keys_do_not_change_focus_or_cancel_a_press() {
         let mut input = Input {
             focus: Action::Control(1),
@@ -3302,7 +3329,12 @@ mod tests {
         for (shift, shortcut) in [(true, false), (false, true)] {
             input.shift = shift;
             input.shortcut = shortcut;
-            for key in [NamedKey::ArrowRight, NamedKey::Space] {
+            for key in [
+                NamedKey::ArrowRight,
+                NamedKey::Home,
+                NamedKey::End,
+                NamedKey::Space,
+            ] {
                 assert_eq!(input.choice_key(key, 1..3), None);
                 assert_eq!(input.focus, Action::Control(1));
                 assert_eq!(input.pressed, Action::Control(2));

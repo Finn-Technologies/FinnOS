@@ -1383,7 +1383,10 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                             ((key("Home"),), 16), ((click(576, 457),), 28),
                             ((key("Right"),), 29),
                             ((key("Tab"), key("Right"), key("Space")), 36),
-                            ((key("Left"),), 35)):
+                            ((key("Left"),), 35),
+                            ((key("Tab"), key("End"), key("Space")), 64),
+                            ((key("Tab"), key("Right"), key("Home"), key("Right"),
+                              key("Right"), key("Space")), 48)):
             # After selecting a preset the slider must take focus again.
             desktop.form_action(*steps)
             updated = [f"cursor_size={size}" if line == "cursor_size=34" else line
@@ -5968,6 +5971,9 @@ def security_editor(client, desktop, env, root, dark, pause):
         desktop.act(click(977, 590))
         desktop.still(label, selected(minutes))
 
+    def keys(*chords):
+        desktop.act(*(dict(action="key", chord=chord) for chord in chords))
+
     def draft(minutes, name):
         desktop.act(click(centers[minutes], 357))
         return desktop.still(name, selected(minutes, True))
@@ -5998,6 +6004,11 @@ def security_editor(client, desktop, env, root, dark, pause):
         desktop.still("focus-cancel", lambda data: ready(data) and
                       min(focus_change(original, data, 630)) >= 18 and
                       max(focus_change(original, data, 900)) <= 6)
+        # Skip the disabled draft. Home should focus 2, without saving.
+        keys("Shift+Tab", "Home", "Space")
+        desktop.still("key-first", selected(2, True))
+        unchanged(7, start)
+        draft(0, "never-again")
         desktop.act(click(965, 492))  # wallpaper navigation disabled during a draft
         pause(0.3)
         desktop.still("no-navigation", selected(0, True))
@@ -6015,6 +6026,10 @@ def security_editor(client, desktop, env, root, dark, pause):
         unchanged(2, newer)
         desktop.act(dict(action="key", chord="F5"))
         desktop.still("refreshed", selected(2))
+        draft(15, "key-start")
+        keys("Shift+Tab", "Shift+Tab", "Shift+Tab", "Home", "Right", "Space")
+        desktop.still("key-middle", selected(2))
+        unchanged(2, newer)
         previous = 2
         for minutes in (15, 0, 2, 5):
             before = prefs.stat().st_mtime_ns

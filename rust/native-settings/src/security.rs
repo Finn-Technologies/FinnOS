@@ -4,7 +4,7 @@ use crate::i18n::{self, Language};
 use finn_native::{
     preferences::security::Security,
     tokens::*,
-    window::{Action, Input},
+    window::{Input, NamedKey},
     Area, Frame,
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -20,11 +20,8 @@ fn choice(id: usize) -> Option<u8> {
     Security::PRESETS.get(id.checked_sub(FIRST)?).copied()
 }
 
-pub fn space(input: &Input) -> Option<usize> {
-    match input.focus {
-        Action::Control(id) if choice(id).is_some() => Some(id),
-        _ => None,
-    }
+pub fn preset_key(key: NamedKey, input: &mut Input) -> Option<usize> {
+    input.choice_key(key, FIRST..FIRST + Security::PRESETS.len())
 }
 
 fn duration(minutes: u8, labels: Language) -> String {
@@ -261,7 +258,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use finn_native::{Renderer, Theme};
+    use finn_native::{window::Action, Renderer, Theme};
 
     #[test]
     fn loading_or_lost_preferences_offer_no_timeout_or_wallpaper_change() {
@@ -319,6 +316,38 @@ mod tests {
         let editor = settings.security.as_mut().unwrap();
         assert!(editor.poll());
         assert!(editor.error.is_some());
+        assert!(settings.pending.is_none());
+    }
+
+    #[test]
+    fn preset_keys_skip_the_current_interval_and_leave_actions_alone() {
+        use finn_native::window::{Client, Key, NamedKey};
+
+        let mut settings = crate::Settings::new();
+        settings.page = crate::GENERAL;
+        settings.security = Some(Editor::default());
+        let mut input = Input::default();
+        for id in [REFRESH, FIRST, FIRST + 2, FIRST + 3, CANCEL, SAVE] {
+            input.register(Area(id as f32, 0., 1., 1.), Action::Control(id));
+        }
+        input.focus = Action::Control(FIRST + 3);
+        input.pressed = Action::Control(CANCEL);
+        for (key, index) in [
+            (NamedKey::Home, 0),
+            (NamedKey::ArrowRight, 2),
+            (NamedKey::End, 3),
+            (NamedKey::ArrowLeft, 2),
+        ] {
+            settings.key(&Key::Named(key), &mut input);
+            assert_eq!(input.focus, Action::Control(FIRST + index));
+            assert_eq!(input.pressed, Action::None);
+        }
+        for id in [CANCEL, REFRESH, SAVE, FIRST + 1] {
+            input.focus = Action::Control(id);
+            settings.key(&Key::Named(NamedKey::Home), &mut input);
+            assert_eq!(input.focus, Action::Control(id));
+        }
+        assert!(settings.security.unwrap().draft.is_none());
         assert!(settings.pending.is_none());
     }
 

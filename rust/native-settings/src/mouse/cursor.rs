@@ -112,7 +112,10 @@ impl Page {
                 self.size_action(target, prefs, i);
                 return true;
             }
-            return matches!(key, NamedKey::ArrowLeft | NamedKey::ArrowRight);
+            return matches!(
+                key,
+                NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Home | NamedKey::End
+            );
         }
         false
     }

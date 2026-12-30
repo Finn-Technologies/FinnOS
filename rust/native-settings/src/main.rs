@@ -2069,7 +2069,7 @@ impl Client for Settings {
             let action = match key {
                 Key::Named(NamedKey::Escape) => Some(security::CANCEL),
                 Key::Named(NamedKey::F5) => Some(security::REFRESH),
-                Key::Named(NamedKey::Space) => security::space(i),
+                Key::Named(k) => security::preset_key(*k, i),
                 _ => None,
             };
             if let Some(action) = action {

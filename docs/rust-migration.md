@@ -3544,7 +3544,10 @@ With the integrated SDK, open General → Security. Auto-lock after
 inactivity offers Never, 2, 5 and 15 minutes. Settings displays other
 saved intervals up to 120 minutes without rounding them. The existing
 desktop reader uses the last valid interval and defaults to five minutes.
-Choose a time and press Save. Never shows a warning before confirmation.
+Use Left or Right to move between available times. Home and End jump
+to the first and last available times. The selected time is skipped.
+Space or Enter stages a choice. Only Save writes it. Never shows a
+warning before confirmation.
 Escape, Cancel and Back discard the draft. If another writer changed the
 interval, refresh with F5 and choose again. Saving preserves unrelated
 edits and the separate lock-on-sleep setting. Change opens the Appearance
@@ -3564,6 +3567,15 @@ wallpaper change. Both C++ readers and the desktop's inactivity check
 agreed on 22 files from these runs, including just before and at the
 timeout. Check live inactivity, lock, unlock, suspend and resume on an
 installed session. No headless test here locks a real session.
+
+On private Sway seats, start with two minutes and a 36 px pointer.
+Focus 15 minutes, then use Home, Right, End and Left. Focus should
+move to Never, 5, 15 and 5. Press Space and cancel the draft. From
+the first pointer preset, use End, Home and Right to reach 64, 28
+and 48 px. Keep the slider at 36 throughout. Compare each frame to
+the same focus reached by Tab or Shift+Tab. On x86_64 and emulated
+ARM64, the English, German and Turkish runs matched at 360×480 and
+800×500. Neither the file nor its modification time changed.
 
 Power (`--page=power`) uses the two summary cards from the Qt Settings
 Power page. They stack on small screens. A single system battery shows
@@ -4448,8 +4460,9 @@ the shape on a hardware plane.
 Drag for a preview. Release to save or press Escape during the drag
 to cancel. Use Left and Right for one pixel and Home and End for the
 limits. Tab to the presets and use Left or Right to move between
-available choices. Space or Enter selects one and returns focus to
-the slider. Done and Back return to the mouse controls. F5 reloads
+available choices. Home and End jump to the first and last enabled
+presets. Space or Enter selects one and returns focus to the slider.
+Done and Back return to the mouse controls. F5 reloads
 after a conflict. The SDK checks only the size for this edit and
 retains concurrent changes to other fields.
 
