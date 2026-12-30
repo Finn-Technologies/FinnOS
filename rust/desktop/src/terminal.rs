@@ -3333,22 +3333,25 @@ fn sessions() -> (Panel, Rc<Tabs>) {
             }
             glib::Propagation::Proceed
         });
-    }
-    // Clicking or dragging the current label can leave GTK focused on
-    // the notebook without emitting switch-page. Once GTK has finished
-    // the gesture, return typing to that shell. Keep keyboard focus
-    // traversal and clicks within the pane independent.
-    let owner = Rc::downgrade(&tabs);
-    book.connect_event_after(move |book, event| {
-        if event.event_type() == gtk::gdk::EventType::ButtonRelease
-            && event.button() == Some(1)
-            && book.has_focus()
-        {
-            if let Some(tabs) = owner.upgrade() {
-                tabs.focus();
+        // GTK can focus either notebook without switching pages when
+        // clicking its current label. Return typing to that pane after
+        // the gesture, unless a button or the rename sheet took focus.
+        let owner = Rc::downgrade(&tabs);
+        strip.connect_event_after(move |strip, event| {
+            if event.event_type() == gtk::gdk::EventType::ButtonRelease
+                && event.button() == Some(1)
+                && strip.has_focus()
+            {
+                if let Some(tabs) = owner.upgrade() {
+                    if strip == &tabs.side {
+                        tabs.focus_side();
+                    } else {
+                        tabs.focus();
+                    }
+                }
             }
-        }
-    });
+        });
+    }
     let owner = Rc::downgrade(&tabs);
     book.connect_switch_page(move |_, _, _| {
         // GTK finishes mapping and changing focus after the switch signal.

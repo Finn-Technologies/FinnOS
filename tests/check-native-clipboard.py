@@ -338,6 +338,24 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
     capture("tab-split-open")
     if (root / "tab-4").read_bytes() != b"s" or (root / "tab-3").read_bytes() != data + b"v":
         raise RuntimeError("Input went to the wrong pane after opening a split")
+
+    # Neither strip needs to change its current page when clicking a
+    # selected label. The PTY in the clicked pane should receive the key.
+    for dx, marker in [(455, "i"), (53, "m"), (455, "j")]:
+        run(*cursor, "set", str(x + dx), str(y + 80))
+        run(*cursor, "press", "button1")
+        run(*cursor, "release", "button1")
+        run(*cursor, "set", "1", "1")
+        time.sleep(max(settle, .3))
+        run("wtype", marker)
+        time.sleep(max(settle, .3))
+        capture("tab-label-" + marker)
+    for path, expected in [("tab-4", b"sij"), ("tab-3", data + b"vm")]:
+        actual = (root / path).read_bytes()
+        (output / f"label-{path}.bin").write_bytes(actual)
+        if actual != expected:
+            raise RuntimeError(f"{path} received {actual!r} after label clicks, expected {expected!r}")
+    print("Verified typing in each pane after clicking its tab label")
     key("d", True)
     key("Tab")
     tab_menu("tab-close")

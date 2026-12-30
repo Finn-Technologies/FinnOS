@@ -817,6 +817,18 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   during Ctrl+Tab and Ctrl+Shift+Tab. At 360×480 on both targets,
   cycling through five tabs in each direction reached the expected
   shells. Ctrl+Tab from the stacked split returned to the first tab.
+- [x] In the GTK Terminal preview, click the selected tab in
+  either pane and type. Even when no tab changes, typing should
+  reach that pane's shell. A double-click still opens Rename Tab.
+
+  Before the fix, the split tab strip kept keyboard focus. In
+  four private Wayland sessions on x86_64 and emulated ARM64,
+  both clicks on the split label lost the next keystroke. After
+  the fix, the split shell received all 24 markers in 12 sessions
+  at 800×500 and 360×480, including the standalone System UI
+  test build. With `FINN_TEST_VTE_TABS=1`, the `--terminal-primary`
+  check also reads each shell's input after alternating between
+  the two tab labels. Installed desktops still need this check.
 - [x] In the GTK Terminal preview, right-click a tab name after
   dragging it. Escape or an outside click keeps the original session
   active. Rename Tab targets the clicked session. Split Pane starts
