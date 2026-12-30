@@ -294,6 +294,63 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
         raise RuntimeError(f"Unexpected foreground keys after release, got {data!r}")
     print("Verified held menu and search keys, rename focus and foreground repeats after release")
 
+    def tab_menu(shot):
+        run(*cursor, "set", str(x + 53), str(y + 80))
+        run(*cursor, "press", "button3")
+        run(*cursor, "release", "button3")
+        run(*cursor, "set", "1", "1")
+        time.sleep(max(settle, .5))
+        capture(shot)
+
+    # The first label belongs to tab 3 after the drag. Opening and
+    # cancelling its menu must leave the second tab active.
+    key("Tab")
+    tab_menu("tab-menu")
+    run("wtype", "-k", "Escape", "u")
+    time.sleep(max(settle, .5))
+    if (root / "received").read_bytes() != first + b"beu":
+        raise RuntimeError("Opening a tab menu changed the foreground session")
+    tab_menu("tab-rename")
+    # Exercise pointer activation too. Keyboard navigation holds its own
+    # reference to the button while it emits the clicked signal.
+    run(*cursor, "set", str(x + 112), str(y + 130))
+    run(*cursor, "press", "button1")
+    run(*cursor, "release", "button1")
+    run(*cursor, "set", "1", "1")
+    time.sleep(max(settle, .5))
+    capture("tab-rename-field")
+    if run("wl-paste", "-n", "-p") != b"Sync 3":
+        raise RuntimeError("Rename did not target the clicked tab after a drag")
+    run("wtype", "Build", "-k", "Return", "v")
+    time.sleep(max(settle, .5))
+    if (root / "tab-3").read_bytes() != data + b"v":
+        raise RuntimeError("Saving a name did not focus the clicked tab")
+    key("Tab")
+    # Splitting an inactive tab also switches notebook pages. A deferred
+    # focus change must not send input back to the main pane.
+    tab_menu("tab-split")
+    run("wtype", "-k", "Down", "-k", "Return")
+    time.sleep(max(settle, .8))
+    run("wtype", 'exec python3 -B "$HOME/tab.py" 4', "-k", "Return")
+    wait_until((root / "tab-4").exists, "The tab menu did not focus the new split")
+    run("wtype", "s")
+    time.sleep(max(settle, .5))
+    capture("tab-split-open")
+    if (root / "tab-4").read_bytes() != b"s" or (root / "tab-3").read_bytes() != data + b"v":
+        raise RuntimeError("Input went to the wrong pane after opening a split")
+    key("d", True)
+    key("Tab")
+    tab_menu("tab-close")
+    run("wtype", "-k", "End", "-k", "Return")
+    time.sleep(max(settle, .5))
+    capture("tab-closed")
+    key("Tab")
+    run("wtype", "w")
+    time.sleep(max(settle, .5))
+    if (root / "received").read_bytes() != first + b"beu\tw":
+        raise RuntimeError("Closing the inactive tab did not leave the original reader alone")
+    print("Verified tab menu dismissal, rename, split and close after a drag")
+
 
 def verify_terminal_links(root, output, run, rect, settle, check):
     """The shell is a raw reader. Both possible URL launchers are private recorders."""

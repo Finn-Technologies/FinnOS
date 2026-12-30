@@ -1828,6 +1828,36 @@ fn navigate_menu(
     glib::Propagation::Stop
 }
 
+enum MenuAnchor {
+    Pointer(i32, i32),
+    Tab(i32, i32),
+}
+
+fn menu_rows() -> Panel {
+    // A GtkPopover uses a Wayland subsurface. Keep the actions in
+    // the existing window even on seats without wl_subcompositor.
+    let rows = Panel::new(Orientation::Vertical, 2);
+    rows.set_halign(gtk::Align::Start);
+    rows.set_valign(gtk::Align::Start);
+    finn_ui::style(&rows, "card");
+    rows
+}
+
+fn menu_item(rows: &Panel, name: &str, hint: &str) -> (Button, Label) {
+    let row = Panel::new(Orientation::Horizontal, 20);
+    let label = Label::new(Some(name));
+    label.set_xalign(0.);
+    let shortcut = Label::new(Some(hint));
+    finn_ui::style(&shortcut, "caption");
+    row.pack_start(&label, true, true, 0);
+    row.add(&shortcut);
+    let button = Button::new();
+    button.set_relief(gtk::ReliefStyle::None);
+    button.add(&row);
+    rows.add(&button);
+    (button, label)
+}
+
 fn context_actions(
     api: &'static Api,
     terminal: &Widget,
@@ -1836,30 +1866,15 @@ fn context_actions(
     notice: Rc<CopyNotice>,
     title: Rc<TabTitle>,
 ) {
-    // A GtkPopover uses a Wayland subsurface. Keep the actions in
-    // the existing window even on seats without wl_subcompositor.
-    let rows = Panel::new(Orientation::Vertical, 2);
-    rows.set_halign(gtk::Align::Start);
-    rows.set_valign(gtk::Align::Start);
-    finn_ui::style(&rows, "card");
+    let rows = menu_rows();
     let item = |name: &str, hint: &str| {
-        let row = Panel::new(Orientation::Horizontal, 20);
-        let label = Label::new(Some(name));
-        label.set_xalign(0.);
-        let shortcut = Label::new(Some(hint));
-        finn_ui::style(&shortcut, "caption");
-        row.pack_start(&label, true, true, 0);
-        row.add(&shortcut);
-        let button = Button::new();
-        button.set_relief(gtk::ReliefStyle::None);
-        button.add(&row);
+        let (button, label) = menu_item(&rows, name, hint);
         let weak = Rc::downgrade(tabs);
         button.connect_clicked(move |_| {
             if let Some(tabs) = weak.upgrade() {
                 tabs.dismiss_menu();
             }
         });
-        rows.add(&button);
         (button, label)
     };
     let link = api.links.map(|links| {
@@ -2002,16 +2017,9 @@ fn context_actions(
                 .parent()
                 .and_then(|overlay| widget.translate_coordinates(&overlay, x, y))
         });
-        let visible = tabs.hide.label();
-        split_text.set_text(if tabs.side.is_visible() {
-            visible.as_deref().unwrap_or("Hide Split")
-        } else if tabs.side.n_pages() > 0 {
-            "Show Split"
-        } else {
-            "Split Pane"
-        });
+        split_text.set_text(&tabs.split_action());
         widget.grab_focus();
-        tabs.show_menu(&rows, point);
+        tabs.show_menu(&rows, point.map(|(x, y)| MenuAnchor::Pointer(x, y)));
     };
     // Consume the keyboard request before VTE can also encode it as a
     // function key and write it to the foreground job.
@@ -2421,6 +2429,9 @@ impl TabTitle {
     }
 
     fn contains(&self, (x, y): (f64, f64)) -> bool {
+        if !self.label.is_mapped() {
+            return false;
+        }
         let Some(top) = self.label.toplevel() else {
             return false;
         };
@@ -2439,7 +2450,96 @@ impl TabTitle {
 }
 
 impl Tabs {
-    fn show_menu(&self, rows: &Panel, point: Option<(i32, i32)>) {
+    fn split_action(&self) -> gtk::glib::GString {
+        if self.side.is_visible() {
+            self.hide.label().unwrap_or_else(|| "Hide Split".into())
+        } else if self.side.n_pages() > 0 {
+            "Show Split".into()
+        } else {
+            "Split Pane".into()
+        }
+    }
+
+    fn tab_menu(self: &Rc<Self>, side: bool, at: (f64, f64)) -> bool {
+        // Use the label under the pointer, including inactive and reordered
+        // tabs. Opening or cancelling the menu must not switch sessions.
+        let target = if side {
+            self.side_terminal
+                .borrow()
+                .as_ref()
+                .and_then(|s| {
+                    self.side
+                        .nth_page(Some(0))
+                        .map(|page| (page, s.title.clone()))
+                })
+                .filter(|(_, title)| title.contains(at))
+        } else {
+            self.tabs.borrow().iter().find_map(|tab| {
+                let title = &tab.terminal.as_ref()?.title;
+                title
+                    .contains(at)
+                    .then(|| (tab.page.clone(), title.clone()))
+            })
+        };
+        let Some((page, title)) = target else {
+            return false;
+        };
+        let point =
+            title
+                .label
+                .translate_coordinates(&self.pair, 0, title.label.allocated_height());
+        let rows = menu_rows();
+        enum Action {
+            Rename,
+            Split,
+            Close,
+        }
+        let add = |action, label: &str, shortcut: &str| {
+            let (button, _) = menu_item(&rows, label, shortcut);
+            let owner = Rc::downgrade(self);
+            let child = page.downgrade();
+            let title = title.clone();
+            button.connect_clicked(move |_| {
+                let (Some(tabs), Some(page)) = (owner.upgrade(), child.upgrade()) else {
+                    return;
+                };
+                // Removing these one-use rows can destroy their buttons
+                // before a second clicked handler runs.
+                tabs.dismiss_menu();
+                let strip = if side { &tabs.side } else { &tabs.book };
+                let Some(index) = strip.page_num(&page) else {
+                    return;
+                };
+                match action {
+                    Action::Rename => {
+                        strip.set_current_page(Some(index));
+                        tabs.side_active.set(side);
+                        tabs.edit_title(title.clone());
+                    }
+                    Action::Split => {
+                        if !tabs.side.is_visible() {
+                            strip.set_current_page(Some(index));
+                            tabs.side_active.set(false);
+                        }
+                        tabs.toggle_split();
+                    }
+                    Action::Close if tabs.book.n_pages() > 1 => tabs.close_tab(index),
+                    Action::Close => {}
+                }
+            });
+            button
+        };
+        add(Action::Rename, "Rename Tab…", "");
+        add(Action::Split, &self.split_action(), "Ctrl+Shift+D");
+        if !side {
+            add(Action::Close, "Close Tab", "Ctrl+Shift+W").set_sensitive(self.book.n_pages() > 1);
+        }
+        rows.show_all();
+        self.show_menu(&rows, point.map(|(x, y)| MenuAnchor::Tab(x, y)));
+        true
+    }
+
+    fn show_menu(&self, rows: &Panel, anchor: Option<MenuAnchor>) {
         self.find.close(false);
         if self.menu.is_visible() {
             return;
@@ -2451,9 +2551,13 @@ impl Tabs {
         let height = rows.preferred_height().1.min(area.height());
         let left = area.width() - width;
         let top = area.height() - height;
-        let (x, y) = point
-            .map(|(x, y)| ((x + 8).clamp(0, left), (y - height / 2).clamp(0, top)))
-            .unwrap_or((left / 2, top / 2));
+        let (x, y) = match anchor {
+            Some(MenuAnchor::Pointer(x, y)) => (x + 8, y - height / 2),
+            // Keep the tab name visible above its menu.
+            Some(MenuAnchor::Tab(x, y)) => (x, y + 4),
+            None => (left / 2, top / 2),
+        };
+        let (x, y) = (x.clamp(0, left), y.clamp(0, top));
         self.menu_scroll.set_margin_start(x);
         self.menu_scroll.set_margin_top(y);
         self.menu_scroll.set_size_request(width, height);
@@ -3193,11 +3297,18 @@ fn sessions() -> (Panel, Rc<Tabs>) {
             tabs.accept_confirmation();
         }
     });
-    // Only the text label opens Rename. Leave the close buttons,
+    // Only the text label opens tab actions. Leave the close buttons,
     // scroll arrows, strip background and VTE selections alone.
     for strip in [&book, &tabs.side] {
         let owner = Rc::downgrade(&tabs);
         strip.connect_button_press_event(move |strip, event| {
+            if event.button() == 3 && event.event_type() == gtk::gdk::EventType::ButtonPress {
+                if let Some(tabs) = owner.upgrade() {
+                    if tabs.tab_menu(strip == &tabs.side, event.root()) {
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
             if event.button() == 1 && event.event_type() == gtk::gdk::EventType::DoubleButtonPress {
                 if let Some(tabs) = owner.upgrade() {
                     let session = if strip == &tabs.side {
@@ -3237,7 +3348,11 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         glib::idle_add_local_once(move || {
             if let Some(tabs) = owner.upgrade() {
                 tabs.find.close(false);
-                tabs.focus();
+                // Opening a split from an inactive tab also switches pages.
+                // The newly mapped split can already have input focus.
+                if !tabs.side.is_visible() || !tabs.side_active.get() {
+                    tabs.focus();
+                }
             }
         });
     });

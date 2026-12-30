@@ -798,6 +798,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   during Ctrl+Tab and Ctrl+Shift+Tab. At 360×480 on both targets,
   cycling through five tabs in each direction reached the expected
   shells. Ctrl+Tab from the stacked split returned to the first tab.
+- [x] In the GTK Terminal preview, right-click a tab name after
+  dragging it. Escape or an outside click keeps the original session
+  active. Rename Tab targets the clicked session. Split Pane starts
+  in its directory and takes input immediately. Hide Split and Show
+  Split preserve the existing job. Close Tab is disabled for the last
+  main tab. The split's menu offers Rename Tab and Hide Split.
+
+  With `FINN_TEST_VTE_TABS=1`, the private Sway test clicks Rename
+  Tab, reads the selected title and sends input to four separate
+  readers. It caught two early failures on both targets. Removing the
+  menu could disconnect the pointer action, and a deferred tab switch
+  could take focus back from a new split. The test now passes on
+  x86_64, emulated ARM64 and the standalone System UI overlay. The
+  exported x86_64 test also passed with the local Terminal binary.
+  Separate runs checked the working directory, five tabs in a narrow
+  strip and a stacked split at 360×480 in dark mode. Repeat on an
+  installed system before switching clients.
 - [x] In the GTK Terminal preview, hold Escape while dismissing
   Search or a pane menu. The running program should receive no bytes.
   Holding Enter or keypad Enter on Rename Tab should leave the name
