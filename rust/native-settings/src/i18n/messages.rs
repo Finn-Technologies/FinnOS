@@ -172,6 +172,7 @@ pub(super) const LABELS: &[(&str, &str, &str)] = &[
     ("Copy", "Kopieren", "Kopyala"),
     ("Copy details", "Details kopieren", "Ayrıntıları kopyala"),
     ("Copy report", "Bericht kopieren", "Raporu kopyala"),
+    ("Copy requested", "Kopieren angefordert", "Kopyalama istendi"),
     ("Coral", "Koralle", "Mercan"),
     ("Could not change Wi-Fi management. Refresh to check.", "WLAN-Verwaltung nicht geändert. Bitte aktualisieren.", "Wi-Fi yönetimi değiştirilemedi. Kontrol için yenileyin."),
     ("Could not change radio power", "Funkstatus konnte nicht geändert werden", "Kablosuz durum değiştirilemedi"),

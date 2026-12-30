@@ -274,6 +274,8 @@ struct Settings {
     next_preference_check: Option<std::time::Instant>,
     facts: Facts,
     about_report: Option<String>,
+    #[cfg(feature = "sdk-preferences")]
+    report_feedback: Option<(usize, i18n::Language)>,
     page: usize,
     history: navigation::History,
     audio: sound::Sound,
@@ -323,6 +325,8 @@ impl Settings {
             next_preference_check: None,
             facts: Facts::read(),
             about_report: None,
+            #[cfg(feature = "sdk-preferences")]
+            report_feedback: None,
             page: ABOUT,
             history: navigation::History::default(),
             audio: sound::Sound::default(),
@@ -602,6 +606,48 @@ impl Settings {
             );
         }
     }
+    #[cfg(feature = "sdk-preferences")]
+    fn report_requested(&mut self, input: &mut Input, id: usize) {
+        // A clipboard request can be queued without a recipient.
+        // Keep both the message and its timing independent of the data.
+        if input.can_copy() {
+            self.report_feedback = Some((id, self.labels));
+            input.show_toast(
+                self.labels.text("Copy requested").into(),
+                window::ToastKind::Info,
+            );
+        }
+    }
+    #[cfg(feature = "sdk-preferences")]
+    fn update_report_feedback(&mut self, input: &mut Input) {
+        let Some((id, language)) = self.report_feedback else {
+            return;
+        };
+        let current = match id {
+            COPY_DETAILS => self.page == ABOUT && self.about_report.is_some(),
+            network::COPY_REPORT => {
+                self.page == NETWORK
+                    && self.form.is_none()
+                    && self.network.as_ref().is_some_and(|panel| {
+                        !panel.list.stale_action(id) && panel.report().is_some()
+                    })
+            }
+            _ => false,
+        };
+        if !current
+            || language != self.labels
+            || input.focus != Action::Control(id)
+            || !input.can_copy()
+            || self.menu
+            || self.pending.is_some()
+            || self.error.is_some()
+        {
+            input.dismiss_toast();
+            self.report_feedback = None;
+        } else if id == network::COPY_REPORT {
+            input.toast_below(436.);
+        }
+    }
     fn about(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32) {
         let first = left + SP_3;
         let full = width - SP_3 * 2.;
@@ -627,6 +673,11 @@ impl Settings {
             );
         }
         let single = full < 420.;
+        // In a single column the GPU reading is on the last line at y=437.
+        #[cfg(feature = "sdk-preferences")]
+        if single && self.report_feedback.is_some() {
+            i.toast_below(450.);
+        }
         let col = if single { full } else { (full - 10.) * 0.5 };
         let second = first + col + 10.;
         let height = if single { 70. } else { 150. };
@@ -888,6 +939,8 @@ impl Client for Settings {
         self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
+        #[cfg(feature = "sdk-preferences")]
+        self.update_report_feedback(i);
         #[cfg(feature = "sdk-preferences")]
         if self.error.is_some()
             || (self.pending.is_some()
@@ -1173,6 +1226,8 @@ impl Client for Settings {
             if self.page == ABOUT && !self.menu && self.pending.is_none() {
                 if let Some(text) = self.about_report.as_deref() {
                     i.copy(text);
+                    #[cfg(feature = "sdk-preferences")]
+                    self.report_requested(i, id);
                 }
             }
             return;
@@ -1182,6 +1237,7 @@ impl Client for Settings {
             if self.page == NETWORK && !self.menu && self.pending.is_none() && self.form.is_none() {
                 if let Some(report) = self.network.as_ref().and_then(network::Panel::report) {
                     i.copy(report);
+                    self.report_requested(i, id);
                 }
             }
             return;
@@ -2017,7 +2073,15 @@ impl Client for Settings {
             }
         }
         match key {
-            Key::Named(NamedKey::Space) if i.focus == Action::Control(COPY_DETAILS) => {
+            #[cfg(feature = "sdk-preferences")]
+            Key::Named(NamedKey::Space)
+                if !i.shortcut && i.focus == Action::Control(network::COPY_REPORT) =>
+            {
+                self.activate(network::COPY_REPORT, i);
+            }
+            Key::Named(NamedKey::Space)
+                if !i.shortcut && i.focus == Action::Control(COPY_DETAILS) =>
+            {
                 self.activate(COPY_DETAILS, i);
             }
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))

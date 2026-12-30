@@ -390,6 +390,13 @@ impl List {
     }
 
     pub fn stale_action(&self, id: usize) -> bool {
+        // The footer keeps its ID across refreshes. A press on the old
+        // reading must never offer the replacement report, even if it
+        // loaded before the next paint.
+        #[cfg(feature = "sdk-preferences")]
+        if id == crate::network::COPY_REPORT && self.painted_position.is_none() {
+            return true;
+        }
         if id == crate::wifi::OPEN_NETWORK && self.painted_position.is_none() {
             return true;
         }

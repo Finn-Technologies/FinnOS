@@ -1149,6 +1149,21 @@ activate the focused button. F5 refreshes the readings. A click held
 across a refresh is discarded. Search retains its own Copy command.
 The button needs both a clipboard provider and a usable reading.
 
+In the integrated client, **Copy requested** means Settings queued
+a clipboard offer. Only a reader can verify delivery. The message
+contains no machine details. It clears on refresh, a focus change or
+navigation. Short windows keep the GPU reading visible. The pinned
+standalone SDK still uses the original button without this notice.
+
+On private Wayland seats, a separate reader checked the previous and
+current releases on x86_64 and emulated ARM64. English, German and
+Turkish runs covered clicks, Enter, Space and three resizes. All 72
+reads matched the expected processor and retained the same snapshot
+until refresh. The 36 new messages stayed within the notification
+area. At 480 px high the shadow reaches the bottom edge. An initial
+comparison mixed keyboard focus states after Tab. With the same
+focus sequence, 54 pairs matched outside live RAM and storage values.
+
 The report uses the full values behind the cards, including localized
 capacity labels. It omits missing readings and fields over 512 bytes
 or containing control characters. It excludes the device name, kernel and display metadata
@@ -2283,6 +2298,17 @@ has changed since then. Refresh before copying to get a new reading.
 The action keeps its place beside the link to full Settings but refuses
 input during refresh, after a failed read, with no card or without a
 clipboard provider. Other network pages cannot offer the report.
+
+Pressing Enter or Space on **Copy report** also requests a copy.
+The same brief notice as in About clears on refresh. A held click
+belongs to the reading visible at press time. To check, hold the
+button, change a fixture's firmware files, press F5 and release
+after the new result appears. The previous build replaced the
+selection on all 20 releases across x86_64 and emulated ARM64.
+The new build preserved it in all 20 trials. A fresh press still
+offered the new report. With simulated hardware, 32 deliberate
+transfers matched the expected bytes and 88 frame pairs matched
+between targets. Unplugging the fixture disabled the button.
 
 Like the Qt Apple Wi-Fi page, the report uses English field names.
 It includes a recognized Mac model identifier and kernel release when

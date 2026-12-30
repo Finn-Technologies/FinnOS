@@ -218,6 +218,7 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "Copy requested": ("Kopieren angefordert", "Kopyalama istendi"),
     "1 logical CPU": ("1 logische CPU", "1 mantıksal işlemci"),
     "%1 logical CPUs": ("%1 logische CPUs", "%1 mantıksal işlemci"),
     "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),

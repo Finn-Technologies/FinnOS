@@ -604,7 +604,12 @@ mod tests {
         let mut disabled = |panel: &mut Panel| {
             // The default input has no clipboard provider.
             let mut i = Input::default();
+            let action = Action::Control(apple::COPY_REPORT);
+            i.pressed = action;
+            i.focus = action;
+            assert!(panel.list.stale_action(apple::COPY_REPORT));
             panel.paint(&mut frame, &mut i, 0., 360., false, Language::German);
+            assert_eq!((i.pressed, i.focus), (Action::None, Action::None));
             assert_eq!(i.hit(100., 375.), Action::Control(MORE));
             assert_eq!(i.hit(288., 375.), Action::None);
         };
@@ -620,6 +625,7 @@ mod tests {
             present.store(false, Ordering::Relaxed);
             assert_eq!(panel.report(), expected);
             disabled(&mut panel);
+            assert!(!panel.list.stale_action(apple::COPY_REPORT));
             panel.entry = DETAILS;
             assert_eq!(panel.report(), None);
             panel.entry = APPLE_WIFI;
