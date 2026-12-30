@@ -372,6 +372,8 @@ wait_region() {
             return
         elif [[ $comparison == rows ]] && titles_changed "$baseline" "$capture"; then
             return
+        elif [[ $comparison == shifted ]] && rows_shifted "$baseline" "$capture" "$4" "$5"; then
+            return
         fi
         sleep .1
     done
@@ -1091,28 +1093,32 @@ with Image.open(sys.argv[1]) as first, Image.open(sys.argv[2]) as second:
             sys.exit(1)
 PY
     }
-    # A single finger frame is below the paging threshold. Compare the
-    # interior pixels, excluding clipped edges and the sidebar indicator.
-    check_finger_step() {
-        local pane=$1
-        echo finger-down >&"${POINTER[1]}"
-        wait_region "$pane-finger" "$pane-first" different
-        python3 -B - "$dest" "$pane" <<'PY'
-from pathlib import Path
+    # A delayed hover or release can change a frame before the scroll
+    # arrives. Match the moving interior, excluding the end caps and
+    # sidebar indicator. Do not send the gesture again while waiting.
+    rows_shifted() {
+        python3 -B - "$@" <<'PY'
 import sys
 from PIL import Image
 
-folder, pane = Path(sys.argv[1]), sys.argv[2]
-before = Image.open(folder / f"{pane}-first.png").convert("RGB")
-after = Image.open(folder / f"{pane}-finger.png").convert("RGB")
-# Rounded card corners can differ by one color level after clipping.
-left = 0 if pane == "sidebar" else 10
-right, bottom = before.width - 10, before.height - 40
-rows = after.crop((left, 20, right, bottom)).tobytes()
-if (rows != before.crop((left, 44, right, bottom + 24)).tobytes()
-        or rows == before.crop((left, 20, right, bottom)).tobytes()):
-    raise SystemExit(f"{pane} did not move by the 24-pixel finger delta")
+pane, delta = sys.argv[3], int(sys.argv[4])
+with Image.open(sys.argv[1]) as first, Image.open(sys.argv[2]) as second:
+    if first.size != second.size:
+        sys.exit(1)
+    left = 0 if pane == "sidebar" else 10
+    right, bottom = first.width - 10, first.height - delta - 16
+    area = (left, 20, right, bottom)
+    moved = (left, 20 + delta, right, bottom + delta)
+    rows = second.crop(area).convert("RGB").tobytes()
+    if (rows != first.crop(moved).convert("RGB").tobytes()
+            or rows == first.crop(area).convert("RGB").tobytes()):
+        sys.exit(1)
 PY
+    }
+    check_finger_step() {
+        local pane=$1
+        echo finger-down >&"${POINTER[1]}"
+        wait_region "$pane-finger" "$pane-first" shifted "$pane" 24
         echo finger-up >&"${POINTER[1]}"
         wait_region "$pane-finger-back" "$pane-first" same
     }
@@ -1262,7 +1268,8 @@ PY
         check_finger_step sidebar
         check_mouse_step sidebar "252,280 192x110" "376 479" "484 400"
         echo down >&"${POINTER[1]}"
-        wait_region sidebar-next sidebar-first different
+        # The next sidebar badge starts one 36px row and a 5px gap below Wi-Fi.
+        wait_region sidebar-next sidebar-first shifted sidebar 41
         echo finger >&"${POINTER[1]}"
         wait_region sidebar-return sidebar-first same
         region="502,230 526x236"

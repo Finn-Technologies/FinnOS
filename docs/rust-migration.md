@@ -3333,6 +3333,16 @@ recover the original image. SDK and Settings tests cover clipping and
 input at 0.75×, 1×, 1.25× and 2×. Physical touchpads, momentum and
 overscroll still need installed checks.
 
+The private Sway check waits for the rows to reach the requested
+position. In one earlier ARM64 run, only the hover highlight changed
+after a drag ended. The check accepted it as a wheel step even though
+Wi-Fi was still at the top. At 800×500 a step here should shift the
+Bluetooth badge and the following rows up by 41 logical pixels.
+The touchpad checks use 24 pixels for the sidebar, Wi-Fi, saved
+profiles and Network. Each comparison waits for the image without
+sending another scroll event. Replaying the saved captures rejected
+the hover frame and all three earlier list failures.
+
 In the integrated build, opening a page, changing the viewport height,
 clearing a filter or reopening navigation brings the current destination
 into view. A focused row takes precedence during keyboard navigation.
