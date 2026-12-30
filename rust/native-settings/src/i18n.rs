@@ -140,6 +140,16 @@ impl Language {
         if key == "general" && (starts("Privacy") || starts(self.text("Privacy"))) {
             return Some("Security");
         }
+        // Accept the full Settings labels as aliases. A partial match
+        // like "layout" should still open the overview.
+        #[cfg(feature = "sdk-preferences")]
+        if key == "language"
+            && ["Layout test", "Type to test", "Test keyboard layout"]
+                .iter()
+                .any(|name| exact_label(name, query) || exact_label(self.text(name), query))
+        {
+            return Some(super::language::SAMPLE_HINT);
+        }
         Self::terms(key)
             .iter()
             .copied()
@@ -241,6 +251,8 @@ impl Language {
                 "Keyboard layout",
                 "Variant",
                 "Keyboard brightness",
+                #[cfg(feature = "sdk-preferences")]
+                super::language::SAMPLE_HINT,
             ],
             _ => &[],
         }

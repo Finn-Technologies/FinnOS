@@ -19,7 +19,7 @@ const FIELDS: [Field; 3] = [Field::Language, Field::Layout, Field::Variant];
 pub const OPEN: usize = 110;
 const REFRESH: usize = 113;
 pub const MORE: usize = 114;
-const TEST: usize = 115;
+pub(super) const TEST: usize = 115;
 const CLEAR_TEST: usize = 116;
 const FILTER: usize = 117;
 const CLEAR_FILTER: usize = 118;
@@ -30,8 +30,11 @@ const SAVE: usize = 122;
 const FIRST: usize = 123;
 const LIST_TOP: f32 = 132.;
 
-pub(super) fn picker_for(caption: &str) -> Option<usize> {
+pub(super) const SAMPLE_HINT: &str = "Type to test the active keyboard";
+
+pub(super) fn editor_for(caption: &str) -> Option<usize> {
     let title = match caption {
+        SAMPLE_HINT => return Some(TEST),
         "System language" => Field::Language.title(),
         _ => caption,
     };
@@ -257,6 +260,10 @@ impl Page {
         self.picker.is_some() || self.keyboard.visible
     }
 
+    pub(super) fn can_test(&self) -> bool {
+        self.current.is_some() && !self.pending() && !self.editing()
+    }
+
     pub fn leave(&mut self) {
         self.saved = None;
         self.variants = None;
@@ -426,8 +433,10 @@ impl Page {
             }
             return;
         }
-        if id == CLEAR_TEST {
-            self.sample.clear();
+        if matches!(id, TEST | CLEAR_TEST) {
+            if id == CLEAR_TEST {
+                self.sample.clear();
+            }
             input.focus = Action::Control(TEST);
         } else if let Some(field) = id.checked_sub(OPEN).and_then(|n| FIELDS.get(n)).copied() {
             if data.options(field).is_ok() {
@@ -467,7 +476,7 @@ impl Page {
             return None;
         }
         match control {
-            TEST if !self.editing() => Some(&mut self.sample),
+            TEST if self.can_test() => Some(&mut self.sample),
             FILTER => Some(&mut self.picker.as_mut()?.query),
             _ => None,
         }
@@ -489,7 +498,7 @@ impl Page {
             return;
         }
         match control {
-            TEST if !self.editing() => insert(&mut self.sample),
+            TEST if self.can_test() => insert(&mut self.sample),
             FILTER => self.edit_filter(insert),
             _ => {}
         }
@@ -533,7 +542,7 @@ impl Page {
                 return true;
             }
         }
-        if input.focus == Action::Control(TEST) && edits_text(key) {
+        if input.focus == Action::Control(TEST) && self.can_test() && edits_text(key) {
             self.sample.edit(key, input);
             return true;
         }
@@ -616,7 +625,7 @@ impl Page {
                         input,
                         Area(x, 254., w, 34.),
                         (TEST, CLEAR_TEST),
-                        self.labels.text("Type to test the active keyboard"),
+                        self.labels.text(SAMPLE_HINT),
                         false,
                     );
                 }
@@ -936,6 +945,11 @@ mod tests {
 
     #[test]
     fn language_search_waits_for_the_loaded_row_and_never_queues_a_save() {
+        check_language_search("Keyboard layout", FILTER);
+        check_language_search("Layout test", TEST);
+    }
+
+    fn check_language_search(query: &str, target: usize) {
         use crate::{navigation, Settings, LANGUAGE, SEARCH};
         use finn_native::window::Client;
 
@@ -950,11 +964,14 @@ mod tests {
                 settings.language.current = Some(catalog::fixture(true));
             }
             let mut input = Input::default();
-            settings.key(&Key::Character("Keyboard layout".into()), &mut input);
+            settings.key(&Key::Character(query.into()), &mut input);
             settings.key(&Key::Named(NamedKey::Enter), &mut input);
             assert_eq!(settings.page, LANGUAGE);
             assert_eq!(settings.pending_panel.is_some(), case != "save");
             assert!(!settings.language.editing());
+            assert_ne!(input.focus, Action::Control(TEST));
+            settings.language.paste(TEST, "too soon");
+            assert!(settings.language.sample.text().is_empty());
             match case {
                 "escape" => settings.key(&Key::Named(NamedKey::Escape), &mut input),
                 "back" => settings.activate(navigation::BACK, &mut input),
@@ -973,12 +990,18 @@ mod tests {
             settings.paint(&mut frame, &mut input, 800., 500.);
             assert!(settings.pending_panel.is_none(), "{case}");
             assert_eq!(settings.page == LANGUAGE, case != "leave");
-            assert_eq!(settings.language.editing(), case == "open", "{case}");
+            let sample = target == TEST && matches!(case, "open" | "absent");
+            assert_eq!(input.focus == Action::Control(TEST), sample, "{case}");
+            assert_eq!(
+                settings.language.editing(),
+                target == FILTER && case == "open",
+                "{case}"
+            );
             assert!(!settings.language.pending());
             if case == "refocus" {
                 assert_eq!(input.focus, Action::Control(SEARCH));
             }
-            if case == "open" {
+            if case == "open" && target == FILTER {
                 let picker = settings.language.picker.as_ref().unwrap();
                 assert_eq!(picker.field, Field::Layout);
                 assert!(picker.selected.is_none());
@@ -987,6 +1010,38 @@ mod tests {
                 assert_eq!(input.focus, Action::Control(OPEN + 1));
             }
         }
+    }
+
+    #[test]
+    fn layout_test_search_refocuses_the_local_sample_without_a_reload() {
+        use crate::{Settings, LANGUAGE};
+        use finn_native::window::Client;
+
+        let mut settings = Settings::new();
+        settings.page = LANGUAGE;
+        settings.language.current = Some(catalog::fixture(true));
+        settings.language.paste(TEST, "çğı");
+        let mut input = Input::default();
+        settings.key(&Key::Character("Test keyboard layout".into()), &mut input);
+        settings.key(&Key::Named(NamedKey::Enter), &mut input);
+        assert_eq!(input.focus, Action::Control(TEST));
+        settings.key(&Key::Character("z".into()), &mut input);
+        assert_eq!(settings.language.sample.text(), "çğız");
+        assert!(!settings.menu && settings.search.text().is_empty());
+        assert!(!settings.language.work_pending() && settings.pending_panel.is_none());
+        settings.activate(crate::GENERAL, &mut input);
+        assert!(settings.language.sample.text().is_empty());
+    }
+
+    #[test]
+    fn layout_test_does_not_accept_text_without_a_snapshot() {
+        let mut page = Page::default();
+        let mut input = Input::default();
+        input.focus = Action::Control(TEST);
+        assert!(page.field(TEST).is_none());
+        page.paste(TEST, "paste");
+        assert!(!page.key(&Key::Character("a".into()), &mut input));
+        assert!(page.sample.text().is_empty());
     }
 
     #[test]

@@ -146,6 +146,9 @@ Done
 Back
 Keyboard brightness
 Keyboard layout
+Layout test
+Type to test
+Test keyboard layout
 Variant
 Refresh
 Cancel

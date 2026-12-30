@@ -1731,9 +1731,22 @@ impl Client for Settings {
         }
         let id = link.unwrap_or(id);
         if is_native(id) && !more {
+            #[cfg(feature = "sdk-preferences")]
+            let editor = results.and_then(|r| r.editor(id));
+            // Refocus the visible sample without leaving the page. A fresh
+            // visit would discard the text and start another layout read.
+            #[cfg(feature = "sdk-preferences")]
+            if id == LANGUAGE
+                && self.page == LANGUAGE
+                && editor == Some(language::TEST)
+                && self.language.can_test()
+            {
+                self.search.clear();
+                return self.activate(language::TEST, i);
+            }
             self.visit(id, i);
             #[cfg(feature = "sdk-preferences")]
-            if let Some(action) = results.and_then(|r| r.editor(id)) {
+            if let Some(action) = editor {
                 // Never attach a search to a pending save.
                 match (id, action) {
                     (LANGUAGE, _) => {

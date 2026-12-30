@@ -3487,6 +3487,26 @@ The checks used private Wayland seats, a fixed list of available locales
 and the host XKB compiler. They also covered the x86_64 review package.
 Both preference files stayed unchanged.
 
+Search for “Layout test”, “Test keyboard layout”, “Type to test”
+or the hint “Type to test the active keyboard”. The result uses the
+hint in the current language. German and Turkish also accept the
+matching full Settings labels, such as “Layouttest” and “Düzen testi”.
+Wait for the caret before typing. The sample uses the active keyboard,
+even when no layout choices are available. Selecting the result again
+keeps the text. Leaving the page discards it.
+
+Before the change all four queries left the sample unfocused in
+12 combinations of architecture, language and window size. Across
+x86_64, emulated ARM64 and the extracted x86_64 package, 54 fresh
+searches matched a manual click and 18 repeat searches kept the
+sample. These checks used the same sizes and themes as the picker
+review. Twelve delayed reads opened the field. Escape, Back and a
+new search cancelled another 36 requests. In eight runs with failing
+locale and XKB helpers the sample still accepted the same text.
+The temporary preferences did not change. A separate language
+editor review compared 270 captures, window records and six saved
+preference files with the previous x86_64 build.
+
 Escape and Cancel return focus to the row that opened the picker.
 Space opens the focused row again. A successful save restores focus
 to an available row if focus has not moved. The confirmation uses

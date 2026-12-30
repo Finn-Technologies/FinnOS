@@ -30,7 +30,7 @@ impl Results {
             (super::DISPLAY, "Brightness") | (super::LANGUAGE, "Keyboard brightness") => {
                 Some(super::brightness::OPEN)
             }
-            (super::LANGUAGE, caption) => super::language::picker_for(caption),
+            (super::LANGUAGE, caption) => super::language::editor_for(caption),
             (super::WIFI, "Saved networks") => Some(network::SAVED),
             (NETWORK, "Network Details") => Some(network::DETAILS),
             (NETWORK, "Proxy") => Some(proxy::OPEN),
@@ -451,6 +451,33 @@ mod tests {
             let result = filter(query, English);
             assert!(result.pages.contains(&LANGUAGE), "{query}");
             assert_eq!(result.editor(LANGUAGE), None, "{query}");
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn layout_test_routes_localized_hints_and_existing_settings_labels() {
+        use crate::{language::TEST, LANGUAGE};
+        use Language::{English, German, Turkish};
+
+        for (labels, query) in [
+            (English, "Type to test the active keyboard"),
+            (German, "Aktive Tastatur hier testen"),
+            (German, "Zum Testen tippen"),
+            (German, "Tastaturlayout testen"),
+            (Turkish, "Etkin klavyeyi burada deneyin"),
+            (Turkish, "Denemek icin yazin"),
+            (Turkish, "Klavye düzenini dene"),
+            (Turkish, "duzen testi"),
+            (Turkish, "Layout test"),
+        ] {
+            let result = filter(query, labels);
+            assert_eq!(result.pages.first(), Some(&LANGUAGE), "{query}");
+            assert_eq!(result.editor(LANGUAGE), Some(TEST), "{query}");
+            assert_eq!(
+                result.captions[LANGUAGE],
+                Some("Type to test the active keyboard")
+            );
         }
     }
 
