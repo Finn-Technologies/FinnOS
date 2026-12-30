@@ -663,16 +663,13 @@ impl Settings {
         let data = &self.facts;
         let ram = self.labels.capacity(&data.ram.0);
         let storage = self.labels.capacity(&data.storage.0);
+        let available = self.labels.capacity(&data.ram.1);
+        let free = self.labels.capacity(&data.storage.1);
+        let (model, detail) = data.processor(self.labels);
         let cards = [
-            ("RAM", ram.as_str(), data.ram.1.as_str(), second, 64.),
-            (
-                "Storage",
-                storage.as_str(),
-                data.storage.1.as_str(),
-                second,
-                144.,
-            ),
-            ("CPU", &data.cpu, "", first, 224.),
+            ("RAM", ram.as_str(), available.as_str(), second, 64.),
+            ("Storage", storage.as_str(), free.as_str(), second, 144.),
+            ("CPU", model, detail.as_str(), first, 224.),
             ("GPU", &data.gpu, "", second, 224.),
         ];
         for (n, (title, value, detail, x, y)) in cards.into_iter().enumerate() {
@@ -695,14 +692,21 @@ impl Settings {
             } else {
                 value
             };
-            let len = f.label(value, x + 10., y + 53., BODY, col - 20., WINDOW_INK);
+            // Keep the muted suffix on the baseline like FinnStatCard when
+            // it fits. Long chip names and counts can use the spare line.
+            let stacked = title == "CPU"
+                && !detail.is_empty()
+                && f.measure(value, BODY) + 4. + f.measure(detail, BODY) > col - 20.;
+            let line_y = if stacked { 34. } else { 53. };
+            let len = f.label(value, x + 10., y + line_y, BODY, col - 20., WINDOW_INK);
             if !detail.is_empty() {
+                let offset = if stacked { 0. } else { len + 4. };
                 f.label(
-                    &self.labels.capacity(detail),
-                    x + 14. + len,
+                    detail,
+                    x + 10. + offset,
                     y + 53.,
                     BODY,
-                    col - 24. - len,
+                    col - 20. - offset,
                     WINDOW_CAPTION,
                 );
             }

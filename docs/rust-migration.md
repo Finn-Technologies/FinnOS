@@ -1155,6 +1155,44 @@ or containing control characters. It excludes the device name, kernel and displa
 from the Qt controller's larger system report. A clipboard offer does
 not prove another application received the text.
 
+The CPU card follows the Qt controller's model and clock formatting.
+It removes literal `(R)` and `(TM)` marks and shows any clock after
+` @ ` in the secondary text color. If no model can be read, the
+integrated client pairs the running machine's architecture with
+**Model unavailable** when the system reports an architecture.
+The pinned standalone build can still show **Unavailable**.
+
+When Linux provides ARM implementer and part codes instead of a
+model name, each pair must come from a single processor record.
+The card groups distinct parts by implementer and counts unique
+logical processor IDs. Earlier builds could pair fields from different
+records and label logical processors as physical cores. The count
+reflects the IDs in `/proc/cpuinfo` and can exceed a process's CPU
+quota. Copy details includes the full reading and localized count
+within the existing length and character limits.
+
+For a visual reference, the Qt 6.8.2 FinnStatCard ran offscreen on
+x86_64 Linux in light and dark mode. At 258 pixels it clipped both
+the second part code and the count. Native Settings keeps short values
+on the same line and moves long ones above their suffix within the
+70-pixel card. Very long names can still elide. Check the clipboard
+for the complete value when it fits the report limits.
+
+On Linux, all 60 rendered samples and 15 reports for five synthetic
+CPU profiles matched on x86_64 and emulated ARM64. They covered
+English, German and Turkish at 1×, 1.25× and 2×, including dark
+mode and high contrast. Separate Sway runs checked 72 clipboard
+reads across the previous and current clients. The first ARM64
+check incorrectly expected the host's x86 model. Read the expected
+model inside the emulator. Its virtual processor string is different
+and does not establish what a physical ARM system will report.
+
+Across 42 paired Sway captures at four sizes, changes outside live
+capacity readings were confined to the x86 model. In the larger
+Wayland review, all 160 window records matched. Of the frames, 96
+were identical and the others differed only in these readings or
+where they showed through the translucent Calculator window.
+
 Run `python3 tests/check-native-clipboard.py BIN_DIR --settings-paste`
 on Linux. A second client reads UTF-8 after a click and after Enter
 and requires the same report. The independent search and paste checks

@@ -14,7 +14,7 @@ pub struct Facts {
     pub system: (String, String),
     pub ram: (String, String),
     pub storage: (String, String),
-    pub cpu: String,
+    cpu: Cpu,
     pub gpu: String,
 }
 
@@ -27,6 +27,10 @@ impl Facts {
             cpu: read_cpu(Path::new("/proc/cpuinfo")),
             gpu: read_gpu(Path::new(display::DRM_CLASS_PATH)),
         }
+    }
+
+    pub fn processor(&self, labels: Language) -> (&str, String) {
+        self.cpu.card(labels)
     }
 
     // Copy only the readings on the five cards. Keep firmware and OS
@@ -58,7 +62,13 @@ impl Facts {
                 lines.push(line);
             }
         }
-        for (label, value) in [("CPU", &self.cpu), ("GPU", &self.gpu)] {
+        let (model, detail) = self.processor(labels);
+        let cpu = if detail.is_empty() {
+            model.to_owned()
+        } else {
+            format!("{model} ({detail})")
+        };
+        for (label, value) in [("CPU", &cpu), ("GPU", &self.gpu)] {
             if usable(value) {
                 lines.push(format!("{}\t{value}", labels.text(label)));
             }
@@ -181,11 +191,50 @@ fn format_bytes(bytes: u128) -> String {
     }
 }
 
-fn read_cpu(path: &Path) -> String {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Cpu {
+    Model(String),
+    Arm { parts: String, logical: usize },
+    Unknown(Option<String>),
+}
+
+impl Cpu {
+    fn fallback() -> Self {
+        // The build target can differ from the running machine.
+        #[cfg(feature = "sdk-preferences")]
+        if let Ok(machine) = rustix::system::uname().machine().to_str() {
+            if let Some(name) = non_empty(machine) {
+                return Self::Unknown(Some(name.to_owned()));
+            }
+        }
+        Self::Unknown(None)
+    }
+
+    fn card(&self, labels: Language) -> (&str, String) {
+        match self {
+            Self::Model(model) => match model.split_once(" @ ") {
+                Some((name, speed)) => (name, speed.to_owned()),
+                None => (model, String::new()),
+            },
+            Self::Arm { parts, logical } => {
+                let count = match logical {
+                    0 => String::new(),
+                    1 => labels.text("1 logical CPU").to_owned(),
+                    n => labels.text("%1 logical CPUs").replace("%1", &n.to_string()),
+                };
+                (parts, count)
+            }
+            Self::Unknown(Some(arch)) => (arch, labels.text("Model unavailable").to_owned()),
+            Self::Unknown(None) => (UNAVAILABLE, String::new()),
+        }
+    }
+}
+
+fn read_cpu(path: &Path) -> Cpu {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| parse_cpuinfo(&text))
-        .unwrap_or_else(|| UNAVAILABLE.to_owned())
+        .unwrap_or_else(Cpu::fallback)
 }
 
 fn cpu_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -204,18 +253,53 @@ fn parse_hex_u16(text: &str) -> Option<u16> {
     let hex = trimmed
         .strip_prefix("0x")
         .or_else(|| trimmed.strip_prefix("0X"))?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     u16::from_str_radix(hex, 16).ok()
 }
 
-fn parse_cpuinfo(text: &str) -> Option<String> {
-    if let Some(model) = cpu_field(text, "model name").or_else(|| cpu_field(text, "cpu model")) {
-        return Some(collapse_whitespace(model));
-    }
+fn arm_parts(text: &str) -> Option<Cpu> {
+    use std::collections::{BTreeMap, BTreeSet};
 
-    if let (Some(implementer), Some(part)) = (
-        cpu_field(text, "CPU implementer").and_then(parse_hex_u16),
-        cpu_field(text, "CPU part").and_then(parse_hex_u16),
-    ) {
+    let mut chips = BTreeMap::<u16, BTreeSet<u16>>::new();
+    let mut logical = BTreeSet::new();
+    let (mut implementer, mut part) = (None, None);
+    // Repeated fields might describe two processors without a separator.
+    let mut ambiguous = false;
+    // Linux enumerates logical processors. Keep each pair local to its
+    // record, even if a field or the blank line separator is missing.
+    for line in text.lines().chain(std::iter::once("")) {
+        let field = line.split_once(':').map(|(k, v)| (k.trim(), v.trim()));
+        if line.trim().is_empty() || matches!(field, Some(("processor", _))) {
+            let vendor = implementer
+                .take()
+                .and_then(parse_hex_u16)
+                .filter(|v| *v <= 0xff);
+            let id = part.take().and_then(parse_hex_u16).filter(|v| *v <= 0xfff);
+            if let (Some(vendor), Some(id), false) = (vendor, id, ambiguous) {
+                chips.entry(vendor).or_default().insert(id);
+            }
+            ambiguous = false;
+        }
+        match field {
+            Some(("processor", value)) => {
+                if value.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(id) = value.parse::<u32>() {
+                        logical.insert(id);
+                    }
+                }
+            }
+            Some(("CPU implementer", s)) => ambiguous |= implementer.replace(s).is_some(),
+            Some(("CPU part", s)) => ambiguous |= part.replace(s).is_some(),
+            _ => {}
+        }
+    }
+    if chips.is_empty() {
+        return None;
+    }
+    let mut names = Vec::new();
+    for (implementer, ids) in chips {
         let vendor = match implementer {
             0x41 => "ARM".to_owned(),
             0x42 => "Broadcom".to_owned(),
@@ -225,24 +309,30 @@ fn parse_cpuinfo(text: &str) -> Option<String> {
             0x61 => "Apple Silicon".to_owned(),
             _ => format!("ARM 0x{implementer:02x}"),
         };
-        let cores = text
-            .lines()
-            .filter(|line| {
-                line.split_once(':')
-                    .is_some_and(|(k, _)| k.trim() == "processor")
-            })
-            .count();
-        let base = format!("{vendor} (0x{part:03x})");
-        return Some(match cores {
-            0 => base,
-            1 => format!("{base} (1 core)"),
-            n => format!("{base} ({n} cores)"),
-        });
+        let ids = ids
+            .into_iter()
+            .map(|id| format!("0x{id:03x}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        names.push(format!("{vendor} ({ids})"));
     }
+    Some(Cpu::Arm {
+        parts: names.join(" / "),
+        logical: logical.len(),
+    })
+}
 
-    cpu_field(text, "Model")
-        .or_else(|| cpu_field(text, "Hardware"))
-        .map(collapse_whitespace)
+fn parse_cpuinfo(text: &str) -> Option<Cpu> {
+    let model = |field| {
+        let raw = cpu_field(text, field)?;
+        let name = collapse_whitespace(&raw.replace("(R)", "").replace("(TM)", ""));
+        (!name.is_empty()).then_some(Cpu::Model(name))
+    };
+    model("model name")
+        .or_else(|| model("cpu model"))
+        .or_else(|| arm_parts(text))
+        .or_else(|| model("Model"))
+        .or_else(|| model("Hardware"))
 }
 
 fn read_gpu(drm_root: &Path) -> String {
@@ -335,7 +425,7 @@ mod tests {
             system: ("Example OS".into(), "4.2".into()),
             ram: ("15.5 GiB".into(), "2.7 GiB available".into()),
             storage: ("100 GiB".into(), "49 GiB free".into()),
-            cpu: "Processor 2.4".into(),
+            cpu: Cpu::Model("Processor 2.4".into()),
             gpu: UNAVAILABLE.into(),
         };
         assert_eq!(facts.report(Language::English).as_deref(), Some(
@@ -345,7 +435,7 @@ mod tests {
         facts.system.1 = "\nGPU\tExtra row".into();
         facts.gpu = "Graphics 5".into();
         facts.ram.1.clear();
-        facts.cpu = "CPU\u{202e}rev".into();
+        facts.cpu = Cpu::Model("CPU\u{202e}rev".into());
         assert_eq!(
             facts.report(Language::Turkish).as_deref(),
             Some("Example OS\nRAM\t15,5 GiB\nDepolama\t100 GiB (49 GiB boş)\nGPU\tGraphics 5")
@@ -434,24 +524,151 @@ mod tests {
 
     #[test]
     fn cpu_parses_x86_arm_and_missing_profiles() {
+        let model =
+            parse_cpuinfo("processor\t: 0\nmodel name\t: Intel(R) Core(TM)   i3-4100 @ 2.50GHz\n")
+                .unwrap();
         assert_eq!(
-            parse_cpuinfo("processor\t: 0\nmodel name\t: Intel Core   i3-4100\n").as_deref(),
-            Some("Intel Core i3-4100")
+            model.card(Language::English),
+            ("Intel Core i3-4100", "2.50GHz".into())
         );
         assert_eq!(
-            parse_cpuinfo("processor: 0\nprocessor: 1\nCPU implementer: 0x61\nCPU part: 0x032\n")
-                .as_deref(),
-            Some("Apple Silicon (0x032) (2 cores)")
+            parse_cpuinfo("cpu model: Model 9000")
+                .unwrap()
+                .card(Language::English),
+            ("Model 9000", String::new())
         );
         assert_eq!(
-            parse_cpuinfo("processor: 0\nCPU implementer: 0x41\nCPU part: 0xd0b\n").as_deref(),
-            Some("ARM (0xd0b) (1 core)")
-        );
-        assert_eq!(
-            parse_cpuinfo("Hardware\t: BCM2835\n").as_deref(),
-            Some("BCM2835")
+            parse_cpuinfo("Hardware\t: BCM2835\n"),
+            Some(Cpu::Model("BCM2835".into()))
         );
         assert_eq!(parse_cpuinfo("processor: 0\n"), None);
+        assert_eq!(
+            Cpu::Unknown(None).card(Language::English),
+            (UNAVAILABLE, String::new())
+        );
+        assert_eq!(
+            Cpu::Unknown(Some("aarch64".into())).card(Language::English),
+            ("aarch64", "Model unavailable".into())
+        );
+    }
+
+    #[test]
+    fn arm_ids_stay_in_one_record() {
+        let incomplete = "processor: 0\nCPU implementer: 0x41\n";
+        for other in ["processor: 1\nCPU part: 0x032", "\nCPU part: 0x032"] {
+            assert_eq!(parse_cpuinfo(&format!("{incomplete}{other}")), None);
+        }
+        for text in [
+            "CPU implementer: 0x161\nCPU part: 0x012",
+            "CPU part: 0x1111\nCPU implementer: 0x41",
+        ] {
+            assert_eq!(parse_cpuinfo(text), None);
+        }
+        let arm = "processor: 0\nCPU implementer: 0x41\nCPU part: 0xd0b\n";
+        for extra in [
+            "CPU part: 0xd07",
+            "CPU part: 0x+032",
+            "CPU implementer: 0x61",
+        ] {
+            assert_eq!(parse_cpuinfo(&format!("{arm}{extra}")), None);
+        }
+        let bad = "processor: +3\nCPU implementer: 0x+41\nCPU part: 0xd07\n";
+        assert_eq!(parse_cpuinfo(bad), None);
+        assert_eq!(parse_cpuinfo(&format!("{bad}{arm}")), parse_cpuinfo(arm));
+        assert_eq!(
+            parse_cpuinfo("Model: (R)\nHardware:  Unit(TM)    One\n"),
+            Some(Cpu::Model("Unit One".into()))
+        );
+        let duplicate = parse_cpuinfo(&arm.repeat(2)).unwrap();
+        assert_eq!(
+            duplicate.card(Language::English),
+            ("ARM (0xd0b)", "1 logical CPU".into())
+        );
+        let no_index = parse_cpuinfo("CPU part: 0x012\nCPU implementer: 0x61").unwrap();
+        assert_eq!(
+            no_index.card(Language::English),
+            ("Apple Silicon (0x012)", String::new())
+        );
+    }
+
+    #[test]
+    fn mixed_parts_and_logical_counts_follow_the_current_language() {
+        let sample = "processor: 0\nCPU implementer: 0x61\nCPU part: 0x033\n\n\
+                    processor: 2\nCPU implementer: 0x61\nCPU part: 0x032\n\
+                    processor: 3\nCPU implementer: 0x61\nCPU part: 0x032\n";
+        let facts = Facts {
+            system: (UNAVAILABLE.into(), String::new()),
+            ram: (UNAVAILABLE.into(), String::new()),
+            storage: (UNAVAILABLE.into(), String::new()),
+            cpu: parse_cpuinfo(sample).unwrap(),
+            gpu: UNAVAILABLE.into(),
+        };
+        for (lang, caption) in [
+            (Language::English, "3 logical CPUs"),
+            (Language::German, "3 logische CPUs"),
+            (Language::Turkish, "3 mantıksal işlemci"),
+        ] {
+            assert_eq!(
+                facts.processor(lang),
+                ("Apple Silicon (0x032, 0x033)", caption.to_owned())
+            );
+            assert_eq!(
+                facts.report(lang),
+                Some(format!("CPU\tApple Silicon (0x032, 0x033) ({caption})"))
+            );
+        }
+        let other = format!("{sample}processor: 4\nCPU implementer: 0x41\nCPU part: 0xd0b");
+        assert_eq!(
+            parse_cpuinfo(&other).unwrap().card(Language::English),
+            (
+                "ARM (0xd0b) / Apple Silicon (0x032, 0x033)",
+                "4 logical CPUs".into()
+            )
+        );
+    }
+
+    #[test]
+    fn processor_card_keeps_the_count_visible_and_short_names_inline() {
+        use crate::{Input, Renderer, Settings, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        let mut settings = Settings::new();
+        settings.labels = Language::Turkish;
+        // 205 logical pixels at the two-column threshold, then a
+        // single-column window on a 2x output.
+        for (left, width, top, col, scale) in
+            [(200., 444., 224u32, 205u32, 1), (0., 360., 304, 336, 2)]
+        {
+            for long in [false, true] {
+                settings.facts.cpu = if long {
+                    Cpu::Arm {
+                        parts: "ARM (0xd0b) / Apple Silicon (0x032, 0x033)".into(),
+                        logical: 12,
+                    }
+                } else {
+                    Cpu::Model("CPU A @ 2 GHz".into())
+                };
+                let mut f = renderer
+                    .frame(
+                        ((left + width) * scale as f32) as u32,
+                        480 * scale,
+                        scale as f32,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                settings.about(&mut f, &mut Input::default(), left, width);
+                let x = left as u32 + 12;
+                let ink = |start: u32, end: u32, y: u32| {
+                    ((x + start) * scale..(x + end) * scale).any(|u| {
+                        ((top + y - 6) * scale..(top + y + 6) * scale)
+                            .any(|v| f.pixels.pixel(u, v).unwrap().red() < 190)
+                    })
+                };
+                assert_eq!(ink(10, col - 10, 34), long);
+                assert!(ink(10, 42, 53));
+                assert!(ink(58, 115, 53));
+                assert!(!ink(col - 7, col - 3, 53));
+            }
+        }
     }
 
     #[test]
@@ -480,7 +697,7 @@ mod tests {
         assert!(!facts.system.0.is_empty());
         assert!(!facts.ram.0.is_empty());
         assert!(!facts.storage.0.is_empty());
-        assert!(!facts.cpu.is_empty());
+        assert!(!facts.processor(Language::English).0.is_empty());
         assert!(!facts.gpu.is_empty());
     }
 }

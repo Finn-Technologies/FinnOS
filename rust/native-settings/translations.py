@@ -12,6 +12,7 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Model unavailable
 Accent color set to %1
 Apple Wi-Fi
 Copy report
@@ -217,6 +218,8 @@ System language
 # Additional copy for interactions specific to the Rust review client.
 # A future matching FinnUI translation takes precedence.
 NATIVE = {
+    "1 logical CPU": ("1 logische CPU", "1 mantıksal işlemci"),
+    "%1 logical CPUs": ("%1 logische CPUs", "%1 mantıksal işlemci"),
     "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),
     "Privacy": ("Datenschutz", "Gizlilik"),
     "Active IPv4 address": ("Aktive IPv4-Adresse", "Etkin IPv4 adresi"),
