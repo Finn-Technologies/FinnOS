@@ -1170,6 +1170,26 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] New GTK Terminal panes read `showScrollbar` from the same profile.
+  The default is on. An indicator three logical pixels wide appears
+  at the right edge when VTE has history. It brightens when you scroll
+  up and disappears on the alternate screen or when the history is empty.
+  It takes no space from the grid. Pointer input goes through it to the
+  application.
+
+  Run `--terminal-primary` with `FINN_TEST_VTE_SCROLLBAR` set to
+  `default`, `1` or `0`. Compare the indicator at the bottom and one
+  page up. With mouse reporting enabled, a middle click through the
+  indicator must deliver one press and one release. On the 800×500
+  seat both reached column 95, row 19 on x86_64 and emulated ARM64.
+  A separate drawing window had swallowed those events on both targets.
+
+  In 1000×620 Sway windows, 100 lines of text left the same 120 columns
+  and 26 rows with the indicator enabled and disabled. Light and dark
+  1× captures showed the same positions. At 2× in light mode the strip
+  covered six buffer pixels. Compare the start, end, page up and
+  alternate screen. Clear the screen before clearing history. Reversing
+  those operations can move visible rows into the newly emptied history.
 - [x] The GTK preview reads the initial text size once per window.
   Changing zoom leaves the profile untouched. Tabs and splits share
   the active size and reset point even after the file changes. Start

@@ -555,6 +555,34 @@ def verify_terminal_colors(output):
     print("Verified saved cursor and selection colors with independent opacity")
 
 
+def verify_terminal_scrollbar(output, enabled):
+    # These frames contain only short history lines. Compare the middle
+    # of the thumb against the blank grid just to its left, independent
+    # of shell output, palette and cursor position.
+    from PIL import Image
+
+    def marks(state):
+        with Image.open(output / f"{state}.png") as image:
+            grid = image.convert("L")
+            x = grid.width - 21
+            values = {}
+            for y in range(146, grid.height - 18):
+                delta = abs(grid.getpixel((x, y)) - grid.getpixel((x - 4, y)))
+                if delta > 6:
+                    values[y] = delta
+            return values
+
+    tail, scrolled = marks("resumed"), marks("history")
+    if enabled:
+        if not (len(tail) >= 20 and len(scrolled) >= 20
+                and min(scrolled) < min(tail) and max(scrolled) < max(tail)
+                and max(scrolled.values()) > max(tail.values())):
+            raise RuntimeError("The Terminal scroll indicator did not follow the history")
+    elif tail or scrolled:
+        raise RuntimeError("Terminal drew a scroll indicator with showScrollbar disabled")
+    print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -644,13 +672,18 @@ with open("received", "wb", buffering=0) as out:
         if colors:
             cursor = cursor or "block"
             selection = selection or "default"
-        if tabs or selection or cursor:
+        scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
+        if scrollbar not in (None, "default", "0", "1"):
+            raise ValueError("FINN_TEST_VTE_SCROLLBAR accepts default, 0 or 1")
+        if tabs or selection or cursor or scrollbar:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
             if cursor:
                 (root / "test-cursor").touch()
                 settings += f"cursorStyle={cursor}\n"
+            if scrollbar in ("0", "1"):
+                settings += f"showScrollbar={scrollbar}\n"
             if selection in ("0", "1"):
                 settings += f"copyOnSelect={selection}\n"
             if colors:
@@ -701,8 +734,9 @@ with open("received", "wb", buffering=0) as out:
             time.sleep(.25)
             wait_until(lambda: run("wl-paste", "-n", *flags) == data, "Missing private selection")
 
-        def middle(shift=False):
-            run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + 120), str(y + 250))
+        def middle(shift=False, at=(120, 250)):
+            dx, dy = at
+            run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + dx), str(y + dy))
             if shift:
                 key = start("wtype", "-M", "shift", "-s", "1000", "-m", "shift")
                 time.sleep(.35)
@@ -828,11 +862,24 @@ with open("received", "wb", buffering=0) as out:
         middle()
         approved += reports
         check("resumed", approved)
+        if scrollbar:
+            # The 3 px overlay must pass clicks through to the same
+            # foreground program. Aim at the middle of the bottom thumb.
+            middle(at=(rect["width"] - 21, rect["height"] - 48))
+            wait_until(lambda: received.read_bytes()[len(approved):].endswith(b"m"),
+                       "Missing SGR mouse release at the scroll indicator")
+            edge = received.read_bytes()[len(approved):]
+            if not re.fullmatch(rb"\x1b\[<1;(\d+);(\d+)M\x1b\[<1;\1;\2m", edge):
+                raise RuntimeError(f"Expected one SGR click at the scroll indicator, got {edge!r}")
+            approved += edge
+            run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + 120), str(y + 250))
         # VTE may decline a click on a history row even in mouse mode.
         # A nonempty single-line PRIMARY would reach the raw reader immediately.
         offer(b"scroll-line", "-p")
         run("wtype", "-M", "shift", "-k", "Page_Up", "-m", "shift")
         check("history", approved)
+        if scrollbar:
+            verify_terminal_scrollbar(output, scrollbar != "0")
         middle()
         check("ignored", approved)
         middle(shift=True)
@@ -840,7 +887,7 @@ with open("received", "wb", buffering=0) as out:
         check("explicit", approved)
         if tabs:
             verify_tab_order(root, output, run, seat, rect, settle, approved)
-        if (tabs or selection or cursor) and profile.read_text() != settings:
+        if (tabs or selection or cursor or scrollbar) and profile.read_text() != settings:
             raise RuntimeError("Terminal modified the private profile")
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 

@@ -1022,6 +1022,7 @@ mod preferences {
         pub colors: super::PaneColors,
         pub split_ratio: f64,
         pub scrollback_rows: u32,
+        pub show_scrollbar: bool,
         pub cursor_shape: CursorShape,
         pub cursor_blink: bool,
         pub copy_on_select: bool,
@@ -1033,6 +1034,7 @@ mod preferences {
             colors: colors(&text),
             split_ratio: split_ratio(&text),
             scrollback_rows: rows(&text),
+            show_scrollbar: flag(&text, "showScrollbar", true),
             cursor_shape: cursor_shape(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
             // Preserve PRIMARY-only selection unless the profile opts in.
@@ -1512,6 +1514,75 @@ fn an_overfull_snapshot_never_offers_partial_output() {
     );
 }
 
+// Draw over the edge of the grid, as in the Rust Terminal. A scrollbar
+// widget alongside VTE would take columns away from the foreground job.
+fn scroll_thumb(height: f64, total: f64, page: f64, offset: f64) -> Option<(f64, f64, f64)> {
+    if height < 3. || page <= 0. || total <= page {
+        return None;
+    }
+    let size = (height * page / total).max(24.).min(height);
+    let progress = (offset / (total - page)).clamp(0., 1.);
+    let alpha = if progress < 1. { 0.38 } else { 0.14 };
+    Some(((height - size) * progress, size, alpha))
+}
+
+#[test]
+fn history_thumb_tracks_the_page_and_stays_within_the_grid() {
+    assert_eq!(scroll_thumb(300., 100., 20., 0.), Some((0., 60., 0.38)));
+    assert_eq!(scroll_thumb(300., 100., 20., 40.), Some((120., 60., 0.38)));
+    assert_eq!(scroll_thumb(300., 100., 20., 80.), Some((240., 60., 0.14)));
+    assert_eq!(scroll_thumb(300., 50000., 20., -2.), Some((0., 24., 0.38)));
+    assert_eq!(scroll_thumb(19., 100., 20., 81.), Some((0., 19., 0.14)));
+    assert_eq!(scroll_thumb(300., 20., 20., 0.), None);
+    assert_eq!(scroll_thumb(300., 20., 0., 0.), None);
+    assert_eq!(scroll_thumb(0., 100., 20., 0.), None);
+}
+
+fn bind_scrollbar(terminal: &Widget, screen: &gtk::Overlay) {
+    let Some(range) = terminal
+        .dynamic_cast_ref::<gtk::Scrollable>()
+        .and_then(|vte| vte.vadjustment())
+    else {
+        return;
+    };
+    // A DrawingArea owns a GDK window that can intercept pointer
+    // input even when the overlay itself is pass-through. Paint on a
+    // windowless widget so VTE keeps the full mouse reporting area.
+    let strip = Panel::new(Orientation::Vertical, 0);
+    strip.set_halign(gtk::Align::End);
+    strip.set_size_request(6, -1);
+    screen.add_overlay(&strip);
+    screen.set_overlay_pass_through(&strip, true);
+
+    // Listen to both new lines and scrolling through existing history.
+    let weak = strip.downgrade();
+    let redraw = move |_: &gtk::Adjustment| {
+        if let Some(area) = weak.upgrade() {
+            area.queue_draw();
+        }
+    };
+    range.connect_changed(redraw.clone());
+    range.connect_value_changed(redraw);
+    strip.connect_draw(move |area, cr| {
+        let lower = range.lower();
+        if let Some((top, size, alpha)) = scroll_thumb(
+            f64::from(area.allocated_height()),
+            range.upper() - lower,
+            range.page_size(),
+            range.value() - lower,
+        ) {
+            let ink = area.style_context().color(gtk::StateFlags::NORMAL);
+            cr.set_source_rgba(ink.red(), ink.green(), ink.blue(), alpha);
+            cr.set_line_width(3.);
+            cr.set_line_cap(gtk::cairo::LineCap::Round);
+            cr.move_to(1.5, top + 1.5);
+            cr.line_to(1.5, top + size - 1.5);
+            let _ = cr.stroke();
+        }
+        glib::Propagation::Proceed
+    });
+}
+
 // Showing an error in the shell status line would resize the running
 // application and could replace the exit status of a closed shell.
 struct CopyNotice {
@@ -1889,6 +1960,9 @@ fn start(
     };
     update_cursor(&terminal, finn_ui::preferences::reduced_motion());
     let (screen, notice) = CopyNotice::wrap(&terminal);
+    if profile.show_scrollbar {
+        bind_scrollbar(&terminal, &screen);
+    }
     if profile.copy_on_select {
         if let Some(read) = api.selected_text {
             bind_drag_copy(&terminal, read, notice.clone());
