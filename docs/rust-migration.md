@@ -1186,6 +1186,28 @@ reflects the IDs in `/proc/cpuinfo` and can exceed a process's CPU
 quota. Copy details includes the full reading and localized count
 within the existing length and character limits.
 
+About lists graphics adapters in numeric DRM card order. The first
+gets one line. Additional adapters share the second. The visible text
+can shorten to fit, while Copy details keeps the identifiers from the
+same snapshot. F5 reads the cards again. Changing the language updates
+the captions without reading new devices.
+
+Intel and NVIDIA use the FinnOS catalog labels from the Qt Settings
+controller. The card preserves reported device IDs and shows AMD when
+only the vendor is known. A vendor ID alone cannot establish a Radeon
+model or which adapter draws the desktop. When no vendor can be read,
+Settings looks for a device tree compatibility string, then a driver
+name identified as such. Neither supplies a model name.
+
+Separate Linux builds used temporary DRM trees on private Sway seats.
+The checks covered numeric order, hot removal, connector and render
+nodes, a malformed card name, unknown identifiers and driver fallback.
+In English, German and Turkish, 180 clipboard reads matched the fixture
+values before and after the change. All 90 pairs of GPU cards matched
+between x86_64 and emulated ARM64. In 24 dual-adapter cases both rows
+were visible at 360, 645, 700 and 800 px. Installed hybrid graphics
+and physical hotplug still need a hardware check.
+
 For a visual reference, the Qt 6.8.2 FinnStatCard ran offscreen on
 x86_64 Linux in light and dark mode. At 258 pixels it clipped both
 the second part code and the count. Native Settings keeps short values

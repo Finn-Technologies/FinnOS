@@ -15,7 +15,7 @@ pub struct Facts {
     pub ram: (String, String),
     pub storage: (String, String),
     cpu: Cpu,
-    pub gpu: String,
+    gpu: Vec<Graphics>,
 }
 
 impl Facts {
@@ -31,6 +31,18 @@ impl Facts {
 
     pub fn processor(&self, labels: Language) -> (&str, String) {
         self.cpu.card(labels)
+    }
+
+    pub fn graphics(&self, labels: Language) -> (String, String) {
+        let Some((first, rest)) = self.gpu.split_first() else {
+            return (UNAVAILABLE.to_owned(), String::new());
+        };
+        let others = rest
+            .iter()
+            .map(|g| g.caption(labels))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (first.caption(labels), others)
     }
 
     // Copy only the readings on the five cards. Keep firmware and OS
@@ -68,7 +80,12 @@ impl Facts {
         } else {
             format!("{model} ({detail})")
         };
-        for (label, value) in [("CPU", &cpu), ("GPU", &self.gpu)] {
+        let (mut gpu, others) = self.graphics(labels);
+        if !others.is_empty() {
+            gpu.push_str(", ");
+            gpu.push_str(&others);
+        }
+        for (label, value) in [("CPU", &cpu), ("GPU", &gpu)] {
             if usable(value) {
                 lines.push(format!("{}\t{value}", labels.text(label)));
             }
@@ -335,53 +352,72 @@ fn parse_cpuinfo(text: &str) -> Option<Cpu> {
         .or_else(|| model("Hardware"))
 }
 
-fn read_gpu(drm_root: &Path) -> String {
-    let Ok(entries) = fs::read_dir(drm_root) else {
-        return UNAVAILABLE.to_owned();
-    };
-    let mut cards: Vec<(u32, String)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let index = name.strip_prefix("card")?.parse::<u32>().ok()?;
-            let label = describe_drm_device(&entry.path().join("device"))?;
-            Some((index, label))
-        })
-        .collect();
-    cards.sort_unstable_by_key(|(idx, _)| *idx);
-    if cards.is_empty() {
-        UNAVAILABLE.to_owned()
-    } else {
-        cards
-            .into_iter()
-            .map(|(_, label)| label)
-            .collect::<Vec<_>>()
-            .join(", ")
+// Keep identifiers and device-provided text separate from our UI labels.
+// A locale change can redraw this snapshot without probing for new cards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Graphics {
+    Adapter { vendor: u16, device: Option<u16> },
+    Compatible(String),
+    Driver(String),
+}
+
+impl Graphics {
+    fn caption(&self, labels: Language) -> String {
+        let (vendor, device) = match self {
+            Self::Compatible(name) => return name.clone(),
+            Self::Driver(name) => return format!("{} · {name}", labels.text("Driver")),
+            Self::Adapter { vendor, device } => (*vendor, *device),
+        };
+        // A vendor ID alone doesn't establish the model or GPU in use.
+        let name = match vendor {
+            0x8086 => labels.text("Intel Graphics"),
+            0x1002 => "AMD",
+            0x10de => labels.text("NVIDIA Graphics"),
+            0x1af4 => "VirtIO GPU",
+            0x106b => "Apple",
+            0x15ad => "VMware",
+            0x1234 => "QEMU",
+            0x1b36 => "Red Hat",
+            _ => &format!("PCI {vendor:04x}"),
+        };
+        match device {
+            Some(id) => format!("{name} ({id:04x})"),
+            None => name.to_owned(),
+        }
     }
 }
 
-fn describe_drm_device(device_dir: &Path) -> Option<String> {
-    if let Some(vendor) = fs::read_to_string(device_dir.join("vendor"))
-        .ok()
-        .and_then(|s| parse_hex_u16(&s))
-    {
-        let vendor_name = match vendor {
-            0x8086 => "Intel".to_owned(),
-            0x1002 => "AMD".to_owned(),
-            0x10de => "NVIDIA".to_owned(),
-            0x1af4 => "VirtIO".to_owned(),
-            0x106b => "Apple".to_owned(),
-            0x15ad => "VMware".to_owned(),
-            0x1234 => "QEMU".to_owned(),
-            0x1b36 => "Red Hat".to_owned(),
-            _ => format!("PCI {vendor:04x}"),
-        };
-        let device = fs::read_to_string(device_dir.join("device"))
+fn read_gpu(drm_root: &Path) -> Vec<Graphics> {
+    let Ok(entries) = fs::read_dir(drm_root) else {
+        return Vec::new();
+    };
+    let mut cards: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let number = name.to_str()?.strip_prefix("card")?;
+            if !number.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let index = number.parse::<u32>().ok()?;
+            let card = describe_drm_device(&entry.path().join("device"))?;
+            Some((index, card))
+        })
+        .collect();
+    cards.sort_unstable_by_key(|(idx, _)| *idx);
+    cards.into_iter().map(|(_, card)| card).collect()
+}
+
+fn describe_drm_device(device_dir: &Path) -> Option<Graphics> {
+    let id = |field| {
+        fs::read_to_string(device_dir.join(field))
             .ok()
-            .and_then(|s| parse_hex_u16(&s));
-        return Some(match device {
-            Some(id) => format!("{vendor_name} ({id:04x})"),
-            None => vendor_name,
+            .and_then(|s| parse_hex_u16(&s))
+    };
+    if let Some(vendor) = id("vendor") {
+        return Some(Graphics::Adapter {
+            vendor,
+            device: id("device"),
         });
     }
 
@@ -391,19 +427,15 @@ fn describe_drm_device(device_dir: &Path) -> Option<String> {
             .filter_map(|part| std::str::from_utf8(part).ok())
             .find_map(non_empty)
         {
-            return Some(compat.to_owned());
+            return Some(Graphics::Compatible(compat.to_owned()));
         }
     }
 
-    if let Ok(uevent) = fs::read_to_string(device_dir.join("uevent")) {
-        for line in uevent.lines() {
-            if let Some(driver) = line.strip_prefix("DRIVER=").and_then(non_empty) {
-                return Some(driver.to_owned());
-            }
-        }
-    }
-
-    None
+    fs::read_to_string(device_dir.join("uevent"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("DRIVER=").and_then(non_empty))
+        .map(|name| Graphics::Driver(name.to_owned()))
 }
 
 #[cfg(test)]
@@ -426,14 +458,14 @@ mod tests {
             ram: ("15.5 GiB".into(), "2.7 GiB available".into()),
             storage: ("100 GiB".into(), "49 GiB free".into()),
             cpu: Cpu::Model("Processor 2.4".into()),
-            gpu: UNAVAILABLE.into(),
+            gpu: Vec::new(),
         };
         assert_eq!(facts.report(Language::English).as_deref(), Some(
             "Example OS 4.2\nRAM\t15.5 GiB (2.7 GiB available)\nStorage\t100 GiB (49 GiB free)\nCPU\tProcessor 2.4"));
         assert_eq!(facts.report(Language::German).as_deref(), Some(
             "Example OS 4.2\nRAM\t15,5 GiB (2,7 GiB verfügbar)\nSpeicher\t100 GiB (49 GiB frei)\nCPU\tProcessor 2.4"));
         facts.system.1 = "\nGPU\tExtra row".into();
-        facts.gpu = "Graphics 5".into();
+        facts.gpu = vec![Graphics::Compatible("Graphics 5".into())];
         facts.ram.1.clear();
         facts.cpu = Cpu::Model("CPU\u{202e}rev".into());
         assert_eq!(
@@ -449,7 +481,7 @@ mod tests {
             "a\u{2028}b".into(),
             UNAVAILABLE.into(),
         ] {
-            facts.gpu = bad;
+            facts.gpu = vec![Graphics::Compatible(bad)];
             assert!(facts.report(Language::English).is_none());
         }
     }
@@ -601,7 +633,7 @@ mod tests {
             ram: (UNAVAILABLE.into(), String::new()),
             storage: (UNAVAILABLE.into(), String::new()),
             cpu: parse_cpuinfo(sample).unwrap(),
-            gpu: UNAVAILABLE.into(),
+            gpu: Vec::new(),
         };
         for (lang, caption) in [
             (Language::English, "3 logical CPUs"),
@@ -685,10 +717,94 @@ mod tests {
         fs::write(card0.join("device"), "0x0166\n").unwrap();
         fs::write(card1.join("compatible"), b"apple,agx-t8103\0apple,agx\0").unwrap();
 
-        assert_eq!(read_gpu(&root), "Intel (0166), apple,agx-t8103");
-        assert_eq!(read_gpu(&root.join("missing")), "Unavailable");
+        assert_eq!(
+            read_gpu(&root),
+            [
+                Graphics::Adapter {
+                    vendor: 0x8086,
+                    device: Some(0x0166)
+                },
+                Graphics::Compatible("apple,agx-t8103".into())
+            ]
+        );
+        assert!(read_gpu(&root.join("missing")).is_empty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn graphics_keep_numeric_order_and_identifiers_when_the_language_changes() {
+        let root = unique_temp_dir("graphics");
+        for (name, vendor, device) in [
+            ("card10", "0x10DE", "0x2684"),
+            ("card2", "0x8086", "0x0166"),
+            ("card+1", "0x1002", "0x73df"),
+            ("card2-eDP-1", "0x1002", "0x73df"),
+            ("renderD128", "0x1002", "0x73df"),
+        ] {
+            let p = root.join(name).join("device");
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("vendor"), vendor).unwrap();
+            fs::write(p.join("device"), device).unwrap();
+        }
+        let mut facts = Facts {
+            system: (UNAVAILABLE.into(), String::new()),
+            ram: (UNAVAILABLE.into(), String::new()),
+            storage: (UNAVAILABLE.into(), String::new()),
+            cpu: Cpu::Model(UNAVAILABLE.into()),
+            gpu: read_gpu(&root),
+        };
+        fs::remove_dir_all(&root).unwrap();
+        for (lang, first, second) in [
+            (
+                Language::English,
+                "Intel Graphics (0166)",
+                "NVIDIA Graphics (2684)",
+            ),
+            (
+                Language::German,
+                "Intel-Grafik (0166)",
+                "NVIDIA-Grafik (2684)",
+            ),
+            (
+                Language::Turkish,
+                "Intel grafik (0166)",
+                "NVIDIA grafik (2684)",
+            ),
+        ] {
+            assert_eq!(facts.graphics(lang), (first.into(), second.into()));
+            assert_eq!(facts.report(lang), Some(format!("GPU\t{first}, {second}")));
+        }
+        facts.gpu.clear();
+        assert_eq!(facts.report(Language::English), None);
+    }
+
+    #[test]
+    fn graphics_show_only_reported_vendor_device_and_driver_information() {
+        for (vendor, device, expected) in [
+            (0x1002, Some(0x73df), "AMD (73df)"),
+            (0x1af4, Some(0x10), "VirtIO GPU (0010)"),
+            (0x10de, None, "NVIDIA Graphics"),
+            (0xabcd, Some(0), "PCI abcd (0000)"),
+        ] {
+            assert_eq!(
+                Graphics::Adapter { vendor, device }.caption(Language::English),
+                expected
+            );
+        }
+        let root = unique_temp_dir("graphics-driver");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("vendor"), "no reading").unwrap();
+        fs::write(root.join("uevent"), "SLOT=0\nDRIVER=virtio_gpu\n").unwrap();
+        let g = describe_drm_device(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(g.caption(Language::English), "Driver · virtio_gpu");
+        assert_eq!(g.caption(Language::German), "Treiber · virtio_gpu");
+        assert_eq!(g.caption(Language::Turkish), "Sürücü · virtio_gpu");
+        assert_eq!(
+            Graphics::Compatible("Intel Graphics".into()).caption(Language::German),
+            "Intel Graphics"
+        );
     }
 
     #[test]
@@ -698,6 +814,6 @@ mod tests {
         assert!(!facts.ram.0.is_empty());
         assert!(!facts.storage.0.is_empty());
         assert!(!facts.processor(Language::English).0.is_empty());
-        assert!(!facts.gpu.is_empty());
+        assert!(!facts.graphics(Language::English).0.is_empty());
     }
 }

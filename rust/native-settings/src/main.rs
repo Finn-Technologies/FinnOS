@@ -717,11 +717,12 @@ impl Settings {
         let available = self.labels.capacity(&data.ram.1);
         let free = self.labels.capacity(&data.storage.1);
         let (model, detail) = data.processor(self.labels);
+        let (graphics, other) = data.graphics(self.labels);
         let cards = [
             ("RAM", ram.as_str(), available.as_str(), second, 64.),
             ("Storage", storage.as_str(), free.as_str(), second, 144.),
             ("CPU", model, detail.as_str(), first, 224.),
-            ("GPU", &data.gpu, "", second, 224.),
+            ("GPU", graphics.as_str(), other.as_str(), second, 224.),
         ];
         for (n, (title, value, detail, x, y)) in cards.into_iter().enumerate() {
             let (x, y) = if single {
@@ -743,11 +744,12 @@ impl Settings {
             } else {
                 value
             };
-            // Keep the muted suffix on the baseline like FinnStatCard when
-            // it fits. Long chip names and counts can use the spare line.
-            let stacked = title == "CPU"
-                && !detail.is_empty()
-                && f.measure(value, BODY) + 4. + f.measure(detail, BODY) > col - 20.;
+            // Keep a CPU suffix on its baseline when it fits. Separate
+            // graphics adapters get the same emphasis on different lines.
+            let stacked = !detail.is_empty()
+                && (title == "GPU"
+                    || (title == "CPU"
+                        && f.measure(value, BODY) + 4. + f.measure(detail, BODY) > col - 20.));
             let line_y = if stacked { 34. } else { 53. };
             let len = f.label(value, x + 10., y + line_y, BODY, col - 20., WINDOW_INK);
             if !detail.is_empty() {
@@ -758,7 +760,11 @@ impl Settings {
                     y + 53.,
                     BODY,
                     col - 20. - offset,
-                    WINDOW_CAPTION,
+                    if title == "GPU" {
+                        WINDOW_INK
+                    } else {
+                        WINDOW_CAPTION
+                    },
                 );
             }
         }

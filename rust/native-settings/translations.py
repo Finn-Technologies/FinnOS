@@ -12,6 +12,8 @@ TARGET = HERE / "src/i18n/messages.rs"
 # Keep the source keys identical to the FinnOS context. Only export
 # Settings messages, never look up user-supplied names or device labels.
 SHARED = """
+Intel Graphics
+NVIDIA Graphics
 Model unavailable
 Accent color set to %1
 Apple Wi-Fi
