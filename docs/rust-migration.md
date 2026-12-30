@@ -4801,8 +4801,26 @@ The bar can shrink beside long translations. The actual settings determine
 the fill and switch positions. The unavailable notice and disabled colors
 are deliberate. The alert selector and playback button remain absent.
 Live output controls and the full Settings link remain below the card.
-The integrated renderer uses the SDK speaker icons, whose silhouettes
-differ from the frame. Recheck audio and blur on an installed system.
+The integrated alert bar uses the SDK’s 18 × 18 slider icons, each
+10 logical pixels from the track. The quiet speaker has no waves.
+The loud one has three. Apply the caption opacity once so the symbols
+remain opaque in high contrast. Live output still uses the shell’s
+volume symbols. A build without the slider artwork can use the shell
+symbols for the alert bar too.
+
+At 1× in English light mode, compare the two 18 × 18 regions starting
+at (815, 269) and (1003, 269) with the Sound frame. The sum of absolute
+RGB differences fell from 16,488 to 240 on the left and from 11,871 to
+2,043 on the right. Eight and 58 pixels respectively still differed.
+These figures cover only the symbols. The stored volume sets the fill.
+
+On headless Wayland, 18 pairs of Settings windows matched across
+x86_64 and emulated AArch64 outside the live About readings. The
+comparisons covered English at 1×, high contrast and dark Turkish at
+2×. Changes from the previous rendering stayed inside the two symbol
+boxes. A separate reduced SDK fixture matched the previous shell
+symbols at 1×, 1.25×, 1.5× and 2× in light and dark modes.
+Recheck audio and blur on an installed system.
 
 In a disposable Sway session the three switches matched the frame at
 x 991 and y 301, 333 and 365. Six 800 × 500 Sound window captures

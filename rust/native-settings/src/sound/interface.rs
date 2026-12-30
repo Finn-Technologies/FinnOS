@@ -127,23 +127,27 @@ fn switch(f: &mut Frame, right: f32, y: f32, on: bool) {
 #[cfg(feature = "sdk-preferences")]
 fn volume(f: &mut Frame, right: f32, y: f32, w: f32, percent: u8) {
     let x = right - w - 25.;
-    let area = Area(x, y - 9., w, 18.);
+    let top = y - 9.;
+    let area = Area(x, top, w, 18.);
     let track = if f.theme.high_contrast || f.theme.dark {
         TRACK
     } else {
         TRACK.scale_alpha(0.4)
     };
-    f.status_icon("volume-min", x - 26., y - 8., 16., WINDOW_CAPTION);
-    f.status_icon("volume-max", right - 14., y - 8., 16., WINDOW_CAPTION);
+    // Use the SDK slider speakers. A reduced SDK may only ship the
+    // shell status symbols used by the live output control below.
+    if !f.status_icon("volume-slider-min", x - 28., top, 18., WINDOW_CAPTION) {
+        f.status_icon("volume-min", x - 26., y - 8., 16., WINDOW_CAPTION);
+    }
+    if !f.status_icon("volume-slider-max", right - 15., top, 18., WINDOW_CAPTION) {
+        f.status_icon("volume-max", right - 14., y - 8., 16., WINDOW_CAPTION);
+    }
     f.rect(area, R_PILL, track, None);
     let fill = if f.theme.dark { WINDOW_CAPTION } else { TILE };
     // Clip a full-width pill to leave a flat boundary at the stored level.
-    f.viewport(
-        Area(x, y - 9., w * f32::from(percent) / 100., 18.),
-        |layer| {
-            layer.rect(Area(0., 0., w, 18.), R_PILL, fill, None);
-        },
-    );
+    f.viewport(Area(x, top, w * f32::from(percent) / 100., 18.), |layer| {
+        layer.rect(Area(0., 0., w, 18.), R_PILL, fill, None);
+    });
     f.rect(area, R_PILL, Pair(0, 0), Some(HAIR_SOFT));
 }
 
@@ -155,6 +159,42 @@ mod tests {
         window::{Action, Input},
         Renderer, Theme,
     };
+
+    #[test]
+    fn alert_volume_uses_slider_silhouettes_and_one_layer_of_caption_ink() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 1.5, 2.] {
+            for dark in [false, true] {
+                for high_contrast in [false, true] {
+                    let theme = Theme {
+                        dark,
+                        high_contrast,
+                        ..Theme::default()
+                    };
+                    let mut frame = renderer.frame(500, 52, scale, theme).unwrap();
+                    volume(&mut frame, 243., 13., 150., 50);
+                    // The 18 px speakers start at 40 and 228, each separated
+                    // from the bar by 10 px. Only the loud end has waves.
+                    let peak = |start: f32, end: f32| {
+                        let left = (start * scale).round() as u32;
+                        let right = (end * scale).round() as u32;
+                        (left..right)
+                            .flat_map(|x| (0..52).map(move |y| (x, y)))
+                            .map(|(x, y)| frame.pixels.pixel(x, y).unwrap().alpha())
+                            .max()
+                            .unwrap()
+                    };
+                    let alpha = theme.color(WINDOW_CAPTION).to_color_u8().alpha();
+                    assert_eq!(peak(39., 45.), 0);
+                    assert_eq!(peak(46., 53.), alpha);
+                    assert_eq!(peak(54., 66.), 0);
+                    assert_eq!(peak(220., 228.), 0);
+                    assert_eq!(peak(229., 236.), alpha);
+                    assert!(peak(242., 246.) > alpha / 2);
+                }
+            }
+        }
+    }
 
     #[test]
     fn alert_bar_loads_its_own_icons_and_has_no_audio_targets() {

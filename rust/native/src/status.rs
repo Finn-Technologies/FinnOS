@@ -1,4 +1,4 @@
-//! Optional shell artwork. Keep parsing off the startup path
+//! Optional shell and control artwork. Keep parsing off the startup path
 //! for applications that never show these symbols.
 use crate::{tokens::Pair, Frame};
 use resvg::usvg;
@@ -7,14 +7,20 @@ use std::collections::hash_map::Entry;
 const ICONS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/status_icons.rs"));
 
 impl Frame<'_> {
-    /// Use a bundled shell status glyph at a logical size. Returns false
+    /// Use a bundled status or control glyph at a logical size. Returns false
     /// when the artwork is unavailable so callers can use a generic icon.
     pub fn status_icon(&mut self, name: &str, x: f32, y: f32, width: f32, ink: Pair) -> bool {
         let Some(&(key, svg)) = ICONS.iter().find(|(key, _)| *key == name) else {
             return false;
         };
         if let Entry::Vacant(entry) = self.renderer.icons.entry(key) {
-            let Ok(tree) = usvg::Tree::from_data(svg, &usvg::Options::default()) else {
+            let mut options = usvg::Options::default();
+            if key.starts_with("volume-slider-") {
+                // These control SVGs supply their own 50% ink. Use the
+                // theme's caption alpha once, including full high contrast.
+                options.style_sheet = Some("path { fill-opacity: 1; stroke-opacity: 1 }".into());
+            }
+            let Ok(tree) = usvg::Tree::from_data(svg, &options) else {
                 return false;
             };
             entry.insert(crate::Icon::new(tree));

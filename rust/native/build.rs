@@ -18,6 +18,8 @@ fn status_icons() {
         "volume-min",
         "volume-02",
         "volume-max",
+        "volume-slider-min",
+        "volume-slider-max",
         "battery-empty",
         "battery-low",
         "battery-medium",
@@ -26,10 +28,11 @@ fn status_icons() {
         "plug",
         "pointer-default",
     ] {
-        let path = if name == "pointer-default" {
-            "../../assets/pointers/default.svg".to_owned()
-        } else {
-            format!("{shell}/{name}.svg")
+        let path = match name {
+            "pointer-default" => "../../assets/pointers/default.svg".to_owned(),
+            "volume-slider-min" => "../ui/icons/volume-min.svg".to_owned(),
+            "volume-slider-max" => "../ui/icons/volume-max.svg".to_owned(),
+            _ => format!("{shell}/{name}.svg"),
         };
         if PathBuf::from(&path).is_file() {
             println!("cargo:rerun-if-changed={path}");
@@ -38,6 +41,8 @@ fn status_icons() {
                 r#"("{name}", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/{path}"))),"#
             )
             .unwrap();
+        } else if name.starts_with("volume-slider-") {
+            println!("cargo:rerun-if-changed=../ui/icons");
         } else if name != "pointer-default" {
             missing = true;
         }
