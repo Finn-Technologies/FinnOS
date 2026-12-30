@@ -1011,7 +1011,9 @@ impl Client for Settings {
                 (SOUND, _) => self.audio.reading_outputs(),
                 (DISPLAY, modes::OPEN) => self.modes.pending(),
                 (DISPLAY, brightness::OPEN) => self.brightness.pending(),
-                (USERS, users::directory::FILTER) => self.list().is_some_and(|list| list.pending()),
+                (WIFI, network::SAVED) | (USERS, users::directory::FILTER) => {
+                    self.list().is_some_and(|list| list.pending())
+                }
                 _ => false,
             };
             if self.menu || self.pending.is_some() || i.focus != Action::None {
@@ -1739,6 +1741,12 @@ impl Client for Settings {
                     }
                     (SOUND, _) => {
                         self.pending_panel = self.audio.reading_outputs().then_some(action);
+                    }
+                    (WIFI, network::SAVED) => {
+                        self.pending_panel = self.lists[WIFI]
+                            .as_ref()
+                            .is_some_and(details::List::reading_wifi_inventory)
+                            .then_some(action);
                     }
                     (DISPLAY, modes::OPEN) | (USERS, users::directory::FILTER) => {
                         self.pending_panel = Some(action);

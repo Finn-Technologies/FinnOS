@@ -297,6 +297,17 @@ impl List {
         self.pending.is_some()
     }
 
+    // Power and scan requests also refresh the inventory. Their restore
+    // targets stay set until the result is ready for the original control.
+    #[cfg(feature = "sdk-preferences")]
+    pub(super) fn reading_wifi_inventory(&self) -> bool {
+        matches!(self.source.read, Reader::Radio(Kind::Wifi))
+            && self.pending()
+            && !self.restore_switch
+            && !self.restore_scan
+            && self.restore_device.is_none()
+    }
+
     #[cfg(feature = "sdk-preferences")]
     pub fn footer_available(&self) -> bool {
         self.warning.is_none() && !self.pending()
@@ -1320,6 +1331,54 @@ impl List {
 mod tests {
     use super::*;
     use finn_native::{window::Action, Renderer, Theme};
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn saved_network_search_waits_for_inventory_but_not_a_power_or_scan_request() {
+        use crate::{navigation, network, Settings, SEARCH, WIFI};
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        for case in ["warning", "power", "scan", "escape", "back", "focus"] {
+            let mut s = Settings::new();
+            let mut input = Input::default();
+            let (tx, rx) = mpsc::channel();
+            let list = s.lists[WIFI].as_mut().unwrap();
+            list.pending = Some(rx);
+            list.restore_switch = case == "power";
+            list.restore_device = (case == "scan").then(|| "wlan0".into());
+            s.key(&Key::Character("Saved networks".into()), &mut input);
+            assert!(s.network.is_none() && s.pending_panel.is_none());
+            s.key(&Key::Named(NamedKey::Enter), &mut input);
+            assert_eq!(s.page, WIFI);
+            let target = (!matches!(case, "power" | "scan")).then_some(network::SAVED);
+            assert_eq!(s.pending_panel, target, "{case}");
+            let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut f, &mut input, 360., 480.);
+            assert_eq!(s.pending_panel, target);
+            assert!(s.network.is_none());
+            match case {
+                "escape" => s.key(&Key::Named(NamedKey::Escape), &mut input),
+                "back" => s.activate(navigation::BACK, &mut input),
+                "focus" => input.focus = Action::Control(SEARCH),
+                _ => {}
+            }
+            assert!(tx
+                .send(ResultSet::Rows(Reading {
+                    scan: Ok((Vec::new(), None)),
+                    warning: (case == "warning").then_some("Device query timed out"),
+                }))
+                .is_ok());
+            assert!(s.lists[WIFI].as_mut().unwrap().poll());
+            s.paint(&mut f, &mut input, 360., 480.);
+            assert_eq!(s.page, WIFI);
+            assert!(s.pending_panel.is_none() && s.network.is_none(), "{case}");
+            assert_eq!(
+                input.hit(186., 418.) == Action::Control(network::SAVED),
+                case != "warning"
+            );
+        }
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

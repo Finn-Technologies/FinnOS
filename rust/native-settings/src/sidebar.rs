@@ -31,6 +31,7 @@ impl Results {
                 Some(super::brightness::OPEN)
             }
             (super::LANGUAGE, caption) => super::language::picker_for(caption),
+            (super::WIFI, "Saved networks") => Some(network::SAVED),
             (NETWORK, "Network Details") => Some(network::DETAILS),
             (NETWORK, "Proxy") => Some(proxy::OPEN),
             (NETWORK, "VPN") => Some(network::VPN),
@@ -612,7 +613,24 @@ mod tests {
             assert!(results.pages.contains(&NETWORK), "{text}");
             assert_eq!(results.editor(NETWORK), None, "{text}");
         }
-        for text in ["Saved networks", "Wi-Fi devices"] {
+        for (labels, text) in [
+            (English, "Saved networks"),
+            (English, "saved net"),
+            (German, "Gespeicherte Netzwerke"),
+            (Turkish, "Kayıtlı ağlar"),
+            (Turkish, "kayitli aglar"),
+        ] {
+            let results = filter(text, labels);
+            assert_eq!(results.pages.first(), Some(&WIFI), "{text}");
+            assert_eq!(results.editor(WIFI), Some(network::SAVED), "{text}");
+        }
+        for text in [
+            "Wi-Fi",
+            "Wi-Fi devices",
+            "SSID",
+            "Metered network",
+            "Hidden network",
+        ] {
             let results = filter(text, English);
             assert!(results.pages.contains(&WIFI), "{text}");
             assert_eq!(results.editor(WIFI), None, "{text}");

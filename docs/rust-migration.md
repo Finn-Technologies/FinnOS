@@ -2002,6 +2002,25 @@ warning by reading the current state again. The checks and request are
 separate operations. Test hotplug, changes from another client and
 slow connections on a real radio before switching clients.
 
+In integrated Settings, select the Wi-Fi result labelled Saved networks,
+Gespeicherte Netzwerke or Kayıtlı ağlar to open the list. The client
+waits for the Wi-Fi inventory. An active radio change, scan or warning
+can keep the client on the overview. Escape, Back or moving focus while
+the inventory loads cancels the jump. From the list, Escape or Ctrl+[
+returns to the Saved networks button. A second Back goes to the previous
+page. Forward opens the overview.
+
+In private Wayland sessions on x86_64 and emulated ARM64, selecting
+the result used to stop at Wi-Fi in all 12 baseline runs. After the
+change 40 keyboard selections and 14 clicks matched manual entry in
+English, German and Turkish at 360×480 and 800×500. The checks included
+the x86_64 package and fixtures for an enabled or disabled radio, an empty
+list and a failed read. None of the 42 cancelled jumps requested a
+profile list. The navigation fixture allowed only inventory, power,
+cached network and profile list reads. It never selected a profile,
+requested a scan or changed a connection. Live radio behavior still
+needs an installed test.
+
 With `sdk-preferences`, **Wi-Fi → Saved networks** lists known profiles
 even when the radio is off. Open uses the profile UUID, so profiles
 can share a name or have a different SSID. The native page shows the
