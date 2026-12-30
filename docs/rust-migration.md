@@ -4151,6 +4151,23 @@ older SDK retains the existing handoff.
 
 ### Sound
 
+In the integrated build, searching for Output device opens the picker
+when there is another output. Output volume focuses the enabled slider
+without moving it. Both wait for the output inventory and level, never
+for a pending change. Escape or focusing Search cancels a pending jump.
+Leaving the picker with Escape or Back to Sound returns focus to Change
+when it is available.
+
+On x86_64 and emulated ARM64 under headless Wayland, 28 direct searches
+matched manual entry at 800×500 and 360×480. The runs included English,
+German, Turkish and the x86_64 review package. Another 91 frames covered
+delayed reads, pointer entry and cancellation. The fixture saw only
+inventory and level reads during navigation. Ten before and after runs
+of `--sound-fixture` matched across 300 images and window records,
+including muted outputs, write errors, unplug and device ID reuse.
+These checks use a private audio fixture. Physical routing, playback
+and an installed session still need verification.
+
 The integrated Mute button shows the speaker for the last confirmed
 output. At zero gain it still offers Mute. Only an explicit mute shows
 the warning color and offers Unmute. The caption stays centered alone

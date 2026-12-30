@@ -80,7 +80,7 @@ mod tests {
     use super::*;
     #[cfg(feature = "sdk-preferences")]
     use crate::choice_list::PAGE;
-    use crate::sound::{Reading, Sound, NEXT, PREVIOUS, REFRESH};
+    use crate::sound::{Reading, Request, Sound, NEXT, PREVIOUS, REFRESH};
     use finn_native::{Renderer, Theme};
 
     fn chooser() -> Sound {
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(i.pressed, Action::None);
         assert_eq!(s.picker.output(slot, &s.devices).unwrap().id, 12);
         i.pressed = Action::Control(slot);
-        s.start(|| Reading {
+        s.start(Request::Refresh, || Reading {
             sinks: chooser().devices.into_iter().rev().collect(),
             volume: Ok((50., false)),
             message: None,

@@ -34,6 +34,8 @@ impl Results {
             (NETWORK, "Network Details") => Some(network::DETAILS),
             (NETWORK, "Proxy") => Some(proxy::OPEN),
             (NETWORK, "VPN") => Some(network::VPN),
+            (super::SOUND, "Output device") => Some(super::sound::SELECT),
+            (super::SOUND, "Output volume") => Some(super::sound::LEVEL),
             (super::MOUSE, "Pointer size") => Some(super::mouse::SIZE),
             (APPEARANCE, "Wallpaper" | "Dim wallpaper in Dark Mode") => Some(wallpaper::OPEN),
             (APPEARANCE, "Eye Care" | "Schedule Eye Care" | "Schedule Dark Mode") => {
@@ -512,6 +514,35 @@ mod tests {
             let result = filter(query, English);
             assert!(result.pages.contains(&DISPLAY), "{query}");
             assert_eq!(result.editor(DISPLAY), None, "{query}");
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn sound_search_exposes_the_picker_and_volume_only() {
+        use crate::{sound, SOUND};
+        for labels in [Language::English, Language::German, Language::Turkish] {
+            for (label, action) in [
+                ("Output device", sound::SELECT),
+                ("Output volume", sound::LEVEL),
+            ] {
+                for query in [label, labels.text(label)] {
+                    let r = filter(query, labels);
+                    assert_eq!(r.pages.first(), Some(&SOUND), "{query}");
+                    assert_eq!(r.editor(SOUND), Some(action), "{query}");
+                }
+            }
+            for text in [
+                "Sound",
+                "Mute",
+                "Alert sound",
+                "Alert volume",
+                "Play sound on startup",
+            ] {
+                let r = filter(labels.text(text), labels);
+                assert!(r.pages.contains(&SOUND), "{text}");
+                assert_eq!(r.editor(SOUND), None, "{text}");
+            }
         }
     }
 

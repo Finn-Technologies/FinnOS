@@ -18,12 +18,12 @@ const RAISE: usize = 51;
 const MUTE: usize = 52;
 pub const MORE: usize = 53;
 const REFRESH: usize = 54;
-const SELECT: usize = 55;
+pub(super) const SELECT: usize = 55;
 const BACK: usize = 56;
 const PREVIOUS: usize = 57;
 const NEXT: usize = 58;
 #[cfg(feature = "sdk-preferences")]
-const LEVEL: usize = 59;
+pub(super) const LEVEL: usize = 59;
 const FIRST_OUTPUT: usize = 100;
 type Output = Result<(f32, bool), &'static str>;
 
@@ -78,6 +78,11 @@ fn interrupted() -> Reading {
     }
 }
 
+enum Request {
+    Refresh,
+    Change,
+}
+
 #[derive(Default)]
 pub struct Sound {
     speakers: speakers::Guard,
@@ -85,7 +90,7 @@ pub struct Sound {
     incoming: Option<Reading>,
     output: Option<Output>,
     devices: Vec<Sink>,
-    pending: Option<Receiver<Reading>>,
+    pending: Option<(Request, Receiver<Reading>)>,
     message: Option<&'static str>,
     choosing: bool,
     picker: picker::Picker,
@@ -115,6 +120,21 @@ impl Sound {
     #[cfg(feature = "sdk-preferences")]
     pub fn pending(&self) -> bool {
         self.pending.is_some() || self.speakers.pending() || self.samples.pending()
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub(super) fn reading_outputs(&self) -> bool {
+        matches!(self.pending, Some((Request::Refresh, _)))
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub(super) fn open_result(&mut self, id: usize, input: &mut Input) {
+        match id {
+            SELECT => self.activate(SELECT),
+            // Focus only. Slider activation would consume a pointer position.
+            LEVEL if self.enabled(LEVEL) => input.focus = Action::Control(LEVEL),
+            _ => {}
+        }
     }
 
     pub fn refresh(&mut self) {
@@ -173,7 +193,9 @@ impl Sound {
         }
         if let Some(sink) = self.devices.iter().find(|sink| sink.selected).cloned() {
             self.restore = Some(sink.clone());
-            self.start(move || Change::Level(percent).apply(Some(sink), previous));
+            self.start(Request::Change, move || {
+                Change::Level(percent).apply(Some(sink), previous)
+            });
         }
     }
 
@@ -205,7 +227,7 @@ impl Sound {
             && self.picker.scroll_by(at, distance, self.devices.len())
     }
 
-    pub fn key(&mut self, key: NamedKey, input: &Input) -> bool {
+    pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {
         #[cfg(feature = "sdk-preferences")]
         if input.focus == Action::Control(LEVEL)
             && self.enabled(LEVEL)
@@ -225,19 +247,23 @@ impl Sound {
             NamedKey::PageDown if self.choosing => NEXT,
             _ => return false,
         };
-        self.activate(action);
+        self.control(action, input);
         true
     }
 
-    pub fn control(&mut self, id: usize, _input: &Input) {
+    pub fn control(&mut self, id: usize, input: &mut Input) {
         #[cfg(feature = "sdk-preferences")]
         if id == LEVEL {
-            if let Some(position) = _input.slider_fraction(id) {
+            if let Some(position) = input.slider_fraction(id) {
                 self.set_level((position * 100.).round() as u8);
             }
             return;
         }
+        let returning = id == BACK && self.enabled(BACK);
         self.activate(id);
+        if returning && self.enabled(SELECT) {
+            input.focus = Action::Control(SELECT);
+        }
     }
 
     fn activate(&mut self, id: usize) {
@@ -259,7 +285,7 @@ impl Sound {
             PREVIOUS | NEXT => self.picker.page(id == NEXT),
             REFRESH => {
                 self.speakers.refresh();
-                self.start(outputs::read);
+                self.start(Request::Refresh, outputs::read);
             }
             LOWER | RAISE | MUTE => {
                 let Some(Ok(previous)) = self.output else {
@@ -271,25 +297,25 @@ impl Sound {
                     RAISE => Change::Raise,
                     _ => Change::Mute,
                 };
-                self.start(move || change.apply(sink, previous));
+                self.start(Request::Change, move || change.apply(sink, previous));
             }
             FIRST_OUTPUT.. => {
                 if let Some(sink) = self.picker.output(id, &self.devices).cloned() {
                     self.choosing = false;
-                    self.start(move || outputs::select(sink));
+                    self.start(Request::Change, move || outputs::select(sink));
                 }
             }
             _ => {}
         }
     }
 
-    fn start(&mut self, operation: impl FnOnce() -> Reading + Send + 'static) {
+    fn start(&mut self, request: Request, operation: impl FnOnce() -> Reading + Send + 'static) {
         self.samples = Default::default();
         self.incoming = None;
         self.picker = picker::Picker::default();
         self.message = None;
         let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
+        self.pending = Some((request, rx));
         std::thread::spawn(move || {
             let _ = tx.send(operation());
         });
@@ -359,7 +385,7 @@ impl Sound {
         let now = Instant::now();
         let mut changed = self.speakers.poll(visible, now);
         changed |= self.watch(visible, now);
-        let Some(rx) = &self.pending else {
+        let Some((_, rx)) = &self.pending else {
             return changed;
         };
         let reading = match rx.try_recv() {
@@ -675,6 +701,74 @@ mod tests {
 
     #[test]
     #[cfg(feature = "sdk-preferences")]
+    fn search_waits_only_for_output_reads_and_never_sends_an_audio_change() {
+        use crate::{Settings, SEARCH, SOUND};
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        for (query, target) in [("Output volume", LEVEL), ("Output device", SELECT)] {
+            for case in ["ready", "one", "none", "cancel", "focus", "changing"] {
+                let mut s = Settings::new();
+                let mut input = Input::default();
+                let (sender, reply) = mpsc::channel();
+                let request = if case == "changing" {
+                    Request::Change
+                } else {
+                    Request::Refresh
+                };
+                s.audio.pending = Some((request, reply));
+                s.key(&Key::Character(query.into()), &mut input);
+                s.key(&Key::Named(NamedKey::Enter), &mut input);
+                assert_eq!(s.page, SOUND);
+                assert_eq!(s.pending_panel, (case != "changing").then_some(target));
+                let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+                s.paint(&mut frame, &mut input, 360., 480.);
+                assert_eq!(s.pending_panel, (case != "changing").then_some(target));
+                assert!(!s.audio.choosing);
+                assert_eq!(input.focus, Action::None);
+
+                if case == "cancel" {
+                    s.key(&Key::Named(NamedKey::Escape), &mut input);
+                } else if case == "focus" {
+                    input.focus = Action::Control(SEARCH);
+                }
+                let mut reading = sample("Headphones", 59., false);
+                if case == "none" {
+                    reading = interrupted();
+                } else if case != "one" {
+                    reading.sinks.push(Sink {
+                        id: 22,
+                        label: "Display".into(),
+                        selected: false,
+                    });
+                }
+                sender.send(reading).unwrap();
+                assert!(s.audio.poll(true));
+                s.paint(&mut frame, &mut input, 360., 480.);
+                assert!(s.pending_panel.is_none());
+                assert_eq!(
+                    s.audio.choosing,
+                    target == SELECT && case == "ready",
+                    "{case}"
+                );
+                let expected = if target == LEVEL && matches!(case, "ready" | "one") {
+                    Action::Control(LEVEL)
+                } else if case == "focus" {
+                    Action::Control(SEARCH)
+                } else {
+                    Action::None
+                };
+                assert_eq!(input.focus, expected, "{case}");
+                assert!(s.audio.pending.is_none());
+                if case != "none" {
+                    assert_eq!(s.audio.output, Some(Ok((59., false))));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
     fn speaker_keeps_one_mute_target_and_the_localized_caption() {
         let captures = std::env::var_os("FINN_TEST_VOLUME_CAPTURES").map(std::path::PathBuf::from);
         let mut renderer = Renderer::new().unwrap();
@@ -748,7 +842,7 @@ mod tests {
                 sound.output = Some(Ok((22., false)));
             }
             if mode == 1 {
-                sound.pending = Some(mpsc::channel().1);
+                sound.pending = Some((Request::Refresh, mpsc::channel().1));
             }
             if mode == 2 {
                 assert!(sound.stage(sample("Display", 22., true)));
@@ -786,7 +880,7 @@ mod tests {
         assert!(sound.stage(sample("Display", 30., true)));
         assert!(sound.enabled(REFRESH));
         assert!(!sound.enabled(MUTE));
-        sound.control(MUTE, &input);
+        sound.control(MUTE, &mut input);
         assert!(sound.pending.is_none());
         assert_eq!(sound.output, Some(Ok((70., false))));
         sound.present(&mut input);
@@ -828,7 +922,7 @@ mod tests {
         sound.choosing = false;
         assert!(sound.stage(sample("Retired", 10., true)));
         let (tx, rx) = mpsc::channel();
-        sound.pending = Some(rx);
+        sound.pending = Some((Request::Refresh, rx));
         tx.send(sample("New device", 90., false)).unwrap();
         assert!(sound.poll(true));
         sound.present(&mut input);
@@ -857,7 +951,7 @@ mod tests {
             assert_eq!(s.icon(), Some("volume-mute"));
         }
         let (_tx, rx) = mpsc::channel();
-        s.pending = Some(rx);
+        s.pending = Some((Request::Refresh, rx));
         assert_eq!(s.icon(), None);
         s.pending = None;
         s.output = Some(Err("Reading failed"));
@@ -921,20 +1015,21 @@ mod tests {
         let mut i = Input::default();
         i.focus = Action::Control(SELECT);
         i.shortcut = true;
-        assert!(!s.key(NamedKey::Space, &i));
+        assert!(!s.key(NamedKey::Space, &mut i));
         assert!(!s.choosing);
         i.shortcut = false;
-        assert!(s.key(NamedKey::Space, &i));
+        assert!(s.key(NamedKey::Space, &mut i));
         assert!(s.choosing);
         i.focus = Action::Control(FIRST_OUTPUT + 1);
-        assert!(!s.key(NamedKey::Space, &i));
+        assert!(!s.key(NamedKey::Space, &mut i));
         i.focus = Action::Control(NEXT);
-        assert!(s.key(NamedKey::Space, &i));
+        assert!(s.key(NamedKey::Space, &mut i));
         assert!(s.enabled(PREVIOUS));
-        assert!(!s.key(NamedKey::Space, &i));
+        assert!(!s.key(NamedKey::Space, &mut i));
         i.focus = Action::Control(BACK);
-        assert!(s.key(NamedKey::Space, &i));
+        assert!(s.key(NamedKey::Space, &mut i));
         assert!(!s.choosing && s.pending.is_none());
+        assert_eq!(i.focus, Action::Control(SELECT));
     }
 
     #[test]
@@ -984,7 +1079,7 @@ mod tests {
                 input.hit(left + 60., 168.),
                 Action::Control(FIRST_OUTPUT + 1)
             );
-            s.key(NamedKey::PageDown, &input);
+            s.key(NamedKey::PageDown, &mut input);
             assert!(!s.enabled(FIRST_OUTPUT) && !s.enabled(FIRST_OUTPUT + 1));
             let mut input = Input::default();
             s.paint(
@@ -997,10 +1092,11 @@ mod tests {
             );
             assert!(s.enabled(FIRST_OUTPUT) && !s.enabled(FIRST_OUTPUT + 1));
             assert_eq!(s.picker.output(FIRST_OUTPUT, &s.devices).unwrap().id, 5);
-            s.key(NamedKey::PageUp, &input);
+            s.key(NamedKey::PageUp, &mut input);
             assert!(!s.enabled(PREVIOUS) && !s.enabled(FIRST_OUTPUT));
-            assert!(s.key(NamedKey::Escape, &input));
+            assert!(s.key(NamedKey::Escape, &mut input));
             assert!(!s.choosing);
+            assert_eq!(input.focus, Action::Control(SELECT));
             let mut busy = Input::default();
             s.paint(
                 &mut f,
@@ -1029,7 +1125,7 @@ mod tests {
         assert!(s.enabled(SELECT));
         assert!(!s.enabled(MUTE));
         let (_tx, rx) = mpsc::channel();
-        s.pending = Some(rx);
+        s.pending = Some((Request::Refresh, rx));
         assert!(!s.enabled(SELECT) && !s.enabled(REFRESH));
     }
     #[test]
@@ -1062,17 +1158,17 @@ mod tests {
         });
         assert!(s.enabled(LEVEL));
         let mut i = Input::default();
-        assert!(!s.key(NamedKey::Home, &i));
+        assert!(!s.key(NamedKey::Home, &mut i));
         s.set_level(52);
-        s.control(LEVEL, &i);
+        s.control(LEVEL, &mut i);
         assert!(s.pending.is_none());
         i.focus = Action::Control(LEVEL);
         s.output = Some(Ok((98., true)));
-        assert!(s.key(NamedKey::Home, &i));
-        assert!(s.key(NamedKey::ArrowLeft, &i));
+        assert!(s.key(NamedKey::Home, &mut i));
+        assert!(s.key(NamedKey::ArrowLeft, &mut i));
         assert!(s.pending.is_none());
         s.choosing = true;
-        assert!(!s.key(NamedKey::ArrowRight, &i));
+        assert!(!s.key(NamedKey::ArrowRight, &mut i));
         assert!(s.pending.is_none());
     }
 

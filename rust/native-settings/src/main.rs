@@ -978,6 +978,7 @@ impl Client for Settings {
         if let Some(target) = self.pending_panel {
             let waiting = match (self.page, target) {
                 (LANGUAGE, _) => self.language.waiting_for(target),
+                (SOUND, _) => self.audio.reading_outputs(),
                 (DISPLAY, modes::OPEN) => self.modes.pending(),
                 (DISPLAY, brightness::OPEN) => self.brightness.pending(),
                 (USERS, users::directory::FILTER) => self.list().is_some_and(|list| list.pending()),
@@ -987,7 +988,11 @@ impl Client for Settings {
                 self.pending_panel = None;
             } else if !waiting {
                 self.pending_panel = None;
-                self.activate(target, i);
+                if self.page == SOUND {
+                    self.audio.open_result(target, i);
+                } else {
+                    self.activate(target, i);
+                }
             }
         }
         let compact = w < 620.;
@@ -1696,6 +1701,9 @@ impl Client for Settings {
                 match (id, action) {
                     (LANGUAGE, _) => {
                         self.pending_panel = self.language.loading_for(action).then_some(action);
+                    }
+                    (SOUND, _) => {
+                        self.pending_panel = self.audio.reading_outputs().then_some(action);
                     }
                     (DISPLAY, modes::OPEN) | (USERS, users::directory::FILTER) => {
                         self.pending_panel = Some(action);
