@@ -1583,6 +1583,23 @@ Escape or Ctrl+[ returns to Network and focuses the corresponding
 button. The next Back returns to the previous page. Forward opens
 the overview without reopening an editor.
 
+The previous client stopped at Network in all 36 keyboard cases.
+The new client matched the button in every case, including the focus
+ring on return. The headless Wayland checks covered 360×480 and
+800×500 in English and German at 1× and Turkish dark at 2× on x86_64
+and emulated ARM64. Clicking the result caption at 800×500 also
+matched manual entry. All 90 content comparisons for those clicks
+and subsequent Back and Forward actions passed. Nine initial ARM64
+captures were early. Repeating the affected sequences waited for
+the corresponding x86_64 frame.
+
+The `--network-panels` and `--proxy-editor` checks exercise these
+links with private helpers. The proxy check requires a single read
+and no configuration file on return. These tests use simulated
+connections. Verify installed service behavior separately.
+
+#### Returning to a draft through search
+
 If the active form is Proxy or Hostname, selecting that form again
 through search returns to the unfinished edit. Previously, another read
 replaced the draft. Returning to a form clears the search and leaves
@@ -1600,20 +1617,22 @@ captures matched at 360×480 and 800×500 across x86_64 and emulated
 ARM64 in English and German at 1× and Turkish dark at 2×, with a
 separate English check of the extracted x86_64 package.
 
-The previous client stopped at Network in all 36 keyboard cases.
-The new client matched the button in every case, including the focus
-ring on return. The headless Wayland checks covered 360×480 and
-800×500 in English and German at 1× and Turkish dark at 2× on x86_64
-and emulated ARM64. Clicking the result caption at 800×500 also
-matched manual entry. All 90 content comparisons for those clicks
-and subsequent Back and Forward actions passed. Nine initial ARM64
-captures were early. Repeating the affected sequences waited for
-the corresponding x86_64 frame.
+The same rule applies to Auto-lock, daily schedules and display modes.
+Two results can point to the same editor. For example, turn on Schedule
+Eye Care, enter 19:41 and search for Schedule Dark Mode. Both schedules
+share one editor. Returning to it leaves the time and switch unchanged
+and removes keyboard focus from the time field.
 
-The `--network-panels` and `--proxy-editor` checks exercise these
-links with private helpers. The proxy check requires a single read
-and no configuration file on return. These tests use simulated
-connections. Verify installed service behavior separately.
+The earlier preview lost the choice on all 36 returns in these three
+editors. At the same sizes, languages and scales as the form checks,
+the updated preview preserved all 42 choices including the packaged
+runs. All 136 paired captures matched. The checks included a two-minute
+lock delay and a 50 Hz selection at 1920×1080. F5 restored the saved
+values in every case. The display helper received only list requests,
+with no extra read on return. The fixtures left their preference files
+unchanged. Lock timing and physical mode changes still need a device.
+
+#### About in the sidebar
 
 The About row uses the information glyph from `assets/icons/shell/info.svg`
 on the original blue badge. The pinned standalone SDK lacks the named

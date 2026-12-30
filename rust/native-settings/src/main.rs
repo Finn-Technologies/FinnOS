@@ -501,6 +501,19 @@ impl Settings {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    fn editing_draft(&self, action: usize) -> bool {
+        match action {
+            security::OPEN => self.security.is_some(),
+            schedules::OPEN => self.schedules.is_some(),
+            modes::OPEN => self.modes.visible,
+            _ => self
+                .form
+                .as_ref()
+                .is_some_and(|form| form.opener() == action),
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     fn detail_editor_open(&self) -> bool {
         self.subpage_open()
             || self.schedules.is_some()
@@ -1728,15 +1741,10 @@ impl Client for Settings {
         if is_native(id) && !more {
             #[cfg(feature = "sdk-preferences")]
             let editor = results.and_then(|r| r.editor(id));
-            // Searching for the current form should reveal its draft.
-            // Reopening it would replace unsaved text with a fresh read.
+            // Different search captions can name the same editor.
+            // Starting another read would discard its unsaved choices.
             #[cfg(feature = "sdk-preferences")]
-            if id == self.page
-                && self
-                    .form
-                    .as_ref()
-                    .is_some_and(|form| editor == Some(form.opener()))
-            {
+            if id == self.page && editor.is_some_and(|action| self.editing_draft(action)) {
                 self.menu = false;
                 self.search.clear();
                 i.focus = Action::None;

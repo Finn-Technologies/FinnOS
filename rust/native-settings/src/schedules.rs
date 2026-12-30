@@ -333,6 +333,44 @@ mod tests {
     }
 
     #[test]
+    fn repeat_search_preserves_clock_edits_across_schedule_captions() {
+        use finn_native::window::Client;
+
+        let day = Daily {
+            manual: false,
+            enabled: false,
+            start: 1200,
+            end: 420,
+        };
+        let mut draft = Draft::new(Schedules {
+            eye: day,
+            dark: day,
+        });
+        draft.toggle(EYE_TIMER);
+        draft.times[0] = Clock::new(1181);
+        let mut settings = crate::Settings::new();
+        settings.page = crate::APPEARANCE;
+        settings.schedules = Some(Editor {
+            draft: Some(draft),
+            loading: None,
+            error: None,
+            last_eye: None,
+        });
+        let mut i = Input::default();
+        settings.search.load("Schedule Dark Mode");
+        settings.menu = true;
+        settings.activate(crate::APPEARANCE, &mut i);
+        assert!(!settings.menu && settings.search.text().is_empty());
+        let editor = settings.schedules.as_mut().unwrap();
+        let draft = editor.draft.as_ref().unwrap();
+        assert_eq!(draft.times[0].value(), Some(1181));
+        assert!(draft.next.eye.enabled);
+        assert!(!draft.saved.eye.enabled);
+        assert_eq!(draft.saved.eye.start, 1200);
+        assert!(settings.pending.is_none());
+    }
+
+    #[test]
     fn clock_accepts_only_complete_times_and_wraps_at_midnight() {
         for t in 0..1440 {
             assert_eq!(Clock::new(t).value(), Some(t));

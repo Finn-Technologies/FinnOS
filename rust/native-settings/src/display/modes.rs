@@ -535,6 +535,35 @@ mod tests {
     }
 
     #[test]
+    fn repeat_search_keeps_the_selected_size_and_unsaved_rate() {
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut settings = crate::Settings::new();
+        settings.page = crate::DISPLAY;
+        settings.modes = sample();
+        let mut i = Input::default();
+        draw(&mut settings.modes, &mut i, &mut renderer, false);
+        settings.modes.activate(FIRST, &mut i);
+        draw(&mut settings.modes, &mut i, &mut renderer, false);
+        settings.modes.activate(FIRST + 1, &mut i);
+        let choice = settings.modes.selected().unwrap();
+        for query in ["Refresh rate", "Resolution", "Display mode"] {
+            settings.search.load(query);
+            settings.menu = true;
+            i.focus = Action::Control(crate::SEARCH);
+            settings.key(&Key::Named(NamedKey::Enter), &mut i);
+            assert!(!settings.menu && settings.search.text().is_empty());
+            assert_eq!(i.focus, Action::None);
+            assert!(settings.pending_panel.is_none());
+            assert!(settings.modes.visible && !settings.modes.pending());
+            draw(&mut settings.modes, &mut i, &mut renderer, false);
+            assert_eq!(settings.modes.selected(), Some(choice));
+            assert!(settings.modes.request.is_none());
+        }
+    }
+
+    #[test]
     fn saving_requires_the_entire_rate_button_to_be_visible() {
         let mut panel = sample();
         let mut r = Renderer::new().unwrap();

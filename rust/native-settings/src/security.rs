@@ -298,6 +298,31 @@ mod tests {
     }
 
     #[test]
+    fn repeat_search_keeps_the_original_auto_lock_read() {
+        use finn_native::window::{Client, Key, NamedKey};
+
+        let (tx, rx) = mpsc::channel();
+        let mut settings = crate::Settings::new();
+        settings.page = crate::GENERAL;
+        settings.security = Some(Editor {
+            loading: Some(rx),
+            ..Editor::default()
+        });
+        let mut i = Input::default();
+        settings.search.load("Auto-lock after inactivity");
+        settings.menu = true;
+        i.focus = Action::Control(crate::SEARCH);
+        settings.key(&Key::Named(NamedKey::Enter), &mut i);
+        assert!(!settings.menu && settings.search.text().is_empty());
+        assert_eq!(i.focus, Action::None);
+        assert!(tx.send(Err(std::io::Error::other("unavailable"))).is_ok());
+        let editor = settings.security.as_mut().unwrap();
+        assert!(editor.poll());
+        assert!(editor.error.is_some());
+        assert!(settings.pending.is_none());
+    }
+
+    #[test]
     fn intervals_and_shortcuts_do_not_alias_other_controls() {
         assert_eq!(choice(FIRST), Some(0));
         assert_eq!(choice(FIRST + 3), Some(15));
