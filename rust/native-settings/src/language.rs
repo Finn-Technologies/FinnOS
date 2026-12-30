@@ -592,14 +592,7 @@ impl Page {
                         w - SP_6,
                         WINDOW_CAPTION,
                     );
-                    f.label(
-                        &data.label(field, self.labels),
-                        x + SP_3,
-                        y + 37.,
-                        BODY,
-                        w - 44.,
-                        WINDOW_INK,
-                    );
+                    let mut value_y = y + 37.;
                     match capability {
                         Ok(_) => {
                             f.label("›", x + w - 23., y + 27., SECTION, 20., WINDOW_CAPTION);
@@ -607,17 +600,33 @@ impl Page {
                         Err(msg) if data.code(field).is_ok() => {
                             let start = (f.measure(self.labels.text(field.title()), LABEL) + 24.)
                                 .max(w * 0.38);
-                            f.label(
-                                self.labels.text(msg),
+                            let notice = self.labels.text(msg);
+                            let available = w - start - SP_3;
+                            // A second line can touch accents in the saved
+                            // value below. Leave both rows of text room.
+                            if f.measure(notice, LABEL) > available {
+                                value_y += 3.;
+                            }
+                            crate::i18n::wrapped(
+                                f,
+                                notice,
                                 x + start,
                                 y + 16.,
                                 LABEL,
-                                w - start - SP_3,
+                                available,
                                 WINDOW_CAPTION,
                             );
                         }
                         _ => {}
                     }
+                    f.label(
+                        &data.label(field, self.labels),
+                        x + SP_3,
+                        value_y,
+                        BODY,
+                        w - 44.,
+                        WINDOW_INK,
+                    );
                 }
                 if !blocked {
                     self.sample.field(
@@ -1089,6 +1098,28 @@ mod tests {
         assert!(page.poll(true));
         assert!(!page.work_pending());
         assert!(page.editing());
+    }
+
+    #[test]
+    fn compact_language_warning_uses_both_lines_without_covering_the_value() {
+        let mut renderer = Renderer::new().unwrap();
+        for labels in [Language::English, Language::German] {
+            let mut page = Page {
+                labels,
+                current: Some(catalog::fixture(false)),
+                ..Page::default()
+            };
+            let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            page.paint(&mut f, &mut Input::default(), 0., 360., false);
+            let background = f.pixels.pixel(320, 97).unwrap();
+            let ink = |y| (185..315).any(|x| f.pixels.pixel(x, y).unwrap() != background);
+            // The field title sits at y=80. A single truncated line there
+            // leaves the outer parts of the caption area empty.
+            assert!((68..74).any(ink) && (87..93).any(ink));
+            for y in 94..96 {
+                assert!((24..336).all(|x| f.pixels.pixel(x, y).unwrap() == background));
+            }
+        }
     }
 
     #[test]

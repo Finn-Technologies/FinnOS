@@ -361,7 +361,7 @@ pub fn fixture(available: bool) -> Snapshot {
         languages: if available {
             Ok(LANGUAGES.to_vec())
         } else {
-            Err("No languages")
+            Err("No supported languages installed")
         },
         xkb: available,
     }

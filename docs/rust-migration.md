@@ -3507,6 +3507,23 @@ The temporary preferences did not change. A separate language
 editor review compared 270 captures, window records and six saved
 preference files with the previous x86_64 build.
 
+If the locale helper fails or lists no supported languages, check
+the first row at 360×480. The English message about unsupported
+languages and both German messages exceeded the space beside the
+title. They now wrap above the saved value, which moves down three
+logical pixels only when the notice wraps. The unavailable row
+still ignores clicks.
+
+At 1× through 3×, font measurements covered seven messages in three
+languages at three pane widths and six scales. Separate Wayland
+checks covered missing or empty inventories, unavailable XKB tools,
+a missing layout, an unlisted layout, no verified variants and a
+working configuration. Of 270 captures on x86_64, emulated ARM64
+and the extracted x86_64 package, 252 matched the previous frames
+exactly. Changes in the other 18 stayed inside the compact language
+row. Clicks on disabled rows left the preference files and helper
+request counts unchanged.
+
 Escape and Cancel return focus to the row that opened the picker.
 Space opens the focused row again. A successful save restores focus
 to an available row if focus has not moved. The confirmation uses
