@@ -2509,15 +2509,36 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.still(name, lambda frame: warning(frame) and unfocused(frame) and
                       ink(frame, (725, 603, 808, 629)))
 
+    # The compositor captures the 800×500 client at the same logical
+    # position at both scales. All five notices occupy this strip.
+    notice = (552, 618, 722, 642)
+
+    def confirmation(data):
+        from PIL import ImageChops
+
+        if not ink(data, notice) or not overview(data):
+            return False
+        with Image.open(io.BytesIO(data)) as image:
+            red, green, blue = image.crop((480, 618, 566, 642)).convert("RGB").split()
+        excess = ImageChops.subtract(green, ImageChops.lighter(red, blue))
+        # Require a cluster, so one JPEG artifact cannot stand in for the dot.
+        return sum(excess.histogram()[45:]) >= 8
+
     def submit(name, path, expected):
         desktop.act(key("Enter"))
         wait_until(lambda: path.read_text() == expected, f"{name} save did not match")
+        # The short confirmation can arrive before the locale watcher
+        # updates the window title. Check the text and the green success
+        # dot on the overview while the confirmation is visible.
+        wait_until(lambda: confirmation(desktop.screenshot()),
+                   f"Missing {name} save confirmation")
         if name == "language":
             desktop.expect(title="Einstellungen", app="finn-settings-native", focused=True)
-        # An overview can arrive before the locale watcher has run. As in
-        # the translation fixture, wait for the longer German sidebar title.
+        # Keep the saved frame comparable even on a slower compositor.
+        # Wait for both the German sidebar title and the clear notice area.
         return desktop.still(name + "-saved", lambda frame:
-                             overview(frame) and ink(frame, (327, 200, 360, 218)))
+                             overview(frame) and ink(frame, (327, 200, 360, 218)) and
+                             not ink(frame, notice))
 
     def general(data, *, long):
         # The full US International caption takes the available width.
@@ -2647,7 +2668,8 @@ def language_editor(client, desktop, env, root, dark, changed):
             raise RuntimeError("Settings failed during the language review")
         wait_until(lambda: not desktop.windows(), "Language window leaked")
     print("Verified live language, keyboard test, layout, variant, cancel and stale edit rejection")
-    print("Verified keyboard reopening after cancel and all three successful saves")
+    print("Verified keyboard reopening after cancel and after saving each preference")
+    print("Observed all five save confirmations and their dismissal")
 
 
 def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):

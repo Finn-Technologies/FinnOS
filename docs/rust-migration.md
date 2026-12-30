@@ -3500,6 +3500,23 @@ checks above waited for both the confirmation and its dismissal.
 These checks use real locale and XKB tools. They do not verify a
 physical keyboard, an installed session or a macOS interface.
 
+The Wayland review now checks the brief confirmation before waiting
+for the translated window title. The title can change after the save
+message appears. A trace under load showed the green indicator and
+message on the overview with the earlier sidebar title still visible.
+The check looks for both the indicator and text, then waits for the
+message to clear and the German title to settle before keeping each
+`-saved` frame. Run `--language-editor` with the German locale and
+the French and Turkish keymaps available.
+
+Across light 1× and dark 2× reviews, the check distinguished 38 active
+confirmations from 342 other captures. Ten runs on x86_64, emulated
+ARM64 and the extracted x86_64 package observed all 50 confirmations
+and their dismissal. Each run matched the 45 settled frames, window
+records and final preferences at its scale. Only the five confirmation
+regions changed against the earlier x86_64 captures. The binaries and
+notification timing stayed the same.
+
 In integrated Settings, General shows the saved keyboard layout beside
 Language & Keyboard. Click anywhere on the row to open the editor.
 General and the idle editor check for a new saved layout or variant
