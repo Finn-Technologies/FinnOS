@@ -1247,14 +1247,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
     def key(chord):
         return dict(action="key", chord=chord)
 
-    def check_shortcut(alias, page, y):
-        if "language" not in native:
+    def check_shortcut(alias, page, y, *, positional=False):
+        if alias in ("keyboard", "privacy") and "language" not in native:
             # The pinned SDK lacks both the keyboard and Security controls.
             subprocess.run([client, "--page=" + alias], env=env, timeout=20, check=True)
             received(alias)
             return
 
         def ready(data):
+            if page == "displays":
+                return list_controls(data)
             # Wait for the full Settings button and Refresh or Security.
             with Image.open(io.BytesIO(data)) as image:
                 frame = image.convert("L")
@@ -1268,7 +1270,8 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         prefs = root / ".config/finn/settings"
         before = prefs.read_bytes()
         for name in (page, alias):
-            with process([client, "--page=" + name], env) as settings:
+            arg = name if positional and name == alias else "--page=" + name
+            with process([client, arg], env) as settings:
                 desktop.expect(x=240, y=166, width=800, height=500, focused=True)
                 desktop.act(dict(action="pointer", x=168, y=130))
                 if name == page:
@@ -1669,11 +1672,14 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 if settings.wait(timeout=30):
                     raise RuntimeError(f"Settings failed on {page}")
                 wait_until(lambda: not desktop.windows(), f"Surface leaked on {page}")
+        # The Rust shell passes exactly one bare argument through APP.LAUNCH.
+        check_shortcut("display", "displays", 539, positional=True)
         check_shortcut("keyboard", "language", 539)
         check_shortcut("privacy", "general", 590)
         if "compat" in native:
             check_compatibility()
-        for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"]):
+        for invalid in (["--page=missing"], ["--page=wifi", "--page=sound"],
+                        ["display", "sound"], ["display-extra"], ["updates"]):
             if not subprocess.run([client, *invalid], env=env, timeout=20,
                                   stderr=subprocess.PIPE).returncode:
                 raise RuntimeError("Bad Settings arguments accepted")

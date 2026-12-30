@@ -392,11 +392,20 @@ paging and executable discovery when the broker lacks that command.
 The FinnIntelligence check returns to General after the full-page handoff.
 It does not open the assistant. In an interactive session, each Open button
 asks the installed app for Profile, Models or Providers.
+### Open the native Settings build
+
+From the extracted directory on a Wayland desktop, use
+`bin/finn-settings-native` for About and `bin/finn-settings-native display`
+for the Display shortcut sent by Rust Search. The latter should match
+`bin/finn-settings-native --page=displays`. The dock uses the session's
+registered Settings. Extracting this bundle leaves that choice unchanged.
+Keep full Settings registered so the preview can delegate actions.
+
 Run `bin/finn-settings-native --list-native-pages` to see the available pages.
 With the integrated SDK, `--page=keyboard` opens Language & Keyboard and
 `--page=privacy` opens General, where Security is available. These are
-shortcuts to existing pages. The private broker check compares the two
-pairs of windows and checks the requests from their full Settings buttons.
+shortcuts to existing pages. The private broker check compares all three
+shortcuts with their canonical pages and checks each full Settings request.
 
 ```sh
 python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs

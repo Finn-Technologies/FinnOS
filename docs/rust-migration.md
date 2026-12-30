@@ -1717,6 +1717,38 @@ needs its own reproduction.
 
 ### Settings routing
 
+#### Which Settings opens
+
+The production catalogue maps `settings` to `/usr/local/bin/finn-settings`.
+The default CMake install supplies the Qt app there. The GTK app under
+`rust/apps/settings` also builds a binary named `finn-settings`. Check the
+installed build before treating a window title or path as evidence. The
+development catalogue from `rust/preview-registry.py` selects
+`finn-settings-rs`. Neither catalogue selects the independent Wayland
+client. To try it on a review desktop, verify the bundle checksums and
+launch `bin/finn-settings-native` from the extracted directory.
+
+Keep full Settings registered. The native client delegates some actions
+to the session's `settings` entry. Mapping that entry back to the client
+can reopen the preview or loop on a delegated page.
+
+The Rust shell sends a single positional `display` argument from
+**Search → Display settings**. The native client accepts this exact
+shortcut and the explicit `--page=display` alias. Both open the same
+page as `--page=displays`. The full Settings button still sends one
+`--page=displays` argument. Other positional arguments and trailing
+options are rejected. This change only affects the native client.
+
+In private Wayland sessions on x86_64 and emulated AArch64 the shortcut
+previously exited before showing a window. With a disposable registry
+for entry tests it opened Display. The dock, Control Center and the
+Settings labels in Home and Search opened About. Clicking the image
+above a label did not reliably launch the app. Recheck pointer and
+keyboard activation with the installed shell. Test delegated actions
+separately with a full Settings target.
+
+#### Available pages
+
 Use `finn-settings-native --list-native-pages` to check a binary without
 opening a window or contacting the session. The Linux review bundle enables
 the integrated preference controls. To build these directly, add
@@ -1841,10 +1873,12 @@ python3 tests/check-native-wayland.py rust/target/release build/routes \
 The Rust compositor and MCP drive the sidebar, search and full-settings
 buttons. A temporary registry points to an argument recorder. It checks
 the missing-app error, keyboard navigation, retry, General links,
-full-settings buttons, two aliases and invalid arguments.
+full-settings buttons, the positional Display shortcut, two page
+aliases and invalid arguments.
 For each native shortcut, the settled window must match its ordinary
 launch and leave preferences unchanged. Opening it makes no broker
-request. The full Settings button requests `language` or `general`.
+request. The full Settings button requests `displays`, `language` or
+`general` according to the destination.
 Under load, the recorder can receive a request while the app still
 shows the old frame. Before leaving Wi-Fi or Bluetooth, the test waits
 for the next sidebar row to highlight with the radio controls visible

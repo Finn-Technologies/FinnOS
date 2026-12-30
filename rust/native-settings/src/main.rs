@@ -187,6 +187,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
     let start = match first.as_str() {
         "--version" => Start::Version,
         "--list-native-pages" => Start::NativePages,
+        // Search sends this one positional shortcut through APP.LAUNCH.
+        // Other positional arguments must not become broker requests.
+        "display" => Start::Native(DISPLAY),
         "--snapshot" => {
             let path = args
                 .next()
@@ -208,7 +211,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
                     .to_owned(),
             };
             let key = key.trim().to_ascii_lowercase();
-            if let Some(id) = PAGES.iter().position(|p| p.1 == key) {
+            if key == "display" {
+                Start::Native(DISPLAY)
+            } else if let Some(id) = PAGES.iter().position(|p| p.1 == key) {
                 if is_native(id) {
                     Start::Native(id)
                 } else {
@@ -2396,6 +2401,19 @@ mod tests {
         );
     }
     #[test]
+    fn shell_display_shortcut_targets_the_canonical_native_page() {
+        for args in [
+            &["display"][..],
+            &["--page=display"],
+            &["--page", "Display"],
+            &["-p", "displays"],
+        ] {
+            assert_eq!(start(args), Ok(Start::Native(DISPLAY)), "{args:?}");
+        }
+        assert_eq!(PAGES[DISPLAY].1, "displays");
+    }
+
+    #[test]
     fn shortcuts_require_the_native_keyboard_and_security_controls() {
         for (alias, target) in [("keyboard", LANGUAGE), ("privacy", GENERAL)] {
             let key = format!(" {} ", alias.to_ascii_uppercase());
@@ -2415,6 +2433,11 @@ mod tests {
         for invalid in [
             &["--page"][..],
             &["--page="],
+            &["display", "--page=sound"],
+            &["display-extra"],
+            &["display\nsound"],
+            &["updates"],
+            &["--page=display-extra"],
             &["--page=missing"],
             &["--page=wifi\nsound"],
             &["--page=wifi", "--page=sound"],
