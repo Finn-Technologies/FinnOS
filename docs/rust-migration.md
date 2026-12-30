@@ -1611,6 +1611,19 @@ also matched the ten contrast images and window lists.
 
 ### Text rendering
 
+- [x] Settings aligns its page and sidebar headings, search field, sidebar
+  rows, About cards and Sound alert labels with the text baselines in the
+  Desktop reference. The SDK positions labels by the centre of the capital
+  letters. Settings rounds the distance from that centre to the baseline
+  using Fixel Display's cap height. Fractional scroll offsets still apply.
+  At 1× the sum of absolute differences in estimated ink coverage fell by
+  79.2% for Settings, 75.9% for About this device and 75.5% for Sound. This
+  compares the same title crops before and after alignment with the
+  English reference. The sidebar material and disabled Sound controls
+  still differ. In headless Wayland, English light at 1× and Turkish dark
+  at 2× matched between x86_64 and emulated ARM64 across search, selection
+  and resizing from 800 to 620 and 360 logical pixels. The About comparison
+  excludes live CPU, memory and storage values.
 - [x] The integrated native SDK keeps Fixel Display for existing text glyphs.
   It looks up missing clusters in the installed Noto families, including
   Arabic, Hebrew, Indic scripts, CJK, math and symbols. Neighbours using
@@ -1780,6 +1793,16 @@ works with the native client. Retest that spelling from Search when
 the shell is updated. Check the Wayland app ID as well as the page
 heading. The Qt client uses `finn-settings` and the native preview uses
 `finn-settings-native`. These tests used private registrations.
+
+The Qt desktop also uses two separate arguments. Replaying
+`--page display` and `--page notifications` against the Qt client on
+x86_64 and emulated ARM64 produced a window with an empty content pane.
+`--page displays` showed the display controls. The native client showed
+the same Display page for both spellings and rejected Notifications
+before opening a window. There is no native Notifications destination
+yet. These checks replayed the arguments from the desktop menu and
+notification centre. A full test still needs to click those controls
+in the installed shell and verify the resulting window.
 
 #### Available pages
 

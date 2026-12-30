@@ -388,6 +388,14 @@ pub(super) fn try_lines<'a>(
         .map(|(left, right, _)| (left, Some(right)))
 }
 
+/// The Settings reference uses whole logical baselines. The SDK places
+/// text by the center of the capitals in Fixel Display (700 units per
+/// 1,000). Round the offset alone so a scrolling row still moves smoothly.
+pub(super) fn label_center(y: f32, size: f32) -> f32 {
+    let half_cap = size * 0.35;
+    y + (half_cap.round() - half_cap)
+}
+
 /// Use at most two lines inside a fixed-height row. Short translations
 /// keep the same baseline as the original single-line label.
 pub fn wrapped(
@@ -488,6 +496,31 @@ pub fn path_lines<'a>(f: &finn_native::Frame, text: &'a str, width: f32) -> Vec<
 mod tests {
     use super::*;
     use crate::PAGES;
+
+    #[test]
+    fn settings_labels_keep_the_reference_baseline_while_scrolling() {
+        use finn_native::{tokens::*, Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        for (size, center, baseline) in [(SECTION, 43., 49), (BODY, 18., 23), (LABEL, 16., 20)] {
+            let y = label_center(center, size);
+            assert_eq!(label_center(center + 0.25, size), y + 0.25);
+            for scale in [1, 2] {
+                let mut frame = renderer
+                    .frame(80, 128, scale as f32, Theme::default())
+                    .unwrap();
+                frame.label("H", 1., y, size, 32., WINDOW_INK);
+                // The flat feet of H end on the baseline. Check the bundled
+                // face with the same renderer the window uses.
+                let coverage = |row| -> [u8; 80] {
+                    std::array::from_fn(|x| frame.pixels.pixel(x as u32, row).unwrap().alpha())
+                };
+                let bottom = baseline * scale;
+                assert_ne!(coverage(bottom - 1), [0; 80]);
+                assert_eq!(coverage(bottom - 1), coverage(bottom - 2));
+                assert_eq!(coverage(bottom), [0; 80]);
+            }
+        }
+    }
 
     #[test]
     #[cfg(feature = "sdk-preferences")]

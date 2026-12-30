@@ -760,12 +760,13 @@ impl Settings {
             x
         };
         let remaining = first + col - text_x - 10.;
-        let len = f.label(name, text_x, cy + 0.5, SECTION, remaining, WINDOW_INK);
+        let brand_y = i18n::label_center(cy, SECTION);
+        let len = f.label(name, text_x, brand_y, SECTION, remaining, WINDOW_INK);
         if !version.is_empty() {
             f.label(
                 version,
                 text_x + len + 4.,
-                cy + 0.5,
+                brand_y,
                 SECTION,
                 remaining - len - 4.,
                 WINDOW_CAPTION,
@@ -794,7 +795,7 @@ impl Settings {
             f.label(
                 self.labels.text(title),
                 x + 10.,
-                y + 16.,
+                i18n::label_center(y + 16., LABEL),
                 LABEL,
                 col - 20.,
                 WINDOW_CAPTION,
@@ -811,13 +812,20 @@ impl Settings {
                     || (title == "CPU"
                         && f.measure(value, BODY) + 4. + f.measure(detail, BODY) > col - 20.));
             let line_y = if stacked { 34. } else { 53. };
-            let len = f.label(value, x + 10., y + line_y, BODY, col - 20., WINDOW_INK);
+            let len = f.label(
+                value,
+                x + 10.,
+                i18n::label_center(y + line_y, BODY),
+                BODY,
+                col - 20.,
+                WINDOW_INK,
+            );
             if !detail.is_empty() {
                 let offset = if stacked { 0. } else { len + 4. };
                 f.label(
                     detail,
                     x + 10. + offset,
-                    y + 53.,
+                    i18n::label_center(y + 53., BODY),
                     BODY,
                     col - 20. - offset,
                     if title == "GPU" {
@@ -1080,7 +1088,7 @@ impl Client for Settings {
             f.label(
                 self.labels.text("Settings"),
                 SP_3,
-                43.,
+                i18n::label_center(43., SECTION),
                 SECTION,
                 sidebar.max(150.),
                 WINDOW_INK,
@@ -1130,7 +1138,7 @@ impl Client for Settings {
                 f.label(
                     title,
                     sidebar + SP_3,
-                    if compact { 49. } else { 43. },
+                    i18n::label_center(if compact { 49. } else { 43. }, SECTION),
                     SECTION,
                     w - sidebar - 24.,
                     WINDOW_INK,

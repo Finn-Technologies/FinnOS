@@ -1,7 +1,7 @@
 //! Reveal whole rows for keyboard navigation. A touchpad can stop
 //! between rows without moving the search field or detail pane.
 use super::{
-    i18n::{exact_label, matches_label, normalized, Language},
+    i18n::{exact_label, label_center, matches_label, normalized, Language},
     is_native, ABOUT, GENERAL, PAGES,
 };
 use finn_native::{tokens::*, window::Action, Area, Frame};
@@ -207,7 +207,14 @@ impl RowText {
         let mut y = top + (self.height() - count.saturating_sub(1) as f32 * LEADING) * 0.5;
         for (lines, ink) in [(&self.title, WINDOW_INK), (&self.caption, WINDOW_CAPTION)] {
             for text in &lines.text[..lines.count()] {
-                f.label(text, 53., y, lines.size, self.width, ink);
+                f.label(
+                    text,
+                    53.,
+                    label_center(y, lines.size),
+                    lines.size,
+                    self.width,
+                    ink,
+                );
                 y += LEADING;
             }
         }

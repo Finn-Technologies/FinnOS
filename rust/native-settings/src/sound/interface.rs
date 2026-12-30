@@ -44,7 +44,14 @@ impl Interface {
             return None;
         }
         let y = if x == SP_3 { 49. } else { 43. };
-        f.label(status, x + w - sw, y, LABEL, sw, WINDOW_HINT);
+        f.label(
+            status,
+            x + w - sw,
+            i18n::label_center(y, LABEL),
+            LABEL,
+            sw,
+            WINDOW_HINT,
+        );
         Some(saved)
     }
 
@@ -58,11 +65,12 @@ impl Interface {
 
         for (n, source) in TITLES.iter().enumerate() {
             let y = 64. + HEIGHT * (n as f32 + 0.5);
+            let text_y = i18n::label_center(y, LABEL);
             let title = labels.text(source);
             let right = x + w - 10.;
             let mut text_value = |value: &str| {
                 let width = f.measure(value, LABEL).ceil();
-                f.label(value, right - width, y, LABEL, width, WINDOW_CAPTION);
+                f.label(value, right - width, text_y, LABEL, width, WINDOW_CAPTION);
                 w - width - 30.
             };
             #[cfg(not(feature = "sdk-preferences"))]
@@ -85,7 +93,7 @@ impl Interface {
                     w - 58.
                 }
             };
-            i18n::wrapped(f, title, x + 10., y, LABEL, space, WINDOW_HINT);
+            i18n::wrapped(f, title, x + 10., text_y, LABEL, space, WINDOW_HINT);
             if n + 1 < TITLES.len() {
                 f.rect(
                     Area(x + 1., y + HEIGHT * 0.5, w - 2., 0.5),

@@ -390,6 +390,11 @@ impl Search {
         // Match the compact FinnSearchField with glassStyle disabled.
         let inline = decoration == Decoration::Filter;
         let size = if inline { LABEL_SM } else { LABEL };
+        let text_y = if id == SEARCH {
+            crate::i18n::label_center(center, size)
+        } else {
+            center
+        };
         f.rect(
             field,
             if inline { R_MD } else { R_PILL },
@@ -442,7 +447,7 @@ impl Search {
             f.label(
                 hint,
                 x,
-                center,
+                text_y,
                 size,
                 left + width - x - 8.,
                 if inline { MUTE } else { WINDOW_HINT },
@@ -507,7 +512,7 @@ impl Search {
                 line.paint(
                     f,
                     &display.text,
-                    center,
+                    text_y,
                     size,
                     if inline { INK } else { WINDOW_INK },
                 );
@@ -517,7 +522,7 @@ impl Search {
             f.label(
                 &display.text[visible],
                 x,
-                center,
+                text_y,
                 LABEL,
                 available,
                 WINDOW_INK,
