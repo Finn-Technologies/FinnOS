@@ -4777,6 +4777,19 @@ private devices and did not test playback.
   keyboard editing only. The integrated selection and input method
   checks above use private seats.
 
+  After a double-click, dragging extends the selection from the start
+  of the word. Double-click `green` in `red green blue`, keep the
+  button down and drag to the beginning. Copy should return `red `
+  with the space. A triple-click starts from the beginning of the line.
+  Use relative pointer motion on Sway. It can ignore absolute moves
+  while a button is held.
+
+  A focused Linux check separated click sequences by 560 ms after
+  some triple-clicks in a larger Qt run failed to select the line.
+  Both Qt 6.8.2 fields and native Settings agreed on 16 cases in
+  English, French, Turkish and Hebrew on x86_64 and emulated ARM64.
+  The extracted x86_64 client passed the same 16 clipboard checks.
+
   Ctrl+Right from Home in `red  green` now lands at `green`. With
   Shift it selects `red` and both spaces. A run of ASCII punctuation
   forms its own step. Underscores stay in the word. For example,
@@ -4974,6 +4987,13 @@ private devices and did not test playback.
   Return and Space. A new edit cancelled the delayed reply in all
   three runs. Holding a letter or space in the editor still repeated.
   Check physical keyboards and input methods on an installed seat.
+
+  The Sway check also holds Ctrl+V for a second while the clipboard
+  owner withholds the end of the transfer. After one readiness read,
+  the owner must see exactly one request with the pipe still open.
+  Releasing the reply changes `X` to `XDune`. One Undo restores `X`.
+  Both earlier builds closed the pipe during repeat. The new check
+  passed on x86_64, emulated ARM64 and in the extracted x86_64 bundle.
 - [x] With `sdk-preferences`, Ctrl+V or Super+V pastes the seat's plain
   UTF-8 selection into the focused search, layout test or picker field.
   The SDK requests clipboard bytes on a shortcut or menu action with

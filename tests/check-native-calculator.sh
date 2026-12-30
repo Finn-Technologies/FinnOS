@@ -1829,6 +1829,45 @@ PY
         expect_copy X
         echo 'Verified held Insert and Delete shortcuts and unselected forward deletion'
 
+        # Keep one clipboard transfer open across key repeats. The source
+        # writes its payload but withholds EOF until after key release.
+        (
+            coproc OWNER { exec "$runtime/seat"; }
+            owner=$OWNER_PID
+            trap 'kill "$owner" 2>/dev/null || true; wait "$owner" || true' EXIT
+            reply() {
+                local line
+                if [[ -n $1 ]]; then echo "$1" >&"${OWNER[1]}"; fi
+                read -r -t 5 -u "${OWNER[0]}" line
+                if [[ ! $line =~ ^$2$ ]]; then
+                    echo "Delayed paste expected $2, received $line" >&2
+                    exit 1
+                fi
+            }
+            reply '' READY
+            reply STATUS 'STATUS focused=1 .*'
+            reply 'CLAIM 44756e65' 'CLAIMED .*'
+            swaymsg -q "[pid=$client] focus"
+            wait_for_size 800
+            expect_offer Dune
+            # The readiness check above reads the source once.
+            reply STATUS 'STATUS focused=0 .* sends=1 .*'
+            reply HOLD_NEXT HOLDING
+            wtype -k End -s 200 -M ctrl -P v -s 1000 -p v -m ctrl
+            reply HELD OPEN
+            reply STATUS 'STATUS .* sends=2 .*'
+            # Sample the inserted suffix, clear of both caret positions.
+            region="$((origin_x + 60)),$((origin_y + 70)) 20x16"
+            grim -g "$region" "$dest/paste-waiting.png"
+            reply RELEASE RELEASED
+            wait_region paste-complete paste-waiting different
+            wtype -M ctrl -k a -m ctrl
+            expect_copy XDune
+        )
+        wtype -M ctrl -k z -k a -m ctrl
+        expect_copy X
+        echo 'Verified one delayed paste across Ctrl+V repeats and one undo'
+
         if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
             # The regular clipboard still contains X. Supply a distinct
             # primary value on this private seat and leave both offers live.
