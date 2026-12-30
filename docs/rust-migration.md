@@ -1170,6 +1170,21 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] Switching Terminal tabs clears the focus outline beside Zoom out.
+  GTK can briefly focus that button while mapping the next page. Its
+  outline extended beyond the toolbar overlay. The overlay now includes
+  two logical pixels from the existing gap. The buttons keep their
+  positions and the same minimum width for showing the zoom controls.
+
+  Set `FINN_TEST_VTE_DARK_2X=1` for the vertical tab check below.
+  Use a new output directory. The test opens a dark window at 2× and
+  checks the zoom controls again after each selected shell receives
+  input. Compare the 380×74 captures in `zoom/` with `wide.png`
+  there. All eight should match. A 4×56 strip sometimes stayed blue
+  before the change. The ordinary run still checks light mode at 1×.
+  One dark run with the standalone System UI build timed out waiting
+  for the third reader. The same build passed on retry. The cause of
+  that timeout is unknown.
 - [x] In the GTK Terminal preview, right-click a main tab and choose
   **Close Other Tabs…**. The sheet gives the position of the tab to
   keep and the number to close. Cancel has focus. Escape and a click

@@ -2234,6 +2234,10 @@ impl View {
         });
         let zoom = Panel::new(Orientation::Horizontal, 6);
         bar.add(&view.clear);
+        // The focus ring can outlive a tab switch if it lands just
+        // outside the overlay. Include it in the existing six-pixel gap.
+        const OUTSET: i32 = 2;
+        view.smaller.set_margin_start(OUTSET);
         for button in [&view.smaller, &view.reset, &view.larger] {
             zoom.add(button);
         }
@@ -2259,7 +2263,7 @@ impl View {
             }
         });
         zoom.show_all();
-        let needed = zoom.preferred_width().1 + 6;
+        let needed = zoom.preferred_width().1 + 6 - OUTSET;
         zoom.set_no_show_all(true);
         zoom.hide();
         bar.connect_size_allocate(move |row, rect| {

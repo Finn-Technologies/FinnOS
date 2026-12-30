@@ -583,7 +583,7 @@ def verify_terminal_scrollbar(output, enabled):
     print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
 
 
-def verify_vertical_tabs(root, output, run, window, pointer, settle):
+def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x):
     """Track three live readers while the tab strip changes sides."""
     (root / "grid.py").write_text(r"""
 import os, sys, tty
@@ -599,6 +599,29 @@ with (Path.home() / name).open("x", buffering=1) as log:
 """)
     pause = max(.6, settle)
     signals = {}
+    if dark_2x:
+        (output / "zoom").mkdir()
+
+    def check_zoom(rect, step):
+        from PIL import Image
+
+        # Compare the same zoom controls with focus on the PTY. A
+        # switch can briefly focus a button before the page maps.
+        time.sleep(pause)
+        shot = output / "zoom" / f"{step}.png"
+        run("grim", "-g", f'{rect["x"] + 800},{rect["y"] + 63} 190x37', shot)
+        with Image.open(shot) as image:
+            if image.size != (380, 74):
+                raise RuntimeError("Expected a double-scale Terminal toolbar")
+            if step == "wide":
+                low, high = image.convert("L").getextrema()
+                if high - low < 32:
+                    raise RuntimeError("Missing reference zoom controls")
+                return
+            pixels = image.convert("RGB").tobytes()
+        with Image.open(output / "zoom" / "wide.png") as first:
+            if pixels != first.convert("RGB").tobytes():
+                raise RuntimeError(f"Zoom controls changed after focus returned at {step}")
 
     def start(name):
         signals[name] = []
@@ -625,6 +648,9 @@ with (Path.home() / name).open("x", buffering=1) as log:
             if [line.split()[0] for line in data.splitlines()] != wanted:
                 raise RuntimeError(f"Input went to the wrong pane at {step}: {reader} {data!r}")
         size = tuple(map(int, (root / name).read_text().splitlines()[-1].split()[1:]))
+        if dark_2x and step in ("wide", "reordered", "moved-down", "moved-up",
+                                "before-close", "cancelled", "unaffected", "kept"):
+            check_zoom(rect, step)
         print(step, name, size)
         return size
 
@@ -740,6 +766,8 @@ with (Path.home() / name).open("x", buffering=1) as log:
     shortcut("d")
     probe("side", "split-alive")
     print("Verified Close Other Tabs cancellation, kept tab, shell exits and hidden split")
+    if dark_2x:
+        print("Verified the dark zoom controls after switching tabs at 2x")
 
 
 def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical):
@@ -755,9 +783,11 @@ def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, 
                GSETTINGS_BACKEND="memory", GDK_BACKEND="wayland", FINN_SESSION_SOCK=str(root / "session"))
     for key in ("DISPLAY", "SWAYSOCK", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "NOTIFY_SOCKET"):
         env.pop(key, None)
+    dark_2x = vertical and os.getenv("FINN_TEST_VTE_DARK_2X") == "1"
+    resolution = "2560x1664 scale 2" if dark_2x else "1280x832"
     config = root / "sway.conf"
     config.write_text(
-        'xwayland disable\noutput * resolution 1280x832\ndefault_border none\n'
+        f'xwayland disable\noutput * resolution {resolution}\ndefault_border none\n'
         'for_window [title="^Terminal$"] floating enable, resize set 800 500, move position center\n'
     )
     # The foreground process never executes a byte of pasted text. Enable
@@ -851,6 +881,8 @@ with open("received", "wb", buffering=0) as out:
             if vertical:
                 settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
             profile.write_text(settings)
+            if dark_2x:
+                profile.with_name("settings").write_text("dark=1\naccent=#0092DD\nreduced_motion=1\n")
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
             # No desktop opener or network access for this test.
@@ -880,7 +912,7 @@ with open("received", "wb", buffering=0) as out:
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
         if vertical:
-            verify_vertical_tabs(root, output, run, window, seat, settle)
+            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x)
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return
