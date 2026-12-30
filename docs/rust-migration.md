@@ -759,6 +759,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   and restored frames were identical. Only the blinking cursor differed
   in the seventh. Shared window controls and the production terminal
   were unchanged.
+- [ ] Check the GTK window controls independently of the VTE grid
+  with `FINN_TEST_VTE_WINDOW_ICONS=1` and `--terminal-controls`.
+  The check reads the six existing 1× captures after switching back to
+  light mode. It compares the median background in each button with
+  its sixth strongest light and dark pixels. Each glyph must reach
+  3:1 in the expected direction. This checks visibility in those
+  regions. It does not verify the shape or operation of the controls.
+
+  The check currently fails for Maximize, Minimize and Close in both
+  dark captures on x86_64 and emulated AArch64. The GTK preview keeps
+  dark ink on the dark background. Its JPEG samples measured 1.30:1,
+  1.25:1 and 1.30:1. The four light samples passed, including the
+  restored theme. Independent lossless Sway captures measured 1.31:1,
+  1.28:1 and 1.31:1 on dark. The System UI overlay reproduced the
+  same result. The separate native SDK window controls on About
+  exceeded 9:1 in both themes. Recheck GTK after light versions of
+  the three shared icons are available and follow the live theme.
 - [x] The GTK preview opens a separate VTE and login shell for each
   tab. Use + or Ctrl+Shift+T, Ctrl+PageUp and Ctrl+PageDown, and
   × or Ctrl+Shift+W. A tab uses the shell's title when available and

@@ -620,6 +620,33 @@ with open("received", "wb", buffering=0) as out:
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 
 
+def terminal_icon_contrast(frame, dark):
+    """Measure the three GTK window glyphs on the 1× Terminal fixture."""
+    def luminance(rgb):
+        def linear(value):
+            v = value / 255
+            return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+
+        r, g, b = map(linear, rgb)
+        return .2126 * r + .7152 * g + .0722 * b
+
+    scores = {}
+    for name, right in (("Maximize", 86), ("Minimize", 58), ("Close", 30)):
+        x = frame.width - right
+        # Inside each 28px button, away from its neighbors and rounded
+        # corners. Use the median background and require six ink pixels
+        # so a stray pixel or a JPEG edge cannot pass for a visible icon.
+        tile = frame.crop((x - 9, 18, x + 9, 36)).convert("RGB")
+        samples = sorted(luminance(tile.getpixel((u, v))) for u in range(18) for v in range(18))
+        background = samples[len(samples) // 2] + .05
+        light = (samples[-6] + .05) / background
+        shadow = background / (samples[5] + .05)
+        # A dark icon on a dark bar cannot satisfy the light-ink check.
+        correct = (light > shadow) == dark and (background < .55) == dark
+        scores[name] = max(light, shadow), correct
+    return scores
+
+
 def verify_terminal_controls(desktop, window, root, output, wait_checked, pause, check_copy):
     """Verify actual PTY sizes and the visible grid, independently of the UI labels."""
     import io
@@ -712,6 +739,19 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
     theme("dark", True, "#0092DD")
     theme("day", False, "#AE1D67")
     print("Verified live Terminal appearance, selection accent and persistent true-color output")
+
+    if os.environ.get("FINN_TEST_VTE_WINDOW_ICONS") == "1":
+        issues = []
+        for mode in ("light", "rose", "green", "night", "dark", "day"):
+            with Image.open(output / f"{mode}.jpg") as image:
+                scores = terminal_icon_contrast(image.crop(area), mode in ("night", "dark"))
+            for button, (ratio, correct) in scores.items():
+                if ratio < 3 or not correct:
+                    reason = "" if correct else " (wrong ink or theme)"
+                    issues.append(f"{mode} {button} {ratio:.2f}:1{reason}")
+        if issues:
+            raise RuntimeError("Terminal window icon contrast below 3:1 or reversed — " + ", ".join(issues))
+        print("Verified Terminal window icon contrast in light, dark and restored light modes")
 
     normal = size("normal")
     if os.environ.get("FINN_TEST_VTE_PROGRESS") == "1":
