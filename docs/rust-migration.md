@@ -619,6 +619,22 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   on x86_64 and on AArch64 under QEMU user mode with GTK 3 and VTE 0.80.
   The shell and independent reader ran on the host. This exercises the
   desktop preview only. The separate production Terminal remains in place.
+  Keep Terminal focused until its Wayland trace shows the compositor
+  returning a new selection after the copy request. The GTK request
+  can appear in the log before it reaches the compositor. On the
+  final copy after shell exit, check one new offer, a send from
+  Terminal and the expected UTF-8 text in the reader. A nonempty
+  clipboard alone is insufficient.
+
+  An emulated ARM64 run missed the printed text once. The unchanged
+  full rerun passed. Checking the request more frequently in a short
+  reproduction caught the reader receiving Calculator's earlier
+  value `14` with no Terminal send or returned offer. With the new
+  wait, six short runs on each architecture delivered the selected
+  text, including `Café`. Eleven of those twelve runs observed the
+  request before the compositor's response. The application and
+  clipboard protocol are unchanged.
+
 - [x] The GTK preview now asks before pasting text with a line break,
   including a trailing return. Ctrl+Shift+V, the toolbar and the menu
   use the clipboard. Shift+Insert uses the primary selection on seats

@@ -69,6 +69,16 @@ def count_in(log_path, needle):
     return log_path.read_text(errors="replace").count(needle)
 
 
+def wait_terminal_offer(log, previous, wait, missing):
+    # GTK logs the request before flushing it. Moving focus then can
+    # leave the reader with the previous owner's text. Keep the seat
+    # until Terminal receives an offer after its own new request.
+    wait(lambda: count_in(log, ".set_selection(") > previous, missing)
+    wait(lambda: ".selection(wl_data_offer" in
+         log.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
+         "Terminal did not receive the compositor's offer")
+
+
 class ClipboardReader:
     def __init__(self, proc, diag):
         self.proc = proc
@@ -1067,11 +1077,7 @@ def verify_terminal_shortcuts(layout, terminal, env, desktop, reader, reader_id,
     def read_selection(transfer=None):
         before = count_in(log, ".set_selection(")
         desktop.act(dict(action="key", chord=transfer or "Ctrl+Shift+" + copy))
-        wait(lambda: count_in(log, ".set_selection(") > before,
-             f"{layout} Terminal did not offer the selection")
-        wait(lambda: ".selection(wl_data_offer" in
-             log.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
-             f"{layout} Terminal did not receive the offer")
+        wait_terminal_offer(log, before, wait, f"{layout} Terminal did not offer the selection")
         focus(reader_id, READER_TITLE)
         wait(lambda: reader.status()["offer"], f"{layout} missing Terminal offer")
         return reader.read(UTF8_MIME)
@@ -1507,15 +1513,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 def check_copy(expected, chord="Ctrl+Shift+C"):
                     prior = count_in(term_err, ".set_selection(")
                     desktop.act(dict(action="key", chord=chord))
-                    wait_checked(lambda: count_in(term_err, ".set_selection(") > prior,
-                                 f"Terminal did not offer text on {chord}")
-                    # WAYLAND_DEBUG logs the request before GTK flushes it.
-                    # Keep focus until the compositor sends the new offer
-                    # back to its owner, or a slow client can lose the seat
-                    # before its request is processed.
-                    wait_checked(lambda: ".selection(wl_data_offer" in
-                                 term_err.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
-                                 "Terminal did not receive the compositor's offer")
+                    wait_terminal_offer(term_err, prior, wait_checked,
+                                        f"Terminal did not offer text on {chord}")
                     focus_window(reader_id, READER_TITLE)
                     wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                                  "Reader did not receive the Terminal offer")
@@ -1529,7 +1528,6 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
 
                 verify_terminal_controls(desktop, term_win, root, terminal_controls,
                                          wait_checked, pause, check_copy)
-                offers = count_in(term_err, ".set_selection(")
 
                 if os.environ.get("FINN_TEST_VTE_GUARD") == "1":
                     # Test the live PTY in bracketed-paste mode. The raw
@@ -1612,17 +1610,23 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             pause(0.3)
             if count_in(term_err, ".receive(") != receives:
                 raise RuntimeError("GTK VTE requested a paste after shell exit")
+            offers = count_in(term_err, ".set_selection(")
             desktop.act(
                 dict(action="key", chord="Ctrl+Shift+A"),
                 dict(action="key", chord="Ctrl+Shift+C"),
             )
-            wait_checked(lambda: count_in(term_err, ".set_selection(") > offers,
-                         "GTK VTE did not offer the selected output")
+            wait_terminal_offer(term_err, offers, wait_checked,
+                                "GTK VTE did not offer the selected output")
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                          "Reader did not receive the terminal offer")
+            sends = count_in(term_err, ".send(")
             selected = reader.read()
-            if "vte-selected-ok Café".encode() not in selected:
+            wait_checked(lambda: count_in(term_err, ".send(") > sends,
+                         "Terminal did not serve the selected output")
+            if count_in(term_err, ".set_selection(") != offers + 1:
+                raise RuntimeError("Terminal offered its final selection more than once")
+            if "vte-selected-ok Café".encode() not in (selected or b""):
                 raise RuntimeError("Reader could not find the printed output in VTE's selection")
             if "text/plain" in reader.status()["mimes"] and reader.read("text/plain") != selected:
                 raise RuntimeError("Terminal changed UTF-8 output for a plain text reader")
