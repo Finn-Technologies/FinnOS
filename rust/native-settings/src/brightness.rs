@@ -224,6 +224,10 @@ impl Panel {
         self.pending.is_some()
     }
 
+    pub fn saving(&self) -> bool {
+        self.pending() && self.restore.is_some()
+    }
+
     pub fn work_pending(&self) -> bool {
         self.pending() || self.samples.pending()
     }
@@ -565,6 +569,53 @@ mod tests {
     use super::*;
     use crate::choice_list::PAGE;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn display_search_cancels_a_late_backlight_and_ignores_pending_writes() {
+        use crate::{navigation, Settings, DISPLAY, SEARCH};
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        for case in ["absent", "escape", "back", "focus", "write", "other"] {
+            let mut settings = Settings::new();
+            let (tx, rx) = mpsc::channel();
+            settings.brightness.pending = Some(rx);
+            if case == "write" {
+                settings.brightness.restore = Some("panel".into());
+            }
+            let mut input = Input::default();
+            settings.key(&Key::Character("Brightness".into()), &mut input);
+            settings.key(&Key::Named(NamedKey::Enter), &mut input);
+            assert_eq!(settings.page, DISPLAY);
+            assert_eq!(settings.pending_panel.is_some(), case != "write");
+            let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+            settings.paint(&mut frame, &mut input, 800., 500.);
+            assert!(!settings.brightness.visible);
+            match case {
+                "escape" => settings.key(&Key::Named(NamedKey::Escape), &mut input),
+                "back" => settings.activate(navigation::BACK, &mut input),
+                "focus" => input.focus = Action::Control(SEARCH),
+                "other" => settings.activate(crate::scale::OPEN, &mut input),
+                _ => {}
+            }
+            let lights = if case == "absent" {
+                Err(ABSENT)
+            } else {
+                parse(Kind::Display, "panel,backlight,40,40%,100")
+            };
+            assert!(tx.send(lights).is_ok());
+            assert!(settings.brightness.poll(true));
+            settings.paint(&mut frame, &mut input, 800., 500.);
+            assert!(settings.pending_panel.is_none(), "{case}");
+            assert!(!settings.brightness.visible, "{case}");
+            assert_eq!(settings.page, DISPLAY);
+            assert_eq!(settings.scale.visible, case == "other");
+            assert_eq!(settings.brightness.available(), case != "absent");
+            if case == "focus" {
+                assert_eq!(input.focus, Action::Control(SEARCH));
+            }
+        }
+    }
 
     #[test]
     fn only_literal_unique_backlight_names_and_consistent_levels_are_accepted() {

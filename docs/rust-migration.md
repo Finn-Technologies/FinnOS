@@ -2799,6 +2799,32 @@ controls and waiting for presentation also gave 21 matching captures
 in the language and keyboard regression. The extracted x86_64 review
 bundle passed both the proxy and language checks.
 
+In the integrated build, press Ctrl+F and choose **Screen zoom** or
+**Size of text and apps** to open the scale controls. **Brightness**
+opens the display backlights. **Keyboard brightness** opens the keyboard
+lights under Language & Keyboard. **Display mode**, **Resolution** and
+**Refresh rate** open the connector's mode chooser without selecting
+a resolution or rate. Check the connector name before making changes.
+Selecting **Display** itself still opens the overview.
+
+Search waits for the relevant inventory. Escape, Back, a new search
+or another control cancels the pending request. If the helper is
+unavailable, Settings leaves the overview open. Opening a result
+does not change the brightness, request a mode or write preferences.
+To check this, hold the brightness reply, open Size of text and apps,
+then release the reply. The scale panel should stay open. Return and
+repeat with the helper absent. Only the available controls should
+appear.
+
+With private device helpers, all 84 searches previously stopped at
+the overview. Each now matched opening the corresponding panel by
+hand, including the focus on return. The headless Wayland checks ran
+at 360×480 and 800×500 on x86_64 and emulated ARM64 in English and
+German at 1× and Turkish dark at 2×. All 75 captures for delayed
+responses, interruptions and missing devices matched across those
+builds and the x86_64 package. This exercises routing with simulated
+hardware. Physical mode changes and backlights still need verification.
+
 The integrated Display page shows **Resolution** and **Refresh rate** for
 the Wayland output reported by Winit for this window. If no surface
 entry is available, the SDK uses the sole advertised output. It hides

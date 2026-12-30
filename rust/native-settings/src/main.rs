@@ -288,7 +288,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     language: language::Page,
     #[cfg(feature = "sdk-preferences")]
-    language_picker: Option<usize>,
+    pending_panel: Option<usize>,
     #[cfg(feature = "sdk-preferences")]
     mouse: mouse::Page,
     #[cfg(feature = "sdk-preferences")]
@@ -341,7 +341,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             language: language::Page::default(),
             #[cfg(feature = "sdk-preferences")]
-            language_picker: None,
+            pending_panel: None,
             #[cfg(feature = "sdk-preferences")]
             mouse: mouse::Page::default(),
             #[cfg(feature = "sdk-preferences")]
@@ -500,7 +500,7 @@ impl Settings {
             self.brightness.visible = false;
             self.modes.visible = false;
             self.mouse.leave();
-            self.language_picker = None;
+            self.pending_panel = None;
             self.language.leave();
         }
         self.page = page;
@@ -972,20 +972,21 @@ impl Client for Settings {
         if self.page == SOUND && !self.menu {
             self.audio.present(i);
         }
-        // A search result may arrive before the installed locale and XKB
-        // choices. Reuse the row's capability checks once, on the first
-        // available frame, without taking focus back from another control.
+        // Wait only for the chosen row's probe. Use normal activation so
+        // missing capabilities and disabled controls stay unavailable.
         #[cfg(feature = "sdk-preferences")]
-        if let Some(target) = self.language_picker {
-            if self.page != LANGUAGE
-                || self.menu
-                || self.pending.is_some()
-                || i.focus != Action::None
-            {
-                self.language_picker = None;
-            } else if !self.language.pending() {
-                self.language_picker = None;
-                self.language.activate(target, i);
+        if let Some(target) = self.pending_panel {
+            let waiting = match (self.page, target) {
+                (LANGUAGE, _) => self.language.waiting_for(target),
+                (DISPLAY, modes::OPEN) => self.modes.pending(),
+                (DISPLAY, brightness::OPEN) => self.brightness.pending(),
+                _ => false,
+            };
+            if self.menu || self.pending.is_some() || i.focus != Action::None {
+                self.pending_panel = None;
+            } else if !waiting {
+                self.pending_panel = None;
+                self.activate(target, i);
             }
         }
         let compact = w < 620.;
@@ -1234,6 +1235,10 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        #[cfg(feature = "sdk-preferences")]
+        if self.pending_panel.take().is_some() && id == navigation::BACK {
+            return;
+        }
         // A second input event may be queued before a page change or a
         // replacement snapshot has reached the screen.
         if self.list().is_some_and(|list| list.stale_action(id)) {
@@ -1482,9 +1487,6 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == LANGUAGE && self.pending.is_none() {
-            if id == navigation::BACK && self.language_picker.take().is_some() {
-                return;
-            }
             if id == navigation::BACK && self.language.editing() {
                 self.language.key(&Key::Named(NamedKey::Escape), i);
                 return;
@@ -1681,11 +1683,16 @@ impl Client for Settings {
             self.visit(id, i);
             #[cfg(feature = "sdk-preferences")]
             if let Some(action) = results.and_then(|r| r.editor(id)) {
-                if id == LANGUAGE {
-                    // Never attach a search to a pending Save.
-                    self.language_picker = self.language.loading().then_some(action);
-                } else {
-                    self.activate(action, i);
+                // Never attach a search to a pending save.
+                match (id, action) {
+                    (LANGUAGE, _) => {
+                        self.pending_panel = self.language.loading_for(action).then_some(action);
+                    }
+                    (DISPLAY, modes::OPEN) => self.pending_panel = Some(action),
+                    (DISPLAY, brightness::OPEN) => {
+                        self.pending_panel = (!self.brightness.saving()).then_some(action);
+                    }
+                    _ => self.activate(action, i),
                 }
             }
             return;
@@ -1871,7 +1878,7 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if matches!(key, Key::Named(NamedKey::Escape) | Key::Character(_)) {
-            self.language_picker = None;
+            self.pending_panel = None;
         }
         #[cfg(feature = "sdk-preferences")]
         if self.network.is_some()

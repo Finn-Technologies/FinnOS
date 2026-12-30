@@ -239,8 +239,14 @@ impl Page {
         self.pending.is_some()
     }
 
-    pub fn loading(&self) -> bool {
-        self.pending() && self.current.is_none()
+    pub fn loading_for(&self, target: usize) -> bool {
+        self.pending()
+            && self.current.is_none()
+            && (target != brightness::OPEN || !self.keyboard.saving())
+    }
+
+    pub fn waiting_for(&self, target: usize) -> bool {
+        self.pending() || (target == brightness::OPEN && self.keyboard.pending())
     }
 
     fn keyboard_available(&self) -> bool {
@@ -936,7 +942,7 @@ mod tests {
             settings.key(&Key::Character("Keyboard layout".into()), &mut input);
             settings.key(&Key::Named(NamedKey::Enter), &mut input);
             assert_eq!(settings.page, LANGUAGE);
-            assert_eq!(settings.language_picker.is_some(), case != "save");
+            assert_eq!(settings.pending_panel.is_some(), case != "save");
             assert!(!settings.language.editing());
             match case {
                 "escape" => settings.key(&Key::Named(NamedKey::Escape), &mut input),
@@ -954,7 +960,7 @@ mod tests {
             assert!(settings.language.poll(settings.page == LANGUAGE));
             let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
             settings.paint(&mut frame, &mut input, 800., 500.);
-            assert!(settings.language_picker.is_none(), "{case}");
+            assert!(settings.pending_panel.is_none(), "{case}");
             assert_eq!(settings.page == LANGUAGE, case != "leave");
             assert_eq!(settings.language.editing(), case == "open", "{case}");
             assert!(!settings.language.pending());
@@ -1006,6 +1012,8 @@ mod tests {
             ..Page::default()
         };
         assert!(page.work_pending() && !page.pending());
+        assert!(page.waiting_for(brightness::OPEN));
+        assert!(!page.waiting_for(OPEN + 1));
         let mut input = paint(&mut page, 360, false);
         assert_eq!(input.hit(100., 324.), Action::None);
         assert_eq!(input.hit(150., 270.), Action::Control(TEST));

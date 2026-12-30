@@ -23,6 +23,13 @@ impl Results {
     pub(super) fn editor(&self, page: usize) -> Option<usize> {
         use super::{network, proxy, schedules, security, wallpaper, APPEARANCE, NETWORK};
         match (page, self.captions.get(page).copied().flatten()?) {
+            (super::DISPLAY, "Size of text and apps" | "Screen zoom") => Some(super::scale::OPEN),
+            (super::DISPLAY, "Display mode" | "Resolution" | "Refresh rate") => {
+                Some(super::modes::OPEN)
+            }
+            (super::DISPLAY, "Brightness") | (super::LANGUAGE, "Keyboard brightness") => {
+                Some(super::brightness::OPEN)
+            }
             (super::LANGUAGE, caption) => super::language::picker_for(caption),
             (NETWORK, "Network Details") => Some(network::DETAILS),
             (NETWORK, "Proxy") => Some(proxy::OPEN),
@@ -433,16 +440,74 @@ mod tests {
             assert_eq!(result.pages.first(), Some(&LANGUAGE), "{query}");
             assert_eq!(result.editor(LANGUAGE), Some(OPEN + index), "{query}");
         }
-        for query in [
-            "language",
-            "keyboard",
-            "Keyboard brightness",
-            "layout",
-            "region",
-        ] {
+        for query in ["language", "keyboard", "layout", "region"] {
             let result = filter(query, English);
             assert!(result.pages.contains(&LANGUAGE), "{query}");
             assert_eq!(result.editor(LANGUAGE), None, "{query}");
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn display_search_uses_the_named_panel_and_the_right_class_of_light() {
+        use crate::{brightness, modes, scale, DISPLAY, LANGUAGE};
+        use Language::{English, German, Turkish};
+
+        for (page, target, captions) in [
+            (
+                DISPLAY,
+                scale::OPEN,
+                ["Screen zoom", "Bildschirmzoom", "Ekran yakınlaştırma"],
+            ),
+            (
+                DISPLAY,
+                scale::OPEN,
+                [
+                    "Size of text and apps",
+                    "Größe von Text und Apps",
+                    "Metin ve uygulama boyutu",
+                ],
+            ),
+            (
+                DISPLAY,
+                brightness::OPEN,
+                ["Brightness", "Helligkeit", "Parlaklık"],
+            ),
+            (
+                DISPLAY,
+                modes::OPEN,
+                ["Display mode", "Anzeigemodus", "Ekran modu"],
+            ),
+            (
+                DISPLAY,
+                modes::OPEN,
+                ["Resolution", "Auflösung", "Çözünürlük"],
+            ),
+            (
+                DISPLAY,
+                modes::OPEN,
+                ["Refresh rate", "Bildwiederholrate", "Yenileme hızı"],
+            ),
+            (
+                LANGUAGE,
+                brightness::OPEN,
+                [
+                    "Keyboard brightness",
+                    "Tastaturhelligkeit",
+                    "Klavye parlaklığı",
+                ],
+            ),
+        ] {
+            for (locale, query) in [English, German, Turkish].into_iter().zip(captions) {
+                let result = filter(query, locale);
+                assert_eq!(result.pages.first(), Some(&page), "{query}");
+                assert_eq!(result.editor(page), Some(target), "{query}");
+            }
+        }
+        for query in ["display", "displays", "mode", "scale"] {
+            let result = filter(query, English);
+            assert!(result.pages.contains(&DISPLAY), "{query}");
+            assert_eq!(result.editor(DISPLAY), None, "{query}");
         }
     }
 
