@@ -635,6 +635,21 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   request before the compositor's response. The application and
   clipboard protocol are unchanged.
 
+- [x] Keep Calculator and Settings focused until the review compositor
+  returns a new offer after each copy or cut. The clipboard test checks
+  this before starting the reader or moving focus. It still checks the
+  text in the receiving process. A previous offer with the same bytes
+  cannot confirm a new request.
+
+  In one emulated ARM64 run, About logged the copy request, lost focus
+  and received no corresponding offer. The unchanged rerun passed. A
+  separate check of focus timing recorded four early switches in 17
+  Settings transfers on each architecture. All four copies still
+  arrived in each run. With the same clients and the new wait, two runs
+  per target observed the offer before all 84 measured switches across
+  Calculator and Settings. These checks used x86_64 and emulated ARM64
+  on private Wayland seats.
+
 - [x] The GTK preview now asks before pasting text with a line break,
   including a trailing return. Ctrl+Shift+V, the toolbar and the menu
   use the clipboard. Shift+Insert uses the primary selection on seats

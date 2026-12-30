@@ -70,14 +70,14 @@ def count_in(log_path, needle):
     return log_path.read_text(errors="replace").count(needle)
 
 
-def wait_terminal_offer(log, previous, wait, missing):
-    # GTK logs the request before flushing it. Moving focus then can
-    # leave the reader with the previous owner's text. Keep the seat
-    # until Terminal receives an offer after its own new request.
+def wait_source_offer(log, previous, wait, missing):
+    # A client logs set_selection before the compositor processes it.
+    # Keep focus until the review compositor returns an offer to this
+    # source. A previous offer, even with identical text, does not count.
     wait(lambda: count_in(log, ".set_selection(") > previous, missing)
     wait(lambda: ".selection(wl_data_offer" in
          log.read_text(errors="replace").rsplit(".set_selection(", 1)[-1],
-         "Terminal did not receive the compositor's offer")
+         "The focused source did not receive the compositor's offer")
 
 
 class ClipboardReader:
@@ -1194,8 +1194,7 @@ def verify_shortcuts(layout, settings, env, desktop, reader, reader_id, focus, w
         # Check each new offer even if undo restores a previous value.
         before = count_in(log, ".set_selection(")
         desktop.act(*actions, key(transfer) if transfer else shortcut(copy))
-        wait(lambda: count_in(log, ".set_selection(") > before,
-             f"{layout} failed to offer {expected!r}")
+        wait_source_offer(log, before, wait, f"{layout} failed to offer {expected!r}")
         focus(reader_id, READER_TITLE)
         wait(lambda: reader.status()["offer"] != 0, f"{layout} reader missing offer")
         payload = reader.read(UTF8_MIME)
@@ -1254,7 +1253,7 @@ def verify_terminal_shortcuts(layout, terminal, env, desktop, reader, reader_id,
     def read_selection(transfer=None):
         before = count_in(log, ".set_selection(")
         desktop.act(dict(action="key", chord=transfer or "Ctrl+Shift+" + copy))
-        wait_terminal_offer(log, before, wait, f"{layout} Terminal did not offer the selection")
+        wait_source_offer(log, before, wait, f"{layout} Terminal did not offer the selection")
         focus(reader_id, READER_TITLE)
         wait(lambda: reader.status()["offer"], f"{layout} missing Terminal offer")
         return reader.read(UTF8_MIME)
@@ -1450,8 +1449,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 dict(action="key", chord="Enter"),
                 dict(action="key", chord="Ctrl+C"),
             )
-        wait_checked(
-            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+        wait_source_offer(
+            calc_log, set_sel, wait_checked,
             "Calculator Ctrl+C did not call wl_data_device.set_selection",
         )
 
@@ -1522,8 +1521,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             dict(action="wait", ms=150),
             click(copy_x, copy_y),
         )
-        wait_checked(
-            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+        wait_source_offer(
+            calc_log, set_sel, wait_checked,
             "Calculator native Copy button click did not set selection",
         )
         wait_checked(
@@ -1572,8 +1571,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             dict(action="key", chord="Enter"),
             dict(action="key", chord="Ctrl+C"),
         )
-        wait_checked(
-            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+        wait_source_offer(
+            calc_log, set_sel, wait_checked,
             "Calculator error readout Ctrl+C did not set selection",
         )
         wait_checked(
@@ -1602,8 +1601,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 dict(action="key", chord="Enter"),
                 dict(action="key", chord="Ctrl+C"),
             )
-            wait_checked(
-                lambda: count_in(calc_log, ".set_selection(") > set_sel,
+            wait_source_offer(
+                calc_log, set_sel, wait_checked,
                 "Calculator did not offer 14 before GTK VTE paste",
             )
 
@@ -1690,8 +1689,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 def check_copy(expected, chord="Ctrl+Shift+C"):
                     prior = count_in(term_err, ".set_selection(")
                     desktop.act(dict(action="key", chord=chord))
-                    wait_terminal_offer(term_err, prior, wait_checked,
-                                        f"Terminal did not offer text on {chord}")
+                    wait_source_offer(term_err, prior, wait_checked,
+                                      f"Terminal did not offer text on {chord}")
                     focus_window(reader_id, READER_TITLE)
                     wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                                  "Reader did not receive the Terminal offer")
@@ -1792,8 +1791,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 dict(action="key", chord="Ctrl+Shift+A"),
                 dict(action="key", chord="Ctrl+Shift+C"),
             )
-            wait_terminal_offer(term_err, offers, wait_checked,
-                                "GTK VTE did not offer the selected output")
+            wait_source_offer(term_err, offers, wait_checked,
+                              "GTK VTE did not offer the selected output")
             focus_window(reader_id, READER_TITLE)
             wait_checked(lambda: (st := reader.status())["focused"] and UTF8_MIME in st["mimes"],
                          "Reader did not receive the terminal offer")
@@ -1834,8 +1833,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
             dict(action="key", chord="Enter"),
             dict(action="key", chord="Ctrl+C"),
         )
-        wait_checked(
-            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+        wait_source_offer(
+            calc_log, set_sel, wait_checked,
             "Calculator scientific Ctrl+C did not set selection",
         )
         focus_window(reader_id, READER_TITLE)
@@ -1871,8 +1870,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
         focus_window(calc_id, "Calculator")
         set_sel = count_in(calc_log, ".set_selection(")
         desktop.act(dict(action="key", chord="Ctrl+C"))
-        wait_checked(
-            lambda: count_in(calc_log, ".set_selection(") > set_sel,
+        wait_source_offer(
+            calc_log, set_sel, wait_checked,
             "Calculator could not reclaim selection after unlock",
         )
         focus_window(reader_id, READER_TITLE)
@@ -1943,8 +1942,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     ):
                         before = count_in(settings_log, ".set_selection(")
                         desktop.act(action)
-                        wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
-                                     f"About did not offer a system summary on {name}")
+                        wait_source_offer(settings_log, before, wait_checked,
+                                          f"About did not offer a system summary on {name}")
                         focus_window(reader_id, READER_TITLE)
                         wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
                                      "Missing About clipboard offer")
@@ -1972,8 +1971,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     before = count_in(settings_log, ".set_selection(")
                     expected_offers += 1
                     desktop.act(dict(action="key", chord=select_chord), dict(action="key", chord=transfer))
-                    wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
-                                 f"Settings {transfer} did not offer the search selection")
+                    wait_source_offer(settings_log, before, wait_checked,
+                                      f"Settings {transfer} did not offer the search selection")
                     focus_window(reader_id, READER_TITLE)
                     wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
                                  "Missing Settings clipboard offer")
@@ -2048,8 +2047,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                             time.sleep(max(0.25, settle * 0.25))
                         before = count_in(settings_log, ".set_selection(")
                         desktop.act(chord("Ctrl+A"), chord("Ctrl+C"))
-                        wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
-                                     "Settings stopped responding after paste")
+                        wait_source_offer(settings_log, before, wait_checked,
+                                          "Settings stopped responding after paste")
                         focus_window(reader_id, READER_TITLE)
                         wait_checked(lambda: (st := reader.status())["offer"] != 0
                                      and not st["has_source"], "Missing Settings readback")
