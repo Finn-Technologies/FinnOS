@@ -1750,16 +1750,20 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 settings_id = next(w["id"] for w in desktop.windows() if w["app"] == "finn-settings-native")
                 pause(0.8)
                 if settings_paste:
-                    # Use a second client to read the same card snapshot
-                    # twice. Never include machine details in diagnostics.
+                    # The reader must see the same card snapshot through
+                    # each input path. Keep machine details out of diagnostics.
                     window = window_by_id(settings_id)
                     right, top = window["x"] + window["width"], window["y"]
                     first = None
-                    for action in (click(right - 65, top + 49), dict(action="key", chord="Enter")):
+                    for name, action in (
+                        ("click", click(right - 65, top + 49)),
+                        ("Enter", dict(action="key", chord="Enter")),
+                        ("Space", dict(action="key", chord="Space")),
+                    ):
                         before = count_in(settings_log, ".set_selection(")
                         desktop.act(action)
                         wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
-                                     "About did not offer a system summary")
+                                     f"About did not offer a system summary on {name}")
                         focus_window(reader_id, READER_TITLE)
                         wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
                                      "Missing About clipboard offer")
@@ -1768,15 +1772,24 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                         if not 1 <= len(lines) <= 5 or not any(row.startswith("RAM\t") for row in lines):
                             raise RuntimeError("Missing About readings in the private clipboard")
                         if first is not None and data != first:
-                            raise RuntimeError("About copied a different snapshot on Enter")
+                            raise RuntimeError(f"About copied a different snapshot on {name}")
+                        if count_in(settings_log, ".set_selection(") != before + 1:
+                            raise RuntimeError(f"About offered more than one summary on {name}")
                         first = data
                         focus_window(settings_id, "Settings")
-                    print("Verified About details from a click and Enter")
+                    print("Verified About details from a click, Enter and Space")
+                expected_offers = count_in(settings_log, ".set_selection(")
+                if settings_paste:
+                    # A modified Space must leave the selection alone.
+                    # Check the count after reading the following cut so
+                    # a slow client cannot make a negative check pass.
+                    desktop.act(dict(action="key", chord="Ctrl+Space"))
                 desktop.act(dict(action="key", chord="Ctrl+F"), dict(action="type", text="volumex"))
                 for select_chord, transfer, expected in (
                     ("Shift+Left", "Ctrl+X", b"x"), ("Ctrl+A", "Ctrl+C", b"volume")
                 ):
                     before = count_in(settings_log, ".set_selection(")
+                    expected_offers += 1
                     desktop.act(dict(action="key", chord=select_chord), dict(action="key", chord=transfer))
                     wait_checked(lambda: count_in(settings_log, ".set_selection(") > before,
                                  f"Settings {transfer} did not offer the search selection")
@@ -1784,8 +1797,8 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                     wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
                                  "Missing Settings clipboard offer")
                     payload = reader.read(UTF8_MIME)
-                    if payload != expected:
-                        raise RuntimeError(f"Expected {expected!r} from Settings, got {payload!r}")
+                    if payload != expected or count_in(settings_log, ".set_selection(") != expected_offers:
+                        raise RuntimeError(f"Expected one Settings clipboard offer containing {expected!r}")
                     focus_window(settings_id, "Settings")
                 if settings_paste:
                     def chord(value):

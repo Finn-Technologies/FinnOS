@@ -1231,9 +1231,11 @@ were identical and the others differed only in these readings or
 where they showed through the translucent Calculator window.
 
 Run `python3 tests/check-native-clipboard.py BIN_DIR --settings-paste`
-on Linux. A second client reads UTF-8 after a click and after Enter
-and requires the same report. The independent search and paste checks
-then replace the selection. The x86_64 and emulated AArch64 review
+on Linux. A second client reads UTF-8 after a click, Enter and Space.
+Each action must offer the same report exactly once. Ctrl+Space should
+leave the clipboard alone. The check counts offers through the first
+search cut so even a delayed extra offer fails the test. The search
+and paste checks replace the selection. The x86_64 and emulated ARM64
 builds passed with a private software compositor. This check skips
 the optional GTK stage when the terminal preview is absent.
 
@@ -6673,6 +6675,13 @@ presentation latency and sustained frame rate still need measurement.
   review package passed all 30 checks. All 159 frames matched, including
   150 unchanged from the previous review. See `vm/native-review.sh`
   for prerequisites. Installed desktop and file manager checks remain.
+
+  Returning to Appearance can take less time than showing the save
+  confirmation. The combined check now waits for two identical frames
+  with text below the buttons before saving `gallery-drop-saved.png`.
+  It then waits for that strip to match its initial background in
+  `gallery-drop-dismissed.png`. The file check still compares the
+  original with the saved bytes.
 
 - [x] The picker also offers Home folder and My Wallpapers. Home is
   opened only by explicit navigation. Up or Backspace returns to the

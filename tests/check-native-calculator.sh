@@ -694,15 +694,18 @@ def click(x, y):
 def key(name):
     subprocess.run(["wtype", "-k", name], check=True, timeout=5)
 
-def frame(name, ready):
+def frame(name, ready, *, steady=False):
+    previous = None
     until = time.monotonic() + 12
     while time.monotonic() < until:
         data = subprocess.check_output(["grim", "-g", "240,166 800x500", "-"], timeout=5)
         with Image.open(io.BytesIO(data)) as im:
             image = im.convert("RGB")
-        if ready(image):
+        visible = ready(image)
+        if visible and (not steady or image == previous):
             (dest / f"gallery-{name}.png").write_bytes(data)
             return image
+        previous = image if visible and steady else None
         time.sleep(.12)
     (dest / f"gallery-{name}-last.png").write_bytes(data)
     raise RuntimeError(f"Missing photo picker state {name}")
@@ -903,7 +906,22 @@ if os.getenv("FINN_TEST_QT") == "1":
         assert list(library.iterdir()) == [copy] and not source.samefile(copy)
         assert source.read_bytes() == data == copy.read_bytes()
         assert b"custom=retained" in prefs.read_bytes().splitlines()
-        frame("drop-saved", lambda im: ink(im, 648, 418) and im.getpixel((305, 120))[0] < 60)
+        # Appearance can return before its save notice, or mid-fade.
+        # Check two equal frames with readable text below the buttons,
+        # then wait for that strip to return to its original background.
+        def on_appearance(im):
+            return ink(im, 648, 418) and im.getpixel((305, 120))[0] < 60
+
+        def strip(im):
+            return im.crop((305, 455, 495, 474))
+
+        def saved(im):
+            low, high = strip(im).convert("L").getextrema()
+            return on_appearance(im) and high - low > 120
+
+        frame("drop-saved", saved, steady=True)
+        empty = strip(appearance)
+        frame("drop-dismissed", lambda im: on_appearance(im) and strip(im) == empty)
         print("Verified Qt photo drag, leaving the target, cancellation and explicit import")
     finally:
         peer.terminate()

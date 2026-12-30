@@ -165,6 +165,8 @@ The same option opens a temporary Qt photo source on the private Sway
 seat. Dragging outside the gallery and cancelling a preview must leave
 the temporary home unchanged. Confirming Import must preserve the
 original and save one byte-identical copy in the wallpaper library.
+Look for a readable confirmation in `gallery-drop-saved.png` and its
+disappearance in `gallery-drop-dismissed.png`.
 See `clipboard/qt-drag.log` and `clipboard/gallery-drop-*.png`.
 On Sway with input-method-v2 and text-input-v3 add `FINN_TEST_IME=1`
 to test draft, cancellation, validation and commit in Settings search.
@@ -182,9 +184,11 @@ bash check-native-calculator.sh bin/finn-calculator-native clipboard bin/finn-se
 To test Calculator and Settings clipboard ownership and transfers in the software compositor
 with a C compiler and an independent Wayland reader, run
 `python3 check-native-clipboard.py bin --settings-paste --no-terminal`.
-The Settings check includes UTF-8 replacement, size limits, cancellation
-and recovery from a stalled selection owner. The optional GTK
-terminal stage requires a separate desktop preview and VTE runtime.
+The reader compares About reports requested by click, Enter and Space.
+Ctrl+Space must leave the clipboard alone. Settings also checks UTF-8
+replacement, size limits, cancellation and recovery from a stalled
+selection owner. The optional GTK terminal stage requires a separate
+desktop preview and VTE runtime.
 
 Use `python3 check-native-clipboard.py bin --shortcut-layout ru` for a
 Russian XKB seat. Repeat with `us`, `de`, `fr`, `gr` and `il`. This checks
