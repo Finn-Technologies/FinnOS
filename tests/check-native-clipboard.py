@@ -565,27 +565,31 @@ with open("received", "wb", buffering=0) as out:
             selected = run("wl-paste", "-n", "-p")
             if selected.rstrip(b"\n") != sample:
                 raise RuntimeError("Unexpected draft selection")
-            run("wtype", "-M", "shift", "-k", "F10", "-m", "shift")
-            check("draft-menu", b"")
-            # Copy, Paste, Select All, Copy All Output, FinnIntelligence.
-            run("wtype", "-k", "Home", *(["-k", "Down"] * 4), "-k", "Return")
-            check("draft-review", b"")
-            run("wtype", "x", "-k", "Escape")
-            check("draft-cancel", b"")
-            if (not window() or run("wl-paste", "-n", "-p") != selected
-                    or run("wl-paste", "-n") != b"ordinary clipboard"):
-                raise RuntimeError("Draft review lost the active pane or changed the selections")
             from PIL import Image, ImageChops
 
             def center(name):
-                with Image.open(output / f"draft-{name}.png") as frame:
+                with Image.open(output / f"{name}.png") as frame:
                     return frame.convert("L").crop((260, 198, 540, 350))
 
-            selected_frame = center("selected")
-            if (sum(ImageChops.difference(selected_frame, center("review")).histogram()[32:]) < 800
-                    or ImageChops.difference(selected_frame, center("cancel")).getbbox()):
-                raise RuntimeError("Draft review did not open and close inside Terminal")
-            print("Verified draft review, cancellation, shell input and both selections")
+            selected_frame = center("draft-selected")
+            # Both actions follow Copy, Paste, Select All and Copy All Output.
+            for name, offset in (("draft", 4), ("summary", 5)):
+                run("wtype", "-M", "shift", "-k", "F10", "-m", "shift")
+                check(f"{name}-menu", b"")
+                run("wtype", "-k", "Home", *(["-k", "Down"] * offset), "-k", "Return")
+                check(f"{name}-review", b"")
+                run("wtype", "x", "-k", "Escape")
+                check(f"{name}-cancel", b"")
+                if (not window() or run("wl-paste", "-n", "-p") != selected
+                        or run("wl-paste", "-n") != b"ordinary clipboard"):
+                    raise RuntimeError(f"{name} review lost the active pane or changed the selections")
+                shown = ImageChops.difference(selected_frame, center(f"{name}-review"))
+                if (sum(shown.histogram()[32:]) < 800
+                        or ImageChops.difference(selected_frame, center(f"{name}-cancel")).getbbox()):
+                    raise RuntimeError(f"{name} review did not open and close inside Terminal")
+            if not ImageChops.difference(center("draft-review"), center("summary-review")).getbbox():
+                raise RuntimeError("Draft and summary must have distinct reviews")
+            print("Verified draft and summary review, cancellation, shell input and both selections")
         offer(b"primary\nsecond\n", "-p")
         if links:
             verify_terminal_links(root, output, run, rect, settle, check)

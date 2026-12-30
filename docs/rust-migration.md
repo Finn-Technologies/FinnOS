@@ -1043,8 +1043,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   Terminal build. On x86_64 and emulated AArch64, a test receiver got
   only the focused pane's selection. The real Qt composer returned the
   same 44 bytes, including combining marks, command-like text and a
-  trailing newline. Check the installed path separately. The Qt
-  selection summary and follow-up controls are still pending.
+  trailing newline. Check the installed path separately.
+- [x] **Summarize…** opens a separate review of the selected Terminal
+  text. Check the preview before sending. Your configured model may be
+  online. Enter defaults to Cancel. Only **Send for Summary** adds
+  `--action summary` to the chat launch. FinnIntelligence trims the
+  selection at both ends. Continue the conversation in its chat window.
+  The GTK preview does not yet have the inline Qt reading bubble.
+
+  The same `FINN_TEST_VTE_DRAFT=1` check opens both reviews and cancels
+  them without starting chat. Isolated x86_64 and emulated AArch64
+  tests used a temporary receiver path, private settings and synthetic
+  shell text. The Qt app sent one summary request to a loopback fixture,
+  then included the previous exchange in a follow-up with a streamed
+  reply. Open Draft preserved the text and made no request. Other
+  checks covered clicks, split focus, held Return, focus loss, Escape,
+  failed launches and a slow receiver. Retest the installed path and
+  model setup on a real system.
 - [x] Right-click a web address or an OSC 8 link in the GTK Terminal
   preview. **Copy Link** offers the destination in the same three text
   formats as Copy and leaves the primary selection alone. **Open Link…**

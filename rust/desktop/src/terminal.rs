@@ -1956,13 +1956,20 @@ fn context_actions(
         });
     }
     let (draft, _) = item("FinnIntelligence…", "Draft");
-    let owner = Rc::downgrade(tabs);
-    let target = terminal.downgrade();
-    draft.connect_clicked(move |_| {
-        if let (Some(tabs), Some(widget)) = (owner.upgrade(), target.upgrade()) {
-            draft::review(api, &tabs, &widget, &draft_notice);
-        }
-    });
+    let (summary, _) = item("Summarize…", "FinnIntelligence");
+    for (button, intent) in [
+        (&draft, draft::Intent::Draft),
+        (&summary, draft::Intent::Summary),
+    ] {
+        let owner = Rc::downgrade(tabs);
+        let target = terminal.downgrade();
+        let notice = draft_notice.clone();
+        button.connect_clicked(move |_| {
+            if let (Some(tabs), Some(widget)) = (owner.upgrade(), target.upgrade()) {
+                draft::review(api, &tabs, &widget, &notice, intent);
+            }
+        });
+    }
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
     let (new_tab, _) = item("New Tab", "Ctrl+Shift+T");
     let owner = Rc::downgrade(tabs);
@@ -2026,8 +2033,10 @@ fn context_actions(
             target.replace(url);
         }
         let show = draft::visible(api, widget);
-        draft.set_visible(show);
-        draft.set_sensitive(show);
+        for item in [&draft, &summary] {
+            item.set_visible(show);
+            item.set_sensitive(show);
+        }
         let point = at.map(|(x, y)| (x as i32, y as i32)).and_then(|(x, y)| {
             tabs.menu
                 .parent()
@@ -2164,8 +2173,8 @@ impl OpenLink {
     }
 }
 
-// Terminal selections are read-only. Offer a draft in the installed
-// FinnIntelligence app only after reviewing the exact selection.
+// Terminal selections are read-only. Review an immutable snapshot before
+// opening a draft or explicitly submitting a summary in FinnIntelligence.
 mod draft {
     use super::*;
     use gtk::gio::{
@@ -2173,6 +2182,12 @@ mod draft {
         prelude::{FileExt, OutputStreamExt, OutputStreamExtManual},
     };
     use std::path::Path;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Intent {
+        Draft,
+        Summary,
+    }
 
     fn program() -> Option<&'static Path> {
         // Both the integrated and standalone desktop carry this header.
@@ -2206,15 +2221,15 @@ mod draft {
     // units. A valid selection within that UTF-16 bound fits both limits.
     fn checked(text: &str) -> Result<(), &'static str> {
         if text.encode_utf16().take(7601).count() > 7600 {
-            Err("Select less text to open a draft")
+            Err("Select less text for FinnIntelligence")
         } else if text.trim().is_empty() {
-            Err("Select text to open a draft")
+            Err("Select text for FinnIntelligence")
         } else {
             Ok(())
         }
     }
 
-    async fn open(binary: &Path, text: String) -> Result<(), ()> {
+    async fn open(binary: &Path, text: String, intent: Intent) -> Result<(), ()> {
         if !available(binary) || checked(&text).is_err() {
             return Err(());
         }
@@ -2223,16 +2238,19 @@ mod draft {
             Flags::STDIN_PIPE | Flags::STDOUT_SILENCE | Flags::STDERR_SILENCE,
         );
         launcher.unsetenv("FINN_DEEPSYSTEM_INSTRUCTION");
-        // No action or instruction. Only the chat composer receives the
-        // draft. Write off the GTK event path and release it after delivery.
-        let app = launcher
-            .spawn(&[
-                binary.as_os_str(),
-                "--open".as_ref(),
-                "chat".as_ref(),
-                "--draft-stdin".as_ref(),
-            ])
-            .map_err(|_| ())?;
+        // The selection is data on stdin. Only the separately confirmed
+        // summary can request an action. A draft stays in the composer.
+        let mut args = vec![
+            binary.as_os_str(),
+            "--open".as_ref(),
+            "chat".as_ref(),
+            "--draft-stdin".as_ref(),
+        ];
+        if intent == Intent::Summary {
+            args.push("--action".as_ref());
+            args.push("summary".as_ref());
+        }
+        let app = launcher.spawn(&args).map_err(|_| ())?;
         let input = app.stdin_pipe().ok_or(())?;
         let sent = input
             .write_all_future(text.into_bytes(), glib::Priority::DEFAULT)
@@ -2250,6 +2268,7 @@ mod draft {
 
     pub(super) struct Draft {
         pub text: String,
+        pub intent: Intent,
         notice: Rc<CopyNotice>,
     }
 
@@ -2258,12 +2277,12 @@ mod draft {
             let notice = Rc::downgrade(&self.notice);
             glib::MainContext::default().spawn_local(async move {
                 let result = match program() {
-                    Some(path) => open(path, self.text).await,
+                    Some(path) => open(path, self.text, self.intent).await,
                     None => Err(()),
                 };
                 if result.is_err() {
                     if let Some(notice) = notice.upgrade() {
-                        notice.show("Could not open a FinnIntelligence draft");
+                        notice.show("Could not open FinnIntelligence");
                     }
                 }
             });
@@ -2278,7 +2297,13 @@ mod draft {
             && program().is_some_and(available)
     }
 
-    pub(super) fn review(api: &Api, tabs: &Tabs, widget: &Widget, notice: &Rc<CopyNotice>) {
+    pub(super) fn review(
+        api: &Api,
+        tabs: &Tabs,
+        widget: &Widget,
+        notice: &Rc<CopyNotice>,
+        intent: Intent,
+    ) {
         if !widget.is_mapped()
             || !widget.has_focus()
             || !widget.is_sensitive()
@@ -2291,7 +2316,7 @@ mod draft {
         };
         // Only this VTE's current selection, with no clipboard fallback.
         let Some(text) = (unsafe { selection(widget.as_ptr(), read) }) else {
-            notice.show("Select text to open a draft");
+            notice.show("Select text for FinnIntelligence");
             return;
         };
         if let Err(reason) = checked(&text) {
@@ -2303,8 +2328,12 @@ mod draft {
             Confirmation::Draft(Draft {
                 text: text.to_string(),
                 notice: notice.clone(),
+                intent,
             }),
-            "",
+            match intent {
+                Intent::Draft => "",
+                Intent::Summary => "Your model may be online.",
+            },
         );
     }
 
@@ -2327,14 +2356,26 @@ mod draft {
         let root = root.canonicalize().unwrap();
         let path = root.join("Private receiver");
         let body = root.join("Private receiver.txt");
-        let run = |draft: &str| {
+        let deliver = |draft: &str, intent| {
             let context = glib::MainContext::new();
             context
-                .with_thread_default(|| context.block_on(open(&path, draft.to_owned())))
+                .with_thread_default(|| context.block_on(open(&path, draft.to_owned(), intent)))
                 .unwrap()
         };
+        let run = |text: &str| deliver(text, Intent::Draft);
         assert!(run("missing").is_err());
-        fs::write(&path, "#!/bin/sh\nset -eu\ntest \"$#\" = 3\ntest \"$1\" = --open\ntest \"$2\" = chat\ntest \"$3\" = --draft-stdin\ntest -z \"${FINN_DEEPSYSTEM_INSTRUCTION+x}\"\ncat > \"$0.txt\"\n").unwrap();
+        let receiver = r#"#!/bin/sh
+set -eu
+test "$1" = --open
+test "$2" = chat
+test "$3" = --draft-stdin
+test -z "${FINN_DEEPSYSTEM_INSTRUCTION+x}"
+"#;
+        fs::write(
+            &path,
+            format!("{receiver}test \"$#\" = 3\ncat > \"$0.txt\"\n"),
+        )
+        .unwrap();
         assert!(run("not executable").is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(run("  \r\n").is_err());
@@ -2347,8 +2388,27 @@ mod draft {
             run(&draft).unwrap();
             assert_eq!(fs::read(&body).unwrap(), draft.as_bytes());
         }
+        fs::remove_file(&body).unwrap();
+        fs::write(
+            &path,
+            format!(
+                r#"{receiver}test "$#" = 5
+test "$4" = --action
+test "$5" = summary
+cat > "$0.txt"
+"#
+            ),
+        )
+        .unwrap();
+        assert!(deliver(" \n\t", Intent::Summary).is_err());
+        assert!(deliver(&"界".repeat(7601), Intent::Summary).is_err());
+        assert!(!body.exists());
+        let sample = "  /snapshot\n--action rewrite <entry> & Σ\n";
+        deliver(sample, Intent::Summary).unwrap();
+        assert_eq!(fs::read(&body).unwrap(), sample.as_bytes());
         fs::write(&path, "#!/bin/sh\nexit 5\n").unwrap();
         assert!(run("failed").is_err());
+        assert!(deliver("failed", Intent::Summary).is_err());
         fs::remove_file(body).unwrap();
         fs::remove_file(path).unwrap();
         fs::remove_dir(root).unwrap();
@@ -3105,7 +3165,14 @@ impl Tabs {
     fn ask(&self, action: Confirmation, message: &str) {
         self.new_paste_ticket();
         let editing = matches!(action, Confirmation::Rename(_));
+        let summary =
+            matches!(&action, Confirmation::Draft(draft) if draft.intent == draft::Intent::Summary);
         let (heading, label, style) = match action {
+            Confirmation::Draft(_) if summary => (
+                "Summarize selection?",
+                "Send for Summary",
+                "suggested-action",
+            ),
             Confirmation::Draft(_) => ("FinnIntelligence", "Open Draft", "suggested-action"),
             Confirmation::Link(_) => ("Open this link?", "Open", "suggested-action"),
             Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
@@ -3121,7 +3188,11 @@ impl Tabs {
             Confirmation::Draft(draft) => Some(draft.text.as_str()),
             _ => None,
         };
-        self.message.set_visible(preview.is_none());
+        self.message.set_visible(preview.is_none() || summary);
+        // Leave room for the sending notice even in a compact window.
+        self.confirm.set_spacing(if summary { 6 } else { 12 });
+        self.preview
+            .set_size_request(270, if summary { 44 } else { 62 });
         // Wrapping should never add hyphens to a URL or a draft.
         if let Some(text) = preview.filter(|_| gtk::pango::version() >= 14400) {
             self.address.set_markup(&format!(
@@ -3712,7 +3783,6 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     address.set_yalign(0.);
     let preview = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
     preview.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    preview.set_size_request(270, 62);
     preview.add(&address);
     confirm.add(&preview);
     let actions = Panel::new(Orientation::Horizontal, 8);
