@@ -2187,6 +2187,9 @@ impl Client for Settings {
         {
             if let Key::Named(k) = key {
                 if self.modes.visible {
+                    if self.modes.navigate(*k, i) {
+                        return;
+                    }
                     if let Some(id) = self.modes.key(*k, i) {
                         return self.activate(id, i);
                     }

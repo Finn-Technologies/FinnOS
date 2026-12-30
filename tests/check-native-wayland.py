@@ -1903,6 +1903,35 @@ if mode == "denied" and args[0].startswith("set-"):
         if any(line.startswith("set-") for line in calls.read_text().splitlines()):
             raise RuntimeError("Background updates changed audio settings")
         print("Verified external volume, mute, output removal and recovery without input")
+        # The active sink is the first row. Move past it to the second
+        # page, then to the last sink and back without routing any audio.
+        names = {**original["names"], **{str(n): f"Auxiliary {n}" for n in range(33, 100, 11)}}
+        expanded = dict(original, names=names, volume=100)
+        before = count()
+        replace_devices(expanded)
+        ready("many", before)
+        choose("key-outputs")
+
+        def output_page(has_previous, has_next):
+            def visible(data):
+                with Image.open(io.BytesIO(data)) as image:
+                    return (has_ink(image, (534, 280, 644, 296))
+                            and has_ink(image, (530, 483, 642, 501)) == has_previous
+                            and has_ink(image, (727, 483, 802, 501)) == has_next)
+            return visible
+
+        desktop.act(*(dict(action="key", chord="Down") for _ in range(4)))
+        desktop.still("fixture-key-fifth", output_page(True, True))
+        desktop.act(dict(action="key", chord="End"))
+        desktop.still("fixture-key-end", output_page(True, False))
+        desktop.act(dict(action="key", chord="Home"))
+        desktop.still("fixture-key-home", output_page(False, True))
+        if json.loads(state.read_text()) != expanded:
+            raise RuntimeError("Keyboard navigation changed an output")
+        desktop.act(dict(action="key", chord="Escape"))
+        before = count()
+        replace_devices(original)
+        ready("key-cancel", before)
         choose("outputs")
         steps = [("headphones", 725, 332), ("limit", 700, 473),
                  ("mute", 800, 473), ("lower", 570, 473)]
@@ -6321,6 +6350,30 @@ def display_modes(client, desktop, env, root, dark, pause, changed):
         wait_until(lambda: "--list" in calls.read_text(), "Private display helper unavailable")
         last = desktop.still("modes-overview", lambda data: ink(data, (895, 526, 1024, 553)))
         link = click(960, 539)
+        # The resolution and rate lists own keyboard focus on entry.
+        # Crossing a page must not send an operation to the helper.
+        def press(chord):
+            return dict(action="key", chord=chord)
+
+        def previous_page(data):
+            return ink(data, (535, 473, 647, 493))
+
+        step("key-sizes", link, 1, lambda data: ink(data, (660, 383, 880, 405)))
+        desktop.form_action(*(press("Down") for _ in range(5)))
+        last = desktop.still("modes-key-fifth", previous_page)
+        verify()
+        step("key-home", press("Home"),
+             ready=lambda d: not previous_page(d) and ink(d, (660, 383, 880, 405)))
+        desktop.form_action(press("Down"), press("Down"))
+        # A concrete rate is available on the second page of 1920×1080.
+        was_size = changed(last, (503, 261, 650, 281), 15)
+        step("key-rates", press("Space"), ready=was_size)
+        step("key-end", press("End"), ready=previous_page)
+        step("key-rates-home", press("Home"),
+             ready=lambda d: not previous_page(d) and was_size(d))
+        step("key-back", press("Escape"), ready=lambda d: not was_size(d))
+        step("key-closed", press("Escape"), 1,
+             lambda d: ink(d, (895, 526, 1024, 553)))
         pick("cancel", link)
         # Keep the draft on a different page, but never let an invisible
         # rate submit a display change. The helper log must stay read-only.

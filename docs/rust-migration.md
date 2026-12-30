@@ -3039,6 +3039,29 @@ or restart action. The existing helper verifies the active session and
 supported modes. Physical changes require a restart. A virtual request
 still needs confirmation on that display.
 
+When Display mode or Output device opens, Down starts at the first
+available row in view. Up starts at the last. Home and End reach
+the ends of the list. Arrows cross pages and skip the selected rate
+or active output. Tab still reaches the other controls. Moving focus
+clears a held press. Changing pages keeps a selected rate but disables
+Save until that rate is visible again. On a new page, a second key
+can move focus before the repaint. A choice requires a painted row.
+
+In both lists at 800×500, five presses of Down previously focused
+General in the sidebar. With private helpers, the same keys reached
+1366 × 768 and the sixth output, skipping the active first device.
+On x86_64 and emulated AArch64, 32 wide captures matched between
+targets, including all 24 navigation steps. The checks at 360×480
+also matched the packaged x86_64 client across 30 German captures.
+The helpers only received queries during these navigation trials.
+
+The separate `--display-modes` and `--sound-fixture` checks exercise
+changes in a private profile. The first ARM run captured the saved
+mode after its notification had expired. The other 89 images matched
+x86_64. A repeat with the notification visible matched every display
+capture. Real connector changes and live audio routing still need
+installed testing.
+
 Before saving, Settings rechecks the whole report and the user file.
 It declines divergent config locations, links, ambiguous keys and an
 initial file that would hide existing system defaults. Afterward it

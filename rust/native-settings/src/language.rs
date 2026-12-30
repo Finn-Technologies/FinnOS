@@ -100,25 +100,16 @@ impl Picker {
         if count == 0 {
             return false;
         }
-        let index = if id == FILTER && key == NamedKey::ArrowDown {
+        if id == FILTER && key == NamedKey::ArrowDown {
             let start = self.rows.offset();
-            start + usize::from(!self.rows.contains(start))
-        } else {
-            let Some(index) = self.rows.focused_index(id) else {
+            let index = start + usize::from(!self.rows.contains(start));
+            if index >= count {
                 return false;
-            };
-            match key {
-                NamedKey::ArrowUp => index.saturating_sub(1),
-                NamedKey::ArrowDown => (index + 1).min(count - 1),
-                NamedKey::Home => 0,
-                NamedKey::End => count - 1,
-                _ => return false,
             }
-        };
-        if index >= count {
+            self.rows.focus_row(index, input);
+        } else if !self.rows.navigate(key, input, count, |_| true) {
             return false;
         }
-        self.rows.focus_row(index, input);
         if self.selected.is_some() && self.choice(data).is_none() {
             self.selected = None;
             input.forget_buttons(|id| id == SAVE);

@@ -2,7 +2,7 @@
 //! Reuse slot IDs only after repainting their new contents.
 use finn_native::{
     tokens::HAIR,
-    window::{Action, Input},
+    window::{Action, Input, NamedKey},
     Area, Frame,
 };
 
@@ -51,7 +51,6 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         self.drawn = false;
     }
 
-    #[cfg(feature = "sdk-preferences")]
     pub fn return_to(&mut self, index: usize) {
         self.reset();
         self.offset = index / PAGE * PAGE;
@@ -120,15 +119,48 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         top + ROW as f32 - inset > 0. && top + inset < Self::HEIGHT
     }
 
+    /// Enter a visible list or keep moving past a page boundary. The
+    /// current output and a selected refresh rate are disabled buttons.
+    pub fn navigate(
+        &mut self,
+        key: NamedKey,
+        input: &mut Input,
+        count: usize,
+        enabled: impl Fn(usize) -> bool,
+    ) -> bool {
+        if input.shortcut || input.shift || count == 0 {
+            return false;
+        }
+        let current = match input.focus {
+            Action::Control(id) => match self.focused_index(id) {
+                Some(n) if n < count => Some(n),
+                _ => return false,
+            },
+            Action::None if self.drawn => None,
+            _ => return false,
+        };
+        let first = self.offset + usize::from(!self.visible(0));
+        let end = (self.offset + PAGE + usize::from(self.visible(PAGE))).min(count);
+        let next = match key {
+            NamedKey::ArrowDown => (current.map_or(first, |n| n + 1)..count).find(|&n| enabled(n)),
+            NamedKey::ArrowUp => (0..current.unwrap_or(end)).rev().find(|&n| enabled(n)),
+            NamedKey::Home => (0..count).find(|&n| enabled(n)),
+            NamedKey::End => (0..count).rev().find(|&n| enabled(n)),
+            _ => return false,
+        };
+        if let Some(n) = next.or(current.filter(|&n| enabled(n))) {
+            self.focus_row(n, input);
+        }
+        true
+    }
+
     // Only a keyboard move can be extended before the next paint.
     // Activation still goes through index(), which rejects stale targets.
-    #[cfg(feature = "sdk-preferences")]
-    pub fn focused_index(&self, id: usize) -> Option<usize> {
+    fn focused_index(&self, id: usize) -> Option<usize> {
         self.index(id)
             .or_else(|| (self.next_focus == Some(id)).then(|| self.offset + (id - FIRST)))
     }
 
-    #[cfg(feature = "sdk-preferences")]
     pub fn focus_row(&mut self, index: usize, input: &mut Input) {
         if self.contains(index) {
             self.reveal(index);
@@ -146,7 +178,6 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         (self.drawn && self.visible(slot)).then(|| self.offset + slot)
     }
 
-    #[cfg(feature = "sdk-preferences")]
     pub fn contains(&self, index: usize) -> bool {
         index
             .checked_sub(self.offset)

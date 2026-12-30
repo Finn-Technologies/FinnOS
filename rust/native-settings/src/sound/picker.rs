@@ -114,6 +114,49 @@ mod tests {
     }
 
     #[test]
+    fn list_navigation_skips_active_outputs_and_clamps_at_both_ends() {
+        use finn_native::window::NamedKey::{ArrowDown, ArrowUp, End, Home};
+        let mut s = chooser();
+        let mut i = Input::default();
+        let mut r = Renderer::new().unwrap();
+        paint(&mut s, &mut i, &mut r, false);
+        for (key, target) in [
+            (ArrowDown, 1),
+            (ArrowUp, 1),
+            (ArrowDown, 2),
+            (ArrowDown, 3),
+            (ArrowDown, 4),
+            (ArrowUp, 3),
+            (End, 8),
+            (ArrowDown, 8),
+            (Home, 1),
+        ] {
+            i.pressed = Action::Control(FIRST_OUTPUT + 1);
+            assert!(s.key(key, &mut i));
+            assert_eq!(i.pressed, Action::None);
+            paint(&mut s, &mut i, &mut r, false);
+            let Action::Control(id) = i.focus else {
+                panic!()
+            };
+            assert_eq!(s.picker.output(id, &s.devices).unwrap().id, 11 + target);
+            assert!(s.choosing && s.pending.is_none());
+        }
+        s.devices[0].selected = false;
+        s.devices[4].selected = true;
+        i.focus = Action::Control(FIRST_OUTPUT + 3);
+        assert!(s.key(ArrowDown, &mut i));
+        assert_eq!(i.focus, Action::Control(FIRST_OUTPUT + 1));
+        assert!(!s.enabled(FIRST_OUTPUT + 1));
+        assert!(s.key(ArrowDown, &mut i));
+        paint(&mut s, &mut i, &mut r, false);
+        assert_eq!(i.focus, Action::Control(FIRST_OUTPUT + 2));
+        assert_eq!(
+            s.picker.output(FIRST_OUTPUT + 2, &s.devices).unwrap().id,
+            17
+        );
+    }
+
+    #[test]
     fn current_output_and_busy_picker_do_not_offer_changes() {
         let mut s = chooser();
         let mut r = Renderer::new().unwrap();

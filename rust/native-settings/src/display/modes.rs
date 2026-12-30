@@ -113,6 +113,12 @@ impl Panel {
         self.visible && self.snapshot.is_some() && self.rows.scroll_by(at, distance, self.count())
     }
 
+    pub fn navigate(&mut self, key: NamedKey, i: &mut Input) -> bool {
+        let rate = self.rate;
+        self.rows
+            .navigate(key, i, self.count(), |n| rate != Some(n))
+    }
+
     pub fn key(&self, key: NamedKey, i: &Input) -> Option<usize> {
         match key {
             NamedKey::PageDown => Some(NEXT),
@@ -532,6 +538,72 @@ mod tests {
         draw(&mut panel, &mut i, &mut r, true);
         assert_eq!(i.hit(120., 152.), Action::None);
         assert!(!panel.scroll_by(point, 24.));
+    }
+
+    #[test]
+    fn list_navigation_sizes_and_rates_do_not_follow_sidebar_focus() {
+        use finn_native::window::{Client, Key};
+        use NamedKey::{ArrowDown, ArrowUp, End, Home, Space};
+        let mut settings = crate::Settings::new();
+        settings.page = crate::DISPLAY;
+        settings.modes = sample();
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        for (key, expected) in [
+            (ArrowDown, 0),
+            (ArrowUp, 0),
+            (End, 5),
+            (ArrowDown, 5),
+            (ArrowUp, 4),
+            (ArrowUp, 3),
+            (Home, 0),
+        ] {
+            settings.key(&Key::Named(key), &mut input);
+            draw(&mut settings.modes, &mut input, &mut renderer, false);
+            assert_eq!(settings.modes.rows.offset(), expected / PAGE * PAGE);
+            assert_eq!(input.focus, Action::Control(FIRST + expected % PAGE));
+            assert!(settings.modes.resolution.is_none());
+        }
+        settings.key(&Key::Named(Space), &mut input);
+        assert_eq!(settings.modes.resolution, Some(0));
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        settings.key(&Key::Named(End), &mut input);
+        settings.key(&Key::Named(Space), &mut input);
+        // Pending focus alone must never activate an old slot.
+        assert_eq!(settings.modes.rate, None);
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        settings.key(&Key::Named(Space), &mut input);
+        assert_eq!(settings.modes.selected(), Some(4));
+        assert!(settings.modes.request.is_none() && settings.pending.is_none());
+    }
+
+    #[test]
+    fn list_navigation_skips_the_selected_rate_and_disarms_a_held_save() {
+        use finn_native::window::{Client, Key};
+        let mut settings = crate::Settings::new();
+        settings.page = crate::DISPLAY;
+        settings.modes = sample();
+        let mut renderer = Renderer::new().unwrap();
+        let mut input = Input::default();
+        settings.modes.resolution = Some(0);
+        settings.modes.rate = Some(1);
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        input.focus = Action::Control(FIRST);
+        input.pressed = Action::Control(SAVE);
+        settings.key(&Key::Named(NamedKey::ArrowDown), &mut input);
+        assert_eq!(input.focus, Action::Control(FIRST + 2));
+        assert_eq!(input.pressed, Action::None);
+        assert_eq!(settings.modes.selected(), Some(1));
+        settings.key(&Key::Named(NamedKey::End), &mut input);
+        assert!(settings.modes.activate(SAVE, &mut input).is_none());
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        assert_eq!(settings.modes.selected(), None);
+        settings.key(&Key::Named(NamedKey::Home), &mut input);
+        draw(&mut settings.modes, &mut input, &mut renderer, false);
+        assert_eq!(settings.modes.selected(), Some(1));
+        assert_eq!(input.focus, Action::Control(FIRST));
+        assert!(settings.modes.request.is_none() && settings.pending.is_none());
     }
 
     #[test]

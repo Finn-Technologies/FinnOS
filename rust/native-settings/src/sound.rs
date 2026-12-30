@@ -232,6 +232,14 @@ impl Sound {
     }
 
     pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {
+        if self.choosing
+            && self.enabled(BACK)
+            && self.picker.navigate(key, input, self.devices.len(), |n| {
+                !self.devices[n].selected
+            })
+        {
+            return true;
+        }
         #[cfg(feature = "sdk-preferences")]
         if input.focus == Action::Control(LEVEL)
             && self.enabled(LEVEL)
