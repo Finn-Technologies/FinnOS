@@ -1773,6 +1773,46 @@ also matched the ten contrast images and window lists.
   The focused query, text selection, compact layout and high contrast
   captures were unchanged.
 
+### Small SVG symbols
+
+- [x] The native SDK samples seven Settings badges, the magnifier and
+  three window symbols on a 3 × 3 grid through 2×. It keeps one
+  rendering per symbol and interpolates adjacent coverage rows during
+  vertical scrolling. A change of scale, horizontal pixel alignment or
+  tint replaces that rendering. Larger scales keep the original path.
+  The cache adds work on first use. Warm redraws alone cannot establish
+  launch time or frame rate.
+
+  Compare the English light About and Sound windows against their
+  1280 × 832 Desktop frames at 1×. Centre a 22 × 22 pixel box on each
+  of the first seven badges and a 20 × 20 box on the magnifier and
+  each window symbol. All eleven boxes moved closer to the reference
+  on both pages. Total absolute RGB error fell from 40,125 to 25,109
+  in About and from 40,018 to 25,002 in Sound. The About information
+  badge keeps its own artwork and is outside those measurements.
+
+  The SDK tests cover fractional positions, clipping, tint changes
+  and repeated scrolling at 1×, 1.25×, 1.5× and 2×. On headless
+  Wayland, 18 Settings window pairs matched across x86_64 and emulated
+  ARM64 outside live About readings. Check light English, high contrast
+  and dark Turkish, including a selected query and the compact layout.
+  Sway used the solid fallback. Repeat on the headless Finn compositor
+  with its default wallpaper. Open About and Sound directly, maximize
+  each page and restore the window. Check a light 1× output at 1280 × 832
+  and a dark 2× output at 2560 × 1664. Both targets sent a rounded
+  blur region, one full rectangle and the original rounded region.
+  The twelve pairs of lossless output captures matched outside live CPU,
+  memory and storage values. Restoring the window also restored those
+  pixels outside the changing values.
+
+  For the light 1× comparison, include all three channels of the
+  250 × 500 sidebar starting at (240,166), including the extra scroll
+  indicator and the information badge. Mean absolute channel differences
+  from the Desktop frames were 1.32 for About and 1.32 for Sound on a
+  0–255 scale. On the solid fallback they were 5.29 and 5.28. This
+  compares two compositors with the same client. Check the blur,
+  physical display and scroll feel on an installed system.
+
 ### Text rendering
 
 - [x] Settings aligns its page and sidebar headings, search field, sidebar

@@ -16,6 +16,7 @@ mod thumbnail;
 pub use thumbnail::Thumbnail;
 mod schedule;
 mod status;
+mod symbol;
 #[cfg(target_os = "linux")]
 mod wayland;
 use resvg::{tiny_skia::*, usvg};
@@ -223,11 +224,16 @@ impl OutlineBuilder for Outline {
 struct Icon {
     tree: usvg::Tree,
     tinted: Option<TintedIcon>,
+    symbol: Option<symbol::Raster>,
 }
 
 impl Icon {
     fn new(tree: usvg::Tree) -> Self {
-        Self { tree, tinted: None }
+        Self {
+            tree,
+            tinted: None,
+            symbol: None,
+        }
     }
 }
 
@@ -615,8 +621,12 @@ impl Frame<'_> {
         self.renderer.icons.contains_key(name)
     }
     pub fn icon(&mut self, name: &str, x: f32, y: f32) {
-        let tree = &self.renderer.icons[name].tree;
-        let size = tree.size();
+        let icon = self
+            .renderer
+            .icons
+            .get_mut(name)
+            .expect("unknown embedded icon");
+        let size = icon.tree.size();
         let factor = match name {
             "Language" | "Power" => 21. / size.width(),
             "Profile" | "Intelligence" => 26. / size.width(),
@@ -631,21 +641,32 @@ impl Frame<'_> {
             }
             _ => None,
         };
+        let flip = name == "Volume3";
+        if symbol::ARTWORK.contains(&name)
+            && icon.small_symbol(
+                &mut self.pixels,
+                (x, y),
+                self.scale,
+                flip,
+                mask.map(|token| self.theme.color(token).to_color_u8()),
+            )
+        {
+            return;
+        }
         if let Some(token) = mask {
             self.monochrome_icon(name, x, y, size.width() * factor, token);
             return;
         }
-        let flip = name == "Volume3";
         let h = size.height() * factor;
         let t = Transform::from_scale(factor, if flip { -factor } else { factor })
             .post_translate(x, if flip { y + h } else { y })
             .post_scale(self.scale, self.scale);
-        resvg::render(tree, t, &mut self.pixels.as_mut());
+        resvg::render(&icon.tree, t, &mut self.pixels.as_mut());
     }
     /// Tint the original SVG alpha mask at a logical width, preserving its
     /// proportions. The destination bounds also limit temporary storage.
     pub fn monochrome_icon(&mut self, name: &str, x: f32, y: f32, width: f32, token: Pair) {
-        let Some(Icon { tree, tinted }) = self.renderer.icons.get_mut(name) else {
+        let Some(Icon { tree, tinted, .. }) = self.renderer.icons.get_mut(name) else {
             return;
         };
         let size = tree.size();
@@ -682,10 +703,7 @@ impl Frame<'_> {
             Transform::from_scale(scale, scale),
             &mut glyph.as_mut(),
         );
-        for px in glyph.pixels_mut() {
-            let alpha = ((u16::from(ink.alpha()) * u16::from(px.alpha()) + 127) / 255) as u8;
-            *px = ColorU8::from_rgba(ink.red(), ink.green(), ink.blue(), alpha).premultiply();
-        }
+        symbol::tint(&mut glyph, ink);
         draw(&glyph);
         // Keep one small rendering per embedded symbol. Larger requests
         // must not pin a window-sized surface after the draw completes.
