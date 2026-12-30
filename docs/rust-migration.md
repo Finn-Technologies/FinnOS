@@ -4567,6 +4567,28 @@ private devices and did not test playback.
   matched the reference route using Escape. Check physical mouse
   buttons and keyboard mappings on installed systems.
 
+- [x] In a focused SDK text field or its edit menu, pressing two or
+  more of Ctrl, Alt and Super with a character, Delete or Backspace
+  leaves the selection, text and clipboard alone. Releasing the
+  modifiers first cannot turn a held Backspace into a deletion.
+  Ctrl and Super still work individually as command keys. Shift
+  remains available for selection, redo and the existing shifted
+  clipboard shortcuts.
+
+  In Settings, select `green` in `red green blue` with `Dune` on the
+  clipboard. Ctrl+Alt+X used to cut the word. Ctrl+Super+V replaced
+  it. The previous x86_64 and emulated ARM64 clients acted on 40 such
+  field commands and dismissed the menu in 12 cases. Both updated
+  clients and the extracted x86_64 package preserved all 60 field
+  selections and kept all 18 menus open until Escape. The packaged
+  test also holds Backspace across modifier release.
+
+  The Qt 6.8.2 FinnSearchField and SettingsTextField preserved text
+  and clipboard with Ctrl+Alt and Ctrl+Super on both targets. Qt
+  could collapse the selection on Backspace and type letters with
+  Alt+Super. The SDK keeps Super as a command key and preserves the
+  selection. Its Ctrl+Shift+X, C and V actions also differ from Qt.
+
 - [x] Native letter shortcuts follow the active Latin keyboard layout.
   A single non-Latin letter with Ctrl or Super uses the corresponding
   US letter position for shortcuts. The fallback leaves ordinary
@@ -5159,6 +5181,20 @@ private devices and did not test playback.
     pass. The original suite still needs a compatible binding or a
     change to the test. It exercises the QML page with a test model.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
+- [x] Exchange text between Settings and an x86_64 SDL 2.32.4 client
+  on Wayland and through Xwayland. Each isolated Sway 1.10.1 seat
+  used software rendering. The peer read back the regular clipboard
+  after a middle click inserted `Göl` from the independent primary
+  selection and after Undo. Settings accepted exactly 128 UTF-8
+  bytes (62 copies of `é` and a four-byte emoji), rejected overflow
+  and a line break, and round-tripped Japanese and Hebrew text.
+
+  The runs covered x86_64 Settings, user-mode emulated ARM64 Settings
+  and the extracted x86_64 package before and after the shortcut fix.
+  All 96 round trips and 12 primary selection checks passed. The 204
+  byte samples and 192 field captures matched their references. These
+  checks leave the installed compositor and physical seats untested.
+
 - [ ] Check input methods and clipboard transfers across additional toolkits and hardware seats.
 
 ## Firmware verification

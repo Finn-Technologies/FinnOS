@@ -1865,8 +1865,15 @@ PY
             expect_copy XDune
         )
         wtype -M ctrl -k z -k a -m ctrl
+        # Undo leaves X selected and XDune on the clipboard. Extra
+        # command modifiers must preserve both. Keep Backspace down
+        # while releasing its modifiers to exercise key repeat too.
+        wtype -M ctrl -M alt -k x -m alt -M logo -k v -m ctrl \
+            -M alt -P BackSpace -s 250 -m alt -m logo -s 950 -p BackSpace
+        expect_offer XDune
         expect_copy X
         echo 'Verified one delayed paste across Ctrl+V repeats and one undo'
+        echo 'Verified mixed shortcuts preserve the clipboard, selection and text'
 
         if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
             # The regular clipboard still contains X. Supply a distinct

@@ -98,6 +98,19 @@ impl Input {
         (pressed == Some(field)).then_some((field.id, at))
     }
 
+    // Both the editor and its menu treat Ctrl or Super as a command.
+    // Check the full modifiers before that distinction is lost. Leave
+    // Shift available for word selection and Redo.
+    pub(super) fn mixed_edit_chord(&self, key: &Key, mods: ModifiersState) -> bool {
+        let commands = ModifiersState::CONTROL | ModifiersState::SUPER;
+        (mods.contains(commands) || (mods.alt_key() && mods.intersects(commands)))
+            && matches!(
+                key,
+                Key::Character(_) | Key::Named(NamedKey::Backspace | NamedKey::Delete)
+            )
+            && self.fields.editor(self.visible_focus()).is_some()
+    }
+
     /// Only editors that have opted into the edit menu claim these
     /// keys. Leave other clients and modified word deletion alone.
     pub(super) fn alternate(&self, key: &Key, mods: ModifiersState) -> Option<usize> {
@@ -874,6 +887,58 @@ mod tests {
         assert_eq!(menu.key(&Key::Character("a".into()), true, false), Stay);
         client.0 = None;
         assert!(selected.current(&mut client).is_none());
+    }
+
+    #[test]
+    fn mixed_commands_cannot_change_a_live_editor_or_its_clipboard() {
+        let mut renderer = Renderer::new().unwrap();
+        let frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        let field = field(true, true);
+        let ctrl = ModifiersState::CONTROL;
+        let meta = ModifiersState::SUPER;
+        let alt = ModifiersState::ALT;
+        let shift = ModifiersState::SHIFT;
+        let cut = Key::Character("x".into());
+        i.focus = Action::Control(field.id);
+        assert!(!i.mixed_edit_chord(&cut, ctrl | alt));
+        i.edit_labels(field.labels);
+        i.register_editor(
+            field.area,
+            field.id,
+            TextLine::new(&frame, 30., LABEL, "abc", 0..3),
+            true,
+        );
+        for key in [
+            cut.clone(),
+            Key::Character("V".into()),
+            Key::Character("c".into()),
+            Key::Character("z".into()),
+            Key::Named(NamedKey::Delete),
+            Key::Named(NamedKey::Backspace),
+        ] {
+            for mixed in [ctrl | alt, meta | alt, ctrl | meta, ctrl | alt | meta] {
+                assert!(i.mixed_edit_chord(&key, mixed));
+                assert!(i.mixed_edit_chord(&key, mixed | shift));
+            }
+            for mods in [
+                ModifiersState::empty(),
+                shift,
+                alt,
+                ctrl,
+                meta,
+                ctrl | shift,
+                meta | shift,
+            ] {
+                assert!(!i.mixed_edit_chord(&key, mods));
+            }
+        }
+        assert!(!i.mixed_edit_chord(&Key::Named(NamedKey::Tab), ctrl | alt));
+        i.inactive = true;
+        assert!(!i.mixed_edit_chord(&cut, ctrl | alt));
+        i.inactive = false;
+        i.focus = Action::Control(70);
+        assert!(!i.mixed_edit_chord(&cut, ctrl | alt));
     }
 
     #[test]

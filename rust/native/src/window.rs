@@ -1755,12 +1755,16 @@ impl<C: Client> ApplicationHandler for App<C> {
         let alternate = if let WindowEvent::KeyboardInput { event, .. } = &event {
             let key = &event.logical_key;
             let command = self.input.alternate(key, self.modifiers);
-            let once = command.is_some()
+            let blocked =
+                event.state.is_pressed() && self.input.mixed_edit_chord(key, self.modifiers);
+            let once = blocked
+                || command.is_some()
                 || !self.input.accepts_repeat(key)
                 || (self.menu.is_some() && matches!(key, Key::Named(NamedKey::Space)));
             if self
                 .input
                 .ignore_repeat(event.physical_key, event.state, event.repeat, once)
+                || blocked
             {
                 return;
             }
