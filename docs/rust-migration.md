@@ -1086,6 +1086,30 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   reporting to a raw terminal reader. Check a real browser launch,
   older VTE and installed desktop integration separately.
 
+- [x] New GTK Terminal panes use the Rust Terminal's default of
+  5,000 rows, up from VTE's 512. To set a different limit, use
+  `scrollbackLimit` in `finn/finn-terminal.conf` under the XDG
+  configuration directory (normally `~/.config`). Each new tab or
+  split reads that value once. It accepts 500 to 50,000 rows and
+  clamps values outside the range. Missing or invalid settings use
+  the default. The preview reads regular UTF-8 files up to 64 KiB.
+  It never updates that file or shrinks an existing pane's history
+  when you lower the preference.
+
+  VTE counts visible and wrapped rows toward the limit. The alternate
+  screen has no scrollback. In `--terminal-controls`, the marker on
+  the oldest retained row must still be searchable and copyable.
+  Older lines must be absent from the full copy. The main pane uses
+  the default and the split reads a private limit of 777 rows.
+
+  In Sway on x86_64 and emulated AArch64, the previous preview kept
+  512 rows in all three panes. The updated preview kept exactly
+  5,000, 777 and 1,234 rows in those panes. A separate test retained
+  the original tab after lowering the limit to 500 for a new one.
+  At the upper limit, the clipboard and primary selection matched
+  across 50,000 retained rows. Wait for the selection offer before
+  reading. One early read after a fixed delay missed the offer under
+  emulation.
 - [x] In the GTK preview, open the pane menu and choose **Copy All
   Output** to copy the active screen and its retained scrollback.
   This works without selecting first. Switching to the alternate

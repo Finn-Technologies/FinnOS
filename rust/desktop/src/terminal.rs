@@ -852,6 +852,92 @@ impl FindBar {
     }
 }
 
+// Match the existing Rust Terminal preference when a pane opens. Changing
+// the limit for a new tab must not discard history from a running shell.
+mod preferences {
+    use std::{fs::File, io::Read, path::Path};
+
+    const DEFAULT_ROWS: u32 = 5000;
+    const MAX_BYTES: u64 = 64 * 1024;
+
+    fn read(path: &Path) -> Option<String> {
+        let info = path.metadata().ok()?;
+        if !info.is_file() || info.len() > MAX_BYTES {
+            return None;
+        }
+        let mut text = String::new();
+        File::open(path)
+            .ok()?
+            .take(MAX_BYTES + 1)
+            .read_to_string(&mut text)
+            .ok()?;
+        (text.len() as u64 <= MAX_BYTES).then_some(text)
+    }
+
+    fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+        // The last assignment wins, including a malformed one. An inline
+        // comment starts only after whitespace in finn-terminal.conf.
+        let value = text.lines().rev().find_map(|line| {
+            let (k, v) = line.split_once('=')?;
+            (k.trim() == key).then(|| v.trim())
+        })?;
+        let end = value
+            .char_indices()
+            .find(|&(i, ch)| matches!(ch, '#' | ';') && value[..i].ends_with(char::is_whitespace))
+            .map_or(value.len(), |(i, _)| i);
+        Some(value[..end].trim_end().trim_matches('"').trim_matches('\''))
+    }
+
+    fn rows(text: &str) -> u32 {
+        value(text, "scrollbackLimit")
+            .and_then(|s| s.parse::<i32>().ok())
+            .map_or(DEFAULT_ROWS, |n| n.clamp(500, 50_000) as u32)
+    }
+
+    pub(super) fn scrollback_rows() -> u32 {
+        let dir = gtk::glib::user_config_dir();
+        if !dir.is_absolute() {
+            return DEFAULT_ROWS;
+        }
+        read(&dir.join("finn/finn-terminal.conf"))
+            .as_deref()
+            .map_or(DEFAULT_ROWS, rows)
+    }
+
+    #[test]
+    fn scrollback_limit_follows_finn_terminal_settings() {
+        assert_eq!(rows(""), 5000);
+        assert_eq!(rows("# scrollbackLimit=512\nother=500"), 5000);
+        assert_eq!(
+            rows("scrollbackLimit=600\nscrollbackLimit = \"8096\" ; rows"),
+            8096
+        );
+        assert_eq!(rows("[Behavior]\r\nscrollbackLimit='732'  # keep\r\n"), 732);
+        assert_eq!(rows("scrollbackLimit=900\nscrollbackLimit=2000#bad"), 5000);
+        assert_eq!(rows("scrollbackLimit=-1"), 500);
+        assert_eq!(rows("scrollbackLimit=50001"), 50_000);
+        assert_eq!(rows("scrollbackLimit=999999999999"), 5000);
+    }
+
+    #[test]
+    fn terminal_settings_read_is_bounded_and_read_only() {
+        let dir = std::env::temp_dir().join(format!("finn-rows-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("finn-terminal.conf");
+        assert!(read(&dir).is_none() && read(&file).is_none());
+        let full = " ".repeat(MAX_BYTES as usize);
+        std::fs::write(&file, &full).unwrap();
+        assert_eq!(read(&file).unwrap(), full);
+        std::fs::write(&file, format!("{full}x")).unwrap();
+        assert!(read(&file).is_none());
+        std::fs::write(&file, [0xff]).unwrap();
+        assert!(read(&file).is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), [0xff]);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}
+
 struct Api {
     links: Option<LinkApi>,
     find: Option<FindApi>,
@@ -1304,6 +1390,7 @@ fn start(
         }
         from_glib_none(raw)
     };
+    terminal.set_property("scrollback-lines", preferences::scrollback_rows());
     let (screen, notice) = CopyNotice::wrap(&terminal);
     let copy = Button::with_label("Copy");
     let paste = Button::with_label("Paste");

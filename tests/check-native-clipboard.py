@@ -950,13 +950,17 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
     def copy_output(name, grid, select):
         # The first line scrolls out of view. Include a soft wrap, cursor
         # movement, empty lines, colors and padding before the last row.
-        rows, columns = grid
+        _, columns = grid
         marker = "Keeper" if select else "Split"
-        lines = [marker, *(str(i) for i in range(rows + 2)), "ß" * (columns + 8), ""]
+        # VTE counts visible and wrapped rows. Put the marker on the
+        # oldest retained row, after enough lines to exercise eviction.
+        limit = 5000 if select else 777
+        lines = [marker, *(str(i) for i in range(limit - 6)), "ß" * (columns + 8), ""]
         shown = "\n".join([*lines, "Öykü     end  ", "\033[31mVisible\033[0m   "])
         expected = "\n".join([*lines, "Öykü     end", "Visible"]).encode()
         (root / f"{name}-data").write_bytes(
-            b"\033[H\033[2J\033[3J" + shown.replace("     end", "\033[5Cend").encode())
+            b"\033[H\033[2J\033[3J" + b"discard\n" * 32
+            + shown.replace("     end", "\033[5Cend").encode())
         (root / f"{name}-script").write_text(
             f"set -e\ncat {name}-data\nstty raw -echo\ntouch {name}-ready\n"
             f"dd bs=1 count=1 of={name}-key 2>/dev/null\nstty sane\ntouch {name}-done\n")
@@ -1006,11 +1010,11 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
     print("Verified whole scrollback copy, soft wraps, Unicode, selection and raw PTY input")
 
     if os.environ.get("FINN_TEST_VTE_PROMPTS") == "1":
-        # Overflow VTE's default 512-line history before three OSC 133
+        # Overflow the preview's 5,000-row history before three OSC 133
         # prompts. Similar unmarked output between them is not a stop.
         (root / "prompt-source").write_text(r"""
 set -e
-seq 1 550
+seq 1 5050
 for color in 1 2 3; do
     printf '\033]133;A\033\134\033[4%sm%40s\033[0m\033]133;B\033\134 example\n' "$color" prompt
     printf '\033]133;C\033\134'
@@ -1194,6 +1198,10 @@ touch prompts-done
     print("Verified independent tabs, shared zoom, input focus, close cancellation and shell exit")
 
     directory("split-source", "split project", "cd 'split project' && ")
+    # Only the next panes should pick up the private Terminal preference.
+    config = root / ".config/finn/finn-terminal.conf"
+    profile = "[Behavior]\nscrollbackLimit=777  # rows\n"
+    config.write_text(profile)
     shortcut("Ctrl+Shift+D")
     directory("split-inherits", "split project")
     directory("active-side", "tab project", "cd '../tab project' && ")
@@ -1209,6 +1217,8 @@ touch prompts-done
     side_grid = size("split-side")
     capture("split")
     copy_output("side-output", side_grid, False)
+    if config.read_text() != profile:
+        raise RuntimeError("The preview modified the Terminal preference")
     print("Verified Copy All Output on the split pane without a selection")
     desktop.act(click(x + 120, y + 180))
     directory("left-still-here", "split project")
@@ -1808,8 +1818,12 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                         raise RuntimeError(f"Terminal offered the same selection twice on {chord}")
                     for mime in (UTF8_MIME, "UTF8_STRING", "text/plain"):
                         actual = reader.read(mime)
+                        if actual is None:
+                            raise RuntimeError(f"Terminal withdrew {mime} during {chord}")
                         if actual != expected:
-                            raise RuntimeError(f"{chord} {mime} expected {expected!r}, got {actual!r}")
+                            raise RuntimeError(f"{chord} {mime} expected {len(expected)} bytes "
+                                               f"starting {expected[:64]!r}, got {len(actual)} "
+                                               f"starting {actual[:64]!r}")
                     focus_window(term_win["id"], "Terminal")
 
                 verify_terminal_controls(desktop, term_win, root, terminal_controls,
