@@ -1146,6 +1146,31 @@ touch prompts-done
     if shell("cancel-close") != second:
         raise RuntimeError("Cancelling Close All did not restore the active shell")
 
+    # The sheet dims the grid, leaving the PTY dimensions intact. Sample
+    # the same unused light background as the live appearance checks.
+    def paper(name):
+        with Image.open(output / f"{name}.jpg") as frame:
+            return frame.convert("L").getpixel((right - 65, y + window["height"] - 55))
+
+    background = paper("close-dismissed")
+    if background < 225 or abs(paper("confirm-close") - 0.64 * background) > 8:
+        raise RuntimeError("Close All did not dim the grid")
+
+    close_sheet("close-again")
+    # A press on the message must stay inside the sheet. The next
+    # click overlaps the first tab, which must not become active.
+    desktop.act(click(x + window["width"] // 2, y + window["height"] // 2 + 20))
+    pause(0.35)
+    capture("close-inside")
+    if abs(paper("close-inside") - paper("confirm-close")) > 4:
+        raise RuntimeError("Clicking the sheet dismissed it")
+    desktop.act(click(x + 68, y + 78))
+    pause(0.5)
+    capture("close-outside")
+    if abs(paper("close-outside") - background) > 4 or shell("outside-cancel") != second:
+        raise RuntimeError("An outside click did not restore the second shell")
+    print("Verified Close All shading, inside and outside clicks and shell focus")
+
     # Jump from the second tab to the window edge in a single motion.
     # A second event can mask a stale GTK tooltip query.
     before = hint_region("tab-ready", title_hint)
@@ -1196,6 +1221,11 @@ touch prompts-done
     close_sheet("confirm-hidden")
     shortcut("Escape")
     if shell("hidden-cancel") != original:
+        raise RuntimeError("Close confirmation lost the first shell")
+    close_sheet("close-hidden-again")
+    desktop.act(dict(action="pointer", x=x + 49, y=y + window["height"] - 45, button="right"))
+    pause(0.5)
+    if shell("hidden-outside") != original:
         raise RuntimeError("Close confirmation lost the first shell")
     shortcut("Ctrl+Shift+D")
     if shell("split-again") != side:

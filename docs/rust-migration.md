@@ -836,6 +836,30 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   Of 28 paired captures, 22 matched exactly and six differed at the
   blinking cursor. These checks use temporary shell homes and a host
   shell. They do not test an installed user profile or session restore.
+- [x] With two tabs open, close the GTK Terminal window. The confirmation
+  now dims the terminal area and marks **Close All** in the GTK error
+  color. A left or right click outside the sheet in this area cancels
+  and returns focus to the same shell. Clicking the message, dragging
+  across the sheet or dragging on the background leaves it open. Enter
+  still defaults to Cancel. Use Tab then Enter or click **Close All** to
+  close the sessions. The message includes any hidden split.
+
+  In the existing Qt Terminal on Sway, the close overlay covered the
+  window, including the title bar. An outside click dismissed it, but
+  the next test key did not reach the foreground reader. The GTK preview
+  keeps the shared title bar separate. Its light grid changed from
+  (251, 251, 253) to (160, 160, 162), consistent with Qt's 36% black
+  overlay. The two applications retain different controls and spacing.
+
+  `--terminal-controls` samples the dimmed and restored grid, checks the
+  active shell following a click over an inactive tab and repeats the
+  outside cancellation with a hidden split. Separate private Sway runs
+  checked drags using virtual pointer motion, mouse-reporting shells,
+  explicit closure, resizing and a live theme change. At 360×260, opening
+  the split increased the height to 326. Across 25 GTK sheet captures at
+  each of x86_64 and emulated AArch64, 17 sheet regions matched exactly.
+  Eight compact pairs differed by two pixels at the upper left corner.
+  All 25 matched the standalone x86_64 test build.
 - [x] Drag a GTK Terminal tab along the strip to move it. Ctrl+Tab
   and Ctrl+Shift+Tab follow the visible order, as in the separate Rust
   Terminal. Ctrl+PageDown and Ctrl+PageUp remain available. With only

@@ -2574,12 +2574,15 @@ struct Tabs {
     find: Rc<FindBar>,
     paste_ticket: Cell<u64>,
     pending: RefCell<Option<Confirmation>>,
+    shade: gtk::EventBox,
+    shade_press: Cell<Option<(u32, i32, i32)>>,
     confirm: Panel,
     heading: Label,
     preview: gtk::ScrolledWindow,
     address: Label,
     name: gtk::Entry,
     accept: Button,
+    accept_label: Label,
     message: Label,
     cancel: Button,
     force_close: Cell<bool>,
@@ -2640,25 +2643,22 @@ impl TabTitle {
         }
     }
 
-    fn contains(&self, (x, y): (f64, f64)) -> bool {
-        if !self.label.is_mapped() {
-            return false;
-        }
-        let Some(top) = self.label.toplevel() else {
-            return false;
-        };
-        let Some(window) = top.window() else {
-            return false;
-        };
-        let (_, left, top_y) = window.origin();
-        let Some((x, y)) =
-            top.translate_coordinates(&self.label, x as i32 - left, y as i32 - top_y)
-        else {
-            return false;
-        };
-        (0..self.label.allocated_width()).contains(&x)
-            && (0..self.label.allocated_height()).contains(&y)
+    fn contains(&self, at: (f64, f64)) -> bool {
+        contains_root(&self.label, at) == Some(true)
     }
+}
+
+// A release can arrive through a different GDK window after dragging.
+// Compare both positions in one coordinate space, even on a split pane.
+fn contains_root(widget: &impl IsA<Widget>, (x, y): (f64, f64)) -> Option<bool> {
+    let widget = widget.as_ref();
+    if !widget.is_mapped() {
+        return None;
+    }
+    let top = widget.toplevel()?;
+    let (_, left, top_y) = top.window()?.origin();
+    let (x, y) = top.translate_coordinates(widget, x as i32 - left, y as i32 - top_y)?;
+    Some((0..widget.allocated_width()).contains(&x) && (0..widget.allocated_height()).contains(&y))
 }
 
 impl Tabs {
@@ -3091,6 +3091,17 @@ impl Tabs {
         self.name.select_region(0, -1);
     }
 
+    fn outside_close(&self, at: (f64, f64)) -> bool {
+        contains_root(&self.shade, at) == Some(true)
+            && contains_root(&self.confirm, at) == Some(false)
+    }
+
+    fn size_close(&self, width: i32) {
+        // The GTK content area already has 16 px side insets. Keep
+        // the Qt sheet's 20 px clearance without resizing the PTYs.
+        self.confirm.set_width_request((width - 8).clamp(1, 340));
+    }
+
     fn ask(&self, action: Confirmation, message: &str) {
         self.new_paste_ticket();
         let editing = matches!(action, Confirmation::Rename(_));
@@ -3122,9 +3133,25 @@ impl Tabs {
         }
         self.preview.set_visible(preview.is_some());
         self.preview.vadjustment().set_value(0.);
-        self.heading.set_text(heading);
+        let closing = matches!(action, Confirmation::CloseAll);
+        self.shade_press.set(None);
+        self.shade.set_visible(closing);
+        if closing {
+            self.size_close(self.pair.allocated_width());
+        } else {
+            self.confirm.set_width_request(-1);
+        }
+        self.heading.set_xalign(if closing { 0. } else { 0.5 });
+        self.message.set_xalign(if closing { 0. } else { 0.5 });
+        self.message.set_margin_bottom(if closing { 12 } else { 0 });
+        if closing {
+            self.heading
+                .set_markup(&format!("<b>{}</b>", glib::markup_escape_text(heading)));
+        } else {
+            self.heading.set_text(heading);
+        }
         self.message.set_text(message);
-        self.accept.set_label(label);
+        self.accept_label.set_text(label);
         for class in ["suggested-action", "destructive-action"] {
             self.accept.style_context().remove_class(class);
         }
@@ -3139,6 +3166,8 @@ impl Tabs {
 
     fn dismiss_confirmation(&self) {
         self.pending.take();
+        self.shade_press.set(None);
+        self.shade.hide();
         self.confirm.hide();
         self.address.set_text("");
         self.name.set_text("");
@@ -3628,6 +3657,21 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     menu.set_no_show_all(true);
     overlay.add_overlay(&menu);
 
+    // TerminalApp.qml dims the content by 36% while confirming Close
+    // All. Keep the sheet above the shade, in the same Wayland surface.
+    let shade = gtk::EventBox::new();
+    shade.set_visible_window(false);
+    shade.set_no_show_all(true);
+    shade.add_events(
+        gtk::gdk::EventMask::BUTTON_PRESS_MASK | gtk::gdk::EventMask::BUTTON_RELEASE_MASK,
+    );
+    shade.connect_draw(|_, cr| {
+        cr.set_source_rgba(0., 0., 0., 0.36);
+        let _ = cr.paint();
+        glib::Propagation::Proceed
+    });
+    overlay.add_overlay(&shade);
+
     let confirm = Panel::new(Orientation::Vertical, 12);
     confirm.set_halign(gtk::Align::Center);
     confirm.set_valign(gtk::Align::Center);
@@ -3674,6 +3718,20 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     let actions = Panel::new(Orientation::Horizontal, 8);
     let cancel = Button::with_label("Cancel");
     let accept = Button::new();
+    let accept_label = Label::new(None);
+    accept.add(&accept_label);
+    // The generic app button background masks GTK's destructive
+    // state. Limit the override to this button and its own label.
+    let danger = gtk::CssProvider::new();
+    danger.load_from_data(b"
+        button.destructive-action { background: @error_color; }
+        button.destructive-action:hover, button.destructive-action:focus { background: shade(@error_color, .86); }
+        button.destructive-action:active { background: shade(@error_color, .78); }
+        button.destructive-action label { color: @theme_selected_fg_color; }
+    ").expect("Close action style");
+    for style in [accept.style_context(), accept_label.style_context()] {
+        style.add_provider(&danger, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
     actions.add(&cancel);
     actions.add(&accept);
     actions.set_halign(gtk::Align::End);
@@ -3700,16 +3758,53 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         size: gtk::Adjustment::new(DEFAULT_PX.into(), MIN_PX.into(), MAX_PX.into(), 1., 1., 0.),
         paste_ticket: Cell::new(0),
         pending: RefCell::new(None),
+        shade: shade.clone(),
+        shade_press: Cell::new(None),
         confirm,
         heading,
         preview,
         address,
         name: name.clone(),
         accept: accept.clone(),
+        accept_label,
         message,
         cancel: cancel.clone(),
         force_close: Cell::new(false),
         held: Cell::new(None),
+    });
+    let owner = Rc::downgrade(&tabs);
+    shade.connect_button_press_event(move |_, event| {
+        if let Some(tabs) = owner.upgrade() {
+            let button = event.button();
+            let at = event.root();
+            tabs.shade_press.set(
+                (matches!(button, 1 | 3) && tabs.outside_close(at)).then_some((
+                    button,
+                    at.0 as i32,
+                    at.1 as i32,
+                )),
+            );
+        }
+        glib::Propagation::Stop
+    });
+    let owner = Rc::downgrade(&tabs);
+    shade.connect_button_release_event(move |_, event| {
+        if let Some(tabs) = owner.upgrade() {
+            // Consume the whole click, including its release. Don't
+            // activate a tab or deliver a mouse report to the shell.
+            if let Some((button, x, y)) = tabs.shade_press.take() {
+                let at = event.root();
+                if event.button() == button
+                    && tabs.outside_close(at)
+                    && !tabs
+                        .shade
+                        .drag_check_threshold(x, y, at.0 as i32, at.1 as i32)
+                {
+                    tabs.dismiss_confirmation();
+                }
+            }
+        }
+        glib::Propagation::Stop
     });
     let owner = Rc::downgrade(&tabs);
     menu.connect_button_press_event(move |_, _| {
@@ -3731,6 +3826,9 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         if let Some(tabs) = owner.upgrade() {
             tabs.update_split_button();
             tabs.arrange(*rect, false);
+            if tabs.shade.is_visible() {
+                tabs.size_close(rect.width());
+            }
         }
     });
     let owner = Rc::downgrade(&tabs);
@@ -3857,6 +3955,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         window.connect_focus_out_event(move |_, _| {
             if let Some(tabs) = owner.upgrade() {
                 tabs.held.set(None);
+                tabs.shade_press.set(None);
                 tabs.dismiss_menu();
                 tabs.new_paste_ticket();
                 if matches!(
@@ -4032,6 +4131,21 @@ fn launch_shell() {
     check_size(13);
     assert!(larger.is_sensitive() && smaller.is_sensitive());
     assert!(!reset.is_sensitive());
+
+    // Close and Rename reuse the sheet and action button.
+    let action = tabs.accept.accessible().expect("GTK action accessible");
+    tabs.ask(Confirmation::CloseAll, "Test sessions");
+    assert!(tabs.shade.is_visible() && !tabs.pair.is_sensitive());
+    assert_eq!(action.name().as_deref(), Some("Close All"));
+    assert!(tabs.accept.style_context().has_class("destructive-action"));
+    tabs.cancel.emit_clicked();
+    assert!(!tabs.shade.is_visible() && tabs.pair.is_sensitive());
+    tabs.edit_title(tabs.current_session().unwrap().title);
+    assert_eq!(action.name().as_deref(), Some("Save"));
+    assert!(!tabs.shade.is_visible());
+    assert!(!tabs.accept.style_context().has_class("destructive-action"));
+    assert_eq!(tabs.confirm.width_request(), -1);
+    tabs.cancel.emit_clicked();
     window.close();
     for _ in 0..10 {
         context.iteration(false);
