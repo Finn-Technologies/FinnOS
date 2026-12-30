@@ -3928,6 +3928,60 @@ Both checks passed on x86_64 and on AArch64 under QEMU user mode with
 host Sway. Verify speed, scrolling direction and tapping on actual
 devices with the installed compositor.
 
+### Pointer size
+
+In an integrated build, choose Mouse & Touchpad → Pointer size or
+search for *Pointer size*, *Zeigergröße* or *İmleç boyutu*. The
+slider and preview use logical pixels. The range is 16–96 and the
+default is 28. The preview uses the FinnOS default pointer when that
+asset is available. It cannot show an app's custom cursor or confirm
+the shape on a hardware plane.
+
+Drag for a preview. Release to save or press Escape during the drag
+to cancel. Use Left and Right for one pixel and Home and End for the
+limits. Tab to the presets and use Left or Right to move between
+available choices. Space or Enter selects one and returns focus to
+the slider. Done and Back return to the mouse controls. F5 reloads
+after a conflict. The SDK checks only the size for this edit and
+retains concurrent changes to other fields.
+
+The desktop reads the last valid `cursor_size` integer. It multiplies
+by the clamped desktop scale and rounds once. For example, 34 at
+125% gives 43. A trailing non-breaking space makes the integer
+invalid. A non-breaking space in a key remains part of its name.
+The writer preserves an unrelated key even if it looks similar.
+
+The Linux reference linked a private observer against the Qt 6.8.2
+compositor and read its `cursorSize` property. On x86_64 and under
+AArch64 user-mode emulation, 30 cases per target covered valid and
+invalid integers, duplicate keys, whitespace and scaling. The native
+editor initially showed 46 instead of 34 for a file containing two
+lookalike entries. With a valid 34 and the same malformed entries
+present, it now shows 34 and the compositor reads 43 at 125%. After
+one Right press the preference reads 35, the compositor reads 44 and
+the unrelated key survives the edit.
+
+In the private Sway test, an external change from 96 to 56 during
+a drag survived release. After F5, Left saved 55. An unrelated speed
+edit during a second drag survived the size change. Keep a separate
+installed check for device scale, pointer shape and mixed outputs.
+The headless runs used virtual input and a private settings file.
+
+The paired x86_64 and emulated ARM64 runs matched 116 native
+captures per target. These covered English and German at 1× and
+Turkish in dark mode at 2×. Seven initial Turkish drag and navigation
+captures on ARM64 were early under load. A repeat waited for each
+reviewed x86_64 state, including the preview before release and the
+conflict before F5. All 25 frames of that sequence matched. At
+360×480 and 800×500, changes on the parent page stayed within the
+new button's area. These comparisons use headless Linux outputs.
+
+The session broker test opens this editor at 34. It reads back the
+whole preference list, checks the rendered thumb at both limits and
+on adjacent one-pixel steps, then exercises a preset by pointer and
+another by keyboard. The standalone Settings export against the
+older SDK retains the existing handoff.
+
 ### Sound
 
 The integrated Mute button shows the speaker for the last confirmed

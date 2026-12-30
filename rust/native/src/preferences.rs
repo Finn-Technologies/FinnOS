@@ -89,6 +89,12 @@ impl Preference {
     }
 }
 
+// sys_files.cpp trims a fixed set of separators. A non-breaking space
+// in a key is part of its name and must survive a save to a different key.
+fn setting_part(s: &str) -> &str {
+    s.trim_matches([' ', '\t', '\r', '\n'])
+}
+
 fn update(
     path: &Path,
     fallback: Option<&Path>,
@@ -108,10 +114,15 @@ fn update(
     let changes = edit(&source)?;
     let mut next = String::new();
     for line in source.split_inclusive('\n') {
-        if !line
-            .split_once('=')
-            .is_some_and(|(k, _)| changes.iter().any(|(key, _)| k.trim() == *key))
-        {
+        let replaced = line.split_once('=').is_some_and(|(k, _)| {
+            let name = if fallback.is_some() {
+                setting_part(k)
+            } else {
+                k.trim()
+            };
+            changes.iter().any(|(key, _)| name == *key)
+        });
+        if !replaced {
             next.push_str(line);
         }
     }

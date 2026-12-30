@@ -469,6 +469,7 @@ impl Settings {
             || self.form.is_some()
             || self.network.is_some()
             || self.security.is_some()
+            || self.mouse.sizing
             || self.wallpaper.is_some()
             || self.scale.visible
             || self.modes.visible
@@ -494,6 +495,7 @@ impl Settings {
             self.scale.visible = false;
             self.brightness.visible = false;
             self.modes.visible = false;
+            self.mouse.leave();
             self.language.leave();
         }
         self.page = page;
@@ -1535,6 +1537,11 @@ impl Client for Settings {
                 return;
             }
         }
+        #[cfg(feature = "sdk-preferences")]
+        if self.page == MOUSE && self.pending.is_none() && !self.menu && self.mouse.navigate(id, i)
+        {
+            return;
+        }
         if matches!(id, navigation::BACK | navigation::FORWARD) {
             if self.pending.is_none() {
                 if let Some(page) = self.history.take(self.page, id) {
@@ -1603,7 +1610,9 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == MOUSE && id > MENU && id != mouse::MORE && self.pending.is_none() {
-            self.mouse.activate(id, i);
+            if !self.menu {
+                self.mouse.activate(id, i);
+            }
             return;
         }
         #[cfg(feature = "sdk-preferences")]
@@ -1623,7 +1632,7 @@ impl Client for Settings {
             );
         #[cfg(feature = "sdk-preferences")]
         let more = more
-            || (self.page == MOUSE && id == mouse::MORE)
+            || (self.page == MOUSE && id == mouse::MORE && !self.mouse.sizing && !self.menu)
             || (self.page == INTELLIGENCE && id == assistant::MORE && !self.menu)
             || (self.page == LANGUAGE
                 && !self.language.editing()
@@ -2707,6 +2716,9 @@ mod tests {
             ),
             (English, "Schedule Dark", APPEARANCE, schedules::OPEN),
             (English, "Auto-lock", GENERAL, security::OPEN),
+            (English, "pointer size", MOUSE, mouse::SIZE),
+            (Turkish, "İmleç boyutu", MOUSE, mouse::SIZE),
+            (German, "Zeigergröße", MOUSE, mouse::SIZE),
             (German, "Datenschutz", GENERAL, security::OPEN),
             (Turkish, "Güvenlik", GENERAL, security::OPEN),
         ] {
@@ -2720,12 +2732,14 @@ mod tests {
             assert_eq!(s.wallpaper.is_some(), editor == wallpaper::OPEN);
             assert_eq!(s.security.is_some(), editor == security::OPEN);
             assert_eq!(s.schedules.is_some(), editor == schedules::OPEN);
+            assert_eq!(s.mouse.sizing, editor == mouse::SIZE);
             assert!(!s.menu && s.search.text().is_empty());
             assert_eq!(input.focus, Action::None);
             assert!(s.pending.is_none());
             s.key(&Key::Named(NamedKey::Escape), &mut input);
             assert_eq!(s.page, page);
             assert_eq!(input.focus, Action::Control(editor));
+            assert!(!s.mouse.sizing);
             assert!(s.wallpaper.is_none() && s.security.is_none() && s.schedules.is_none());
             assert!(s.pending.is_none());
             s.activate(navigation::BACK, &mut input);

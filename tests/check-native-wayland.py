@@ -1271,7 +1271,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         extra = "# preserve\ncustom=retained\ndark_schedule=0\n"
         prefs.write_text(prefs.read_text() + extra + "pointer_speed=0.50\n"
                          "trackpad_speed=0.85\nscroll_speed=1.00\nfinger_speed=1.00\n"
-                         "tap_to_click=1\nnatural_scroll=1\n")
+                         "tap_to_click=1\nnatural_scroll=1\ncursor_size=34\n")
         desktop.act(click(650, 351))
         # The first frame may still show General or a pending read.
         def loaded(data):
@@ -1340,6 +1340,40 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         if sorted(prefs.read_text().splitlines()) != sorted(expected.splitlines()):
             raise RuntimeError("Mouse speed save changed an unrelated preference")
         desktop.still("pointer-recovered", lambda frame: loaded(frame) and not pending(frame))
+
+        def at_size(data, size):
+            # The MCP image is 1280 px wide at both display scales.
+            # Find the white thumb inside the 4 px track. Its center moves
+            # about 6 px per step, so test each visible edge as well.
+            x = round(527 + (size - 16) * (1003 - 527) / 80)
+            with Image.open(io.BytesIO(data)) as image:
+                gray = image.convert("L")
+            if gray.crop((x - 6, 403, x + 6, 405)).getextrema()[0] < 210:
+                return False
+            edges = [p for p in (x - 11, x + 11) if 527 <= p < 1003]
+            return all(gray.getpixel((p, 403)) < 200 for p in edges) and not loaded(data)
+
+        before = prefs.read_text()
+        desktop.form_action(click(975, 215))
+        opened = desktop.still("pointer-size", lambda frame: at_size(frame, 34))
+        if prefs.read_text() != before:
+            raise RuntimeError("Opening pointer size rewrote settings")
+        saving = changed(opened, (502, 508, 984, 548), 1)
+        for steps, size in (((key("End"),), 96), ((key("Left"),), 95),
+                            ((key("Home"),), 16), ((click(576, 457),), 28),
+                            ((key("Right"),), 29),
+                            ((key("Tab"), key("Right"), key("Space")), 36),
+                            ((key("Left"),), 35)):
+            # After selecting a preset the slider must take focus again.
+            desktop.form_action(*steps)
+            updated = [f"cursor_size={size}" if line == "cursor_size=34" else line
+                       for line in before.splitlines()]
+            wait_until(lambda: sorted(prefs.read_text().splitlines()) == sorted(updated),
+                       f"Unexpected pointer settings after selecting {size} px")
+            desktop.still(f"pointer-size-{size}", lambda frame:
+                          at_size(frame, size) and not saving(frame))
+        desktop.form_action(key("Escape"))
+        desktop.still("pointer-size-closed", lambda frame: loaded(frame) and not pending(frame))
         desktop.act(click(755, 590))
 
     def list_controls(data, shift=0):

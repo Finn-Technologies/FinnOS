@@ -24,8 +24,13 @@ fn status_icons() {
         "battery-full",
         "battery-charging",
         "plug",
+        "pointer-default",
     ] {
-        let path = format!("{shell}/{name}.svg");
+        let path = if name == "pointer-default" {
+            "../../assets/pointers/default.svg".to_owned()
+        } else {
+            format!("{shell}/{name}.svg")
+        };
         if PathBuf::from(&path).is_file() {
             println!("cargo:rerun-if-changed={path}");
             writeln!(
@@ -33,7 +38,7 @@ fn status_icons() {
                 r#"("{name}", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/{path}"))),"#
             )
             .unwrap();
-        } else {
+        } else if name != "pointer-default" {
             missing = true;
         }
     }

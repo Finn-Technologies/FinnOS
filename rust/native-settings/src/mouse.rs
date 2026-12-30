@@ -1,4 +1,6 @@
 //! Adjust preferences without assuming a device is connected.
+mod cursor;
+pub(crate) use cursor::OPEN as SIZE;
 use finn_native::{
     preferences::pointer::{Change, Pointer, Speed},
     tokens::*,
@@ -70,6 +72,7 @@ fn speed(id: usize) -> Option<Speed> {
 
 #[derive(Default)]
 pub struct Page {
+    pub sizing: bool,
     current: Option<Pointer>,
     observed: Option<Pointer>,
     pending: Option<Receiver<io::Result<Pointer>>>,
@@ -97,7 +100,7 @@ impl Page {
     fn present_preferences(&mut self, pressed: Action) {
         // Save compares the edited field with the value shown at press
         // time. A change made during a drag must not rebase that edit.
-        if !matches!(pressed, Action::Control(FIRST..=NATURAL)) {
+        if !matches!(pressed, Action::Control(FIRST..=NATURAL)) && !cursor::editing(pressed) {
             if let Some(next) = self.observed.take() {
                 self.current = Some(next);
             }
@@ -110,7 +113,7 @@ impl Page {
 
     pub fn refresh(&mut self) {
         if self.pending.is_none() {
-            self.restore = None;
+            self.restore = self.sizing.then_some(cursor::SLIDER);
             self.current = None;
             self.start(Pointer::load);
         }
@@ -157,7 +160,7 @@ impl Page {
         self.start(move || prefs.save(change));
     }
 
-    pub fn activate(&mut self, id: usize, input: &Input) {
+    pub fn activate(&mut self, id: usize, input: &mut Input) {
         if self.pending.is_some() {
             return;
         }
@@ -166,6 +169,10 @@ impl Page {
             return;
         }
         let Some(prefs) = self.current else { return };
+        if self.sizing {
+            self.size_action(id, prefs, input);
+            return;
+        }
         let change = match id {
             TAP => Change::Tap(!prefs.tap),
             NATURAL => Change::Natural(!prefs.natural),
@@ -179,7 +186,10 @@ impl Page {
         self.save(prefs, id, change);
     }
 
-    pub fn key(&mut self, key: NamedKey, input: &Input) -> bool {
+    pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {
+        if self.sizing && key == NamedKey::Escape {
+            return self.navigate(cursor::CLOSE, input);
+        }
         if key == NamedKey::F5 {
             self.refresh();
             return true;
@@ -187,9 +197,15 @@ impl Page {
         if self.pending.is_some() {
             return false;
         }
+        if self.sizing {
+            return self.size_key(key, input);
+        }
         let (Some(prefs), Action::Control(id)) = (self.current, input.focus) else {
             return false;
         };
+        if key == NamedKey::Space && id == SIZE {
+            return self.navigate(SIZE, input);
+        }
         if key == NamedKey::Space && matches!(id, TAP | NATURAL) {
             self.activate(id, input);
             return true;
@@ -227,6 +243,10 @@ impl Page {
                 }
             }
         }
+        if self.sizing {
+            self.size_panel(f, i, (x, w), busy, labels);
+            return;
+        }
         let info = match (self.pending.is_some(), self.current.is_some()) {
             (true, true) => "Saving pointer settings…",
             (true, false) => "Reading pointer settings…",
@@ -234,6 +254,16 @@ impl Page {
         };
         f.label(labels.text(info), x, 77., LABEL, w, WINDOW_CAPTION);
         if let Some(prefs) = self.current {
+            let label = labels.text("Pointer size");
+            let button = (f.measure(label, BODY).ceil() + SP_6).max(106.);
+            i.button_enabled(
+                f,
+                Area(x + w - button, 36., button, 26.),
+                SIZE,
+                label,
+                false,
+                active,
+            );
             f.card(Area(x, 96., w, 192.), false);
             for (n, speed) in Speed::ALL.into_iter().enumerate() {
                 let title = speed_label(speed);

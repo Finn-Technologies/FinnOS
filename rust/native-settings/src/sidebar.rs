@@ -23,6 +23,7 @@ impl Results {
     pub(super) fn editor(&self, page: usize) -> Option<usize> {
         use super::{schedules, security, wallpaper, APPEARANCE};
         match (page, self.captions.get(page).copied().flatten()?) {
+            (super::MOUSE, "Pointer size") => Some(super::mouse::SIZE),
             (APPEARANCE, "Wallpaper" | "Dim wallpaper in Dark Mode") => Some(wallpaper::OPEN),
             (APPEARANCE, "Eye Care" | "Schedule Eye Care" | "Schedule Dark Mode") => {
                 Some(schedules::OPEN)

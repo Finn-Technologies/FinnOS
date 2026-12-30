@@ -370,7 +370,12 @@ This mode uses a temporary registry and records launch arguments without
 opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
 helpers. Captures named `fixture-*` are not measurements of real devices.
 This build enables the integrated SDK preferences. The routing check also
-exercises Mouse & Touchpad saves and retries after a conflicting edit.
+exercises Mouse & Touchpad saves, external edits and the Pointer size
+slider and presets. The saved size is in logical pixels. The system
+pointer on a physical display needs a separate check. In Mouse & Touchpad,
+hold a drag on the size slider, then press Escape. The preview should
+revert. Try another drag and release it, then check the size after F5.
+Use the 28 px preset to return to the FinnOS default.
 It checks the Users controls without saving the account list.
 On a separate test installation with six or more visible accounts,
 open General → Users. Filter by part of a name or username. Check that

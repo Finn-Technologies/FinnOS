@@ -224,6 +224,8 @@ impl Language {
             "general" => &["Device name", "Hostname"],
             "deepsystem" => &["Assistant", "On-device models", "API providers", "Profile"],
             "mouse" => &[
+                #[cfg(feature = "sdk-preferences")]
+                "Pointer size",
                 "Mouse speed",
                 "Natural scrolling",
                 "Trackpad speed",
