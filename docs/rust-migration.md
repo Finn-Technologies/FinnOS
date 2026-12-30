@@ -2207,6 +2207,41 @@ search and resizing during a drag. The 70 pairs of captures agreed between
 x86_64 and ARM64 under user-mode emulation. These are virtual pointer and
 offscreen reference checks. Installed pointer hardware remains untested.
 
+#### Dragging the Settings scrollbar
+
+In the integrated build, use a short window so the sidebar overflows.
+Point at the three-pixel scroll thumb. The cursor changes on press.
+Drag it toward the bottom to reveal the last rows. A thumb grab starts
+immediately, even when the pointer moves less than the row drag threshold.
+Leaving the gutter during a grab keeps the same list under control.
+Pressing the empty track does nothing.
+
+The SDK registers the track and current thumb with
+`Input::drag_scroll_thumb` on each paint. Travel is measured from the
+press. If you pass the bottom, the list stays there until you reverse
+past the end of the track. A key press, resize or replacement of the
+track cancels the grab. The standalone export with the pinned SDK keeps
+its passive scroll indicator.
+
+At 360×480, open navigation with Ctrl+F and press Down. The previous
+thumb center fell inside the window's five-pixel resize border. Its
+compact position is four logical pixels farther in. Drag down 130 pixels,
+return and release. Check the original rows and the resize cursor at
+the right edge. The regular sidebar keeps its original placement.
+
+At 800×500, `tests/check-native-calculator.sh` checks the integrated
+client with both native apps. It pulls 220 pixels on a track with 162
+pixels of travel, reverses by 28, then returns through the midpoint.
+At the bottom, the list must show the same rows as the End key.
+Compare the rows away from the cursor and focus ring.
+
+
+On private Sway seats, the x86_64 and emulated ARM64 builds agreed on
+the sampled rows in English at 1× and Turkish at 2×. The checks covered
+grabbing partway down, crossing into the detail pane, pressing F5 during
+a drag, resizing to hide the thumb and returning to a short window.
+Physical input and the installed compositor still need testing.
+
 #### Dragging a list in a Settings page
 
 The same gesture works inside a list that has more rows than fit on

@@ -601,7 +601,7 @@ impl Settings {
             let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
         });
     }
-    fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32) {
+    fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32, compact: bool) {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
         let results = self.results();
@@ -616,7 +616,8 @@ impl Settings {
         };
         self.sidebar
             .layout(results.pages, grouped, sidebar, height, active, i.focus);
-        self.sidebar.indicator(f);
+        self.sidebar
+            .indicator(f, compact, self.pending.is_none().then_some(&mut *i));
         #[cfg(feature = "sdk-preferences")]
         if self.pending.is_none() {
             if let Some(area) = self.sidebar.drag_area() {
@@ -1093,7 +1094,7 @@ impl Client for Settings {
                 sidebar.max(150.),
                 WINDOW_INK,
             );
-            self.sidebar(f, i, if compact { w } else { sidebar }, h);
+            self.sidebar(f, i, if compact { w } else { sidebar }, h, compact);
         } else {
             self.sidebar.hide();
         }
@@ -2548,6 +2549,37 @@ mod tests {
 
     #[test]
     #[cfg(feature = "sdk-preferences")]
+    fn compact_thumb_sits_clear_of_the_window_resize_edge() {
+        let mut renderer = Renderer::new().unwrap();
+        for (width, compact, inset) in [(250, false, 6), (360, true, 10)] {
+            for scale in [1, 2] {
+                let mut frame = renderer
+                    .frame(width * scale, 480 * scale, scale as f32, Theme::default())
+                    .unwrap();
+                let mut s = Settings::new();
+                s.page = WIFI;
+                s.sidebar(
+                    &mut frame,
+                    &mut Input::default(),
+                    width as f32,
+                    480.,
+                    compact,
+                );
+                let x = (width - inset) * scale;
+                // Only the three-pixel thumb should occupy this gutter.
+                for col in (width - 11) * scale..width * scale {
+                    assert_eq!(
+                        frame.pixels.pixel(col, 150 * scale).unwrap().alpha() > 0,
+                        (x..x + 3 * scale).contains(&col),
+                        "column {col} at {scale}x"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
     fn sidebar_touchpad_clips_paint_and_input_without_moving_search() {
         let mut renderer = Renderer::new().unwrap();
         for scale in [0.75, 1., 1.25, 2.] {
@@ -2563,7 +2595,7 @@ mod tests {
                     )
                     .unwrap();
                 let mut input = Input::default();
-                s.sidebar(&mut f, &mut input, 250., 500.);
+                s.sidebar(&mut f, &mut input, 250., 500., false);
                 (input, f.pixels)
             };
             let (mut input, initial) = draw(&mut settings);
@@ -2607,7 +2639,7 @@ mod tests {
                 .frame(800, height as u32, 1., Theme::default())
                 .unwrap();
             let mut input = Input::default();
-            s.sidebar(&mut f, &mut input, 250., height);
+            s.sidebar(&mut f, &mut input, 250., height, false);
             let row = s
                 .sidebar
                 .targets()
@@ -2808,7 +2840,7 @@ mod tests {
         for (sidebar_width, height) in [(194., 68.), (360., 36.), (194., 68.)] {
             let mut f = renderer.frame(800, 600, 1.25, Theme::default()).unwrap();
             let mut i = Input::default();
-            s.sidebar(&mut f, &mut i, sidebar_width, 480.);
+            s.sidebar(&mut f, &mut i, sidebar_width, 480., sidebar_width == 360.);
             for y in [114.5, 124., 140., 114. + height - 1.] {
                 assert_eq!(i.hit(74., y), Action::Control(MOUSE));
             }

@@ -375,7 +375,7 @@ impl Sidebar {
         (self.limit() > 0.).then(|| Area(SP_3, TOP, width - SP_6, self.bottom() - TOP))
     }
 
-    pub fn indicator(&self, f: &mut Frame) {
+    pub fn indicator(&self, f: &mut Frame, compact: bool, _input: Option<&mut super::Input>) {
         let Some(Area(_, y, w, h)) = self.bounds else {
             return;
         };
@@ -390,8 +390,22 @@ impl Sidebar {
                 .count();
             let length = track / self.rows.len() as f32 * count as f32;
             let top = TOP + self.offset / limit * (track - length);
+            #[cfg(feature = "sdk-preferences")]
+            if let Some(input) = _input {
+                // Extend the three-pixel thumb across the empty gutter.
+                // The SDK keeps window resize edges ahead of this grab.
+                input.drag_scroll_thumb(
+                    Area(w - SP_3, TOP, SP_3 - 1., track),
+                    length,
+                    self.offset,
+                    limit,
+                );
+            }
+            // In compact navigation the gutter touches the window edge.
+            // Keep the whole mark inside the draggable part of the gutter.
+            let inset = if compact { 10. } else { 6. };
             f.rect(
-                Area(w - 6., top, 3., length),
+                Area(w - inset, top, 3., length),
                 R_PILL,
                 TRACK.scale_alpha(0.44),
                 None,

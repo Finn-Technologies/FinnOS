@@ -1255,9 +1255,10 @@ PY
         [[ $(cat "$dest/saved-calls.txt") == "nmcli -t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show" ]]
         echo 'Verified scrolling saved Wi-Fi profiles and returning to the previous scan page'
 
-        # Scroll inside the sidebar margin so hover feedback cannot look
-        # like a new row. A wheel at the top must not turn the Wi-Fi page.
-        swaymsg -q seat seat0 cursor set 484 400
+        # The last sidebar pixel is outside the thumb hit area. Park
+        # there so the grab cursor cannot cover the moving rows. A
+        # wheel at the top must not turn the Wi-Fi page.
+        swaymsg -q seat seat0 cursor set 489 400
         sleep .6
         grim -g "$region" "$dest/sidebar-detail.png"
         echo up >&"${POINTER[1]}"
@@ -1266,7 +1267,26 @@ PY
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
         check_finger_step sidebar
-        check_mouse_step sidebar "252,280 192x110" "376 479" "484 400"
+        check_mouse_step sidebar "252,280 192x110" "376 479" "489 400"
+        # The scroll thumb is 216 px tall on a 378 px track in this
+        # 800 x 500 window. Drag past the bottom, then reverse without
+        # crossing the limit yet. Keep the captured pointer out of
+        # the sample, including its grab cursor.
+        region="252,280 204x360"
+        grim -g "$region" "$dest/scrollbar-start.png"
+        swaymsg -q 'seat seat0 cursor set 485 400; seat seat0 cursor press button1'
+        drag_by 220
+        wait_region scrollbar-bottom scrollbar-start different
+        drag_by -28
+        wait_region scrollbar-beyond scrollbar-bottom same
+        drag_by -111
+        wait_region scrollbar-half scrollbar-bottom different
+        drag_by -81
+        wait_region scrollbar-back scrollbar-start same
+        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 489 400'
+        wait_region scrollbar-release scrollbar-start same
+        echo 'Verified scroll thumb drag past the bottom, reversal and return'
+        region="252,280 236x360"
         echo down >&"${POINTER[1]}"
         # The next sidebar badge starts one 36px row and a 5px gap below Wi-Fi.
         wait_region sidebar-next sidebar-first shifted sidebar 41
@@ -1283,6 +1303,21 @@ PY
         wait_region sidebar-home sidebar-first different
         wtype -k End
         wait_region sidebar-end sidebar-home different
+        # End should reveal the very same content as reaching the
+        # bottom with the thumb. Stay above the focused final row.
+        python3 -B - "$dest" <<'PY'
+from pathlib import Path
+from PIL import Image
+import sys
+
+folder = Path(sys.argv[1])
+def upper(name):
+    with Image.open(folder / f"{name}.png") as frame:
+        return frame.crop((0, 0, 204, 236)).convert("RGB").tobytes()
+first, half, last = map(upper, ("scrollbar-start", "scrollbar-half", "scrollbar-bottom"))
+if len({first, half, last}) != 3 or upper("sidebar-end") != last:
+    raise SystemExit("Scrollbar did not move through a distinct midpoint to the End rows")
+PY
         wtype -k Home
         wait_region sidebar-restore sidebar-home same
         echo 'Verified independent sidebar wheel, 24-pixel touchpad motion and keyboard navigation'

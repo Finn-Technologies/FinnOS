@@ -324,6 +324,7 @@ pub struct Input {
     touch: touch::Contacts,
     pan_areas: Vec<pan::Region>,
     pan: Option<pan::Pan>,
+    grip_cursor: Option<CursorIcon>,
     edit_labels: Option<EditLabels>,
     ime: ime::Composition,
     sliding: Option<(usize, f32)>,
@@ -506,9 +507,16 @@ impl Input {
     fn update_pointer(&mut self, win: &Window, at: (f32, f32), fit: f32) -> bool {
         let (hover, resize) = self.pointer_target(at, fit);
         let changed = hover != self.hover;
-        if changed || resize != self.resize {
+        let thumb = if resize.is_none() && hover == Action::None {
+            self.thumb_cursor(content_point(at, fit))
+        } else {
+            None
+        };
+        if changed || resize != self.resize || thumb != self.grip_cursor {
             let icon = if let Some(edge) = resize {
                 edge.into()
+            } else if let Some(icon) = thumb {
+                icon
             } else if self.fields.contains(hover) {
                 CursorIcon::Text
             } else if hover.is_interactive() {
@@ -519,6 +527,7 @@ impl Input {
             win.set_cursor(icon);
             self.hover = hover;
             self.resize = resize;
+            self.grip_cursor = thumb;
         }
         changed
     }
@@ -1619,6 +1628,9 @@ impl<C: Client> App<C> {
     }
 
     fn finish_layout(&mut self, win: &Window, now: Instant) {
+        // A replaced track can end a thumb grab during paint. Set
+        // the cursor for the new layout even without pointer motion.
+        self.input.prune_missing_targets();
         // A filter or resize can move a target without a pointer event.
         if self.menu.is_none()
             && self.input.update_pointer(win, self.cursor, self.fit)
@@ -1626,7 +1638,6 @@ impl<C: Client> App<C> {
         {
             self.request_redraw(win);
         }
-        self.input.prune_missing_targets();
         if !self.input.targets.iter().any(|t| t.1 == self.input.focus) {
             self.input.focus = Action::None;
         }
@@ -1982,6 +1993,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.pressed = Action::None;
                 i.hover = Action::None;
                 i.resize = None;
+                i.grip_cursor = None;
                 i.resize_bounds = None;
                 win.set_cursor(CursorIcon::Default);
                 let _ = i.sync_transitions(now, theme);
@@ -2047,6 +2059,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 self.cursor = (-1., -1.);
                 i.hover = Action::None;
                 i.resize = None;
+                i.grip_cursor = None;
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
                 i.sync_transitions(now, theme) || cancelled
@@ -2180,6 +2193,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 let sliding = i.slide(cursor.0);
                 if self.modifiers.is_empty() {
                     i.begin_pan(cursor);
+                    if i.panning() {
+                        i.update_pointer(&win, self.cursor, self.fit);
+                    }
                 }
                 if i.pressed == Action::Drag {
                     if !self.modifiers.is_empty() {

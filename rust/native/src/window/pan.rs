@@ -1,5 +1,5 @@
 //! A mouse press in a scrollable list may still turn into a row click.
-use super::{Action, Area, ElementState, Input, MouseButton, PageScroll, WindowEvent};
+use super::{Action, Area, CursorIcon, ElementState, Input, MouseButton, PageScroll, WindowEvent};
 
 type Point = (f32, f32);
 
@@ -8,9 +8,38 @@ type Point = (f32, f32);
 const THRESHOLD: f32 = 10.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Content,
+    Pages(usize, usize),
+    Thumb {
+        length: f32,
+        offset: f32,
+        limit: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Region {
     area: Area,
-    pages: Option<(usize, usize)>,
+    kind: Kind,
+}
+
+impl Region {
+    fn hit(self, (x, y): Point) -> bool {
+        if !self.area.contains(x, y) {
+            return false;
+        }
+        if let Kind::Thumb {
+            length,
+            offset,
+            limit,
+        } = self.kind
+        {
+            let top = self.area.1 + offset / limit * (self.area.3 - length);
+            return y >= top && y < top + length;
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +56,30 @@ pub(super) struct Pan {
     last: Option<f32>,
 }
 
+impl Pan {
+    fn matches(self, region: &Region) -> bool {
+        // A moving thumb is registered at its new offset. A change
+        // to the track, extent or scroll position ends this grab.
+        let mut expected = self.region;
+        if let (
+            Kind::Thumb { offset, .. },
+            Kind::Thumb {
+                offset: now, limit, ..
+            },
+        ) = (&mut expected.kind, region.kind)
+        {
+            if self
+                .last
+                .is_none_or(|last| (last - now).abs() > 4. * f32::EPSILON * limit)
+            {
+                return false;
+            }
+            *offset = now;
+        }
+        expected == *region
+    }
+}
+
 impl Input {
     /// Opt a list into primary-button scrolling for this frame. Register
     /// the viewport in window coordinates outside button_viewport. The
@@ -34,7 +87,7 @@ impl Input {
     pub fn drag_scroll_area(&mut self, region: Area) {
         self.pan_areas.push(Region {
             area: region,
-            pages: None,
+            kind: Kind::Content,
         });
     }
 
@@ -44,8 +97,48 @@ impl Input {
     pub fn drag_page_area(&mut self, area: Area, previous: usize, next: usize) {
         self.pan_areas.push(Region {
             area,
-            pages: Some((previous, next)),
+            kind: Kind::Pages(previous, next),
         });
+    }
+
+    /// Register a vertical scroll thumb in the gutter beside a list.
+    /// Length and track use window coordinates. Offset and limit use
+    /// content pixels, like Client::scroll_pixels. Only the thumb grabs.
+    /// Register the current offset on each paint. As for drag_scroll_area,
+    /// accept scroll_pixels at the original press position.
+    pub fn drag_scroll_thumb(&mut self, track: Area, length: f32, offset: f32, limit: f32) {
+        let Area(x, y, w, h) = track;
+        if [x, y, w, h, length, limit].iter().all(|n| n.is_finite())
+            && w > 0.
+            && length > 0.
+            && length < h
+            && limit > 0.
+            && (0.0..=limit).contains(&offset)
+        {
+            self.pan_areas.push(Region {
+                area: track,
+                kind: Kind::Thumb {
+                    length,
+                    offset,
+                    limit,
+                },
+            });
+        }
+    }
+
+    pub(super) fn thumb_cursor(&self, at: Point) -> Option<CursorIcon> {
+        if let Some(pan) = self.pan {
+            return matches!(pan.region.kind, Kind::Thumb { .. }).then_some(CursorIcon::Grabbing);
+        }
+        if self.inactive || self.pressed != Action::None {
+            return None;
+        }
+        self.pan_areas
+            .iter()
+            .rev()
+            .find(|r| r.hit(at))
+            .filter(|r| matches!(r.kind, Kind::Thumb { .. }))
+            .map(|_| CursorIcon::Grab)
     }
 
     pub(super) fn begin_pan(&mut self, at: Point) {
@@ -57,19 +150,19 @@ impl Input {
         {
             return;
         }
-        let Some(&region) = self
-            .pan_areas
-            .iter()
-            .rev()
-            .find(|r| r.area.contains(at.0, at.1))
-        else {
+        let Some(&region) = self.pan_areas.iter().rev().find(|r| r.hit(at)) else {
             return;
+        };
+        let last = match region.kind {
+            Kind::Thumb { .. } if self.pressed != Action::None => return,
+            Kind::Thumb { offset, .. } => Some(offset),
+            _ => None,
         };
         self.pan = Some(Pan {
             region,
             origin: at,
             target: self.pressed,
-            last: None,
+            last,
         });
     }
 
@@ -87,7 +180,7 @@ impl Input {
         let Some(pan) = self.pan else { return };
         // A pending click may have lost its target on refresh. Once
         // scrolling, allow the pressed row to move out of the viewport.
-        if !self.pan_areas.contains(&pan.region)
+        if !self.pan_areas.iter().any(|region| pan.matches(region))
             || (pan.last.is_none()
                 && (self.pressed != pan.target
                     || self.hit(pan.origin.0, pan.origin.1) != pan.target))
@@ -101,6 +194,19 @@ impl Input {
         if !at.0.is_finite() || !at.1.is_finite() || !fit.is_finite() || fit <= 0. {
             self.cancel_pan();
             return None;
+        }
+        // Keep the original grab point through clamping. Reversing an
+        // overshoot only moves the list once the thumb can move again.
+        if let Kind::Thumb {
+            length,
+            offset,
+            limit,
+        } = pan.region.kind
+        {
+            let travel = pan.region.area.3 - length;
+            let next = (offset + (at.1 - pan.origin.1) / travel * limit).clamp(0., limit);
+            let distance = next - pan.last.replace(next).unwrap_or(offset);
+            return (distance != 0.).then_some(Motion::Pixels(pan.origin, distance));
         }
         if pan.last.is_none() {
             let dx = (at.0 - pan.origin.0).abs();
@@ -117,7 +223,7 @@ impl Input {
             }
         }
         let distance = pan.last.replace(at.1).unwrap_or(pan.origin.1) - at.1;
-        if let Some((previous, next)) = pan.region.pages {
+        if let Kind::Pages(previous, next) = pan.region.kind {
             // Count displacement from the press, so a reversal below the
             // page threshold can still cancel the gesture.
             let delta = (pan.origin.1 - at.1) * fit;
@@ -165,6 +271,82 @@ mod tests {
     const ROW: Action = Action::Control(7);
     const PANE: Area = Area(10., 110., 200., 240.);
     const AT: Point = (32., 150.);
+
+    const TRACK: Area = Area(238., 114., 11., 378.);
+
+    #[test]
+    fn thumb_tracks_the_press_even_after_overshooting_a_clamped_end() {
+        let mut i = Input::default();
+        let at = (245., 234.);
+        i.drag_scroll_thumb(TRACK, 216., 0., 241.);
+        assert_eq!(i.thumb_cursor(at), Some(CursorIcon::Grab));
+        i.begin_pan(at);
+        assert!(i.panning());
+        assert_eq!(i.thumb_cursor((602., 220.)), Some(CursorIcon::Grabbing));
+        for (delta, expected) in [
+            (81., Some(120.5)),
+            (220., Some(120.5)),
+            (192., None),
+            (81., Some(-120.5)),
+            (0., Some(-120.5)),
+            (-70., None),
+        ] {
+            assert_eq!(
+                i.pan_motion((602., at.1 + delta), 0.75),
+                expected.map(|dy| Motion::Pixels(at, dy))
+            );
+            i.pan_areas.clear();
+            let value = (delta / 162. * 241.).clamp(0., 241.);
+            i.drag_scroll_thumb(TRACK, 216., value, 241.);
+            i.prune_pan();
+            assert!(i.panning());
+        }
+        assert!(i.interrupts_pan(&WindowEvent::Focused(false)));
+        i.cancel_pan();
+        assert!(!i.panning());
+        assert_eq!(i.pan_motion(at, 1.), None);
+        assert_eq!(i.pressed, Action::None);
+    }
+
+    #[test]
+    fn thumb_honours_its_edges_and_cannot_follow_a_replacement_view() {
+        let at = (245., 240.);
+        for (size, offset, limit) in [
+            (0., 0., 241.),
+            (378., 0., 241.),
+            (216., 0., 0.),
+            (216., 242., 241.),
+            (216., f32::NAN, 241.),
+            (216., 0., f32::INFINITY),
+        ] {
+            let mut i = Input::default();
+            i.drag_scroll_thumb(TRACK, size, offset, limit);
+            i.begin_pan(at);
+            assert!(i.pan.is_none());
+        }
+        for (size, offset, limit) in [(216., 0., 241.), (210., 121., 241.), (216., 121., 242.)] {
+            let mut i = Input::default();
+            i.drag_scroll_thumb(TRACK, 216., 120.5, 241.);
+            for miss in [(237., 240.), (249., 240.), (245., 194.9), (245., 411.)] {
+                assert_eq!(i.thumb_cursor(miss), None);
+                i.begin_pan(miss);
+                assert!(i.pan.is_none());
+            }
+            i.pressed = ROW;
+            i.begin_pan(at);
+            assert!(i.pan.is_none());
+            i.pressed = Action::None;
+            i.begin_pan(at);
+            assert_eq!(
+                i.pan_motion((245., 240.5), 1.),
+                Some(Motion::Pixels(at, 120.5 + 0.5 / 162. * 241. - 120.5))
+            );
+            i.pan_areas.clear();
+            i.drag_scroll_thumb(TRACK, size, offset, limit);
+            i.prune_pan();
+            assert!(i.pan.is_none());
+        }
+    }
 
     fn list() -> Input {
         let mut i = Input::default();
