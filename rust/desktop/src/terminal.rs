@@ -1365,6 +1365,7 @@ fn start(
     );
     // Share sensitivity and behavior with the toolbar. Ctrl+C belongs to the job.
     terminal.connect_key_press_event({
+        let owner = Rc::downgrade(tabs);
         let paste = paste.clone();
         move |_, event| {
             let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
@@ -1374,6 +1375,9 @@ fn start(
                 Some(ClipboardAction::SelectAll) => &select_all,
                 None => return glib::Propagation::Proceed,
             };
+            if let Some(tabs) = owner.upgrade() {
+                tabs.held.set(Some(event.hardware_keycode()));
+            }
             if button.is_sensitive() {
                 button.emit_clicked();
             }
@@ -2295,12 +2299,16 @@ impl Paste {
             clipboard(&widget, gtk::gdk::SELECTION_CLIPBOARD);
             None
         });
+        let owner = Rc::downgrade(tabs);
         widget.connect_key_press_event(move |widget, event| {
             use gtk::gdk::{keys::constants as k, ModifierType as Mod};
             let mods = event.state() & gtk::accelerator_get_default_mod_mask();
             // VTE's Shift+Insert requests PRIMARY directly, bypassing
             // paste-clipboard. Keep that selection distinct from Copy.
             if event.keyval() == k::Insert && mods == Mod::SHIFT_MASK {
+                if let Some(tabs) = owner.upgrade() {
+                    tabs.held.set(Some(event.hardware_keycode()));
+                }
                 request(widget, gtk::gdk::SELECTION_PRIMARY);
                 glib::Propagation::Stop
             } else {
@@ -2994,12 +3002,12 @@ impl Tabs {
         code: u16,
     ) -> glib::Propagation {
         use gtk::gdk::{keys::constants as k, ModifierType as Mod};
-        self.new_paste_ticket();
-        // Do not let repeats dismiss multiple sheets, reach the job
-        // after a confirmation, or open or close a series of shells.
+        // Ignore repeats before invalidating a pending clipboard read.
+        // Only a new key press should cancel it or start another paste.
         if self.held.get() == Some(code) {
             return glib::Propagation::Stop;
         }
+        self.new_paste_ticket();
         if let Some(rows) = self.menu_view.child().and_downcast::<Panel>() {
             return navigate_menu(self, &rows, key, mods, code);
         }

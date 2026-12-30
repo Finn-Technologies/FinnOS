@@ -654,6 +654,25 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   The active split received only its own confirmed text. Closing the
   window while confirming a paste instead asked to close both sessions.
   Cancelling that close restored the previous input target.
+- [x] Holding Ctrl+Shift+V in the GTK Terminal preview pastes once.
+  Shift+Insert follows the same rule for the primary selection on VTE
+  0.68 and newer. Releasing the key and pressing it again pastes a second
+  time. A repeat cannot cancel a pending read. A separate keystroke still
+  cancels it. The terminal also handles Copy and Select All once per press.
+
+  On private Sway seats, a 1.1 second hold previously sent the test text
+  14 times on x86_64 and emulated ARM64. Both now deliver it once. In
+  the same runs a held Copy produced one offer instead of 14 and ordinary
+  typing still repeated. For each delayed transfer, start a fresh owner.
+  The second read of the same offer can return a cached value. After
+  delaying a new offer beyond the repeat interval, the source recorded
+  one read. Typing before delivery left only the typed key in the PTY.
+  These checks also passed with the standalone System UI export.
+
+  Run the private `--terminal-primary` check below. The foreground reader
+  checks complete bracketed pastes from each selection. Release the
+  test keyboard modifiers explicitly before the SGR mouse checks. Leaving
+  Shift active requests a primary paste instead of a mouse report.
 - [x] Middle-click in the GTK preview now uses the same primary selection
   and line-break confirmation as Shift+Insert on VTE 0.68+. VTE first
   gets the button press with its automatic primary read suppressed for

@@ -549,6 +549,26 @@ with open("received", "wb", buffering=0) as out:
         middle()
         approved += b"\x1b[200~changed\x1b[201~"
         check("single", approved)
+
+        # Keep the raw reader in bracketed mode. A held paste must
+        # deliver one complete frame, and a fresh press must work again.
+        run("swaymsg", "-q", "input", "type:keyboard", "repeat_delay", "330")
+        run("swaymsg", "-q", "input", "type:keyboard", "repeat_rate", "16")
+        for name, keys, key, text in [
+                ("clipboard", ["ctrl", "shift"], "v", b"ordinary clipboard"),
+                ("primary", ["shift"], "Insert", b"changed")]:
+            # Release each modifier before testing unmodified mouse reports.
+            press = [arg for k in keys for arg in ("-M", k)]
+            release = [arg for k in reversed(keys) for arg in ("-m", k)]
+            frame = b"\x1b[200~" + text + b"\x1b[201~"
+            run("wtype", *press, "-P", key, "-s", "1100", "-p", key, *release)
+            approved += frame
+            check(name + "-held", approved)
+            run("wtype", *press, "-k", key, *release)
+            approved += frame
+            check(name + "-again", approved)
+        print("Verified one bracketed paste per press from the clipboard and PRIMARY")
+
         (root / "track").touch()
         wait_until((root / "tracking").exists, "Mouse mode did not start")
         offer(b"trailing\n", "-p")
