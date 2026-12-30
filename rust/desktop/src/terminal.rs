@@ -750,7 +750,7 @@ impl FindBar {
             } else {
                 button.style_context().remove_class("suggested-action");
             }
-            if let Some(bar) = owner.upgrade() {
+            if let Some(bar) = owner.upgrade().filter(|bar| bar.target.borrow().is_some()) {
                 if !bar.field.text().is_empty() {
                     bar.changed();
                 }
@@ -777,6 +777,9 @@ impl FindBar {
 
     fn open(&self, terminal: &Widget, api: FindApi) {
         self.close(false);
+        // Aa changes this search only. Restore the profile before attaching
+        // the pane so the toggle cannot start a search or take focus.
+        self.case.set_active(preferences::search_case_sensitive());
         self.target.replace(Some((terminal.clone(), api)));
         // Opening and cancelling an empty field must preserve any
         // existing selection, including a match from the last search.
@@ -852,8 +855,8 @@ impl FindBar {
     }
 }
 
-// Match the existing Rust Terminal preference when a pane opens. Changing
-// the limit for a new tab must not discard history from a running shell.
+// Read the existing Rust Terminal profile at pane creation or when Find
+// opens. Never resize a running shell's history on a preference change.
 mod preferences {
     use std::{fs::File, io::Read, path::Path};
 
@@ -894,14 +897,63 @@ mod preferences {
             .map_or(DEFAULT_ROWS, |n| n.clamp(500, 50_000) as u32)
     }
 
-    pub(super) fn scrollback_rows() -> u32 {
+    fn flag(text: &str, key: &str, default: bool) -> bool {
+        match value(text, key).map(str::to_ascii_lowercase).as_deref() {
+            Some("true" | "1" | "yes" | "on") => true,
+            Some("false" | "0" | "no" | "off") => false,
+            _ => default,
+        }
+    }
+
+    fn load() -> String {
         let dir = gtk::glib::user_config_dir();
         if !dir.is_absolute() {
-            return DEFAULT_ROWS;
+            return String::new();
         }
-        read(&dir.join("finn/finn-terminal.conf"))
-            .as_deref()
-            .map_or(DEFAULT_ROWS, rows)
+        read(&dir.join("finn/finn-terminal.conf")).unwrap_or_default()
+    }
+
+    pub(super) struct Pane {
+        pub scrollback_rows: u32,
+        pub cursor_blink: bool,
+    }
+
+    pub(super) fn pane() -> Pane {
+        let text = load();
+        Pane {
+            scrollback_rows: rows(&text),
+            cursor_blink: flag(&text, "cursorBlink", true),
+        }
+    }
+
+    pub(super) fn search_case_sensitive() -> bool {
+        flag(&load(), "searchCaseSensitive", false)
+    }
+
+    #[test]
+    fn terminal_switches_follow_profile_syntax_and_keep_per_key_defaults() {
+        for value in ["True", "1", "'YES'", "\"on\" ; enabled"] {
+            assert!(flag(
+                &format!("searchCaseSensitive = {value}"),
+                "searchCaseSensitive",
+                false
+            ));
+        }
+        for value in ["FALSE", "0", "\"no\"", "'Off' # disabled"] {
+            assert!(!flag(
+                &format!("[General]\r\ncursorBlink={value}\r\n"),
+                "cursorBlink",
+                true
+            ));
+        }
+        for text in [
+            "",
+            "# cursorBlink=0\n; searchCaseSensitive=1",
+            "cursorBlink=0\ncursorBlink=oops\nsearchCaseSensitive=1\nsearchCaseSensitive=true#bad",
+        ] {
+            assert!(flag(text, "cursorBlink", true));
+            assert!(!flag(text, "searchCaseSensitive", false));
+        }
     }
 
     #[test]
@@ -951,6 +1003,7 @@ struct Api {
     paste: unsafe extern "C" fn(Terminal),
     paste_text: Option<PasteText>,
     set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
+    set_cursor_blink_mode: unsafe extern "C" fn(Terminal, c_int),
     feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
     select_all: unsafe extern "C" fn(Terminal),
     has_selection: unsafe extern "C" fn(Terminal) -> glib::ffi::gboolean,
@@ -983,6 +1036,7 @@ impl Api {
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
                 paste_text: lib.get(b"vte_terminal_paste_text\0").ok().map(|f| *f),
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
+                set_cursor_blink_mode: *lib.get(b"vte_terminal_set_cursor_blink_mode\0")?,
                 feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
                 has_selection,
@@ -1390,7 +1444,21 @@ fn start(
         }
         from_glib_none(raw)
     };
-    terminal.set_property("scrollback-lines", preferences::scrollback_rows());
+    let profile = preferences::pane();
+    terminal.set_property("scrollback-lines", profile.scrollback_rows);
+    // Leave timing and the system-wide blink switch to GTK. VTE still
+    // honors cursor styles requested by the foreground application.
+    let update_cursor = move |w: &Widget, reduced: bool| {
+        const VTE_CURSOR_BLINK_SYSTEM: c_int = 0;
+        const VTE_CURSOR_BLINK_OFF: c_int = 2;
+        let mode = if profile.cursor_blink && !reduced {
+            VTE_CURSOR_BLINK_SYSTEM
+        } else {
+            VTE_CURSOR_BLINK_OFF
+        };
+        unsafe { (api.set_cursor_blink_mode)(w.as_ptr(), mode) };
+    };
+    update_cursor(&terminal, finn_ui::preferences::reduced_motion());
     let (screen, notice) = CopyNotice::wrap(&terminal);
     let copy = Button::with_label("Copy");
     let paste = Button::with_label("Paste");
@@ -1491,7 +1559,10 @@ fn start(
             None
         }
     });
-    finn_ui::preferences::subscribe_widget(&terminal, move |w, _| api.colors.apply(w));
+    finn_ui::preferences::subscribe_widget(&terminal, move |w, prefs| {
+        update_cursor(w, prefs.reduced);
+        api.colors.apply(w);
+    });
     terminal.connect_map(move |w| {
         api.colors.apply(w);
         w.grab_focus();

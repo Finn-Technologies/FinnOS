@@ -1112,6 +1112,30 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] The GTK preview also reads `cursorBlink` when it creates a pane
+  and `searchCaseSensitive` whenever Find opens. Set either to `true`
+  or `false` in the same profile. Search ignores case by default. The
+  Aa button changes the current search. Closing and reopening Find
+  restores the profile setting without writing the file.
+
+  A new pane follows GTK's cursor preference unless `cursorBlink=false`
+  or Reduce Motion is on. Changing Reduce Motion applies to running
+  panes too. Foreground programs can still request a specific cursor
+  style through VTE. Test those programs separately.
+
+  In `--terminal-controls`, the clipboard reader checked the case of
+  the matched text after two profile changes on the same shell.
+  With `FINN_TEST_VTE_TABS=1`, `--terminal-primary` now checks that
+  the idle grid stays unchanged across 13 samples with blinking off.
+  Both earlier builds changed during this check. On Sway with VTE
+  0.80.1, x86_64 and emulated AArch64 matched across 16 samples per
+  state in light and dark mode. Enabling Reduce Motion stopped the
+  second pane's cursor. Turning it off restored blinking only there.
+  At 360×480 with GTK blinking disabled, both panes stayed steady.
+  Check GTK's effective value first. The desktop setting took priority
+  over a private GTK settings file in this test. Of 29 updated window
+  pairs, 26 matched exactly, one differed in the 8×17 cursor and two
+  differed in the narrow tab strip's arrow glyphs.
 - [x] In the GTK preview, open the pane menu and choose **Copy All
   Output** to copy the active screen and its retained scrollback.
   This works without selecting first. Switching to the alternate

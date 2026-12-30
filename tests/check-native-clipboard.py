@@ -493,6 +493,11 @@ with open("received", "wb", buffering=0) as out:
         seat = ClipboardReader(device, lambda: "Private Sway pointer failed")
         start("wtype", "-s", "180000")
         term_env = dict(env, G_DEBUG="fatal-criticals")
+        tabs = os.getenv("FINN_TEST_VTE_TABS") == "1"
+        if tabs:
+            profile = root / ".config/finn/finn-terminal.conf"
+            profile.parent.mkdir(parents=True, exist_ok=True)
+            profile.write_text("cursorBlink=false\n")
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
             # No desktop opener or network access for this test.
@@ -556,6 +561,18 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
 
         offer(b"ordinary clipboard")
+        if tabs:
+            # The raw reader produces no more output until prompted. Keep
+            # the cursor steady in the tab captures and check that the
+            # pane actually applied the private profile at startup.
+            time.sleep(max(settle, .5))
+            area = f'{x + 12},{y + 145} {rect["width"] - 24}x{rect["height"] - 161}'
+            first = run("grim", "-t", "ppm", "-g", area, "-")
+            for _ in range(12):
+                time.sleep(.15)
+                if run("grim", "-t", "ppm", "-g", area, "-") != first:
+                    raise RuntimeError("Terminal grid changed with cursorBlink disabled")
+            print("Verified a steady idle grid with cursorBlink disabled")
         if review:
             # Requires an available FinnIntelligence app. Only review and
             # cancel. Never accept a draft or start an assistant in this test.
@@ -655,8 +672,10 @@ with open("received", "wb", buffering=0) as out:
         middle(shift=True)
         approved += b"\x1b[200~scroll-line\x1b[201~"
         check("explicit", approved)
-        if os.getenv("FINN_TEST_VTE_TABS") == "1":
+        if tabs:
             verify_tab_order(root, output, run, seat, rect, settle, approved)
+            if profile.read_text() != "cursorBlink=false\n":
+                raise RuntimeError("The tab test modified the Terminal profile")
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 
 
@@ -900,6 +919,26 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
         capture("find-" + name)
         shortcut("Escape")
         check_copy(expected)
+    # Reopen Find on the same live shell after changing the disposable
+    # profile. The clipboard preserves the case of the actual match.
+    config = root / ".config/finn/finn-terminal.conf"
+    for name, value, expected in [
+        ("strict", '"YES" ; literal', b"finnos.[7]"),
+        ("folded", "off", b"FinnOS.[7]"),
+    ]:
+        profile = f"[Behavior]\nsearchCaseSensitive={value}\n"
+        config.write_text(profile)
+        shortcut("Ctrl+Shift+F")
+        desktop.act(dict(action="type", text="finnos.[7]"))
+        pause(0.45)
+        shortcut("Enter")
+        capture("find-" + name)
+        shortcut("Escape")
+        check_copy(expected)
+        if config.read_text() != profile:
+            raise RuntimeError("Search modified the Terminal profile")
+    config.unlink()
+    print("Verified profile case changes across two searches on the same PTY")
     # Copy/Cut in either entry must not publish a GTK persistence
     # request on a Wayland source that has already been used.
     shortcut("Ctrl+Shift+F")
@@ -1199,7 +1238,6 @@ touch prompts-done
 
     directory("split-source", "split project", "cd 'split project' && ")
     # Only the next panes should pick up the private Terminal preference.
-    config = root / ".config/finn/finn-terminal.conf"
     profile = "[Behavior]\nscrollbackLimit=777  # rows\n"
     config.write_text(profile)
     shortcut("Ctrl+Shift+D")
