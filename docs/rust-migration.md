@@ -1162,7 +1162,7 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   A new pane follows GTK's cursor preference unless `cursorBlink=false`
   or Reduce Motion is on. Changing Reduce Motion applies to running
   panes too. Foreground programs can still request a specific cursor
-  style through VTE. Test those programs separately.
+  style through VTE.
 
   In `--terminal-controls`, the clipboard reader checked the case of
   the matched text after two profile changes on the same shell.
@@ -1177,6 +1177,24 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   over a private GTK settings file in this test. Of 29 updated window
   pairs, 26 matched exactly, one differed in the 8×17 cursor and two
   differed in the narrow tab strip's arrow glyphs.
+- [x] Each new GTK Terminal pane reads `cursorStyle` from
+  `finn/finn-terminal.conf` under the XDG configuration directory.
+  Use `block`, `bar` or `underline`. The alias `beam` selects a bar.
+  Case does not matter. Missing, empty and unknown values use a block.
+  A foreground cursor command overrides the saved shape. Resetting the
+  shape with DECSCUSR 0 restores that pane’s choice. Creating another
+  pane or changing Reduce Motion leaves the current shape alone.
+
+  Set `FINN_TEST_VTE_CURSOR=bar` with `--terminal-primary` on a private
+  seat. Repeat with `beam`, `underline` and `block`. The check compares
+  the idle grid at startup and after reset with each shape drawn by
+  the foreground reader. The previous build used a block for `bar`.
+  With GTK 3 and VTE 0.80.1, the fixed build matched across x86_64 and
+  emulated ARM64 in 66 window captures, including separate settings for
+  a split and a new tab. Eight more matched the standalone System UI
+  test build on x86_64. Cursor dimensions depend on the font and scale.
+  These checks cover VTE’s own shapes. Check the production renderer
+  separately for stroke weight, corner rounding and focus behavior.
 - [x] Set `copyOnSelect=true` in `finn/finn-terminal.conf` under the
   XDG configuration directory to copy a left-button drag on release.
   Each new GTK Terminal pane reads this preference once. The preview

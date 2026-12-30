@@ -466,6 +466,30 @@ def verify_terminal_drag(run, seat, rect, check, offer, sample, enabled):
     print(f"Verified drag selection, release, Select All and copyOnSelect={enabled}")
 
 
+def verify_terminal_cursor(root, output, rect, check, style):
+    """Compare the profile to VTE's own foreground cursor shapes on this seat."""
+    from PIL import Image
+
+    def capture(name):
+        if name != "initial":
+            (root / f"cursor-{name}").touch()
+            wait_until((root / f"shown-{name}").exists, f"Missing foreground cursor {name}")
+        check(f"cursor-{name}", b"")
+        with Image.open(output / f"cursor-{name}.png") as frame:
+            grid = frame.crop((12, 145, rect["width"] - 12, rect["height"] - 16))
+            return grid.convert("RGB").tobytes()
+
+    initial = capture("initial")
+    shapes = {k: capture(k) for k in ("block", "underline", "bar")}
+    restored = capture("reset")
+    if len(set(shapes.values())) != 3:
+        raise RuntimeError("Foreground cursor commands did not produce three distinct shapes")
+    expected = shapes["bar" if style == "beam" else style]
+    if initial != expected or restored != expected:
+        raise RuntimeError(f"Terminal ignored cursorStyle={style} at startup or after reset")
+    print(f"Verified cursorStyle={style}, foreground changes and reset")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -493,9 +517,14 @@ tty.setraw(0)
 os.write(1, b'\x1b[?2004h')
 if Path("draft-input").exists():
     os.write(1, b"\x1b[2J\x1b[3J\x1b[H" + Path("draft-input").read_bytes())
+shapes = [("block", 2), ("underline", 4), ("bar", 6), ("reset", 0)] if Path("test-cursor").exists() else []
 with open("received", "wb", buffering=0) as out:
     Path("ready").touch()
     while True:
+        if shapes and Path(f"cursor-{shapes[0][0]}").exists():
+            name, code = shapes.pop(0)
+            os.write(1, f"\x1b[{code} q".encode())
+            Path(f"shown-{name}").touch()
         if Path("links").exists() and not Path("shown").exists():
             url = Path("links").read_bytes()
             os.write(1, b"\x1b[?1049h\x1b[H\x1b]8;;" + url + b"\x1b\\Catalogue\x1b]8;;\x1b\\"
@@ -538,10 +567,16 @@ with open("received", "wb", buffering=0) as out:
         selection = os.getenv("FINN_TEST_VTE_SELECT")
         if selection not in (None, "default", "0", "1"):
             raise ValueError("FINN_TEST_VTE_SELECT accepts default, 0 or 1")
-        if tabs or selection:
+        cursor = os.getenv("FINN_TEST_VTE_CURSOR")
+        if cursor not in (None, "block", "bar", "beam", "underline"):
+            raise ValueError("FINN_TEST_VTE_CURSOR accepts block, bar, beam or underline")
+        if tabs or selection or cursor:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
+            if cursor:
+                (root / "test-cursor").touch()
+                settings += f"cursorStyle={cursor}\n"
             if selection in ("0", "1"):
                 settings += f"copyOnSelect={selection}\n"
             profile.write_text(settings)
@@ -609,6 +644,8 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
 
         offer(b"ordinary clipboard")
+        if cursor:
+            verify_terminal_cursor(root, output, rect, check, cursor)
         if tabs:
             # The raw reader produces no more output until prompted. Keep
             # the cursor steady in the tab captures and check that the

@@ -913,8 +913,30 @@ mod preferences {
         read(&dir.join("finn/finn-terminal.conf")).unwrap_or_default()
     }
 
+    // VteCursorShape, used as the default until the foreground program
+    // chooses a different cursor. The FinnOS profile also accepts "beam".
+    #[derive(Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub(super) enum CursorShape {
+        Block = 0,
+        IBeam = 1,
+        Underline = 2,
+    }
+
+    fn cursor_shape(text: &str) -> CursorShape {
+        match value(text, "cursorStyle")
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("bar" | "beam") => CursorShape::IBeam,
+            Some("underline") => CursorShape::Underline,
+            _ => CursorShape::Block,
+        }
+    }
+
     pub(super) struct Pane {
         pub scrollback_rows: u32,
+        pub cursor_shape: CursorShape,
         pub cursor_blink: bool,
         pub copy_on_select: bool,
     }
@@ -923,6 +945,7 @@ mod preferences {
         let text = load();
         Pane {
             scrollback_rows: rows(&text),
+            cursor_shape: cursor_shape(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
             // Preserve PRIMARY-only selection unless the profile opts in.
             copy_on_select: flag(&text, "copyOnSelect", false),
@@ -1080,6 +1103,26 @@ mod preferences {
     }
 
     #[test]
+    fn pane_cursor_matches_finn_terminal_settings() {
+        use CursorShape::*;
+        for (profile, expected) in [
+            ("cursorStyle=bar", IBeam),
+            ("cursorStyle='BeAm' ; alias", IBeam),
+            (
+                "cursorStyle=bar\ncursorStyle = \"UNDERLINE\"  # last\r\n",
+                Underline,
+            ),
+            ("cursorStyle=block", Block),
+            ("cursorStyle=bar\ncursorStyle=line", Block),
+            ("cursorStyle=underline\ncursorStyle=", Block),
+            ("cursorStyle=bar#literal", Block),
+            ("", Block),
+        ] {
+            assert_eq!(cursor_shape(profile), expected, "{profile:?}");
+        }
+    }
+
+    #[test]
     fn scrollback_limit_follows_finn_terminal_settings() {
         assert_eq!(rows(""), 5000);
         assert_eq!(rows("# scrollbackLimit=512\nother=500"), 5000);
@@ -1126,6 +1169,7 @@ struct Api {
     paste: unsafe extern "C" fn(Terminal),
     paste_text: Option<PasteText>,
     set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
+    set_cursor_shape: unsafe extern "C" fn(Terminal, c_int),
     set_cursor_blink_mode: unsafe extern "C" fn(Terminal, c_int),
     feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
     select_all: unsafe extern "C" fn(Terminal),
@@ -1159,6 +1203,7 @@ impl Api {
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
                 paste_text: lib.get(b"vte_terminal_paste_text\0").ok().map(|f| *f),
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
+                set_cursor_shape: *lib.get(b"vte_terminal_set_cursor_shape\0")?,
                 set_cursor_blink_mode: *lib.get(b"vte_terminal_set_cursor_blink_mode\0")?,
                 feed: *lib.get(b"vte_terminal_feed\0")?,
                 select_all: *lib.get(b"vte_terminal_select_all\0")?,
@@ -1654,6 +1699,7 @@ fn start(
     };
     let profile = preferences::pane();
     terminal.set_property("scrollback-lines", profile.scrollback_rows);
+    unsafe { (api.set_cursor_shape)(terminal.as_ptr(), profile.cursor_shape as c_int) };
     // Leave timing and the system-wide blink switch to GTK. VTE still
     // honors cursor styles requested by the foreground application.
     let update_cursor = move |w: &Widget, reduced: bool| {
