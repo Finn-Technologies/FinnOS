@@ -1014,6 +1014,43 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   PTY dimensions, pointer focus, hiding, close cancellation and exit.
   Input focus follows the VTE map event. Requesting it before the new
   pane was realized could trigger a GTK critical on key release.
+- [x] GTK Terminal reads `splitRatio` from `finn/finn-terminal.conf`
+  when it creates the second shell. The first pane gets the specified
+  share, limited to 0.15 through 0.85. A missing, invalid or nonfinite
+  value gives equal panes. The divider respects both toolbar widths.
+  When the panes stack, each gets its minimum height before Terminal
+  divides the rest. This keeps the smaller shell usable at either limit.
+
+  Dragging the divider changes the current split. Resizing on the same
+  axis keeps that adjustment. Changing axes or showing the split again
+  restores the second shell's original preference. A new split after
+  shell exit reads the latest file. The preview never writes it.
+
+  On Sway at 1000×620, `stty size` reported 78 and 42 columns for 0.65
+  and the reverse for 0.35. At 520×760 the two limits gave 5 and 25
+  rows, in either order. The same measurements on x86_64 and emulated
+  AArch64 covered resizing, dragging and reopening. At 800×500, 0.58
+  yielded 55 and 40 columns. `--terminal-controls` checks this share
+  with cell rounding and verifies the same shell and grid on reopening
+  after a profile change.
+- [x] Opening a split can leave the original shell focused until GTK
+  displays the new terminal. Ignore key events during this gap. Wait
+  for the new prompt before typing. The preview does not queue or replay
+  input that arrives before the pane is ready.
+
+  Use `FINN_TEST_VTE_TABS=1` with `--terminal-primary` on a private Sway
+  seat. Choose Split Pane on an inactive tab and send Ctrl+U in the same
+  burst. Both existing raw readers must stay unchanged. Wait for Paste
+  to become available in the new pane, type there and click each tab
+  label to verify focus. The test keeps a virtual keyboard for up to 15
+  minutes and stops it at teardown. Losing that keyboard at three minutes
+  interrupted longer emulated runs.
+
+  Across x86_64 and emulated ARM64 the original shell received a marker
+  sent with the activation key in all 12 trials before the change and
+  none afterwards. In 16 more trials, a key sent as soon as the new
+  prompt and focused cursor were visible reached the new shell every
+  time. A process starting does not prove its terminal is ready.
 - [x] Menu or Shift+F10 opens the GTK Terminal actions for the focused
   pane. VTE 0.76 and later also signal when a secondary click should
   open the menu. Copy, Paste, Select All and Clear reuse the toolbar

@@ -1009,8 +1009,18 @@ mod preferences {
         }
     }
 
+    // Match the Terminal profile's splitRatio bounds. Reject non-finite
+    // values before converting the fraction to a GTK divider position.
+    fn split_ratio(text: &str) -> f64 {
+        value(text, "splitRatio")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+            .map_or(0.5, |n| n.clamp(0.15, 0.85))
+    }
+
     pub(super) struct Pane {
         pub colors: super::PaneColors,
+        pub split_ratio: f64,
         pub scrollback_rows: u32,
         pub cursor_shape: CursorShape,
         pub cursor_blink: bool,
@@ -1021,6 +1031,7 @@ mod preferences {
         let text = load();
         Pane {
             colors: colors(&text),
+            split_ratio: split_ratio(&text),
             scrollback_rows: rows(&text),
             cursor_shape: cursor_shape(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
@@ -1156,6 +1167,23 @@ mod preferences {
             assert!(super::contrast(&cur, &bg) >= 4.5);
             assert!(super::contrast(&paper, &bg) >= 2.);
             assert!(super::contrast(&fg, &bg) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn split_ratio_matches_profile_bounds_and_uses_the_last_assignment() {
+        for (text, expected) in [
+            ("", 0.5),
+            ("splitRatio=0.4\nsplitRatio = '0.65'  # panes", 0.65),
+            ("splitRatio=-0.3", 0.15),
+            ("splitRatio=0.85", 0.85),
+            ("splitRatio=1", 0.85),
+            ("splitRatio=0.65\nsplitRatio=65%", 0.5),
+            ("splitRatio=NaN", 0.5),
+            ("splitRatio=inf", 0.5),
+            ("splitRatio=-1e999", 0.5),
+        ] {
+            assert_eq!(split_ratio(text), expected, "{text:?}");
         }
     }
 
@@ -1678,6 +1706,7 @@ static VTE: OnceLock<Result<Api, libloading::Error>> = OnceLock::new();
 #[derive(Clone)]
 struct Session {
     widget: Widget,
+    split_ratio: f64,
     child: Rc<Child>,
     title: Rc<TabTitle>,
 }
@@ -2005,6 +2034,7 @@ fn start(
     }
     Ok(Session {
         widget: terminal,
+        split_ratio: profile.split_ratio,
         child,
         title,
     })
@@ -3330,6 +3360,25 @@ fn contains_root(widget: &impl IsA<Widget>, (x, y): (f64, f64)) -> Option<bool> 
     Some((0..widget.allocated_width()).contains(&x) && (0..widget.allocated_height()).contains(&y))
 }
 
+// Stacked panes each need a header and toolbar before a single row
+// fits. Share the space above those minimums so a low ratio still
+// leaves room for output. Side by side, share the full width instead.
+fn saved_divider(length: i32, inset: i32, ratio: f64) -> i32 {
+    let inset = inset.min(length / 2);
+    inset + (f64::from(length - 2 * inset) * ratio) as i32
+}
+
+#[test]
+fn split_divider_distributes_usable_space_and_preserves_equal_halves() {
+    assert_eq!(saved_divider(1000, 0, 0.65), 650);
+    assert_eq!(saved_divider(680, 100, 0.15), 172);
+    assert_eq!(saved_divider(680, 100, 0.85), 508);
+    for length in [0, 1, 133, 200, 680, 681] {
+        assert_eq!(saved_divider(length, 100, 0.5), length / 2);
+    }
+    assert_eq!(saved_divider(132, 100, 0.85), 66);
+}
+
 impl Tabs {
     fn split_action(&self) -> gtk::glib::GString {
         if self.side.is_visible() {
@@ -3679,10 +3728,25 @@ impl Tabs {
             self.pair.set_orientation(axis);
             self.pair.set_position(-1);
         }
-        let pos = if balance {
-            length / 2
-        } else if length > minimum * 2 {
-            self.pair.position().clamp(minimum, length - minimum - 1)
+        let desired = if balance {
+            // Read the side pane's original preference even on reveal.
+            // Ordinary size changes keep the user's divider adjustment.
+            let ratio = self
+                .side_terminal
+                .borrow()
+                .as_ref()
+                .map_or(0.5, |s| s.split_ratio);
+            let inset = if axis == Orientation::Vertical {
+                minimum
+            } else {
+                0
+            };
+            saved_divider(length, inset, ratio)
+        } else {
+            self.pair.position()
+        };
+        let pos = if length > minimum * 2 {
+            desired.clamp(minimum, length - minimum - 1)
         } else {
             length / 2
         };
@@ -3694,6 +3758,19 @@ impl Tabs {
                 }
             });
         }
+    }
+
+    // GtkPaned may keep the original terminal focused until the next
+    // allocation. Don't send keys to that shell while the new terminal
+    // is waiting to map. The map handler will focus it when it is ready.
+    fn split_pending(&self) -> bool {
+        self.side.is_visible()
+            && self.book.is_mapped()
+            && self
+                .side_terminal
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| !s.widget.is_mapped())
     }
 
     fn focus_side(&self) {
@@ -3922,7 +3999,7 @@ impl Tabs {
         use gtk::gdk::{keys::constants as k, ModifierType as Mod};
         // Ignore repeats before invalidating a pending clipboard read.
         // Only a new key press should cancel it or start another paste.
-        if self.held.get() == Some(code) {
+        if self.held.get() == Some(code) || self.split_pending() {
             return glib::Propagation::Stop;
         }
         self.new_paste_ticket();
@@ -4636,6 +4713,9 @@ fn sessions() -> (Panel, Rc<Tabs>) {
             if let Some(tabs) = owner.upgrade() {
                 if tabs.held.get() == Some(event.hardware_keycode()) {
                     tabs.held.set(None);
+                }
+                if tabs.split_pending() {
+                    return glib::Propagation::Stop;
                 }
             }
             glib::Propagation::Proceed

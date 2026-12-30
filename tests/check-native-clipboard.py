@@ -329,8 +329,23 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
     # Splitting an inactive tab also switches notebook pages. A deferred
     # focus change must not send input back to the main pane.
     tab_menu("tab-split")
-    run("wtype", "-k", "Down", "-k", "Return")
+    # Send Ctrl+U in the same burst as activation. It clears an empty
+    # shell line, but would leave a byte in either raw reader if input
+    # leaked to a main tab before the new VTE was mapped.
+    run("wtype", "-k", "Down", "-k", "Return", "-M", "ctrl", "-k", "u", "-m", "ctrl")
+    # The shell can start before GTK displays the split. Its Paste
+    # button stays disabled until VTE reports that the child is ready.
+    # Compare it with Paste in the running pane on this 800×500 seat.
+    def paste_label(offset):
+        area = f"{x + 80 + offset},{y + 108} 61x26"
+        return run("grim", "-t", "ppm", "-g", area, "-")
+
+    wait_until(lambda: paste_label(0) == paste_label(385), "Split toolbar did not become ready")
     time.sleep(max(settle, .8))
+    if ((root / "tab-3").read_bytes() != data + b"v"
+            or (root / "received").read_bytes() != first + b"beu"):
+        raise RuntimeError("A key during split activation reached a main tab")
+    print("Verified that early split input stayed out of both main tabs")
     run("wtype", 'exec python3 -B "$HOME/tab.py" 4', "-k", "Return")
     wait_until((root / "tab-4").exists, "The tab menu did not focus the new split")
     run("wtype", "s")
@@ -399,7 +414,11 @@ def verify_terminal_links(root, output, run, rect, settle, check):
         return run("grim", "-t", "ppm", "-g", area, "-")
 
     run(*cursor, "set", "1", "1")
-    (root / "links").write_text(url)
+    # The raw reader uses the file's presence as its signal. Publish
+    # the complete target before it can read an empty OSC 8 address.
+    pending = root / "links.next"
+    pending.write_text(url)
+    pending.replace(root / "links")
     wait_until((root / "shown").exists, "No test links")
     check("link-sample", b"")
     normal = first_link()
@@ -597,6 +616,8 @@ with open("received", "wb", buffering=0) as out:
             return stack.enter_context(process(args, kwargs.pop("env", env), **kwargs))
 
         def run(*args):
+            if keyboard.poll() is not None:
+                raise RuntimeError("The private Sway keyboard exited during input checks")
             return subprocess.check_output(args, env=env, timeout=8)
 
         log = stack.enter_context((output / "sway.log").open("wb"))
@@ -607,7 +628,10 @@ with open("received", "wb", buffering=0) as out:
         device = start(pointer, "--headless-pointer", stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, text=True)
         seat = ClipboardReader(device, lambda: "Private Sway pointer failed")
-        start("wtype", "-s", "180000")
+        # Keep a keyboard on the private seat between commands. Under
+        # emulation the tab run can outlast three minutes. ExitStack
+        # terminates this helper when the test ends.
+        keyboard = start("wtype", "-s", "900000")
         term_env = dict(env, G_DEBUG="fatal-criticals")
         tabs = os.getenv("FINN_TEST_VTE_TABS") == "1"
         selection = os.getenv("FINN_TEST_VTE_SELECT")
@@ -1391,7 +1415,7 @@ touch prompts-done
 
     directory("split-source", "split project", "cd 'split project' && ")
     # Only the next panes should pick up the private Terminal preference.
-    profile = "[Behavior]\nscrollbackLimit=777  # rows\n"
+    profile = "[Behavior]\nscrollbackLimit=777  # rows\nsplitRatio=0.58\n"
     config.write_text(profile)
     shortcut("Ctrl+Shift+D")
     directory("split-inherits", "split project")
@@ -1405,7 +1429,7 @@ touch prompts-done
     side = shell("split-shell")
     if side == original:
         raise RuntimeError("Split did not start an independent shell")
-    side_grid = size("split-side")
+    side_grid = size("split-side", expected=lambda grid: 0 < grid[1] < normal[1] / 2)
     capture("split")
     copy_output("side-output", side_grid, False)
     if config.read_text() != profile:
@@ -1417,11 +1441,16 @@ touch prompts-done
     print("Verified new tab and split directories from the active shell and independent cd")
     if shell("split-first") != original:
         raise RuntimeError("Clicking the first pane did not direct input to it")
-    first_grid = size("split-first-size")
+    first_grid = size("split-first-size", expected=lambda grid: normal[1] / 2 < grid[1] < normal[1])
     if not all(0 < cols < normal[1] for _, cols in (first_grid, side_grid)):
         raise RuntimeError("The two PTYs did not both shrink to the split width")
+    # Use the real PTY dimensions. Allow for the divider, cell rounding
+    # and padding on each pane. An equal split must still fail.
+    share = first_grid[1] / (first_grid[1] + side_grid[1])
+    if not 0.54 <= share <= 0.62:
+        raise RuntimeError(f"Saved split ratio did not reach the PTYs: {first_grid} {side_grid}")
     shortcut("Ctrl+Shift+D")
-    if size("split-hidden") != normal:
+    if size("split-hidden", expected=lambda grid: grid == normal) != normal:
         raise RuntimeError("Hiding the split did not restore the first PTY")
     close_sheet("confirm-hidden")
     shortcut("Escape")
@@ -1432,9 +1461,18 @@ touch prompts-done
     pause(0.5)
     if shell("hidden-outside") != original:
         raise RuntimeError("Close confirmation lost the first shell")
+    # New panes pick up a changed preference. A hidden session keeps
+    # the profile it opened with, even when the file changes.
+    updated = profile.replace("splitRatio=0.58", "splitRatio=0.35")
+    config.write_text(updated)
     shortcut("Ctrl+Shift+D")
     if shell("split-again") != side:
         raise RuntimeError("The hidden split did not keep its shell")
+    if size("split-again-size", expected=lambda grid: grid == side_grid) != side_grid:
+        raise RuntimeError("Reopening the split lost the saved divider position")
+    if config.read_text() != updated:
+        raise RuntimeError("Reopening the split changed the updated preference")
+    print("Verified the saved split ratio and restored PTY size")
     command("exit")
     wait_checked(lambda: not Path(f"/proc/{side}").exists(), "Split shell did not exit")
     shortcut("Ctrl+Shift+D")
