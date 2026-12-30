@@ -34,8 +34,31 @@ pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Accent([u8; 3]),
+    #[cfg(feature = "sdk-preferences")]
+    Wallpaper(crate::wallpaper::Notice),
+}
+
 #[cfg(feature = "sdk-preferences")]
-pub fn accent_message([r, g, b]: [u8; 3], labels: crate::i18n::Language) -> String {
+impl Saved {
+    pub fn message(
+        self,
+        labels: crate::i18n::Language,
+    ) -> (String, finn_native::window::ToastKind) {
+        match self {
+            Self::Accent(value) => (
+                accent_message(value, labels),
+                finn_native::window::ToastKind::Success,
+            ),
+            Self::Wallpaper(notice) => notice.message(labels),
+        }
+    }
+}
+
+#[cfg(feature = "sdk-preferences")]
+fn accent_message([r, g, b]: [u8; 3], labels: crate::i18n::Language) -> String {
     let name = presets::PRESETS
         .iter()
         .find(|(_, value)| *value == [r, g, b])
@@ -98,6 +121,36 @@ fn interval(
 }
 
 #[cfg(feature = "sdk-preferences")]
+pub(super) fn confirmation_in_heading(
+    f: &Frame,
+    input: &mut Input,
+    left: f32,
+    width: f32,
+    height: f32,
+    heading: &str,
+) -> bool {
+    // A daily schedule needs both footer lines through y=492. Below
+    // 552 px a bottom toast and its shadow can reach that warning.
+    if height >= 552. || f.dark_schedule().is_none() {
+        return false;
+    }
+    let (slot, replace) = heading_slot(left, width, f.measure(heading, SECTION));
+    input.toast_in(f, slot) && replace
+}
+
+#[cfg(feature = "sdk-preferences")]
+fn heading_slot(left: f32, width: f32, title: f32) -> (Area, bool) {
+    // Reserve the same 328 px as the 360 px window with SDK margins.
+    // The six-pixel inset leaves the visible card between y=35 and
+    // y=63, below navigation and above the Color scheme controls.
+    let room = width - SP_6;
+    let beside = title.ceil() + SP_3;
+    let replace = room - beside < 328.;
+    let offset = if replace { 0. } else { beside };
+    (Area(left + SP_3 + offset, 29., room - offset, 40.), replace)
+}
+
+#[cfg(feature = "sdk-preferences")]
 pub(super) fn schedule_notice(
     f: &mut Frame,
     left: f32,
@@ -134,6 +187,41 @@ pub(super) fn schedule_notice(
         available,
         WINDOW_HINT,
     );
+}
+
+#[cfg(all(feature = "sdk-preferences", test))]
+#[test]
+fn scheduled_confirmations_keep_the_controls_and_daily_warning_clear() {
+    use crate::i18n::Language::*;
+    use finn_native::{Renderer, Theme};
+    let mut r = Renderer::new().unwrap();
+    for (left, width) in [(0., 360.), (194., 426.), (250., 550.)] {
+        let f = r
+            .frame((left + width) as u32, 480, 1., Theme::default())
+            .unwrap();
+        for lang in [English, German, Turkish] {
+            let title = f.measure(lang.text("Appearance"), SECTION);
+            let (Area(x, y, w, h), replace) = heading_slot(left, width, title);
+            assert!(x >= left + SP_3 && x + w <= left + width - SP_3 && w >= 328.);
+            assert!(y + 6. > 34. && y + h - 6. < 64.);
+            if width == 360. {
+                assert!(replace);
+            }
+            if width == 550. {
+                assert!(!replace);
+            }
+            if !replace {
+                assert!(x >= left + SP_3 + title + SP_3);
+            }
+            for (_, rgb) in presets::PRESETS {
+                assert!(
+                    f.measure(&accent_message(rgb, lang), (BODY + LABEL) * 0.5)
+                        .ceil()
+                        <= w - 48.
+                );
+            }
+        }
+    }
 }
 
 #[cfg(all(feature = "sdk-preferences", test))]

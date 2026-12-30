@@ -2066,7 +2066,8 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         pending.write_text(old)
         pending.replace(prefs)
         desktop.still("editor-original", lambda data: notice(data) and not updated(data))
-        desktop.act(click(732, 596))
+        # A successful Save closes the editor and restores its opener.
+        desktop.act(key("Enter"))
         desktop.still("editor-reopened", fields)
         before = prefs.read_text()
         desktop.act(click(714, 507), type_time("2315"), key("Escape"))
@@ -2090,7 +2091,18 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         desktop.still("editor-refreshed", lambda frame: not form_error(frame) and fields(frame))
         desktop.act(click(980, 281))
         desktop.still("editor-manual", changed(reference, (876, 579, 1010, 605), 45))
+        # Check the other focus path. A failed save keeps focus on Save.
+        reviewed = prefs.read_text()
+        concurrent = reviewed.replace("eye_start=1230", "eye_start=1250")
+        if concurrent == reviewed:
+            raise RuntimeError("Missing Eye Care interval in schedule fixture")
+        prefs.write_text(concurrent)
         desktop.act(click(945, 592))
+        desktop.still("editor-retry", lambda frame: form_error(frame) and fields(frame))
+        if prefs.read_text() != concurrent:
+            raise RuntimeError("Manual override replaced a changed interval")
+        prefs.write_text(reviewed)
+        desktop.act(key("Enter"))
         saved(eye_care=1, eye_schedule=0, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1380, dark_end=345)
         (desktop.destination / "editor-saved.txt").write_text(prefs.read_text())
@@ -2711,7 +2723,8 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         separate = dict(original, lock_wallpaper=str(gallery / "dark.webp"),
                         dim_wallpaper_in_dark_mode="0")
         verify(separate, "wallpaper-lock.txt")
-        open_gallery("gallery-lock-saved")
+        desktop.act(dict(action="key", chord="Enter"))
+        desktop.still("gallery-lock-saved", thumbnails)
         desktop.act(click(944, 355))
         desktop.still("desktop-draft", enabled)
         desktop.act(click(912, 596))
@@ -2731,7 +2744,20 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.still("gallery-refreshed", lambda data: thumbnails(data) and not form_error(data))
         desktop.act(click(943, 286), click(765, 360))
         desktop.still("gallery-retry", enabled)
+        # The refreshed draft reviewed dimming enabled. Check a second
+        # conflict without Refresh, then retry the same draft with Enter.
+        reviewed = prefs.read_text()
+        concurrent = reviewed.replace("dim_wallpaper_in_dark_mode=1",
+                                      "dim_wallpaper_in_dark_mode=0")
+        if reviewed == concurrent:
+            raise RuntimeError("Missing dimming override in wallpaper fixture")
+        prefs.write_text(concurrent)
         desktop.act(click(911, 596))
+        desktop.still("gallery-retry-error", lambda data: thumbnails(data) and form_error(data))
+        if prefs.read_text() != concurrent:
+            raise RuntimeError("Retry ignored changed wallpaper preferences")
+        prefs.write_text(reviewed)
+        desktop.act(dict(action="key", chord="Enter"))
         verify(dict(original, lock_wallpaper=""), "wallpaper-saved.txt")
 
         # Installed Settings keeps the two active paths even when they
@@ -3906,14 +3932,19 @@ esac
         hovered = changed(first, (518, 423, 537, 426), 10)
         enabled = changed(first, (795, 585, 1002, 605), 36)
         refresh_ring = (930, 226, 1010, 230)
+        # A reset message can contradict the assignments just reloaded.
+        # Check the space below the buttons on the first settled gallery.
+        old_notice = changed(first, (548, 624, 732, 641), 10)
 
         def selected(frame):
             return gallery(frame) and enabled(frame) and not focus_ring(frame, refresh_ring)
 
         def refresh(name):
             desktop.act(key("F5"), park())
-            desktop.still(name + "-gallery", lambda d: gallery(d) and not remove(d)
-                          and not enabled(d) and focus_ring(d, refresh_ring))
+            result = desktop.still(name + "-gallery", lambda d: gallery(d) and not remove(d)
+                                   and not enabled(d) and focus_ring(d, refresh_ring))
+            if old_notice(result):
+                raise RuntimeError("Previous wallpaper confirmation survived Refresh")
 
         def choose(name):
             desktop.act(dict(action="pointer", x=585, y=360))

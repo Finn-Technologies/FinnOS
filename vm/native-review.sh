@@ -472,6 +472,8 @@ On a tall window check that the Users badge and account picture update
 together. Repeat in a fresh directory with `--dark --scale 2`.
 Use `python3 check-native-wayland.py bin schedules --schedule-editor`
 to check entry, validation, saving and stale changes in a temporary home.
+After Save, Enter reopens the editor. After a conflict the test restores
+the reviewed values and presses Enter to retry the pending change.
 Checking the Eye Care tint requires an installed compositor and display.
 
 Run `python3 check-native-wayland.py bin language --language-editor` to
@@ -508,6 +510,8 @@ the dwebp command and Pillow with WebP support. Run
 This verifies landscape and portrait crops, active custom images outside
 the library, Home and End navigation and replacement conflicts in a temporary
 home. The portrait fixture stays unchanged after saving the lock choice.
+Enter reopens the gallery after saving. It retries a failed save only
+after the test restores the reviewed file in that temporary home.
 Run `python3 check-native-wayland.py bin options --wallpaper-options` with
 dwebp and Pillow WebP support to check sync, pinning the desktop image to
 the lock screen, stale settings, a replaced file, reset and undo. It also

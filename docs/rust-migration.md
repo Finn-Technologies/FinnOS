@@ -6138,8 +6138,8 @@ presentation latency and sustained frame rate still need measurement.
   220 ms. Reopening takes 160 ms. Reduced motion uses a 90 ms fade
   without the 10 px slide. These curves follow two measured cycles
   of FinnToast in offscreen Qt 6.8.2 on Linux. The Rust shadow uses
-  three translucent outlines. At 360×480 the card moves down to keep
-  Schedules and Wallpaper readable.
+  three translucent outlines. At 360×480 without a daily schedule the
+  card moves down to keep Schedules and Wallpaper readable.
 
   In private Weston sessions the packaged x86_64 and emulated ARM64
   clients matched in 19 captures each. They covered English, German,
@@ -6156,6 +6156,47 @@ presentation latency and sustained frame rate still need measurement.
   matched. Of 54 timed capture pairs, 35 matched exactly. The other
   19 differed only in the notification area. These virtual outputs
   do not measure device latency.
+- [x] After a wallpaper save, native Settings names the target that
+  changed. Resetting only the lock picture tells you it now follows
+  the desktop. Reset and Move to Trash give separate confirmations.
+  Settings waits for the worker to confirm the change. A failed save
+  or an unconfirmed move clears any earlier message. Adjusting only
+  dimming stays quiet. Refresh clears the last reset message when
+  it reloads the gallery.
+
+  With a daily Dark Mode schedule, the normal position covered the
+  warning in short windows. Below 552 logical pixels the confirmation
+  sits beside the Appearance title. When space is tight it briefly
+  replaces just that title. The warning and buttons stay visible.
+  The references were the wallpaper actions in the Qt Settings
+  controller and the existing FinnOS toast on Linux.
+
+  After Save, Enter reopens Wallpaper or Schedules. If saving fails
+  with the draft still open, Enter retries Save. This works when the
+  reply arrives before the busy frame and when it arrives later.
+  Settings leaves focus alone if you moved it elsewhere. To test both
+  paths, run `--wallpaper-editor assets/wallpaper` and `--schedule-editor`
+  in separate output directories. Each test creates a second conflict
+  in a private home and verifies that the newer file survives. It then
+  restores the reviewed values and retries with Enter.
+
+  On the first build, four of 36 packaged Refresh frames still showed
+  a previous reset after assignments changed. Run `--photo-trash`
+  with `--restore-photo` for the full private recovery check.
+  After the fix, all 72 Refresh frames in four recovery runs were
+  clear of the old message. Linux tests used German and Turkish on
+  packaged x86_64 and emulated ARM64. All 282 window records and
+  30 text files matched. Of the paired screenshots, 223 were identical,
+  38 differed by at most four color levels in previews and 21 differed
+  only in the temporary confirmation. Reset stayed in effect after
+  cancelling a separate request to move the picture to Trash.
+  All 95 paired captures of the editors and schedule warning matched,
+  including high contrast. A fixed delay missed one confirmation under
+  load. Wait for the message before comparing it with the idle state.
+  The Qt photo drop test also showed why the first frame after a save
+  can be too early. Both clients matched once the message was visible.
+  These checks used virtual displays. They do not cover installed
+  compositors, real wallpaper services or macOS.
 - [x] With the integrated SDK, toggle High contrast under Color scheme
   with the pointer, Space or Enter. The SDK follows the FinnUI neutral
   colors, makes glass opaque and strengthens borders. A custom accent

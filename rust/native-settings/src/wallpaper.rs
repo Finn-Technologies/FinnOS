@@ -10,7 +10,7 @@ use crate::{
 use finn_native::{
     preferences::wallpaper::{Picture, Target, Wallpaper},
     tokens::*,
-    window::NamedKey,
+    window::{NamedKey, ToastKind},
     Thumbnail,
 };
 pub use options::OPEN as OPTIONS;
@@ -129,7 +129,62 @@ enum Choice {
     Original(Picture, Location),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Applied(Target),
+    Reset(Target),
+    Moved,
+}
+
+impl Notice {
+    pub fn message(self, labels: Language) -> (String, ToastKind) {
+        let (text, kind) = match self {
+            Self::Applied(Target::Desktop) => ("Desktop wallpaper updated", ToastKind::Success),
+            Self::Applied(Target::Lock) => ("Lock Screen wallpaper updated", ToastKind::Success),
+            Self::Applied(Target::Both) => (
+                "Desktop & Lock Screen wallpaper updated",
+                ToastKind::Success,
+            ),
+            Self::Reset(Target::Both) => ("Restored FinnOS default wallpaper", ToastKind::Success),
+            Self::Reset(Target::Desktop) => ("Desktop wallpaper reset", ToastKind::Success),
+            Self::Reset(Target::Lock) => ("Lock Screen follows Desktop", ToastKind::Info),
+            Self::Moved => ("Photo moved to Trash", ToastKind::Info),
+        };
+        (labels.text(text).into(), kind)
+    }
+}
+
+impl Choice {
+    fn notice(&self, target: Target) -> Option<Notice> {
+        match self {
+            Self::Reset => Some(Notice::Reset(target)),
+            Self::Library(None) => None, // Dimming only.
+            _ => Some(Notice::Applied(target)),
+        }
+    }
+}
+
+fn already_applied(prefs: &Wallpaper, target: Target, picture: &Picture) -> bool {
+    picture.path() == prefs.path(target)
+        && match target {
+            Target::Desktop => true,
+            Target::Lock => !prefs.follows_desktop(),
+            Target::Both => prefs.follows_desktop(),
+        }
+}
+
 impl Change {
+    // Keep the selected destination until the worker verifies the file.
+    pub fn notice(&self) -> Option<Notice> {
+        // Reusing the original also allows a dimming-only save.
+        if let Choice::Original(picture, _) = &self.choice {
+            if already_applied(&self.prefs, self.target, picture) {
+                return None;
+            }
+        }
+        self.choice.notice(self.target)
+    }
+
     pub fn save(self) -> io::Result<()> {
         match self.choice {
             Choice::Reset => self.prefs.reset(self.target),
@@ -287,12 +342,7 @@ impl Gallery {
 
     fn current(&self, picture: &Picture) -> bool {
         (self.place.is_none() || self.reusing())
-            && picture.path() == self.prefs.path(self.target)
-            && match self.target {
-                Target::Desktop => true,
-                Target::Lock => !self.prefs.follows_desktop(),
-                Target::Both => self.prefs.follows_desktop(),
-            }
+            && already_applied(&self.prefs, self.target, picture)
     }
 
     fn can_choose(&self) -> bool {
@@ -496,10 +546,8 @@ impl Editor {
         Some(review.request.clone())
     }
 
-    pub fn removed(&mut self, error: Option<String>) {
-        let Some(review) = &mut self.review else {
-            return;
-        };
+    pub fn removed(&mut self, error: Option<String>) -> Option<Notice> {
+        let review = self.review.as_mut()?;
         if let Some(error) = error {
             review.error = Some(error);
             // A stale or unverifiable entry must be listed again before
@@ -507,16 +555,14 @@ impl Editor {
             if let Some(g) = &mut self.gallery {
                 g.trash = None;
             }
-            return;
+            return None;
         }
-        let Some(mut g) = self.gallery.take() else {
-            return;
-        };
+        let mut g = self.gallery.take()?;
         let removed = g.offset + review.slot;
         // Reload both previews and controls after a reset or Trash move.
         g.previous.clear();
         g.previews.clear();
-        if let Some((_, after)) = review.request.reset.take() {
+        if let Some((target, after)) = review.request.reset.take() {
             // Reset alone never moves a photo. Reload the controls and
             // require a fresh review even if the user still wants to move it.
             g.prefs = after;
@@ -524,7 +570,7 @@ impl Editor {
             self.review = None;
             let selection = g.selected.filter(|&i| i != removed);
             self.load_with_selection(Some(g), selection);
-            return;
+            return Some(Notice::Reset(target));
         }
         g.items.remove(removed);
         g.offset = g.offset.min(g.len().saturating_sub(1) / PAGE * PAGE);
@@ -536,6 +582,7 @@ impl Editor {
         self.review = None;
         self.focus_after_load = Some(FIRST_IMAGE);
         self.load_with_selection(Some(g), selection);
+        Some(Notice::Moved)
     }
 
     #[cfg(target_os = "linux")]
@@ -750,6 +797,7 @@ impl Editor {
         labels: Language,
     ) {
         self.restore_focus(input);
+        input.toast_below(448.);
         let x = left + SP_3;
         let w = width - SP_6;
         if let Some(options) = &self.options {
@@ -1168,6 +1216,63 @@ fn source_badge(f: &mut Frame, labels: Language, tile: Area, place: Place) {
 mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn confirmations_fit_below_the_smallest_footer_in_all_languages() {
+        let mut renderer = Renderer::new().unwrap();
+        for density in [1, 2] {
+            let f = renderer
+                .frame(
+                    360 * density,
+                    480 * density,
+                    density as f32,
+                    Theme::default(),
+                )
+                .unwrap();
+            for labels in [Language::English, Language::German, Language::Turkish] {
+                let mut unique = std::collections::HashSet::new();
+                for notice in [
+                    Notice::Applied(Target::Desktop),
+                    Notice::Applied(Target::Lock),
+                    Notice::Applied(Target::Both),
+                    Notice::Reset(Target::Desktop),
+                    Notice::Reset(Target::Lock),
+                    Notice::Reset(Target::Both),
+                    Notice::Moved,
+                ] {
+                    let (text, kind) = notice.message(labels);
+                    if labels != Language::English {
+                        assert_ne!(text, notice.message(Language::English).0);
+                    }
+                    assert_eq!(
+                        kind,
+                        if matches!(notice, Notice::Moved | Notice::Reset(Target::Lock)) {
+                            ToastKind::Info
+                        } else {
+                            ToastKind::Success
+                        }
+                    );
+                    // The SDK gives a single line 32 px of outer margin and 48 px of padding.
+                    assert!(
+                        f.measure(&text, (BODY + LABEL) * 0.5).ceil() <= 280.,
+                        "{text}"
+                    );
+                    assert!(unique.insert(text));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_reset_and_a_trash_move_have_distinct_confirmations() {
+        assert_eq!(Choice::Library(None).notice(Target::Both), None);
+        for target in [Target::Desktop, Target::Lock, Target::Both] {
+            assert_eq!(Choice::Reset.notice(target), Some(Notice::Reset(target)));
+        }
+        let mut editor = Editor::default();
+        assert_eq!(editor.removed(None), None);
+        assert_eq!(editor.removed(Some("Failed".into())), None);
+    }
 
     #[test]
     #[cfg(target_os = "linux")]
