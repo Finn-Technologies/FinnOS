@@ -727,10 +727,13 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   a 360 px window. The production Terminal and the review compositor's
   selection protocols are unchanged.
 - [x] The GTK terminal preview handles Ctrl+=, Ctrl++ and Ctrl+- for
-  one-pixel text steps and Ctrl+0 to return to 13 px. The effective
-  10–24 px bounds combine the existing Qt view's minimum and the
-  QML toolbar's maximum. The font request is JetBrains Mono with a
-  monospace fallback. The review host resolved DejaVu Sans Mono.
+  one-pixel text steps. Ctrl+0 and the size button restore the window's
+  initial size. With no valid `fontSize` in `finn/finn-terminal.conf`,
+  the initial size is 13 px and the Qt zoom range of 10–24 px applies.
+  A saved integer selects the Rust profile range of 10–28 px. Values
+  outside that range clamp to the nearest end. The font request is
+  JetBrains Mono with a monospace fallback. The review host resolved
+  DejaVu Sans Mono.
   On a toolbar narrower than 560 px the zoom group is hidden and
   shortcuts remain active. It does not increase the minimum width.
   Clear and Ctrl+Shift+K erase the visible grid and home the cursor
@@ -762,7 +765,7 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   desktop test binary and the US and German layouts. For a separate
   assistive technology check, start Terminal on a private Wayland
   display and session bus with the GTK accessibility bridge enabled.
-  Use AT-SPI button actions to step from 13 px down to 10, reset,
+  Without a profile, use AT-SPI to step from 13 px down to 10, reset,
   step up to 24 and reset again. Check the disabled state at each
   limit and at the default size. Open a tab, search scrollback,
   switch to a split pane and check both panes after changing size.
@@ -984,8 +987,11 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   changes in the two panes, a tab opened from the focused split and
   a context-menu tab after a rename with a conflicting OSC 7 hint.
   A Linux test also checks a non-UTF-8 name, shell exit and an unrelated
-  directory named after the kernel's deleted-directory suffix. Verify
-  any installed login scripts that change directory separately.
+  directory named after the kernel's deleted-directory suffix. Under
+  ARM64 user-mode emulation the test sometimes queried the child before
+  it had entered its directory. Waiting for a one-byte echo from the
+  child fixed the test race in 100 consecutive runs on each target.
+  Verify any installed login scripts that change directory separately.
 - [x] Split or Ctrl+Shift+D starts a second shell on demand in the GTK
   preview. It persists across tab changes. Hide Split and the shortcut
   preserve a running shell. Ctrl+Shift+W in the split hides that pane
@@ -1112,6 +1118,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] The GTK preview reads the initial text size once per window.
+  Changing zoom leaves the profile untouched. Tabs and splits share
+  the active size and reset point even after the file changes. Start
+  another window to pick up a new setting.
+
+  With `FINN_TEST_VTE_ZOOM=1`, `--terminal-controls` writes a private
+  16 px profile and measures the foreground PTY. The earlier build
+  started with 19 rows and 95 columns and reached the 10 px minimum
+  after three steps down. On x86_64 and emulated ARM64 with VTE 0.80.1
+  the updated build started at 17×76, reached 19×95 after three steps
+  and 26×127 after six. Ctrl+0 restored 17×76. The exact dimensions
+  depend on the font and available space.
+
+  Separate Wayland tests covered the size button, tabs, a split, an
+  invalid last assignment, both upper limits and shortcuts in a 360 px
+  window. All 40 updated x86_64 and emulated ARM64 window pairs matched.
+  Five more captures matched a standalone build on x86_64.
 - [x] The GTK preview also reads `cursorBlink` when it creates a pane
   and `searchCaseSensitive` whenever Find opens. Set either to `true`
   or `false` in the same profile. Search ignores case by default. The

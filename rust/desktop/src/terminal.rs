@@ -855,8 +855,8 @@ impl FindBar {
     }
 }
 
-// Read the existing Rust Terminal profile at pane creation or when Find
-// opens. Never resize a running shell's history on a preference change.
+// Read the existing Rust Terminal profile for each window, pane or Find
+// session. Never resize a running shell's history on a preference change.
 mod preferences {
     use std::{fs::File, io::Read, path::Path};
 
@@ -923,6 +923,57 @@ mod preferences {
         Pane {
             scrollback_rows: rows(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
+        }
+    }
+
+    fn text_size(text: &str) -> super::Zoom {
+        use super::{Zoom, DEFAULT_ZOOM, MIN_PX};
+        const PROFILE_MAX: i32 = 28;
+        match value(text, "fontSize").and_then(|s| s.parse::<i32>().ok()) {
+            Some(px) => Zoom {
+                initial: px.clamp(MIN_PX, PROFILE_MAX),
+                max: PROFILE_MAX,
+            },
+            None => DEFAULT_ZOOM,
+        }
+    }
+
+    pub(super) fn zoom() -> super::Zoom {
+        text_size(&load())
+    }
+
+    #[test]
+    fn saved_text_size_uses_the_profile_limits_and_reset_point() {
+        use super::{ViewAction, Zoom};
+        for text in [
+            "",
+            "# fontSize=18",
+            "fontSize=18\nfontSize=17px",
+            "fontSize=2147483648",
+        ] {
+            assert_eq!(
+                text_size(text),
+                Zoom {
+                    initial: 13,
+                    max: 24
+                }
+            );
+        }
+        for (text, initial) in [
+            ("fontSize=-1", 10),
+            ("fontSize=13", 13),
+            (
+                "fontSize=23\n[General]\r\nfontSize = \"16\" ; saved\r\n",
+                16,
+            ),
+            ("fontSize=27", 27),
+            ("fontSize=100", 28),
+        ] {
+            let zoom = text_size(text);
+            assert_eq!(zoom, Zoom { initial, max: 28 });
+            assert_eq!(ViewAction::Reset.size(20, zoom), initial);
+            assert_eq!(ViewAction::Larger.size(28, zoom), 28);
+            assert_eq!(ViewAction::Smaller.size(10, zoom), 10);
         }
     }
 
@@ -1342,6 +1393,7 @@ impl Child {
 fn live_shell_directory_follows_renames_and_rejects_stale_names() {
     use std::{
         ffi::OsStr,
+        io::{Read, Write},
         os::unix::fs::DirBuilderExt,
         process::{Command, Stdio},
     };
@@ -1351,12 +1403,24 @@ fn live_shell_directory_follows_renames_and_rejects_stale_names() {
     let root = root.canonicalize().unwrap();
     let project = root.join(OsStr::from_bytes(b"project with spaces \xff"));
     fs::create_dir(&project).unwrap();
-    // Retain a real child without relying on a timer or a graphical seat.
     let mut process = Command::new("cat")
+        .arg("-u")
         .current_dir(&project)
         .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
+    // Under user-mode emulation the child can still be changing
+    // directories when spawn returns. Wait until cat is reading.
+    process.stdin.as_mut().unwrap().write_all(b"!").unwrap();
+    let mut echo = [0];
+    process
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut echo)
+        .unwrap();
+    assert_eq!(echo, *b"!");
     let child = Child::default();
     assert!(child.directory().is_none());
     child.started(process.id() as c_int);
@@ -1507,7 +1571,7 @@ fn start(
             }
         });
     }
-    let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size);
+    let (toolbar, clear) = View::toolbar(api, &terminal, &bar, &tabs.size, tabs.zoom);
     panel.add(&toolbar);
     panel.pack_start(&screen, true, true, 0);
     context_actions(
@@ -1605,11 +1669,20 @@ fn start(
     })
 }
 
-// TerminalApp.qml starts at 13 and caps zoom at 24. The Qt view clamps
-// the lower end to 10 pixels even if the shortcut requests 9.
-const DEFAULT_PX: i32 = 13;
+// Without a saved Rust size, keep the Qt window's default and zoom limits.
 const MIN_PX: i32 = 10;
-const MAX_PX: i32 = 24;
+const DEFAULT_ZOOM: Zoom = Zoom {
+    initial: 13,
+    max: 24,
+};
+
+// Each window owns one reset point and ceiling. New tabs and splits
+// share the current size even when the profile changes on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Zoom {
+    initial: i32,
+    max: i32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewAction {
@@ -1634,18 +1707,18 @@ impl ViewAction {
         }
     }
 
-    fn size(self, pixels: i32) -> i32 {
+    fn size(self, pixels: i32, zoom: Zoom) -> i32 {
         match self {
             Self::Smaller => (pixels - 1).max(MIN_PX),
-            Self::Larger => (pixels + 1).min(MAX_PX),
-            Self::Reset => DEFAULT_PX,
+            Self::Larger => (pixels + 1).min(zoom.max),
+            Self::Reset => zoom.initial,
             Self::Clear => pixels,
         }
     }
 }
 
 struct View {
-    pixels: Cell<i32>,
+    zoom: Zoom,
     smaller: Button,
     larger: Button,
     reset: Button,
@@ -1668,14 +1741,13 @@ impl View {
         font.set_absolute_size(f64::from(px * gtk::pango::SCALE));
         // VTE copies the description and updates the PTY grid on allocation.
         unsafe { (api.set_font)(terminal.as_ptr(), font.to_glib_none().0) };
-        self.pixels.set(px);
         self.smaller.set_sensitive(px > MIN_PX);
-        self.larger.set_sensitive(px < MAX_PX);
+        self.larger.set_sensitive(px < self.zoom.max);
         self.reset.set_label(&format!("{px} px"));
         if let Some(control) = self.reset.accessible() {
             control.set_name(&format!("Reset text size, {px} px"));
         }
-        self.reset.set_sensitive(px != DEFAULT_PX);
+        self.reset.set_sensitive(px != self.zoom.initial);
     }
 
     fn toolbar(
@@ -1683,9 +1755,10 @@ impl View {
         terminal: &Widget,
         bar: &Panel,
         size: &gtk::Adjustment,
+        limits: Zoom,
     ) -> (gtk::Overlay, Button) {
         let view = Rc::new(Self {
-            pixels: Cell::new(DEFAULT_PX),
+            zoom: limits,
             smaller: Button::with_label("−"),
             larger: Button::with_label("+"),
             reset: Button::new(),
@@ -1757,7 +1830,7 @@ impl View {
                         (api.feed)(terminal.as_ptr(), data.as_ptr().cast(), data.len() as isize)
                     };
                 } else {
-                    size.set_value(f64::from(action.size(view.pixels.get())));
+                    size.set_value(f64::from(action.size(size.value() as i32, view.zoom)));
                 }
                 terminal.grab_focus();
             });
@@ -1801,9 +1874,9 @@ fn view_shortcuts_and_bounds_match_the_existing_terminal() {
     for key in [k::k, k::c, k::d, k::l, k::v] {
         assert_eq!(ViewAction::key(key, ctrl), None);
     }
-    assert_eq!(ViewAction::Smaller.size(MIN_PX), MIN_PX);
-    assert_eq!(ViewAction::Larger.size(MAX_PX), MAX_PX);
-    assert_eq!(ViewAction::Reset.size(MAX_PX), DEFAULT_PX);
+    assert_eq!(ViewAction::Smaller.size(10, DEFAULT_ZOOM), 10);
+    assert_eq!(ViewAction::Larger.size(24, DEFAULT_ZOOM), 24);
+    assert_eq!(ViewAction::Reset.size(24, DEFAULT_ZOOM), 13);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2785,6 +2858,7 @@ struct Tabs {
     split: Button,
     hide: Button,
     next_id: Cell<u64>,
+    zoom: Zoom,
     size: gtk::Adjustment,
     menu: gtk::EventBox,
     menu_scroll: gtk::ScrolledWindow,
@@ -3968,6 +4042,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
+    let zoom = preferences::zoom();
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         tabs: RefCell::new(Vec::new()),
@@ -3983,7 +4058,15 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         split: split.clone(),
         hide: hide.clone(),
         next_id: Cell::new(1),
-        size: gtk::Adjustment::new(DEFAULT_PX.into(), MIN_PX.into(), MAX_PX.into(), 1., 1., 0.),
+        zoom,
+        size: gtk::Adjustment::new(
+            zoom.initial.into(),
+            MIN_PX.into(),
+            zoom.max.into(),
+            1.,
+            1.,
+            0.,
+        ),
         paste_ticket: Cell::new(0),
         pending: RefCell::new(None),
         shade: shade.clone(),

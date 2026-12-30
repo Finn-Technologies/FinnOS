@@ -869,6 +869,17 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
 
     large = size("larger", "Ctrl+=", 3, expected=lambda grid: all(a < b for a, b in zip(grid, normal)))
     small = size("smaller", "Ctrl+-", 6, expected=lambda grid: all(a > b for a, b in zip(grid, normal)))
+    if os.environ.get("FINN_TEST_VTE_ZOOM") == "1":
+        # From the profile's 16 px, two groups of three steps reach
+        # 13 and then 10. An ignored profile would hit 10 on the first.
+        minimum = size("minimum", "Ctrl+-", 3, expected=lambda grid: all(
+            a > b for a, b in zip(grid, small)))
+        if not all(a > b for a, b in zip(minimum, small)):
+            raise RuntimeError("Terminal did not start at the saved text size")
+        if size("minimum-again", "Ctrl+-") != minimum:
+            raise RuntimeError("Terminal zoomed below the minimum text size")
+        if (root / ".config/finn/finn-terminal.conf").read_text() != "fontSize=16\n":
+            raise RuntimeError("Zoom modified the saved Terminal profile")
     restored = size("restored", "Ctrl+0", expected=lambda grid: grid == normal)
     if restored != normal or not all(a < b < c for a, b, c in zip(large, normal, small)):
         raise RuntimeError("Zoom did not resize the PTY and restore the original grid")
@@ -1764,6 +1775,10 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 "Calculator did not offer 14 before GTK VTE paste",
             )
 
+            if terminal_controls and os.environ.get("FINN_TEST_VTE_ZOOM") == "1":
+                config = root / ".config/finn/finn-terminal.conf"
+                config.parent.mkdir(parents=True, exist_ok=True)
+                config.write_text("fontSize=16\n")
             term_out_fh = stack.enter_context(term_out.open("w"))
             term_err_fh = stack.enter_context(term_err.open("w"))
             term = stack.enter_context(
