@@ -21,8 +21,11 @@ impl Results {
     // Only navigate to an existing editor. A query never identifies a
     // device or file, sets a preference or invokes a confirmation.
     pub(super) fn editor(&self, page: usize) -> Option<usize> {
-        use super::{schedules, security, wallpaper, APPEARANCE};
+        use super::{network, proxy, schedules, security, wallpaper, APPEARANCE, NETWORK};
         match (page, self.captions.get(page).copied().flatten()?) {
+            (NETWORK, "Network Details") => Some(network::DETAILS),
+            (NETWORK, "Proxy") => Some(proxy::OPEN),
+            (NETWORK, "VPN") => Some(network::VPN),
             (super::MOUSE, "Pointer size") => Some(super::mouse::SIZE),
             (APPEARANCE, "Wallpaper" | "Dim wallpaper in Dark Mode") => Some(wallpaper::OPEN),
             (APPEARANCE, "Eye Care" | "Schedule Eye Care" | "Schedule Dark Mode") => {
@@ -407,6 +410,47 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn network_search_links_only_to_static_panels() {
+        use crate::{network, proxy, NETWORK, WIFI};
+        use Language::{English, German, Turkish};
+
+        for (language, text, target) in [
+            (English, "Network Details", network::DETAILS),
+            (German, "Netzwerk-Details", network::DETAILS),
+            (Turkish, "Ağ ayrıntıları", network::DETAILS),
+            (Turkish, "ag ayrintilari", network::DETAILS),
+            (German, "network det", network::DETAILS),
+            (English, "VPN", network::VPN),
+            (Turkish, "vp", network::VPN),
+            (German, "Proxy", proxy::OPEN),
+            (English, "prox", proxy::OPEN),
+        ] {
+            let results = filter(text, language);
+            assert_eq!(results.pages.first(), Some(&NETWORK), "{text}");
+            assert_eq!(results.editor(NETWORK), Some(target), "{text}");
+        }
+        for text in [
+            "Network",
+            "Active interface",
+            "Apple Wi-Fi",
+            "DNS",
+            "WireGuard file",
+            "Import",
+            "http",
+        ] {
+            let results = filter(text, English);
+            assert!(results.pages.contains(&NETWORK), "{text}");
+            assert_eq!(results.editor(NETWORK), None, "{text}");
+        }
+        for text in ["Saved networks", "Wi-Fi devices"] {
+            let results = filter(text, English);
+            assert!(results.pages.contains(&WIFI), "{text}");
+            assert_eq!(results.editor(WIFI), None, "{text}");
+        }
+    }
 
     #[cfg(feature = "sdk-preferences")]
     #[test]

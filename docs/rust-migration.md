@@ -1523,6 +1523,31 @@ emulated ARM64. Each shortcut showed the same heading and content as
 its corresponding page. Only the sidebar selection differed. The Rust
 preview highlights the destination in both cases.
 
+In the integrated build, choose the Network result labelled Network
+Details, Proxy or VPN to open that panel. Network itself still opens
+the overview. Typing a query does not read a profile or change the
+connection. Selecting a panel refreshes the overview and makes
+the same panel queries as its button. Searches for Import or DNS
+do not select a file, profile or adapter.
+Escape or Ctrl+[ returns to Network and focuses the corresponding
+button. The next Back returns to the previous page. Forward opens
+the overview without reopening an editor.
+
+The previous client stopped at Network in all 36 keyboard cases.
+The new client matched the button in every case, including the focus
+ring on return. The headless Wayland checks covered 360×480 and
+800×500 in English and German at 1× and Turkish dark at 2× on x86_64
+and emulated ARM64. Clicking the result caption at 800×500 also
+matched manual entry. All 90 content comparisons for those clicks
+and subsequent Back and Forward actions passed. Nine initial ARM64
+captures were early. Repeating the affected sequences waited for
+the corresponding x86_64 frame.
+
+The `--network-panels` and `--proxy-editor` checks exercise these
+links with private helpers. The proxy check requires a single read
+and no configuration file on return. These tests use simulated
+connections. Verify installed service behavior separately.
+
 The About row uses the information glyph from `assets/icons/shell/info.svg`
 on the original blue badge. The pinned standalone SDK lacks the named
 glyph, so that build draws the disc, dot and stem with SDK primitives.

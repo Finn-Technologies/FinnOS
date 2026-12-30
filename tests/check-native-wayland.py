@@ -5220,6 +5220,14 @@ esac
         pause(.6)
         previous = desktop.still("network", presented(overview=True))
         reads = "active details hardware"
+        if helper is not None and not interfaces:
+            # Search never selects a device, connects a profile or opens
+            # Import. Escape returns to the same Network overview.
+            for title, label, queries in [("Network Details", "details", reads),
+                                          ("VPN", "vpn", "profiles ids")]:
+                desktop.act(key("Ctrl+F"), dict(action="type", text=title))
+                step(label + "-search", key("Enter"), queries, pages="n", rows=4)
+                step(label + "-search-back", key("Escape"), overview=True)
         first = step("details", click(577, 584), reads, pages="n", rows=4)
         if interfaces:
             return manage_interfaces()
@@ -5638,6 +5646,9 @@ exec "$FINN_TEST_PROXY" "$@"
     ip = commands / "ip"
     ip.write_text("#!/bin/sh\necho 'review0 UP 192.0.2.20/24'\n")
     ip.chmod(0o700)
+    connectivity = commands / "nmcli"
+    connectivity.write_text("#!/bin/sh\n[ \"$*\" = '-t networking connectivity' ] || exit 1\necho unknown\n")
+    connectivity.chmod(0o700)
     private = dict(env, PATH=str(commands) + os.pathsep + env["PATH"],
                    FINN_PROXY_DIR=str(directory), FINN_TEST_PROXY=str(helper.resolve()))
     prefs = root / ".config/finn/settings"
@@ -5695,8 +5706,20 @@ exec "$FINN_TEST_PROXY" "$@"
     with process([client, "--page=network"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(.6)
-        network = desktop.capture("network")
+
+        def overview_ready(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                return has_network_overview(frame)
+
+        network = desktop.still("network", overview_ready)
         overview = changed(network, (512, 235, 902, 573), 4)
+        desktop.form_action(key("Ctrl+F"), enter("Proxy"), key("Enter"))
+        desktop.still("proxy-search", page(False, False))
+        desktop.act(key("Escape"))
+        desktop.still("proxy-search-back", lambda d: overview_ready(d) and not overview(d))
+        check(None, [])
+        if log.read_text().splitlines() != ["get"]:
+            raise RuntimeError("Opening Proxy from search should only read the current mode once")
         desktop.form_action(click(755, 584))
         desktop.still("proxy-off", page(False, False))
         desktop.form_action(click(969, 298))
