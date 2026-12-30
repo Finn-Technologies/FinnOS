@@ -3924,8 +3924,28 @@ and physical input on an installed desktop.
 
 ### Settings translation
 
-The integrated review client uses the user's saved language, then the
-session language. English, German and Turkish cover the window title,
+The SDK recognizes the optional `kSystemLocalePath` in the shared
+path header. The order is a personal `LANG`, the system file, then the
+session. An explicit `LANG=C` wins. A missing, unreadable or nonregular
+system file supplies no language. Only the personal entries take part in
+the stale edit check and a save. A system default never becomes a saved
+personal preference.
+
+The current headers in FinnOS and the pinned standalone SDK lack this
+declaration. The normal x86_64 and emulated ARM64 builds and extracted
+x86_64 package still missed four of eight system locale cases. To exercise
+the reader, separate test builds supplied a sample declaration in
+memory pointing at a private file for each architecture. The shared
+header stayed unchanged. Both test clients matched the original Qt
+heading language through startup, a personal override, a system change
+under that override, its removal, a quoted language, an invalid line
+before a valid one, session fallback and restoration. All 15 cases
+with the unusual separators and personal file removal also matched.
+An earlier emulator path redirection supported reads but failed metadata
+checks. The successful runs used ordinary files and kept those checks.
+Repeat on the regular packages when the shared header provides the path.
+
+English, German and Turkish cover the window title,
 sidebar, destination titles, search, General, Security, About, Language & Keyboard,
 Mouse & Touchpad, Display, Sound, Network, Wi-Fi, Bluetooth, Users, Power,
 Compatibility, FinnIntelligence links, Appearance, schedules and the

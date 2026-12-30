@@ -31,7 +31,8 @@ impl Language {
     #[cfg(feature = "sdk-preferences")]
     pub fn desktop(locale: &finn_native::preferences::language::Locale) -> Self {
         locale
-            .preference()
+            .configured()
+            .as_deref()
             .map_or_else(Self::session, Self::from_code)
     }
 

@@ -53,6 +53,15 @@ fn status_icons() {
     .unwrap();
 }
 
+fn shared_path<'a>(paths: &'a str, key: &str) -> Option<&'a str> {
+    let marker = format!(" {key} = \"");
+    paths.lines().find_map(|line| {
+        let line = line.trim().strip_prefix("inline constexpr ")?;
+        let (_, value) = line.split_once(&marker)?;
+        value.strip_suffix("\";")
+    })
+}
+
 fn main() {
     status_icons();
     // Some standalone SDK revisions export only the sidebar artwork.
@@ -82,16 +91,13 @@ fn main() {
         "kSessionDirectory",
         "kSessionSocket",
     ] {
-        let marker = format!(" {key} = \"");
-        let path = paths
-            .lines()
-            .find_map(|s| s.split_once(&marker))
-            .unwrap()
-            .1
-            .strip_suffix("\";")
-            .unwrap();
+        let path = shared_path(&paths, key).unwrap_or_else(|| panic!("Missing {key}"));
         println!("cargo:rustc-env={key}={path}");
     }
+    // Earlier SDK exports have no system locale entry. Export an empty
+    // value in that case so the build environment cannot supply a path.
+    let locale = shared_path(&paths, "kSystemLocalePath").unwrap_or_default();
+    println!("cargo:rustc-env=kSystemLocalePath={locale}");
     let mut out = String::new();
     for line in fs::read_to_string(source).unwrap().lines() {
         let line = line.split("//").next().unwrap().trim();

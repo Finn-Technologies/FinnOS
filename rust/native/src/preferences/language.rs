@@ -2,6 +2,7 @@
 //! configuration belong to the installed system tools.
 use super::{home_file, location, read, setting_part, settings, system, update};
 use std::{
+    borrow::Cow,
     io,
     path::{Path, PathBuf},
 };
@@ -62,6 +63,25 @@ impl Locale {
                 .unwrap_or(raw);
             (valid_locale(code) || code == "C").then_some(code)
         })
+    }
+
+    /// Select labels from the user's LANG, then the system default.
+    /// None means the caller should use the session language. A system
+    /// value is never part of an edit or the saved user preference.
+    pub fn configured(&self) -> Option<Cow<'_, str>> {
+        self.with_system(Path::new(env!("kSystemLocalePath")))
+    }
+
+    fn with_system(&self, path: &Path) -> Option<Cow<'_, str>> {
+        if let Some(code) = self.preference() {
+            return Some(Cow::Borrowed(code));
+        }
+        if !path.is_absolute() {
+            return None;
+        }
+        let source = read(path).ok()??;
+        let locale = Self::parse(&source);
+        locale.preference().map(|s| Cow::Owned(s.to_owned()))
     }
 
     /// The caller is responsible for checking which locales are installed.
@@ -266,6 +286,58 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             "LANG=tr_TR.UTF-8\nLC_ALL=tr_TR.UTF-8\n"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn system_language_is_live_and_never_becomes_a_user_setting() {
+        let dir = workspace("language-system");
+        let (system, user) = (dir.join("system"), dir.join("user"));
+        let original = "LC_TIME=fr_FR.UTF-8\n";
+        fs::write(&user, original).unwrap();
+        let prefs = Locale::parse(original);
+        assert_eq!(prefs.with_system(&system), None);
+        fs::write(
+            &system,
+            "LANG=bad code\nLANG='tr_TR.UTF-8'\nLANG=de_DE.UTF-8\n",
+        )
+        .unwrap();
+        assert_eq!(prefs.with_system(&system).as_deref(), Some("tr_TR.UTF-8"));
+        assert_eq!(prefs.preference(), None);
+        assert_eq!(fs::read_to_string(&user).unwrap(), original);
+        let changed = "LANG=de_DE.UTF-8\nLC_ALL=tr_TR.UTF-8\n";
+        fs::write(&system, changed).unwrap();
+        assert_eq!(prefs.with_system(&system).as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(
+            Locale::parse("LANG=C").with_system(&system).as_deref(),
+            Some("C")
+        );
+        let saved = prefs.write_to(&user, "en_GB.UTF-8").unwrap();
+        assert_eq!(saved.with_system(&system).as_deref(), Some("en_GB.UTF-8"));
+        assert_eq!(fs::read_to_string(&system).unwrap(), changed);
+        assert_eq!(
+            fs::read_to_string(&user).unwrap(),
+            format!("{original}LANG=en_GB.UTF-8\nLC_ALL=en_GB.UTF-8\n")
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unusable_system_locale_leaves_the_session_in_control() {
+        let dir = workspace("language-fallback");
+        let prefs = Locale::parse("LANG=unknown locale\nLC_ALL=tr_TR.UTF-8\n");
+        assert_eq!(prefs.with_system(Path::new("")), None);
+        assert_eq!(prefs.with_system(&dir), None);
+        let file = dir.join("system");
+        for bad in ["LC_ALL=C\n", "LANG=bad code\n", "\u{a0}LANG=de_AT.UTF-8\n"] {
+            fs::write(&file, bad).unwrap();
+            assert_eq!(prefs.with_system(&file), None);
+        }
+        fs::write(&file, "LANG=C\n").unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(prefs.with_system(&link), None);
+        assert_eq!(prefs.with_system(&file).as_deref(), Some("C"));
         fs::remove_dir_all(dir).unwrap();
     }
 
