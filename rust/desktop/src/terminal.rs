@@ -3117,6 +3117,251 @@ impl Tabs {
     }
 }
 
+// The review compositor exposes xdg_wm_base but lacks popup roles.
+// GTK implements even a short tooltip as a separate xdg_popup. Keep
+// those hints inside this Terminal window on that compositor only.
+mod hints {
+    use super::*;
+
+    fn limited(display: &gtk::gdk::Display) -> bool {
+        if display.type_().name() != "GdkWaylandDisplay" {
+            return false;
+        }
+        // GTK's Wayland backend exposes the globals of the same connection.
+        // The pair below identifies the minimal FinnOS review environment.
+        // Wayland does not advertise xdg_popup as a separate global.
+        type Query = unsafe extern "C" fn(*mut gtk::gdk::ffi::GdkDisplay, *const c_char) -> c_int;
+        let process = libloading::os::unix::Library::this();
+        // The runtime type above is the Wayland subtype required by
+        // gdk_wayland_display_query_registry. GDK borrows both arguments.
+        unsafe {
+            let Ok(has) = process.get::<Query>(b"gdk_wayland_display_query_registry\0") else {
+                return false;
+            };
+            has(display.as_ptr(), c"finn_desktop_v1".as_ptr()) != 0
+                && has(display.as_ptr(), c"wl_subcompositor".as_ptr()) == 0
+        }
+    }
+
+    // Moving to the window edge can leave GTK querying the
+    // previous widget for one event. Check the seat's current position
+    // before keeping a hint over a control the pointer already left.
+    fn stale(window: &gtk::Window, x: i32, y: i32) -> bool {
+        let device = WidgetExt::display(window)
+            .default_seat()
+            .and_then(|s| s.pointer());
+        let (Some(surface), Some(device)) = (window.window(), device) else {
+            return false;
+        };
+        let (_, px, py, _) = surface.device_position(&device);
+        // Allow for rounding at fractional coordinates.
+        x.abs_diff(px) > 1 || y.abs_diff(py) > 1
+    }
+
+    fn position(
+        (x, y, width, height): (i32, i32, i32, i32),
+        (room_w, room_h): (i32, i32),
+        (w, h): (i32, i32),
+    ) -> (i32, i32) {
+        let left = x + (width - w) / 2;
+        let below = y + height + 6;
+        let top = if below + h <= room_h {
+            below
+        } else {
+            y - h - 6
+        };
+        (left.min(room_w - w - 4).max(4), top.max(4))
+    }
+
+    #[test]
+    fn hints_fit_below_the_header_and_above_the_bottom_edge() {
+        let room = (320, 220);
+        let hint = (94, 28);
+        assert_eq!(position((300, -48, 28, 28), room, hint), (222, 4));
+        assert_eq!(position((0, 10, 30, 36), room, hint), (4, 52));
+        assert_eq!(position((80, 188, 64, 28), room, hint), (65, 154));
+        assert_eq!(position((1, 1, 20, 20), (45, 10), hint), (4, 4));
+    }
+
+    struct Hints {
+        label: Label,
+        delay: Cell<Option<glib::SourceId>>,
+        source: glib::WeakRef<Widget>,
+        candidate: glib::WeakRef<Widget>,
+        pointer: Cell<Option<(i32, i32)>>,
+    }
+
+    impl Hints {
+        fn hide(&self) {
+            if let Some(delay) = self.delay.take() {
+                delay.remove();
+            }
+            self.source.set(None);
+            self.candidate.set(None);
+            self.label.hide();
+        }
+
+        fn request(self: &Rc<Self>, control: &Widget) {
+            if self.source.upgrade().as_ref() == Some(control) {
+                return;
+            }
+            self.hide();
+            self.source.set(Some(control));
+            let hints = self.clone();
+            self.delay.set(Some(glib::timeout_add_local_once(
+                std::time::Duration::from_millis(500),
+                move || {
+                    hints.delay.take();
+                    hints.show();
+                },
+            )));
+        }
+
+        fn show(&self) {
+            let Some(control) = self.source.upgrade().filter(|w| w.is_mapped()) else {
+                return;
+            };
+            let (Some(layer), Some(text)) = (self.label.parent(), control.tooltip_text()) else {
+                return;
+            };
+            let Some((x, y)) = control.translate_coordinates(&layer, 0, 0) else {
+                return;
+            };
+            self.label.set_text(&text);
+            self.label.set_margin_start(0);
+            self.label.set_margin_top(0);
+            self.label.show();
+            let (_, size) = self.label.preferred_size();
+            let (left, top) = position(
+                (x, y, control.allocated_width(), control.allocated_height()),
+                (layer.allocated_width(), layer.allocated_height()),
+                (size.width, size.height),
+            );
+            self.label.set_margin_start(left);
+            self.label.set_margin_top(top);
+        }
+
+        fn watch(self: &Rc<Self>, widget: &Widget) {
+            // Keep the tooltip property for assistive technology and
+            // for changing labels such as the shell title.
+            if widget.has_tooltip() || widget.is::<Label>() || widget.is::<Panel>() {
+                let hints = self.clone();
+                widget.connect_query_tooltip(move |w, _, _, _, _| {
+                    w.stop_signal_emission_by_name("query-tooltip");
+                    if hints.candidate.upgrade().is_none() && w.tooltip_text().is_some() {
+                        hints.candidate.set(Some(w));
+                    }
+                    false
+                });
+                // Buttons can consume the press before the window sees it.
+                let hints = self.clone();
+                widget.connect_button_press_event(move |_, _| {
+                    hints.hide();
+                    glib::Propagation::Proceed
+                });
+                let hints = self.clone();
+                widget.connect_unmap(move |w| {
+                    if hints.source.upgrade().as_ref() == Some(w) {
+                        hints.hide();
+                    }
+                });
+            }
+            if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+                container.forall(|child| self.watch(child));
+            }
+        }
+    }
+
+    pub(super) fn install(
+        window: &gtk::Window,
+        overlay: &gtk::Overlay,
+        books: [&gtk::Notebook; 2],
+    ) {
+        if !limited(&WidgetExt::display(window)) {
+            return;
+        }
+        let label = Label::new(None);
+        label.set_halign(gtk::Align::Start);
+        label.set_valign(gtk::Align::Start);
+        label.set_max_width_chars(32);
+        label.set_line_wrap(true);
+        label.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
+        label.set_lines(6);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_no_show_all(true);
+        finn_ui::style(&label, "card");
+        let size = gtk::CssProvider::new();
+        if size
+            .load_from_data(b"label.card { min-height: 0; padding: 4px 8px; }")
+            .is_ok()
+        {
+            label
+                .style_context()
+                .add_provider(&size, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        let hints = Rc::new(Hints {
+            label,
+            delay: Cell::new(None),
+            source: glib::WeakRef::new(),
+            candidate: glib::WeakRef::new(),
+            pointer: Cell::new(None),
+        });
+        hints.watch(window.upcast_ref());
+        overlay.add_overlay(&hints.label);
+        overlay.set_overlay_pass_through(&hints.label, true);
+        // GTK queries the deepest widget first and works up to the window.
+        // A tab's close button wins over its parent label. A query over
+        // empty space dismisses the previous hint, including windowless labels.
+        window.set_has_tooltip(true);
+        let current = hints.clone();
+        window.connect_query_tooltip(move |window, x, y, keyboard, _| {
+            let target = current.candidate.upgrade();
+            current.candidate.set(None);
+            if !keyboard && target.is_some() && stale(window, x, y) {
+                current.pointer.set(None);
+                current.hide();
+                return false;
+            }
+            // Tab creation can cause a second query at the same position
+            // after a click. Wait for movement before showing it again.
+            if keyboard || current.pointer.replace(Some((x, y))) != Some((x, y)) {
+                if let Some(w) = target {
+                    current.request(&w);
+                } else {
+                    current.hide();
+                }
+            }
+            false
+        });
+        for book in books {
+            let hints = hints.clone();
+            book.connect_page_added(move |book, page, _| {
+                hints.watch(page);
+                if let Some(tab) = book.tab_label(page) {
+                    hints.watch(&tab);
+                }
+            });
+        }
+        window.connect_event(move |_, event| {
+            use gtk::gdk::EventType;
+            if event.event_type() == EventType::LeaveNotify {
+                hints.pointer.set(None);
+            }
+            if matches!(
+                event.event_type(),
+                EventType::ButtonPress
+                    | EventType::KeyPress
+                    | EventType::Scroll
+                    | EventType::FocusChange
+                    | EventType::LeaveNotify
+            ) {
+                hints.hide();
+            }
+            glib::Propagation::Proceed
+        });
+    }
+}
+
 fn sessions() -> (Panel, Rc<Tabs>) {
     let root = Panel::new(Orientation::Vertical, 0);
     let overlay = gtk::Overlay::new();
@@ -3376,6 +3621,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         if connected.replace(true) {
             return;
         }
+        hints::install(&window, &overlay, [&active.book, &active.side]);
         let owner = Rc::downgrade(&active);
         window.connect_delete_event(move |_, _| {
             owner

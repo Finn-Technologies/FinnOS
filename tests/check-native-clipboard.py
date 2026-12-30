@@ -1026,8 +1026,8 @@ touch prompts-done
         return int(path.read_text())
 
     def close_sheet(name):
-        # Leave the title-bar button immediately. Hovering it opens a GTK
-        # tooltip (xdg_popup), unsupported by the Rust review compositor.
+        # Park off the title bar while checking the confirmation sheet.
+        # Exercise an intentional hover after cancelling it below.
         desktop.act(click(x + window["width"] - 30, y + 27),
                     dict(action="pointer", x=x + 100, y=y + 190))
         pause(0.5)
@@ -1079,8 +1079,48 @@ touch prompts-done
     # Closing a tab must be blocked until the user dismisses the sheet.
     shortcut("Ctrl+Shift+W")
     shortcut("Escape")
+
+    # The review compositor lacks popup roles. Hover used to disconnect
+    # the entire Terminal as soon as a key dismissed the Close tooltip.
+    from PIL import ImageChops
+
+    right = x + window["width"]
+    # Below the controls, clear of the hover tint and blinking cursor.
+    close_hint = (right - 128, y + 57, right - 8, y + 96)
+    title_hint = (x + 150, y + 108, x + 310, y + 140)
+
+    def hint_region(name, region):
+        capture(name)
+        with Image.open(output / f"{name}.jpg") as shot:
+            return shot.crop(region).convert("L")
+
+    def changed_pixels(before, after):
+        return sum(ImageChops.difference(before, after).histogram()[32:])
+
+    before = hint_region("close-ready", close_hint)
+    desktop.act(dict(action="pointer", x=x + window["width"] - 29, y=y + 27))
+    pause(1.25)
+    hovered = hint_region("close-hover", close_hint)
+    shortcut("Ctrl+U")
+    if not any(w["id"] == window["id"] and w["focused"] for w in desktop.windows()):
+        raise RuntimeError("Terminal lost focus or disconnected after dismissing Close")
+    dismissed = hint_region("close-dismissed", close_hint)
+    if changed_pixels(before, hovered) < 60 or changed_pixels(before, dismissed) > 12:
+        raise RuntimeError("The Close hint did not appear and dismiss inside Terminal")
     if shell("cancel-close") != second:
         raise RuntimeError("Cancelling Close All did not restore the active shell")
+
+    # Jump from the second tab to the window edge in a single motion.
+    # A second event can mask a stale GTK tooltip query.
+    before = hint_region("tab-ready", title_hint)
+    desktop.act(dict(action="pointer", x=x + 205, y=y + 84))
+    pause(1.25)
+    hovered = hint_region("tab-hover", title_hint)
+    desktop.act(dict(action="pointer", x=right - 11, y=y + 210))
+    pause(0.6)
+    dismissed = hint_region("tab-dismissed", title_hint)
+    if changed_pixels(before, hovered) < 60 or changed_pixels(before, dismissed) > 12:
+        raise RuntimeError("The second tab hint did not appear and clear on pointer exit")
     shortcut("Ctrl+Shift+W")
     if (shell("remaining-tab") != original
             or size("tab-restored", "Ctrl+0", expected=lambda grid: grid == normal) != normal):

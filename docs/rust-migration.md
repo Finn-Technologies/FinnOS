@@ -1133,14 +1133,23 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   On private Sway seats, changing virtual keymaps with wtype also
   dropped Ctrl+C in Rename Tab. The updated preview returned the shell
   title, saved name and restored title to wl-paste on both targets.
-- [ ] The Rust review compositor lacks `xdg_popup`. To reproduce, leave
-  the pointer over the GTK window's Close button after cancelling the
-  confirmation, wait for a tooltip and press a key. GTK destroys the
-  popup and the compositor disconnects it with `invalid object`.
-  The clipboard test moves off the button after clicking. On Sway,
-  both clients received popup configuration and dismissed the tooltip
-  without losing the active shell. Keep hover and popup testing on a
-  compositor with popup support until fixed.
+- [x] Keep the GTK Terminal preview connected when a tooltip closes.
+  The Rust review compositor disconnected the client with `invalid object`
+  after cancelling Close All, hovering Close and pressing a key. GTK
+  uses a separate popup for tooltips. On a Wayland display advertising
+  `finn_desktop_v1` without `wl_subcompositor`, the preview now shows
+  delayed, pointer-transparent hints inside the window. This identifies
+  the current review environment. Wayland has no separate popup global.
+- [x] In `--terminal-controls`, hover Close after cancellation, dismiss the
+  hint with Ctrl+U and check focus and shell identity. Move from the second
+  tab to the window edge in one step and require the hint to disappear.
+  GTK sometimes queried the old coordinates until the next motion.
+  Both checks passed on x86_64 and emulated ARM64. Changing tab titles
+  were checked in both themes and split-pane hints in light mode. On Sway
+  GTK popups still worked at 800 and 420 pixels wide.
+- [ ] The Rust review compositor still needs general `xdg_popup` support.
+  Retest other clients and remove the Terminal workaround once popup
+  configuration and dismissal are reliable.
 - [ ] Reconcile the existing standalone System UI lockfile before export.
   At `daab4de` with SDK `d496f1f`, Cargo 1.101 rejects the unchanged
   workspace with `--frozen`. An offline resolution in a disposable copy
