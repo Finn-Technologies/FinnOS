@@ -94,6 +94,20 @@ builds agreed on all 80 window records at 1× and 2×. Of 80 pairs, 48
 matched exactly and 32 differed only around the live RAM and free
 storage readings on About. The debug package passed the 1× checks.
 
+For a live image, check the test environment first. The capture checks
+need Pillow. For the separate GTK Terminal preview, check that GTK 3
+VTE and its shared library dependencies load. Run as an ordinary user
+with an interactive login shell such as `/bin/bash`. VTE looks up the
+account's configured shell. A service account with `nologin` cannot
+run the sentinel, even with `SHELL` set.
+
+An independent ARM64 run on the FinnOS v0.0.3 live image under KVM
+needed VTE 0.84.0 with `libsimdutf.so.24` and Pillow 12.1.1 supplied
+separately. Settings and Calculator passed at 1× and 2× in both
+themes. The GTK Terminal kept the shell after canceling Close All and
+hovering Close. Those checks used the private software compositor.
+Installed DRM and general popup behavior need separate tests.
+
 ## Qt shared-memory regression
 
 The original native Settings and Calculator clients could exit during a
@@ -976,7 +990,7 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   ended. Arrows, Home, End, Enter and Escape work in the menu. Clicking
   outside dismisses it. In a 360×260 window the menu scrolls to keep
   the focused action visible. Older VTE's keyboard fallback needs a
-  separate run. Assistant actions are still pending.
+  separate run.
 
   The actions share the existing window. An earlier GtkPopover trial
   used a Wayland subsurface on Sway. On the Rust review compositor,
@@ -989,6 +1003,24 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   also passed a secondary-button press and release through to a program
   that requested SGR mouse reporting. Both architectures produced the
   same event bytes and copied the selected output to `wl-paste`.
+- [x] Select output in a GTK Terminal pane, open the context menu and
+  choose **FinnIntelligence…** to review the selection. Enter defaults
+  to Cancel. Escape or leaving the window also cancels. **Open Draft**
+  sends the reviewed text to the chat composer on standard input with
+  `--open chat --draft-stdin`. It does not submit the draft or request
+  an action. Blank text and selections over 7,600 UTF-16 units are
+  rejected to avoid a partial draft. The item requires VTE's selected
+  text API (0.70+) and an executable at `kDeepSystemBinary`.
+
+  With the app installed, set `FINN_TEST_VTE_DRAFT=1` for the
+  `--terminal-primary` test to check review, cancellation, shell input
+  and both clipboard selections. The test never confirms the draft.
+  Separate Sway runs substituted a private receiver path in a temporary
+  Terminal build. On x86_64 and emulated AArch64, a test receiver got
+  only the focused pane's selection. The real Qt composer returned the
+  same 44 bytes, including combining marks, command-like text and a
+  trailing newline. Check the installed path separately. The Qt
+  selection summary and follow-up controls are still pending.
 - [x] Right-click a web address or an OSC 8 link in the GTK Terminal
   preview. **Copy Link** offers the destination in the same three text
   formats as Copy and leaves the primary selection alone. **Open Link…**

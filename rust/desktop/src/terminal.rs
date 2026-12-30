@@ -910,14 +910,14 @@ impl Api {
             unsafe { (self.copy)(terminal, VTE_FORMAT_TEXT) };
             return true;
         };
-        // VTE returns newly allocated UTF-8, or null for an empty selection.
-        let raw = unsafe { read(terminal, VTE_FORMAT_TEXT) };
-        if raw.is_null() {
-            return false;
-        }
-        let text: glib::GString = unsafe { from_glib_full(raw) };
-        offer_text(text)
+        unsafe { selection(terminal, read) }.is_some_and(offer_text)
     }
+}
+
+// VTE returns newly allocated UTF-8, or null for an empty selection.
+unsafe fn selection(terminal: Terminal, read: SelectedText) -> Option<glib::GString> {
+    let raw = unsafe { read(terminal, VTE_FORMAT_TEXT) };
+    (!raw.is_null()).then(|| unsafe { from_glib_full(raw) })
 }
 
 const OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
@@ -1930,6 +1930,7 @@ fn context_actions(
     action(copy, "Ctrl+Shift+C");
     action(paste, "Ctrl+Shift+V");
     action(select_all, "Ctrl+Shift+A");
+    let draft_notice = notice.clone();
     if let Some(write) = api.write_contents {
         let (all, _) = item("Copy All Output", "");
         let target = terminal.downgrade();
@@ -1954,6 +1955,14 @@ fn context_actions(
             }
         });
     }
+    let (draft, _) = item("FinnIntelligence…", "Draft");
+    let owner = Rc::downgrade(tabs);
+    let target = terminal.downgrade();
+    draft.connect_clicked(move |_| {
+        if let (Some(tabs), Some(widget)) = (owner.upgrade(), target.upgrade()) {
+            draft::review(api, &tabs, &widget, &draft_notice);
+        }
+    });
     rows.add(&gtk::Separator::new(Orientation::Horizontal));
     let (new_tab, _) = item("New Tab", "Ctrl+Shift+T");
     let owner = Rc::downgrade(tabs);
@@ -2016,6 +2025,9 @@ fn context_actions(
             launch.set_sensitive(url.is_some() && opener().is_some());
             target.replace(url);
         }
+        let show = draft::visible(api, widget);
+        draft.set_visible(show);
+        draft.set_sensitive(show);
         let point = at.map(|(x, y)| (x as i32, y as i32)).and_then(|(x, y)| {
             tabs.menu
                 .parent()
@@ -2152,7 +2164,199 @@ impl OpenLink {
     }
 }
 
+// Terminal selections are read-only. Offer a draft in the installed
+// FinnIntelligence app only after reviewing the exact selection.
+mod draft {
+    use super::*;
+    use gtk::gio::{
+        self,
+        prelude::{FileExt, OutputStreamExt, OutputStreamExtManual},
+    };
+    use std::path::Path;
+
+    fn program() -> Option<&'static Path> {
+        // Both the integrated and standalone desktop carry this header.
+        // Never search the shell's working directory or PATH.
+        include_str!("../../../src/common/paths.hpp")
+            .lines()
+            .find_map(|line| {
+                let value = line
+                    .trim()
+                    .strip_prefix("inline constexpr const char* kDeepSystemBinary = \"")?;
+                Some(Path::new(value.strip_suffix("\";")?))
+            })
+            .filter(|path| path.is_absolute())
+    }
+
+    fn available(path: &Path) -> bool {
+        path.is_absolute()
+            && gio::File::for_path(path)
+                .query_info(
+                    "standard::type,access::can-execute",
+                    gio::FileQueryInfoFlags::NONE,
+                    gio::Cancellable::NONE,
+                )
+                .is_ok_and(|info| {
+                    info.file_type() == gio::FileType::Regular
+                        && info.boolean("access::can-execute")
+                })
+    }
+
+    // The receiving Qt app reads up to 32768 bytes and keeps 7600 UTF-16
+    // units. A valid selection within that UTF-16 bound fits both limits.
+    fn checked(text: &str) -> Result<(), &'static str> {
+        if text.encode_utf16().take(7601).count() > 7600 {
+            Err("Select less text to open a draft")
+        } else if text.trim().is_empty() {
+            Err("Select text to open a draft")
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn open(binary: &Path, text: String) -> Result<(), ()> {
+        if !available(binary) || checked(&text).is_err() {
+            return Err(());
+        }
+        use gio::SubprocessFlags as Flags;
+        let launcher = gio::SubprocessLauncher::new(
+            Flags::STDIN_PIPE | Flags::STDOUT_SILENCE | Flags::STDERR_SILENCE,
+        );
+        launcher.unsetenv("FINN_DEEPSYSTEM_INSTRUCTION");
+        // No action or instruction. Only the chat composer receives the
+        // draft. Write off the GTK event path and release it after delivery.
+        let app = launcher
+            .spawn(&[
+                binary.as_os_str(),
+                "--open".as_ref(),
+                "chat".as_ref(),
+                "--draft-stdin".as_ref(),
+            ])
+            .map_err(|_| ())?;
+        let input = app.stdin_pipe().ok_or(())?;
+        let sent = input
+            .write_all_future(text.into_bytes(), glib::Priority::DEFAULT)
+            .await;
+        input
+            .close_future(glib::Priority::DEFAULT)
+            .await
+            .map_err(|_| ())?;
+        if !matches!(sent, Ok((ref bytes, n, None)) if n==bytes.len()) {
+            return Err(());
+        }
+        drop(sent);
+        app.wait_check_future().await.map_err(|_| ())
+    }
+
+    pub(super) struct Draft {
+        pub text: String,
+        notice: Rc<CopyNotice>,
+    }
+
+    impl Draft {
+        pub(super) fn launch(self) {
+            let notice = Rc::downgrade(&self.notice);
+            glib::MainContext::default().spawn_local(async move {
+                let result = match program() {
+                    Some(path) => open(path, self.text).await,
+                    None => Err(()),
+                };
+                if result.is_err() {
+                    if let Some(notice) = notice.upgrade() {
+                        notice.show("Could not open a FinnIntelligence draft");
+                    }
+                }
+            });
+        }
+    }
+
+    pub(super) fn visible(api: &Api, widget: &Widget) -> bool {
+        // The caller supplies this pane's VTE widget. Don't read terminal
+        // output or the clipboard just to show the menu.
+        api.selected_text.is_some()
+            && unsafe { (api.has_selection)(widget.as_ptr()) != 0 }
+            && program().is_some_and(available)
+    }
+
+    pub(super) fn review(api: &Api, tabs: &Tabs, widget: &Widget, notice: &Rc<CopyNotice>) {
+        if !widget.is_mapped()
+            || !widget.has_focus()
+            || !widget.is_sensitive()
+            || tabs.confirm.is_visible()
+        {
+            return;
+        }
+        let Some(read) = api.selected_text else {
+            return;
+        };
+        // Only this VTE's current selection, with no clipboard fallback.
+        let Some(text) = (unsafe { selection(widget.as_ptr(), read) }) else {
+            notice.show("Select text to open a draft");
+            return;
+        };
+        if let Err(reason) = checked(&text) {
+            notice.show(reason);
+            return;
+        }
+        notice.clear();
+        tabs.ask(
+            Confirmation::Draft(Draft {
+                text: text.to_string(),
+                notice: notice.clone(),
+            }),
+            "",
+        );
+    }
+
+    #[test]
+    fn draft_size_matches_the_receiver_without_splitting_characters() {
+        assert!(program().unwrap().is_absolute());
+        assert!(checked("\n\t \u{2002}").is_err());
+        assert!(checked("  <code> & \"text\"\n").is_ok());
+        assert!(checked(&"界".repeat(7600)).is_ok());
+        assert!(checked(&"界".repeat(7601)).is_err());
+        assert!(checked(&"🦀".repeat(3800)).is_ok());
+        assert!(checked(&format!("{}🦀", "a".repeat(7599))).is_err());
+    }
+
+    #[test]
+    fn only_the_reviewed_draft_goes_to_stdin() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("finn-draft-{}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let path = root.join("Private receiver");
+        let body = root.join("Private receiver.txt");
+        let run = |draft: &str| {
+            let context = glib::MainContext::new();
+            context
+                .with_thread_default(|| context.block_on(open(&path, draft.to_owned())))
+                .unwrap()
+        };
+        assert!(run("missing").is_err());
+        fs::write(&path, "#!/bin/sh\nset -eu\ntest \"$#\" = 3\ntest \"$1\" = --open\ntest \"$2\" = chat\ntest \"$3\" = --draft-stdin\ntest -z \"${FINN_DEEPSYSTEM_INSTRUCTION+x}\"\ncat > \"$0.txt\"\n").unwrap();
+        assert!(run("not executable").is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(run("  \r\n").is_err());
+        assert!(run(&"🦀".repeat(3801)).is_err());
+        assert!(!body.exists());
+        for draft in [
+            "\t--action  <label> Σ & 'Ö'\nsecond line \n".to_owned(),
+            "界".repeat(7600),
+        ] {
+            run(&draft).unwrap();
+            assert_eq!(fs::read(&body).unwrap(), draft.as_bytes());
+        }
+        fs::write(&path, "#!/bin/sh\nexit 5\n").unwrap();
+        assert!(run("failed").is_err());
+        fs::remove_file(body).unwrap();
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+}
+
 enum Confirmation {
+    Draft(draft::Draft),
     Link(OpenLink),
     CloseAll,
     Paste(Paste),
@@ -2891,6 +3095,7 @@ impl Tabs {
         self.new_paste_ticket();
         let editing = matches!(action, Confirmation::Rename(_));
         let (heading, label, style) = match action {
+            Confirmation::Draft(_) => ("FinnIntelligence", "Open Draft", "suggested-action"),
             Confirmation::Link(_) => ("Open this link?", "Open", "suggested-action"),
             Confirmation::CloseAll => ("Close Terminal?", "Close All", "destructive-action"),
             Confirmation::Paste(_) => ("Paste into Terminal?", "Paste", "suggested-action"),
@@ -2900,22 +3105,22 @@ impl Tabs {
         if !editing {
             self.name.set_text("");
         }
-        let link = if let Confirmation::Link(link) = &action {
-            Some(link.url.as_str())
-        } else {
-            None
+        let preview = match &action {
+            Confirmation::Link(link) => Some(link.url.as_str()),
+            Confirmation::Draft(draft) => Some(draft.text.as_str()),
+            _ => None,
         };
-        self.message.set_visible(link.is_none());
-        // A hyphen added at a line break would change the apparent URL.
-        if let Some(url) = link.filter(|_| gtk::pango::version() >= 14400) {
+        self.message.set_visible(preview.is_none());
+        // Wrapping should never add hyphens to a URL or a draft.
+        if let Some(text) = preview.filter(|_| gtk::pango::version() >= 14400) {
             self.address.set_markup(&format!(
                 r#"<span insert_hyphens="false">{}</span>"#,
-                glib::markup_escape_text(url)
+                glib::markup_escape_text(text)
             ));
         } else {
-            self.address.set_text(link.unwrap_or_default());
+            self.address.set_text(preview.unwrap_or_default());
         }
-        self.preview.set_visible(link.is_some());
+        self.preview.set_visible(preview.is_some());
         self.preview.vadjustment().set_value(0.);
         self.heading.set_text(heading);
         self.message.set_text(message);
@@ -2944,6 +3149,10 @@ impl Tabs {
     fn accept_confirmation(&self) {
         let action = self.pending.take();
         match action {
+            Some(Confirmation::Draft(draft)) => {
+                self.dismiss_confirmation();
+                draft.launch();
+            }
             Some(Confirmation::Link(link)) => {
                 self.dismiss_confirmation();
                 link.launch();
@@ -3652,7 +3861,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
                 tabs.new_paste_ticket();
                 if matches!(
                     *tabs.pending.borrow(),
-                    Some(Confirmation::Paste(_) | Confirmation::Link(_))
+                    Some(Confirmation::Paste(_) | Confirmation::Link(_) | Confirmation::Draft(_))
                 ) {
                     tabs.dismiss_confirmation();
                 }

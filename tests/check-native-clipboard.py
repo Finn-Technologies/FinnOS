@@ -450,6 +450,8 @@ import os, select, tty
 from pathlib import Path
 tty.setraw(0)
 os.write(1, b'\x1b[?2004h')
+if Path("draft-input").exists():
+    os.write(1, b"\x1b[2J\x1b[3J\x1b[H" + Path("draft-input").read_bytes())
 with open("received", "wb", buffering=0) as out:
     Path("ready").touch()
     while True:
@@ -519,6 +521,10 @@ with open("received", "wb", buffering=0) as out:
         rect = window()
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
+        review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
+        if review:
+            sample = "Draft <sample> & Σ --action test".encode()
+            (root / "draft-input").write_bytes(sample)
         run("wtype", "cd && exec python3 -B sink.py", "-k", "Return")
         wait_until((root / "ready").exists, "Raw foreground reader did not start")
         received = root / "received"
@@ -550,6 +556,36 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
 
         offer(b"ordinary clipboard")
+        if review:
+            # Requires an available FinnIntelligence app. Only review and
+            # cancel. Never accept a draft or start an assistant in this test.
+            check("draft-ready", b"")
+            run("wtype", "-M", "ctrl", "-M", "shift", "-k", "a", "-m", "shift", "-m", "ctrl")
+            check("draft-selected", b"")
+            selected = run("wl-paste", "-n", "-p")
+            if selected.rstrip(b"\n") != sample:
+                raise RuntimeError("Unexpected draft selection")
+            run("wtype", "-M", "shift", "-k", "F10", "-m", "shift")
+            check("draft-menu", b"")
+            # Copy, Paste, Select All, Copy All Output, FinnIntelligence.
+            run("wtype", "-k", "Home", *(["-k", "Down"] * 4), "-k", "Return")
+            check("draft-review", b"")
+            run("wtype", "x", "-k", "Escape")
+            check("draft-cancel", b"")
+            if (not window() or run("wl-paste", "-n", "-p") != selected
+                    or run("wl-paste", "-n") != b"ordinary clipboard"):
+                raise RuntimeError("Draft review lost the active pane or changed the selections")
+            from PIL import Image, ImageChops
+
+            def center(name):
+                with Image.open(output / f"draft-{name}.png") as frame:
+                    return frame.convert("L").crop((260, 198, 540, 350))
+
+            selected_frame = center("selected")
+            if (sum(ImageChops.difference(selected_frame, center("review")).histogram()[32:]) < 800
+                    or ImageChops.difference(selected_frame, center("cancel")).getbbox()):
+                raise RuntimeError("Draft review did not open and close inside Terminal")
+            print("Verified draft review, cancellation, shell input and both selections")
         offer(b"primary\nsecond\n", "-p")
         if links:
             verify_terminal_links(root, output, run, rect, settle, check)
