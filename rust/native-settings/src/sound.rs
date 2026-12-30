@@ -122,6 +122,10 @@ impl Sound {
         self.pending.is_some() || self.speakers.pending() || self.samples.pending()
     }
 
+    pub(super) fn choosing(&self) -> bool {
+        self.choosing
+    }
+
     #[cfg(feature = "sdk-preferences")]
     pub(super) fn reading_outputs(&self) -> bool {
         matches!(self.pending, Some((Request::Refresh, _)))
@@ -697,6 +701,24 @@ mod tests {
             sinks: vec![device(name)],
             message: None,
         }
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn output_picker_keeps_page_history() {
+        let mut s = crate::Settings::new();
+        s.page = crate::SOUND;
+        s.audio.devices = vec![
+            device("Headphones"),
+            Sink {
+                id: 22,
+                label: "Display".into(),
+                selected: false,
+            },
+        ];
+        s.audio.activate(SELECT);
+        crate::tests::check_detail_history(&mut s, &mut Input::default(), SELECT);
+        assert!(!s.audio.choosing && s.audio.pending.is_none());
     }
 
     #[test]

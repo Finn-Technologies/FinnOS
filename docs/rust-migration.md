@@ -4373,6 +4373,24 @@ private devices and did not test playback.
 
 ### Keyboard and history
 
+- [x] In the integrated Settings client, Back or Ctrl+[ closes the
+  output picker, an account card or the language picker before leaving
+  the page. It returns focus to Change, the selected account or the
+  language control. Forward cannot leave a picker or card. The title
+  bar hides page history and the two mouse history buttons stay
+  inactive until the parent page is visible again. The next Back
+  returns to the previous page. Forward opens the overview.
+
+  On private Wayland seats the previous client skipped Sound and Users
+  with Back or mouse button 8. Forward could leave all three views.
+  The updated x86_64 and emulated ARM64 builds ran 36 routes at 360×480
+  and 800×500 in English, German and Turkish. Four more ran from the
+  x86_64 package. The tests used simulated outputs, a private language
+  catalog and synthetic accounts. In 240 nested views only the history
+  controls differed from the previous build. The 400 other frames
+  matched the reference route using Escape. Check physical mouse
+  buttons and keyboard mappings on installed systems.
+
 - [x] Native letter shortcuts follow the active Latin keyboard layout.
   A single non-Latin letter with Ctrl or Super uses the corresponding
   US letter position for shortcuts. The fallback leaves ordinary

@@ -924,6 +924,17 @@ mod tests {
     }
 
     #[test]
+    fn language_picker_keeps_page_history() {
+        let mut s = crate::Settings::new();
+        s.page = crate::LANGUAGE;
+        s.language.current = Some(catalog::fixture(true));
+        let mut input = Input::default();
+        s.language.activate(OPEN, &mut input);
+        crate::tests::check_detail_history(&mut s, &mut input, OPEN);
+        assert!(!s.language.editing() && !s.language.pending());
+    }
+
+    #[test]
     fn language_search_waits_for_the_loaded_row_and_never_queues_a_save() {
         use crate::{navigation, Settings, LANGUAGE, SEARCH};
         use finn_native::window::Client;

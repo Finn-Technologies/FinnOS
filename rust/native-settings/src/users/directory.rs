@@ -666,6 +666,22 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
     }
 
     #[test]
+    fn account_card_keeps_page_history() {
+        use finn_native::window::Client;
+
+        let mut s = crate::Settings::new();
+        s.page = crate::USERS;
+        s.lists[crate::USERS] = Some(loaded(true));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        let mut input = Input::default();
+        s.paint(&mut frame, &mut input, 800., 500.);
+        s.activate(FIRST, &mut input);
+        assert_eq!(input.focus, Action::Control(CLOSE));
+        crate::tests::check_detail_history(&mut s, &mut input, FIRST);
+    }
+
+    #[test]
     fn account_page_changes_invalidate_targets_until_the_new_rows_are_painted() {
         use crate::details::List;
         use finn_native::window::NamedKey;

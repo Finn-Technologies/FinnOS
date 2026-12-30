@@ -748,7 +748,7 @@ impl List {
         directory.activate(id, rows, i)
     }
 
-    fn account_detail(&self) -> bool {
+    pub(super) fn account_detail(&self) -> bool {
         #[cfg(feature = "sdk-preferences")]
         if let Some(directory) = &self.directory {
             return directory.detail_open();

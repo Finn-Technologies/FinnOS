@@ -467,9 +467,43 @@ impl Settings {
             self.language.paste_into(control, insert);
         }
     }
+
+    fn subpage_open(&self) -> bool {
+        match self.page {
+            SOUND => self.audio.choosing(),
+            #[cfg(feature = "sdk-preferences")]
+            LANGUAGE => self.language.editing(),
+            #[cfg(feature = "sdk-preferences")]
+            USERS => self.lists[USERS]
+                .as_ref()
+                .is_some_and(details::List::account_detail),
+            _ => false,
+        }
+    }
+
+    fn close_subpage(&mut self, i: &mut Input) {
+        match self.page {
+            SOUND => {
+                self.audio.key(NamedKey::Escape, i);
+            }
+            #[cfg(feature = "sdk-preferences")]
+            LANGUAGE => {
+                self.language.key(&Key::Named(NamedKey::Escape), i);
+            }
+            #[cfg(feature = "sdk-preferences")]
+            USERS => {
+                if let Some(list) = self.list() {
+                    list.account_action(users::directory::CLOSE, i);
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[cfg(feature = "sdk-preferences")]
     fn detail_editor_open(&self) -> bool {
-        self.schedules.is_some()
+        self.subpage_open()
+            || self.schedules.is_some()
             || self.form.is_some()
             || self.network.is_some()
             || self.security.is_some()
@@ -782,11 +816,7 @@ impl Client for Settings {
     fn history_buttons(&self) -> Option<(usize, usize)> {
         // The previous frame can still show navigation when a keyboard
         // action just opened an editor. Don't discard that new draft.
-        if self.menu
-            || self.pending.is_some()
-            || self.detail_editor_open()
-            || (self.page == LANGUAGE && self.language.editing())
-        {
+        if self.menu || self.pending.is_some() || self.detail_editor_open() {
             return None;
         }
         Some((navigation::BACK, navigation::FORWARD))
@@ -1067,7 +1097,7 @@ impl Client for Settings {
             #[cfg(feature = "sdk-preferences")]
             let editing = self.detail_editor_open();
             #[cfg(not(feature = "sdk-preferences"))]
-            let editing = false;
+            let editing = self.subpage_open();
             let title = self.labels.text(heading);
             #[cfg(feature = "sdk-preferences")]
             let replaced = self.page == APPEARANCE
@@ -1492,17 +1522,15 @@ impl Client for Settings {
             return;
         }
         #[cfg(feature = "sdk-preferences")]
-        if self.page == LANGUAGE && self.pending.is_none() {
-            if id == navigation::BACK && self.language.editing() {
-                self.language.key(&Key::Named(NamedKey::Escape), i);
-                return;
-            }
-            if id >= language::OPEN && id != language::MORE {
-                self.menu = false;
-                self.error = None;
-                self.language.activate(id, i);
-                return;
-            }
+        if self.page == LANGUAGE
+            && self.pending.is_none()
+            && id >= language::OPEN
+            && id != language::MORE
+        {
+            self.menu = false;
+            self.error = None;
+            self.language.activate(id, i);
+            return;
         }
         #[cfg(feature = "sdk-preferences")]
         if self.page == APPEARANCE && self.pending.is_none() && id > MENU && id != search::CLEAR {
@@ -1575,12 +1603,19 @@ impl Client for Settings {
             return;
         }
         if matches!(id, navigation::BACK | navigation::FORWARD) {
-            if self.pending.is_none() {
-                if let Some(page) = self.history.take(self.page, id) {
-                    self.error = None;
-                    self.open(page);
-                    i.focus = Action::None;
+            if self.pending.is_some() {
+                return;
+            }
+            // Close one level just as Escape would. A queued Forward
+            // must not replace a newly opened picker or account.
+            if self.subpage_open() {
+                if id == navigation::BACK && !self.menu {
+                    self.close_subpage(i);
                 }
+            } else if let Some(page) = self.history.take(self.page, id) {
+                self.error = None;
+                self.open(page);
+                i.focus = Action::None;
             }
             return;
         }
@@ -3081,6 +3116,38 @@ mod tests {
         assert_eq!(s.page, ABOUT);
         assert!(s.pending.is_none());
     }
+    #[cfg(feature = "sdk-preferences")]
+    // A detail view owns Back until it returns to the page. Keep both
+    // history stacks intact even before painting the new controls.
+    pub(super) fn check_detail_history(s: &mut Settings, i: &mut Input, target: usize) {
+        use navigation::{BACK, FORWARD};
+
+        let page = s.page;
+        s.history.visit(GENERAL, page);
+        s.history.visit(page, APPEARANCE);
+        assert_eq!(s.history.take(APPEARANCE, BACK), Some(page));
+        assert_eq!(s.history_buttons(), None);
+        s.key(&Key::Named(NamedKey::BrowserForward), i);
+        assert_eq!(s.page, page);
+        assert_eq!(s.history_buttons(), None);
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, i, 800., 500.);
+        assert_ne!(i.hit(650., 20.), Action::Control(BACK));
+        assert_ne!(i.hit(682., 20.), Action::Control(FORWARD));
+        s.key(&Key::Named(NamedKey::BrowserBack), i);
+        assert_eq!(s.page, page);
+        assert_eq!(i.focus, Action::Control(target));
+        assert_eq!(s.history_buttons(), Some((BACK, FORWARD)));
+        s.paint(&mut frame, i, 800., 500.);
+        assert_eq!(i.hit(650., 20.), Action::Control(BACK));
+        assert_eq!(i.hit(682., 20.), Action::Control(FORWARD));
+        assert_eq!(s.history.take(page, FORWARD), Some(APPEARANCE));
+        assert_eq!(s.history.take(APPEARANCE, BACK), Some(page));
+        assert_eq!(s.history.take(page, BACK), Some(GENERAL));
+    }
+
     #[cfg(feature = "sdk-preferences")]
     #[test]
     fn mouse_history_does_not_close_a_new_panel_before_the_next_frame() {
