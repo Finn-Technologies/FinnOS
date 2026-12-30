@@ -6620,6 +6620,17 @@ presentation latency and sustained frame rate still need measurement.
   now waits for the High contrast track and knob before clicking and
   before holding Space. A save may finish before the switch repaints.
 
+  The High contrast track and knob can reach the requested state
+  while the pointer highlight is fading. The combined test now takes
+  three matching samples of the card at least 120 ms apart. If the
+  switch changes position it starts over within the same timeout.
+  Replaying 18 sequences from three x86_64 builds reproduced eight
+  early frames that the previous check accepted. The test kept the
+  settled frames and still timed out with the switch stuck on or off.
+  On private Wayland seats, x86_64, emulated ARM64 and the extracted
+  x86_64 package matched all 193 reference frames per run. The test
+  script changed. The four packaged binaries stayed byte-identical.
+
   The editor opens a nonblocking file handle without following a final
   symlink. It checks the file identity, type and dimensions before
   passing that handle to an image decoder off the UI thread. Sources are limited

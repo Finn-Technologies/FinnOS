@@ -1328,6 +1328,7 @@ from PIL import Image
 
 folder, state = Path(sys.argv[1]), sys.argv[2]
 previous = None
+stable = 0
 if state == "drag-held":
     # Sway can report the new window title before presenting the new
     # percentage. English, German and Turkish format 300% differently.
@@ -1370,9 +1371,19 @@ while time.monotonic() < until:
     left, right = (card.getpixel((x, 20)) for x in (482, 504))
     off = min(left) > 225 and max(right) < 175 and max(right) - min(right) < 20
     on = left[2] - left[0] > 90 and max(right) - min(right) < 20
+    # The track can already be on while the pointer highlight is
+    # fading. Sample the whole card until three successive frames
+    # agree. Losing the requested position starts the count over.
     if (state == "on" and on) or (state == "off" and off):
-        (folder / f"switch-{state}.png").write_bytes(data)
-        break
+        pixels = card.tobytes()
+        stable = stable + 1 if pixels == previous else 1
+        previous = pixels
+        if stable >= 3:
+            (folder / f"switch-{state}.png").write_bytes(data)
+            break
+    else:
+        previous = None
+        stable = 0
     time.sleep(0.12)
 else:
     name = state if state.startswith(("drag-", "pointer-")) else f"switch-{state}"
