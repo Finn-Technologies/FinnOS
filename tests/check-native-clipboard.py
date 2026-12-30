@@ -511,6 +511,31 @@ def verify_terminal_cursor(root, output, rect, check, style):
     print(f"Verified cursorStyle={style}, foreground changes and reset")
 
 
+def verify_terminal_colors(output):
+    """Check the two profile tints independently against this window's background."""
+    from PIL import Image
+
+    def grid(name):
+        with Image.open(output / f"{name}.png") as frame:
+            return frame.crop((17, 145, frame.width - 24, 296)).convert("RGB")
+
+    block = grid("cursor-block")
+    # The reader writes a short single line. Sample blank cells below it.
+    paper = block.getpixel((300, 90))
+
+    def count(image, color, opacity):
+        target = [fg * opacity + bg * (1 - opacity) for fg, bg in zip(color, paper)]
+        colors = image.getcolors(image.width * image.height)
+        return sum(n for n, rgb in colors if all(abs(a - b) <= 1 for a, b in zip(rgb, target)))
+
+    if count(block, (202, 20, 100), .8) < 40:
+        raise RuntimeError("Terminal did not apply the saved cursor color and opacity")
+    selected = grid("select-all")
+    if count(selected, (0, 166, 111), .5) < selected.width * selected.height // 2:
+        raise RuntimeError("Terminal did not apply the saved selection color and opacity")
+    print("Verified saved cursor and selection colors with independent opacity")
+
+
 def verify_terminal_primary(root, output, terminal, compiler, settle, vte_lib_dir):
     """Exercise PRIMARY on a private seat that supports it, including VTE mouse mode."""
     import json
@@ -591,6 +616,10 @@ with open("received", "wb", buffering=0) as out:
         cursor = os.getenv("FINN_TEST_VTE_CURSOR")
         if cursor not in (None, "block", "bar", "beam", "underline"):
             raise ValueError("FINN_TEST_VTE_CURSOR accepts block, bar, beam or underline")
+        colors = os.getenv("FINN_TEST_VTE_COLORS") == "1"
+        if colors:
+            cursor = cursor or "block"
+            selection = selection or "default"
         if tabs or selection or cursor:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
@@ -600,6 +629,9 @@ with open("received", "wb", buffering=0) as out:
                 settings += f"cursorStyle={cursor}\n"
             if selection in ("0", "1"):
                 settings += f"copyOnSelect={selection}\n"
+            if colors:
+                settings += ("cursorColor=#ca1464\ncursorOpacity=0.8\n"
+                             "selectionColor=00a66f\nselectionOpacity=0.5\n")
             profile.write_text(settings)
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
@@ -715,6 +747,8 @@ with open("received", "wb", buffering=0) as out:
             print("Verified draft and summary review, cancellation, shell input and both selections")
         if selection:
             verify_terminal_drag(run, seat, rect, check, offer, sample, selection == "1")
+            if colors:
+                verify_terminal_colors(output)
         offer(b"primary\nsecond\n", "-p")
         if links:
             verify_terminal_links(root, output, run, rect, settle, check)
@@ -782,7 +816,7 @@ with open("received", "wb", buffering=0) as out:
         check("explicit", approved)
         if tabs:
             verify_tab_order(root, output, run, seat, rect, settle, approved)
-        if (tabs or selection) and profile.read_text() != settings:
+        if (tabs or selection or cursor) and profile.read_text() != settings:
             raise RuntimeError("Terminal modified the private profile")
     print("Verified middle paste, cancellation, original PRIMARY, Shift override and SGR mouse reports")
 

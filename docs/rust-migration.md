@@ -1210,6 +1210,29 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   test build on x86_64. Cursor dimensions depend on the font and scale.
   These checks cover VTE’s own shapes. Check the production renderer
   separately for stroke weight, corner rounding and focus behavior.
+- [x] Each GTK Terminal pane also reads `cursorColor`,
+  `selectionColor`, `cursorOpacity` and `selectionOpacity` from the
+  same profile when it opens. Use six hex digits with an optional
+  leading `#`. Opacity alone tints the current accent. The ranges
+  are 0.1 to 1 for the cursor and 0.05 to 1 for a selection. A color
+  without a valid opacity uses 0.95 and 0.24 respectively. With no
+  valid preference for a control, it keeps its usual SDK style.
+
+  VTE uses opaque colors, so the preview blends each tint with the
+  current background again on a theme change. A cursor with less
+  than 3:1 contrast against that background falls back to the usual
+  cursor. A selection with less than 1.1:1 contrast against the
+  background or cursor uses the standard overlay strength. This keeps
+  a white cursor visible even when Select All would cover it in white.
+
+  Run `--terminal-primary` with `FINN_TEST_VTE_COLORS=1` to check
+  the cursor and selection pixels, clipboard and foreground input on
+  a private seat. On GTK 3 with VTE 0.80.1, separate tests on x86_64
+  and emulated ARM64 covered light and dark themes, a new accent,
+  missing and invalid settings, matching colors, splits and tabs.
+  The two builds matched in 143 window pairs with the updated code.
+  These checks cover the preview's flat background. A foreground
+  program drawing its own cell backgrounds can look different.
 - [x] Set `copyOnSelect=true` in `finn/finn-terminal.conf` under the
   XDG configuration directory to copy a left-button drag on release.
   Each new GTK Terminal pane reads this preference once. The preview

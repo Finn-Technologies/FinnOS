@@ -72,28 +72,73 @@ fn contrast(a: &RGBA, b: &RGBA) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn highlights(ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA) {
-    // If the user's accent vanishes into the surface use the SDK ink.
-    let cursor = if contrast(&accent, paper) >= 3. {
-        accent
-    } else {
-        *ink
-    };
-    let character = if contrast(&cursor, ink) > contrast(&cursor, paper) {
-        *ink
-    } else {
-        *paper
-    };
-    // Match FinnTerminalView's selection overlay. VTE accepts an opaque
-    // highlight color, so composite the accent against the actual surface.
-    let blend = |fg, bg| (fg * 100. + bg * 155.) / 255.;
-    let selection = RGBA::new(
-        blend(cursor.red(), paper.red()),
-        blend(cursor.green(), paper.green()),
-        blend(cursor.blue(), paper.blue()),
-        1.,
-    );
-    (cursor, character, selection)
+#[derive(Clone, Copy)]
+struct Tint {
+    color: Option<RGBA>,
+    opacity: f64,
+}
+
+impl Tint {
+    fn over(self, paper: &RGBA, fallback: RGBA) -> RGBA {
+        // VTE wants an opaque result. Recompute it on each theme change,
+        // even for a pane with its own saved colors.
+        let color = self.color.unwrap_or(fallback);
+        let mix = |fg, bg| fg * self.opacity + bg * (1. - self.opacity);
+        RGBA::new(
+            mix(color.red(), paper.red()),
+            mix(color.green(), paper.green()),
+            mix(color.blue(), paper.blue()),
+            1.,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct PaneColors {
+    cursor: Option<Tint>,
+    selection: Option<Tint>,
+}
+
+impl PaneColors {
+    fn highlights(self, ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA, RGBA) {
+        let visible = |color: &RGBA| contrast(color, paper) >= 3.;
+        let fallback = if visible(&accent) { accent } else { *ink };
+        let cursor = self
+            .cursor
+            .map(|t| t.over(paper, accent))
+            .filter(visible)
+            .unwrap_or(fallback);
+        let readable = |bg: &RGBA| {
+            if contrast(bg, ink) > contrast(bg, paper) {
+                *ink
+            } else {
+                *paper
+            }
+        };
+
+        // Use the FinnTerminalView overlay when no usable selection was
+        // saved. A custom cursor normally leaves the selection alone.
+        let standard = Tint {
+            color: None,
+            opacity: 100. / 255.,
+        };
+        let mut selection = self
+            .selection
+            .map(|t| t.over(paper, accent))
+            .filter(|c| contrast(c, paper) >= 1.1)
+            .unwrap_or_else(|| standard.over(paper, fallback));
+        // Select All can cover the cursor cell. Identical opaque colors
+        // would hide the cursor even when both contrast with the paper.
+        if contrast(&selection, &cursor) < 1.1 {
+            selection = standard.over(paper, cursor);
+        }
+        let text = if self.selection.is_some() {
+            readable(&selection)
+        } else {
+            *ink
+        };
+        (cursor, readable(&cursor), selection, text)
+    }
 }
 
 #[test]
@@ -102,12 +147,12 @@ fn selection_and_cursor_remain_visible_against_identical_accents() {
     let dark = RGBA::new(0., 0., 0., 1.);
     let custom = RGBA::new(0.47, 0.1, 0.9, 1.);
     for (ink, paper) in [(light, dark), (dark, light)] {
-        let (cursor, text, selection) = highlights(&ink, &paper, paper);
+        let (cursor, text, selection, _) = PaneColors::default().highlights(&ink, &paper, paper);
         assert_eq!(cursor, ink);
         assert_eq!(text, paper);
         assert!(contrast(&ink, &selection) >= 4.5);
         assert!(contrast(&paper, &selection) >= 2.);
-        let (cursor, text, selection) = highlights(&ink, &paper, custom);
+        let (cursor, text, selection, _) = PaneColors::default().highlights(&ink, &paper, custom);
         assert_eq!(cursor, custom);
         assert!(contrast(&cursor, &text) >= 4.5);
         assert!(contrast(&selection, &ink) >= 4.5);
@@ -129,7 +174,7 @@ impl Colors {
         }
     }
 
-    fn apply(&self, terminal: &Widget) {
+    fn apply(&self, terminal: &Widget, profile: PaneColors) {
         let Some(window) = terminal.toplevel() else {
             return;
         };
@@ -146,7 +191,8 @@ impl Colors {
             return;
         }
         let (r, g, b, a) = finn_ui::preferences::accent_rgba();
-        let (cursor, character, selection) = highlights(&ink, &paper, RGBA::new(r, g, b, a));
+        let (cursor, character, selection, text) =
+            profile.highlights(&ink, &paper, RGBA::new(r, g, b, a));
         // Preserve explicitly colored output and programs' indexed palettes.
         for (set, color) in [
             (self.paper, paper),
@@ -154,7 +200,7 @@ impl Colors {
             (self.cursor, cursor),
             (self.cursor_text, character),
             (self.selection, selection),
-            (self.selection_text, ink),
+            (self.selection_text, text),
         ] {
             // Called only for the VTE instance returned by api.new.
             unsafe { set(terminal.as_ptr(), color.to_glib_none().0) };
@@ -934,7 +980,37 @@ mod preferences {
         }
     }
 
+    fn color(raw: &str) -> Option<super::RGBA> {
+        let raw = raw.trim();
+        let hex = raw.strip_prefix('#').unwrap_or(raw);
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let rgb = u32::from_str_radix(hex, 16).ok()?;
+        let channel = |shift: u32| f64::from((rgb >> shift) & 255) / 255.;
+        Some(super::RGBA::new(channel(16), channel(8), channel(0), 1.))
+    }
+
+    fn colors(text: &str) -> super::PaneColors {
+        let tint = |key, opacity, min, default| {
+            let color = value(text, key).and_then(color);
+            let alpha = value(text, opacity)
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|n| n.is_finite())
+                .map(|n| n.clamp(min, 1.));
+            (color.is_some() || alpha.is_some()).then_some(super::Tint {
+                color,
+                opacity: alpha.unwrap_or(default),
+            })
+        };
+        super::PaneColors {
+            cursor: tint("cursorColor", "cursorOpacity", 0.1, 0.95),
+            selection: tint("selectionColor", "selectionOpacity", 0.05, 0.24),
+        }
+    }
+
     pub(super) struct Pane {
+        pub colors: super::PaneColors,
         pub scrollback_rows: u32,
         pub cursor_shape: CursorShape,
         pub cursor_blink: bool,
@@ -944,6 +1020,7 @@ mod preferences {
     pub(super) fn pane() -> Pane {
         let text = load();
         Pane {
+            colors: colors(&text),
             scrollback_rows: rows(&text),
             cursor_shape: cursor_shape(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
@@ -1010,6 +1087,75 @@ mod preferences {
             let profile = format!("fontFamily={name}");
             let expected = if fixed { name.as_str() } else { DEFAULT_FAMILY };
             assert_eq!(family(&profile, context), expected);
+        }
+    }
+
+    #[test]
+    fn profile_tints_accept_hex_and_finite_opacity() {
+        let c = colors("cursorColor = '#A0b1C2' ; note\nselectionColor=002FF0");
+        let cursor = c.cursor.unwrap();
+        assert_eq!(cursor.color, color("a0B1c2"));
+        assert_eq!(cursor.opacity, 0.95);
+        let selection = c.selection.unwrap();
+        assert_eq!(selection.color, color("#002ff0"));
+        assert_eq!(selection.opacity, 0.24);
+        for invalid in [
+            "", "#fff", "ffeedd00", "gg0000", "##123456", "+00001", "éef01",
+        ] {
+            assert!(color(invalid).is_none());
+        }
+        for invalid in ["", "NaN", "inF", "1e1000", "25%"] {
+            let c = colors(&format!(
+                "cursorColor=abcdef\ncursorColor=\ncursorOpacity={invalid}"
+            ));
+            assert!(c.cursor.is_none() && c.selection.is_none());
+        }
+        let c = colors("cursorOpacity=2\ncursorOpacity=-1\nselectionOpacity=0");
+        assert_eq!(c.cursor.unwrap().opacity, 0.1);
+        assert_eq!(c.selection.unwrap().opacity, 0.05);
+        assert_eq!(colors("selectionOpacity=2").selection.unwrap().opacity, 1.);
+    }
+
+    #[test]
+    fn profile_colors_follow_the_pane_and_live_surface() {
+        let black = color("000000").unwrap();
+        let white = color("ffffff").unwrap();
+        let red = color("#cc0011").unwrap();
+        let blue = color("#1122aa").unwrap();
+        let saved = colors(
+            "cursorColor=cc0011\ncursorOpacity=1\nselectionColor=000000\nselectionOpacity=1",
+        );
+        let (cur, text, bg, fg) = saved.highlights(&black, &white, blue);
+        assert_eq!((cur, text, bg, fg), (red, white, black, white));
+        let original = colors("").highlights(&black, &white, blue);
+        let custom = colors("cursorColor=cc0011").highlights(&black, &white, blue);
+        assert_ne!(custom.0, original.0);
+        assert_eq!(custom.2, original.2);
+        let bad = colors("cursorColor=ffffff\nselectionColor=ffffff");
+        assert_eq!(bad.highlights(&black, &white, blue), original);
+        let dark = bad.highlights(&white, &black, red);
+        assert_eq!(dark.0.red(), 0.95);
+        assert_eq!(dark.2.red(), 0.24);
+        let overlay = colors("selectionOpacity=0.5");
+        for (ink, paper, accent) in [(black, white, blue), (white, black, red)] {
+            let (_, _, bg, _) = overlay.highlights(&ink, &paper, accent);
+            assert_eq!(bg.blue(), (paper.blue() + accent.blue()) / 2.);
+        }
+    }
+
+    #[test]
+    fn select_all_keeps_the_cursor_visible_with_matching_colors() {
+        for (ink, paper) in [("ffffff", "000000"), ("000000", "ffffff")] {
+            let saved = colors(&format!(
+                "cursorColor={ink}\ncursorOpacity=1\nselectionColor={ink}\nselectionOpacity=1"
+            ));
+            let ink = color(ink).unwrap();
+            let paper = color(paper).unwrap();
+            let (cur, _, bg, fg) = saved.highlights(&ink, &paper, ink);
+            assert_eq!(cur, ink);
+            assert!(super::contrast(&cur, &bg) >= 4.5);
+            assert!(super::contrast(&paper, &bg) >= 2.);
+            assert!(super::contrast(&fg, &bg) >= 4.5);
         }
     }
 
@@ -1820,10 +1966,10 @@ fn start(
     });
     finn_ui::preferences::subscribe_widget(&terminal, move |w, prefs| {
         update_cursor(w, prefs.reduced);
-        api.colors.apply(w);
+        api.colors.apply(w, profile.colors);
     });
     terminal.connect_map(move |w| {
-        api.colors.apply(w);
+        api.colors.apply(w, profile.colors);
         w.grab_focus();
     });
     let launch = Box::new(Launch {
