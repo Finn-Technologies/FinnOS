@@ -395,7 +395,17 @@ impl Search {
         } else {
             center
         };
-        f.rect(
+        // The sidebar pill has an interior border. Preserve the wider
+        // focus indication and the pinned SDK's ordinary stroke.
+        let surface = Frame::rect;
+        #[cfg(feature = "sdk-preferences")]
+        let surface = if id == SEARCH && !focused {
+            Frame::inset_rect
+        } else {
+            surface
+        };
+        surface(
+            f,
             field,
             if inline { R_MD } else { R_PILL },
             if inline { SURFACE_INPUT } else { WINDOW_GLAZE },
@@ -957,6 +967,60 @@ mod tests {
         assert_eq!(field.text(), "בית");
         field.edit(&Key::Named(NamedKey::Delete), &mut input);
         assert_eq!(field.text(), "");
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn sidebar_search_border_respects_the_field_and_focus() {
+        let mut renderer = Renderer::new().unwrap();
+        let search = Search::default();
+        for scale in [1_f32, 1.25, 1.5, 2.] {
+            let size = ((260. * scale) as u32, (112. * scale) as u32);
+            let mid = (182. * scale) as u32;
+            let top = (64. * scale) as u32;
+            for dark in [false, true] {
+                for (focused, high_contrast) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let theme = Theme {
+                        dark,
+                        high_contrast,
+                        ..Theme::default()
+                    };
+                    let mut input = Input::default();
+                    if focused {
+                        input.focus = Action::Control(SEARCH);
+                    }
+                    let mut frame = renderer.frame(size.0, size.1, scale, theme).unwrap();
+                    search.paint(&mut frame, &mut input, 226., crate::i18n::Language::English);
+                    assert_eq!(input.hit(182., 64.), Action::Control(SEARCH));
+                    assert_ne!(input.hit(182., 63.), Action::Control(SEARCH));
+                    let at = |y| frame.pixels.pixel(mid, y).unwrap();
+                    if focused || high_contrast {
+                        let pixels = frame.pixels;
+                        let mut reference = renderer.frame(size.0, size.1, scale, theme).unwrap();
+                        let edge = if focused {
+                            theme.focus()
+                        } else {
+                            WINDOW_DIVIDER
+                        };
+                        reference.rect(
+                            Area(SP_3, 64., 226., 30.),
+                            R_PILL,
+                            WINDOW_GLAZE,
+                            Some(edge),
+                        );
+                        for y in top - 2..top + 3 {
+                            assert_eq!(pixels.pixel(mid, y), reference.pixels.pixel(mid, y));
+                        }
+                    } else {
+                        assert_eq!(at(top - 1).alpha(), 0, "outside search field at {scale}x");
+                        assert!(at(top).alpha() > at(top + 1).alpha());
+                        assert_eq!(at((94. * scale).ceil() as u32).alpha(), 0);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

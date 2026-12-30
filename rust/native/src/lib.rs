@@ -398,6 +398,16 @@ impl Frame<'_> {
         self.panel(area, r, fill, edge, panel::Style::Rect);
     }
 
+    /// Keep a half-pixel outline inside its fill. High contrast retains
+    /// the full centered stroke used for ordinary controls.
+    pub fn inset_rect(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>) {
+        if self.theme.high_contrast || area.2 <= 1. || area.3 <= 1. {
+            self.rect(area, r, fill, edge);
+        } else {
+            self.panel(area, r, fill, edge, panel::Style::Inset);
+        }
+    }
+
     fn panel(&mut self, area: Area, r: f32, fill: Pair, edge: Option<Pair>, style: panel::Style) {
         let fill_color = self.theme.color(fill);
         let edge_color = edge
@@ -449,12 +459,12 @@ impl Frame<'_> {
                 );
             } else {
                 // A centered subpixel stroke leaks into the space between
-                // cards. Fill the inner half-pixel over the finished surface.
+                // controls. Fill the inner half-pixel over the finished surface.
                 let Area(x, y, w, h) = area;
                 let inside = Area(x + 0.5, y + 0.5, w - 1., h - 1.);
                 let mut ring = PathBuilder::new();
                 ring.push_path(&path);
-                ring.push_path(&inside.path(r - 0.5));
+                ring.push_path(&inside.path((r - 0.5).max(0.)));
                 self.pixels.fill_path(
                     &ring.finish().unwrap(),
                     &paint,
@@ -553,14 +563,11 @@ impl Frame<'_> {
     }
 
     pub fn card(&mut self, area: Area, hero: bool) {
-        let style = if self.theme.high_contrast || area.2 <= 1. || area.3 <= 1. {
-            panel::Style::Rect
-        } else if hero {
-            panel::Style::Hero
+        if hero && !self.theme.high_contrast && area.2 > 1. && area.3 > 1. {
+            self.panel(area, R_SM, TILE, Some(HAIR_SOFT), panel::Style::Hero);
         } else {
-            panel::Style::Card
-        };
-        self.panel(area, R_SM, TILE, Some(HAIR_SOFT), style);
+            self.inset_rect(area, R_SM, TILE, Some(HAIR_SOFT));
+        }
     }
     pub fn window_glass(&mut self, width: f32, height: f32, detail: Option<f32>) {
         if !self.glass_on_canvas(width, height, detail) {

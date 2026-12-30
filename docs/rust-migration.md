@@ -1752,6 +1752,27 @@ also matched the ten contrast images and window lists.
   Ten further capture pairs checked live contrast changes in Settings
   and Calculator, including keyboard focus and palette restoration.
 
+### Sidebar search outline
+
+- [x] Settings uses the SDK’s inset outline for the idle sidebar search
+  field. The outline stays inside the 226 × 30 pill at the default
+  window size. The hit area stays fixed. Focus and high contrast keep
+  the stronger centred stroke. Inline search and builds against the
+  earlier SDK keep their original borders.
+
+  In both light English Desktop frames, measure a band two pixels
+  inside and two outside the field at (252, 230), radius 15. At 1×,
+  total absolute RGB error across those 1,940 pixels fell from 23,612
+  to 17,036. The inside improved from 12,545 to 4,667. The outside rose
+  from 11,067 to 12,369. The straight outer edge now matches the adjacent
+  sidebar, whose flat background still differs from the reference glass.
+
+  The border test covers light, dark, focus and high contrast at 1×,
+  1.25×, 1.5× and 2×. On headless Wayland, 18 Settings window pairs
+  matched across x86_64 and emulated ARM64 outside live About readings.
+  The focused query, text selection, compact layout and high contrast
+  captures were unchanged.
+
 ### Text rendering
 
 - [x] Settings aligns its page and sidebar headings, search field, sidebar

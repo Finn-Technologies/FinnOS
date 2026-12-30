@@ -10,11 +10,11 @@ const MAX_SHAPES: usize = 128;
 const MAX_RUNS: usize = 2048;
 
 // The same area and tokens can describe a centered stroke, an
-// interior card outline or a card with a gradient behind it.
+// inset outline or a card with a gradient behind it.
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 pub(super) enum Style {
     Rect,
-    Card,
+    Inset,
     Hero,
 }
 
@@ -279,7 +279,7 @@ mod tests {
             };
             let mut images = Vec::new();
             for repaint in [false, true, true] {
-                for (n, style) in [Style::Rect, Style::Card, Style::Hero]
+                for (n, style) in [Style::Rect, Style::Inset, Style::Hero]
                     .into_iter()
                     .enumerate()
                 {
@@ -287,7 +287,7 @@ mod tests {
                     frame.repaint = repaint;
                     match style {
                         Style::Rect => frame.rect(area, R_SM, TILE, Some(HAIR_SOFT)),
-                        Style::Card => frame.card(area, false),
+                        Style::Inset => frame.card(area, false),
                         Style::Hero => frame.card(area, true),
                     }
                     if repaint {
