@@ -3220,6 +3220,28 @@ collapses below 320 units of content width. Without a current output the
 editor shows just the preference. The grid stays in place while the
 editor reads or saves a value. A compositor can apply a different scale.
 
+Tab into the scale grid. The arrow keys follow the rows and columns
+on screen. They skip the saved preset and stop at an edge. Home and
+End focus the first and last available choices. Space or Enter applies
+the focused choice. Moving focus does not change the file. At 800×500,
+Up from 300% now reaches 175%. At 360×480 it reaches 200%. Both
+previously went left to 275%. If you resize the window, the next key
+uses the new layout. The percentage label follows the Qt page and
+rounds 112.5% to 113%. The preview still divides by 1.125.
+
+The private Wayland review compared 21 German views on x86_64,
+emulated ARM64 and the x86_64 review package. The same Settings
+window went from compact to wide and back. Focus, the two layouts
+and the final 200% save matched across runs. The scale editor check
+also covers the focus ring, both activation keys, concurrent edits
+and the workspace estimates at 112%, 112.5% and 113%. The final 37
+frames and 16 saved files per run matched between architectures in
+English at 1× and Turkish at 2×. The package matched the Turkish run.
+With other CPU-heavy checks running, four and then seven emulated
+2× captures showed an expired confirmation. Each affected region
+matched its dismissed state. Run the editor separately to compare
+the notices while they are on screen.
+
 The private Sway review changed from 1280 × 832 to 920 × 1280 and
 2400 × 800 with a 75% preference. The portrait preview showed
 1227 × 1707 and the wide preview showed 3200 × 1067. Both kept the

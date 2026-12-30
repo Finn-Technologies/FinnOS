@@ -6105,7 +6105,66 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         if prefs.read_text() != other:
             raise RuntimeError("A stale screen zoom control overwrote a newer choice")
         desktop.form_action(dict(action="key", chord="F5"))
-        desktop.still("zoom-refresh", zoom(False))
+        ready = desktop.still("zoom-refresh", zoom(False))
+
+        def key(chord):
+            return dict(action="key", chord=chord)
+
+        def focus(label, percent, *chords, current=125):
+            # Look just outside the button, away from the translated label.
+            x, y = centers[percent]
+            ring = changed(ready, (x - 28, y - 19, x + 28, y - 17), 18)
+            desktop.form_action(*(key(chord) for chord in chords))
+            desktop.still("scale-focus-" + label, lambda data: selected(data, current) and ring(data))
+
+        # F5 cleared focus. Traverse back over the switch, Done and
+        # Refresh to enter the last row. Skip the active 125% preset.
+        enter_grid = ["Shift+Tab"] * 4
+        stamp = prefs.stat()
+        focus("last", 300, *enter_grid)
+        focus("up", 175, "Up")
+        focus("home", 75, "Home")
+        focus("right", 100, "Right")
+        focus("skip", 150, "Right")
+        focus("down", 275, "Down")
+        focus("left", 250, "Left")
+        focus("end", 300, "End")
+        now = prefs.stat()
+        if (stamp.st_ino, stamp.st_mtime_ns) != (now.st_ino, now.st_mtime_ns) or prefs.read_text() != other:
+            raise RuntimeError("Moving focus rewrote the display preference")
+
+        preserved = other.replace("scale=1.25\n", "")
+
+        def apply_scale(move, commit, percent):
+            desktop.form_action(key(move), key(commit))
+            expected = preserved + f"scale={percent / 100:.2f}\n"
+            wait_until(lambda: prefs.read_text() == expected, f"Wrong scale after {commit}")
+            name = "scale-" + commit.lower()
+            frame = desktop.still(name, lambda data: selected(data, percent))
+            (desktop.destination / (name + ".txt")).write_text(prefs.read_text())
+            return frame
+
+        apply_scale("Up", "Space", 175)
+        desktop.form_action(key("F5"))
+        desktop.still("scale-reloaded", lambda data: selected(data, 175))
+        focus("retry", 300, *enter_grid, current=175)
+        saved = apply_scale("Home", "Enter", 75)
+
+        # Qt rounds positive half percentages up. The workspace still
+        # uses the precise value, so each caption must change on reload.
+        def custom_scale(name, value, previous):
+            prefs.write_text(preserved + f"scale={value}\n")
+            desktop.form_action(key("F5"))
+            fresh = changed(previous, (641, 319, 856, 340), 1)
+            return desktop.still("scale-" + name, lambda d: custom_preview(d) and fresh(d)
+                                 and selected(d, None))
+
+        upper = custom_scale("upper", "1.13", saved)
+        half = custom_scale("half", "1.125", upper)
+        lower = custom_scale("lower", "1.12", half)
+        different = changed(upper, (641, 289, 760, 317), 1)
+        if different(half) or not different(lower):
+            raise RuntimeError("112.5% should show the same percentage as 113%")
         desktop.act(dict(action="key", chord="Ctrl+["))
         after_mode = output_values(desktop.still("scale-return", overview))
         if any(a.tobytes() != b.tobytes() for a, b in zip(before_mode, after_mode)):
@@ -6114,6 +6173,7 @@ def scale_editor(client, desktop, env, root, dark, pause, changed):
         if settings.wait(timeout=30):
             raise RuntimeError("Scale editor exited abnormally")
     print("Verified ten display presets, screen zoom, concurrent edit protection, refresh and Back")
+    print("Verified scale grid focus, Space, Enter and custom scale rounding")
 
 
 def display_helper(root):

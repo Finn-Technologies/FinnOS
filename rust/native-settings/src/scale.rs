@@ -195,15 +195,17 @@ impl Panel {
             NamedKey::F5 => self.activate(REFRESH, input),
             NamedKey::PageUp | NamedKey::PageDown => {}
             NamedKey::Space => {
-                let Action::Control(id) = input.focus else {
+                let ids = if input.focus == Action::Control(ZOOM) {
+                    ZOOM..ZOOM + 1
+                } else {
+                    FIRST..FIRST + Scale::PRESETS.len()
+                };
+                let Some(id) = input.choice_key(key, ids) else {
                     return false;
                 };
-                if choice(id).is_none() && id != ZOOM {
-                    return false;
-                }
                 self.activate(id, input);
             }
-            _ => return false,
+            _ => return input.navigate_grid(key, FIRST..FIRST + Scale::PRESETS.len()),
         }
         true
     }
@@ -267,7 +269,7 @@ impl Panel {
             let text_x = start + offset;
             let max = available - offset;
             f.label(
-                &labels.percent(format_args!("{:.0}", scale.percent())),
+                &labels.percent(scale.percent().round()),
                 text_x,
                 center - 9.,
                 24.,
@@ -286,7 +288,7 @@ impl Panel {
             let message = match self.current {
                 Some(s) => labels
                     .text("Scale preference   %1")
-                    .replace("%1", &labels.percent(format_args!("{:.0}", s.percent()))),
+                    .replace("%1", &labels.percent(s.percent().round())),
                 None if self.pending() => labels.text("Reading display settings…").to_owned(),
                 None => labels.text("Scale unavailable").to_owned(),
             };
@@ -439,6 +441,82 @@ mod tests {
                 assert!(preview.window.0 <= sw * 0.84 + 0.001);
                 assert!(preview.window.1 <= sh * 0.76 + 0.001);
             }
+        }
+    }
+
+    #[test]
+    fn scale_grid_moves_by_row_and_column_without_saving() {
+        let mut panel = Panel {
+            visible: true,
+            current: Some(Scale::default()),
+            ..Panel::default()
+        };
+        let mut renderer = Renderer::new().unwrap();
+        for (width, left, above, below) in [(800., 250., 175, 250), (360., 0., 200, 225)] {
+            let mut frame = renderer
+                .frame(width as u32, 480, 1., Theme::default())
+                .unwrap();
+            let mut input = Input::default();
+            panel.paint(
+                &mut frame,
+                &mut input,
+                left,
+                width - left,
+                false,
+                Language::German,
+            );
+            let button = |percent: usize| Action::Control(FIRST + (percent - 75) / 25);
+            input.focus = button(300);
+            input.pressed = button(150);
+            for (key, percent) in [
+                (NamedKey::ArrowUp, above),
+                (NamedKey::ArrowDown, 300),
+                (NamedKey::ArrowRight, 300),
+                (NamedKey::Home, 75),
+                (NamedKey::ArrowRight, 125),
+                (NamedKey::ArrowDown, below),
+                (NamedKey::ArrowUp, 125),
+                (NamedKey::ArrowLeft, 75),
+                (NamedKey::End, 300),
+            ] {
+                assert!(panel.key(key, &mut input));
+                assert_eq!(input.focus, button(percent));
+                assert_eq!(input.pressed, Action::None);
+                assert!(!panel.pending());
+            }
+            assert!(panel.current.unwrap().selected(100));
+        }
+    }
+
+    #[test]
+    fn scale_grid_leaves_missing_targets_and_shortcuts_alone() {
+        let mut panel = Panel {
+            visible: true,
+            current: Some(Scale::default()),
+            ..Panel::default()
+        };
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        for (busy, id, shortcut, shift) in [
+            (true, FIRST, false, false),
+            (false, FIRST + 1, false, false),
+            (false, REFRESH, false, false),
+            (false, ZOOM, false, false),
+            (false, FIRST, true, false),
+            (false, FIRST, false, true),
+        ] {
+            let mut i = Input::default();
+            panel.paint(&mut frame, &mut i, 0., 360., busy, Language::English);
+            i.focus = Action::Control(id);
+            i.pressed = Action::Control(FIRST + 2);
+            i.shortcut = shortcut;
+            i.shift = shift;
+            for key in [NamedKey::ArrowRight, NamedKey::ArrowDown, NamedKey::End] {
+                assert!(!panel.key(key, &mut i));
+                assert_eq!(i.focus, Action::Control(id));
+                assert_eq!(i.pressed, Action::Control(FIRST + 2));
+            }
+            assert!(!panel.pending());
         }
     }
 

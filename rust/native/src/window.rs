@@ -780,6 +780,48 @@ impl Input {
             self.last_step = None;
         }
     }
+    /// Move within a grid of choices numbered in row-major order. Use
+    /// the last painted positions so reflow, disabled choices and a short
+    /// final row need no separate keyboard layout. A key at the edge is
+    /// consumed to keep the application's general traversal inside the grid.
+    pub fn navigate_grid(&mut self, key: NamedKey, ids: std::ops::Range<usize>) -> bool {
+        let Action::Control(id) = self.focus else {
+            return false;
+        };
+        if self.shortcut || self.shift || !ids.contains(&id) {
+            return false;
+        }
+        let cells = self
+            .targets
+            .iter()
+            .filter_map(|&(area, action)| match action {
+                Action::Control(n) if ids.contains(&n) => Some((n, area)),
+                _ => None,
+            });
+        let Some((_, here)) = cells.clone().find(|(n, _)| *n == id) else {
+            return false;
+        };
+        let row = cells
+            .clone()
+            .filter_map(|(n, area)| (area.1 == here.1).then_some(n));
+        let column = cells
+            .clone()
+            .filter_map(|(n, area)| (area.0 == here.0).then_some(n));
+        let next = match key {
+            NamedKey::ArrowLeft => row.filter(|&n| n < id).max(),
+            NamedKey::ArrowRight => row.filter(|&n| n > id).min(),
+            NamedKey::ArrowUp => column.filter(|&n| n < id).max(),
+            NamedKey::ArrowDown => column.filter(|&n| n > id).min(),
+            NamedKey::Home => cells.map(|(n, _)| n).min(),
+            NamedKey::End => cells.map(|(n, _)| n).max(),
+            _ => return false,
+        };
+        if let Some(n) = next.filter(|&n| n != id) {
+            self.pressed = Action::None;
+            self.focus = Action::Control(n);
+        }
+        true
+    }
     /// Move focus within a row of choices numbered from left to right.
     /// Only controls registered for the displayed frame participate. Space
     /// returns the focused ID for activation through the usual client path.
@@ -3186,6 +3228,38 @@ mod tests {
         i.pressed = Action::Drag;
         i.cancel_displaced_press(Action::None);
         assert_eq!(i.pressed, Action::Drag);
+    }
+
+    #[test]
+    fn grid_navigation_uses_painted_cells_and_consumes_edges() {
+        let mut input = Input::default();
+        // The middle choice in the second row is disabled. A section
+        // immediately underneath also has a control in the same column.
+        for n in [17, 15, 11, 12, 10, 13, 18, 20] {
+            let x = ((n - 10) % 3) as f32;
+            let y = ((n - 10) / 3) as f32;
+            input.register(Area(x, y, 1., 1.), Action::Control(n));
+        }
+        input.focus = Action::Control(11);
+        let grid = |input: &mut Input, key| input.navigate_grid(key, 10..19);
+        for (key, id) in [
+            (NamedKey::ArrowDown, 17),
+            (NamedKey::ArrowDown, 17),
+            (NamedKey::ArrowUp, 11),
+            (NamedKey::ArrowRight, 12),
+            (NamedKey::ArrowRight, 12),
+            (NamedKey::ArrowDown, 15),
+            (NamedKey::ArrowLeft, 13),
+            (NamedKey::ArrowLeft, 13),
+            (NamedKey::End, 18),
+            (NamedKey::Home, 10),
+        ] {
+            assert!(grid(&mut input, key));
+            assert_eq!(input.focus, Action::Control(id));
+        }
+        assert!(!grid(&mut input, NamedKey::Enter));
+        assert!(!grid(&mut input, NamedKey::Space));
+        assert!(!grid(&mut input, NamedKey::Tab));
     }
 
     #[test]
