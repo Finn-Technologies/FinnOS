@@ -392,10 +392,31 @@ def verify_terminal_links(root, output, run, rect, settle, check):
             if run("wl-paste", "-n", "-t", mime) != expected.encode():
                 raise RuntimeError(f"Unexpected link on {mime}")
 
+    def first_link():
+        # Keep the pointer at x+64 and the next row's blinking cursor
+        # out of the comparison. Only the underline should change here.
+        area = f'{rect["x"] + 16},{rect["y"] + 145} 32x17'
+        return run("grim", "-t", "ppm", "-g", area, "-")
+
+    run(*cursor, "set", "1", "1")
     (root / "links").write_text(url)
     wait_until((root / "shown").exists, "No test links")
     check("link-sample", b"")
+    normal = first_link()
     copy(0, url, "target")
+    # The pointer left during the menu. Another motion here could hide a
+    # stale underline even if the address reached the clipboard correctly.
+    if first_link() != normal:
+        raise RuntimeError("Terminal kept the link highlighted after Copy Link")
+    run(*cursor, "set", str(rect["x"] + 64), str(rect["y"] + 152))
+    check("link-hover", b"")
+    if first_link() == normal:
+        raise RuntimeError("Terminal did not highlight the link on re-entry")
+    run(*cursor, "set", "1", "1")
+    check("link-left", b"")
+    if first_link() != normal:
+        raise RuntimeError("Terminal did not clear the link on pointer leave")
+    print("Verified link hover after menu dismissal, re-entry and leave")
     copy(1, "https://docs.invalid/read(v2)?p=1,2;x=3", "plain")
     menu(0)
     run("wtype", "-k", "Down", "-k", "Return")

@@ -1094,6 +1094,21 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   reporting to a raw terminal reader. Check a real browser launch,
   older VTE and installed desktop integration separately.
 
+  If you move off an OSC 8 link as its menu opens, the underline
+  should clear when the menu closes. Leaving the pointer on the link
+  should keep it underlined. The same test now compares the first
+  part of the link before Copy Link, after dismissal, on re-entry and
+  after leaving again. The comparison excludes the pointer and the
+  blinking cursor.
+
+  On private Wayland seats with VTE 0.80.1 the old build sometimes
+  missed the pointer exit. The underline persisted after two of 16
+  rapid copies on emulated ARM64, once each on the regular and
+  alternate screens. After the fix, all 96 rapid copies across
+  x86_64 and emulated ARM64 cleared the underline and offered the
+  exact URL. No input reached the foreground reader. Separate checks
+  covered light and dark themes, a stationary pointer and Escape.
+
 - [x] New GTK Terminal panes use the Rust Terminal's default of
   5,000 rows, up from VTE's 512. To set a different limit, use
   `scrollbackLimit` in `finn/finn-terminal.conf` under the XDG

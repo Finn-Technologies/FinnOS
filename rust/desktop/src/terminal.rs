@@ -2290,6 +2290,36 @@ fn menu_item(rows: &Panel, name: &str, hint: &str) -> (Button, Label) {
     (button, label)
 }
 
+// An in-window menu covers the terminal and disables its input. If
+// the pointer leaves at the same instant, GTK can miss the crossing
+// and VTE keeps the link underlined until the next pointer motion.
+fn clear_covered_link(widget: &Widget) {
+    use gtk::gdk::{Event, EventCrossing, EventType};
+    if widget.is_sensitive()
+        || widget.find_property("hyperlink-hover-uri").is_none()
+        || widget
+            .property::<Option<glib::GString>>("hyperlink-hover-uri")
+            .is_none()
+    {
+        return;
+    }
+    let Some(window) = widget.window() else {
+        return;
+    };
+    // Keep the crossing local to the covered widget. GDK releases the
+    // event's reference to the window. No motion or button is generated.
+    let mut leave = Event::new(EventType::LeaveNotify);
+    let crossing = leave.downcast_mut::<EventCrossing>().unwrap().as_mut();
+    crossing.window = window.to_glib_full();
+    crossing.send_event = 1;
+    crossing.time = gtk::current_event_time();
+    crossing.x = -1.;
+    crossing.y = -1.;
+    let pointer = gtk::current_event().and_then(|event| event.device());
+    leave.set_device(pointer.as_ref());
+    widget.event(&leave);
+}
+
 fn context_actions(
     api: &'static Api,
     terminal: &Widget,
@@ -2503,6 +2533,9 @@ fn context_actions(
                     .and(api.links)
                     .and_then(|links| unsafe { links.at(widget.as_ptr(), context) });
                 open(&widget, point, url);
+                if point.is_some() && api.links.is_some() {
+                    clear_covered_link(&widget);
+                }
             }
             None
         });
