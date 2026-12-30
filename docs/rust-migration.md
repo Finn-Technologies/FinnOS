@@ -1632,6 +1632,25 @@ values in every case. The display helper received only list requests,
 with no extra read on return. The fixtures left their preference files
 unchanged. Lock timing and physical mode changes still need a device.
 
+Wallpaper also keeps the gallery, Pictures chooser and preview open
+when a search returns to the current editor. Choose Both and a photo,
+change dimming and search for Dim wallpaper in Dark Mode. The photo,
+target and switch should stay as selected. A reset or removal review
+closes on return. The user must review the action again. Returning
+during a gallery read keeps that read and clears deferred focus.
+
+In private Wayland sessions the earlier preview lost all 12 choices.
+The updated preview kept all 42 at the sizes and scales above. F5
+left all 14 previews intact. After returning to the gallery, F5 restored
+saved preferences in all 42 cases. The 200 paired frames matched after
+waiting for 12 early Turkish ARM64 captures to settle. Preference and
+photo fixtures were unchanged.
+
+Run `--wallpaper-options` to check the draft, preview and link between
+the desktop and lock screen. Run `--photo-trash --restore-photo` in a
+private test home to check the interrupted review and recovery of the
+test photo. These checks do not verify an installed lock screen.
+
 #### About in the sidebar
 
 The About row uses the information glyph from `assets/icons/shell/info.svg`

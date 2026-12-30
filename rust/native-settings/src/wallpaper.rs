@@ -526,6 +526,13 @@ impl Editor {
         Some(trash::FIRST + slot)
     }
 
+    pub fn return_from_search(&mut self) {
+        // A reset or removal always needs a fresh review. Keep the
+        // underlying selection and any unsaved preview or picker edits.
+        self.review = None;
+        self.focus_after_load = None;
+    }
+
     pub fn reviewing(&self) -> bool {
         self.review.is_some()
     }
@@ -1308,6 +1315,39 @@ mod tests {
             );
         }
         assert!(heading_picture(&items, &dir, &lock, Target::Desktop, None).is_none());
+    }
+
+    #[test]
+    fn repeated_wallpaper_search_keeps_the_lock_target_and_pending_gallery() {
+        use finn_native::window::Client;
+
+        let mut settings = crate::Settings::new();
+        settings.page = crate::APPEARANCE;
+        let (tx, rx) = mpsc::channel();
+        settings.wallpaper = Some(Editor {
+            lock_first: true,
+            loading: Some(rx),
+            focus_after_load: Some(FIRST_IMAGE),
+            ..Editor::default()
+        });
+        let mut input = Input::default();
+        for caption in ["Wallpaper", "Dim wallpaper in Dark Mode"] {
+            settings.menu = true;
+            settings.search.load(caption);
+            input.focus = Action::Control(crate::SEARCH);
+            settings.activate(crate::APPEARANCE, &mut input);
+            let editor = settings.wallpaper.as_ref().unwrap();
+            assert!(editor.lock_first && editor.pending());
+            assert!(editor.focus_after_load.is_none());
+            assert!(!settings.menu && settings.search.text().is_empty());
+            assert_eq!(input.focus, Action::None);
+            assert!(settings.pending.is_none());
+        }
+        assert!(tx
+            .send(Err(io::Error::other("Gallery unavailable")))
+            .is_ok());
+        assert!(settings.wallpaper.as_mut().unwrap().poll());
+        assert!(settings.wallpaper.as_ref().unwrap().failed);
     }
 
     #[test]

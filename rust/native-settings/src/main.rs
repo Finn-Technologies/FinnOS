@@ -505,6 +505,7 @@ impl Settings {
         match action {
             security::OPEN => self.security.is_some(),
             schedules::OPEN => self.schedules.is_some(),
+            wallpaper::OPEN => self.wallpaper.is_some(),
             modes::OPEN => self.modes.visible,
             _ => self
                 .form
@@ -1745,6 +1746,9 @@ impl Client for Settings {
             // Starting another read would discard its unsaved choices.
             #[cfg(feature = "sdk-preferences")]
             if id == self.page && editor.is_some_and(|action| self.editing_draft(action)) {
+                if let Some(gallery) = &mut self.wallpaper {
+                    gallery.return_from_search();
+                }
                 self.menu = false;
                 self.search.clear();
                 i.focus = Action::None;

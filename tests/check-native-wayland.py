@@ -3601,6 +3601,28 @@ def photo_sources(client, desktop, env, root, dark, pause):
             raise RuntimeError("Settings exited during source review")
 
 
+def return_to_wallpaper(desktop, query, name, ready):
+    """Wait for the search result before checking the returned draft."""
+    from PIL import Image
+
+    def sidebar(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            def ink(rect):
+                lo, hi = frame.crop(rect).convert("L").getextrema()
+                return hi - lo > 85
+
+            # The first caption can wrap. Look for the clear control and
+            # the first two badges, outside the text and the moving caret.
+            return (ink((455, 238, 472, 251)), ink((257, 285, 287, 316)),
+                    ink((257, 338, 287, 396)))
+
+    desktop.form_action(dict(action="key", chord="Ctrl+F"), dict(action="type", text=query))
+    wait_until(lambda: sidebar(desktop.screenshot()) == (True, True, False),
+               "Wallpaper search did not settle")
+    desktop.form_action(dict(action="key", chord="Enter"))
+    desktop.still(name, lambda d: sidebar(d) == (False, True, True) and ready(d))
+
+
 def wallpaper_options(client, desktop, env, root, dark, pause):
     """Check both stored paths, including pinning the same photo independently."""
     import shutil
@@ -3703,6 +3725,10 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         # Neither may replace this draft or commit preferences.
         act(key("F5"), click(977, 242), click(994, 462))
         sample("retained", True, night)
+        if name == "dim-only":
+            return_to_wallpaper(desktop, "Wallpaper", "preview-search",
+                                lambda d: pair(d, left, right, True) and accent(d, 982, 511)
+                                and not enabled(d) and not form_error(d))
         desktop.act(key("Escape"))
         capture(name + "-back", lambda d: gallery(d) and enabled(d))
         if prefs.read_bytes() != before:
@@ -3735,6 +3761,8 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         open_gallery("initial-gallery")
         act(click(997, 506))
         capture("dim-draft", lambda d: gallery(d) and enabled(d))
+        return_to_wallpaper(desktop, "Dim wallpaper in Dark Mode", "dim-search",
+                            lambda d: gallery(d) and enabled(d))
         dim_desktop = True
         preview("dim-only", sun, city)
         act(click(997, 506))
@@ -3754,6 +3782,8 @@ def wallpaper_options(client, desktop, env, root, dark, pause):
         capture("reset", lambda d: not pair(d, sun, sun) and enabled(d))
         act(click(750, 512))
         capture("undo", lambda d: pair(d, sun, sun) and enabled(d))
+        return_to_wallpaper(desktop, "Wallpaper", "options-search",
+                            lambda d: pair(d, sun, sun) and enabled(d))
         desktop.act(key("Escape"))
         capture("escaped", gallery)
         if read() != initial:
@@ -4078,6 +4108,14 @@ esac
         desktop.act(key("Escape"))
         desktop.still("escaped", lambda d: gallery(d) and remove(d) and not cancel_focus(d))
         verify()
+
+        # A search can return to the draft, but a removal must be reviewed again.
+        desktop.act(click(585, 360), key("Delete"), park())
+        desktop.still("search-review", ready)
+        return_to_wallpaper(desktop, "Wallpaper", "review-cancelled",
+                            lambda d: selected(d) and not remove(d))
+        verify()
+        refresh("after-search")
 
         choose("active")
         new_active = initial.replace(str(locked), str(candidate))
