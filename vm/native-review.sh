@@ -267,6 +267,11 @@ Terminal background, text, cursor and selection in the private profile.
 Add `FINN_TEST_VTE_COLORS=1` to check that explicit cursor and selection
 colors and opacity still take precedence over the custom accent.
 
+Use `FINN_TEST_VTE_PALETTE=1` with the same command to render the
+sixteen saved ANSI colors in the alternate screen. The temporary
+profile disables contrast correction for exact color comparisons.
+The check also covers indexed and true-color output.
+
 Run the GTK tab rail and line spacing checks on the same kind of
 private Sway seat. Supply the matching GTK preview built separately.
 The test configures a temporary profile, then verifies the live grid

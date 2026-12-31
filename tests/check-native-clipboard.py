@@ -565,6 +565,39 @@ def verify_terminal_colors(output, custom, tints):
         print("Verified custom accent on the cursor and selection")
 
 
+def verify_terminal_palette(root, output, check, palette):
+    """Compare the shell's direct and indexed bands in the alternate screen."""
+    from itertools import groupby
+    from PIL import Image
+
+    (root / "palette").touch()
+    wait_until((root / "palette-shown").exists, "Missing Terminal palette")
+    check("palette", b"")
+    first = [bytes.fromhex(value) for value in palette]
+    expected = [first[:8], first[8:], first[:8], first[8:],
+                [bytes.fromhex("35a281"), bytes.fromhex("d78700")]]
+    with Image.open(output / "palette.png") as frame:
+        grid = frame.crop((17, 145, frame.width - 24, 296)).convert("RGB")
+        # Each stripe spans six spaces. Look for complete rows without
+        # assuming a particular font's cell dimensions.
+        pixels = grid.load()
+        rows = []
+        for y in range(grid.height):
+            runs = groupby(pixels[x, y] for x in range(grid.width))
+            bands = [bytes(rgb) for rgb, group in runs if sum(1 for _ in group) >= 16]
+            for row in expected:
+                if bands[:len(row)] == row:
+                    rows.append(row)
+                    break
+        actual = [(row, len(list(group))) for row, group in groupby(rows)]
+        if [row for row, height in actual if height >= 5] != expected:
+            raise RuntimeError("Unexpected ANSI, indexed or true-color output")
+    (root / "leave-palette").touch()
+    wait_until((root / "palette-left").exists, "Terminal palette was not dismissed")
+    check("palette-restored", b"")
+    print("Verified 16 saved ANSI colors, indexed output and a true-color strip")
+
+
 def verify_terminal_scrollbar(output, enabled):
     # These frames contain only short history lines. Compare the middle
     # of the thumb against the blank grid just to its left, independent
@@ -884,6 +917,8 @@ def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, 
     config = root / "sway.conf"
     config.write_text(
         f'xwayland disable\noutput * resolution {resolution}\ndefault_border none\n'
+        'bindsym --no-repeat Shift+F12 seat seat0 cursor press button2, '
+        'seat seat0 cursor release button2\n'
         'for_window [title="^Terminal$"] floating enable, resize set 800 500, move position center\n'
     )
     # The foreground process never executes a byte of pasted text. Enable
@@ -903,6 +938,17 @@ with open("received", "wb", buffering=0) as out:
             name, code = shapes.pop(0)
             os.write(1, f"\x1b[{code} q".encode())
             Path(f"shown-{name}").touch()
+        if Path("palette").exists() and not Path("palette-shown").exists():
+            bands = ["\x1b[?1049h\x1b[H"]
+            for prefix, base in (("", 40), ("", 100), ("48;5;", 0), ("48;5;", 8)):
+                bands.extend(f"\x1b[{prefix}{base+i}m      " for i in range(8))
+                bands.append("\x1b[0m\r\n")
+            bands.append("\x1b[48;2;53;162;129m      \x1b[48;5;172m      \x1b[0m")
+            os.write(1, "".join(bands).encode())
+            Path("palette-shown").touch()
+        if Path("leave-palette").exists() and not Path("palette-left").exists():
+            os.write(1, b"\x1b[?1049l")
+            Path("palette-left").touch()
         if Path("links").exists() and not Path("shown").exists():
             url = Path("links").read_bytes()
             os.write(1, b"\x1b[?1049h\x1b[H\x1b]8;;" + url + b"\x1b\\Catalogue\x1b]8;;\x1b\\"
@@ -955,6 +1001,9 @@ with open("received", "wb", buffering=0) as out:
             raise ValueError("FINN_TEST_VTE_CURSOR accepts block, bar, beam or underline")
         colors = os.getenv("FINN_TEST_VTE_COLORS") == "1"
         custom = os.getenv("FINN_TEST_VTE_THEME") == "1"
+        ansi = os.getenv("FINN_TEST_VTE_PALETTE") == "1"
+        if ansi:
+            selection = selection or "default"
         if colors or custom:
             cursor = cursor or "block"
             selection = selection or "default"
@@ -978,6 +1027,12 @@ with open("received", "wb", buffering=0) as out:
             if custom:
                 settings += ("customTheme=true\ncustomBg=#FFF2DA\n"
                              "customInk=#223B55\ncustomAccent=#563AC7\n")
+            if ansi:
+                palette = ("142433 f26a61 48ce9f f8c061 59b5ff e28cf4 51ccd9 d9e1ed "
+                           "a3acb9 ff9b89 80edd2 ffdf8a 7bcfff ffbaf9 8beaf6 fef8ef").split()
+                settings += ("customTheme=true\ncontrastGuard=false\n"
+                             "customNormal=#" + ",#".join(palette[:8]) + "\n"
+                             "customBright=#" + ",#".join(palette[8:]) + "\n")
             if spacing:
                 settings += "lineHeight=2.0\n"
             if padding:
@@ -1043,12 +1098,13 @@ with open("received", "wb", buffering=0) as out:
             dx, dy = at
             run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + dx), str(y + dy))
             if shift:
-                key = start("wtype", "-M", "shift", "-s", "1000", "-m", "shift")
-                time.sleep(.35)
-            for action in ("press", "release"):
-                run("swaymsg", "-q", "seat", "seat0", "cursor", action, "button2")
-            if shift and key.wait(timeout=5):
-                raise RuntimeError("Holding Shift failed")
+                # Let the private compositor issue both button events while
+                # Shift is down. Starting wtype and guessing when it has
+                # the modifier can send an ordinary click to the shell.
+                run("wtype", "-M", "shift", "-k", "F12", "-m", "shift")
+            else:
+                for action in ("press", "release"):
+                    run("swaymsg", "-q", "seat", "seat0", "cursor", action, "button2")
             run("swaymsg", "-q", "seat", "seat0", "cursor", "set", "1", "1")
 
         def check(name, expected):
@@ -1062,6 +1118,8 @@ with open("received", "wb", buffering=0) as out:
         offer(b"ordinary clipboard")
         if cursor:
             verify_terminal_cursor(root, output, rect, check, cursor)
+        if ansi:
+            verify_terminal_palette(root, output, check, palette)
         if tabs:
             # The raw reader produces no more output until prompted. Keep
             # the cursor steady in the tab captures and check that the

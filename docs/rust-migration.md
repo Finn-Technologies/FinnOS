@@ -1453,6 +1453,25 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   restoring the split. All eight pairs of windows matched. A true-color
   strip, palette index 172 and the two ANSI reds retained their colors.
   These checks used private Wayland sessions.
+- [x] With `customTheme=true`, set `customNormal` for ANSI indices 0–7
+  and `customBright` for 8–15. Each accepts eight comma-separated
+  six-digit colors with optional leading `#` characters. A missing or
+  malformed list leaves that half at the GTK 3 VTE defaults. Open a
+  new pane to read changes.
+
+  By default, the GTK preview adjusts the saved colors against the
+  pane background. It leaves normal black alone and targets 4.5:1
+  for bright black and 3:1 for the remaining entries. Set
+  `contrastGuard=false` to keep the exact values. Switching themes
+  rechecks contrast when the effective background changes.
+
+  Run `--terminal-primary` with `FINN_TEST_VTE_PALETTE=1` for an exact
+  comparison with contrast correction disabled. Private x86_64 and
+  emulated ARM64 runs also checked direct, indexed and inverted
+  foreground bands in 42 states per target. Two temporary colors
+  set by a running program survived the theme switch. Resetting them
+  restored the profile colors for the current background. True color
+  and index 172 were unchanged.
 - [x] Set `copyOnSelect=true` in `finn/finn-terminal.conf` under the
   XDG configuration directory to copy a left-button drag on release.
   Each new GTK Terminal pane reads this preference once. The preview

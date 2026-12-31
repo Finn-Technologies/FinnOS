@@ -47,8 +47,16 @@ type Spawn = unsafe extern "C" fn(
 );
 
 type SetColor = unsafe extern "C" fn(Terminal, *const gtk::gdk::ffi::GdkRGBA);
+type SetColors = unsafe extern "C" fn(
+    Terminal,
+    *const gtk::gdk::ffi::GdkRGBA,
+    *const gtk::gdk::ffi::GdkRGBA,
+    *const gtk::gdk::ffi::GdkRGBA,
+    usize,
+);
 
 struct Colors {
+    palette: SetColors,
     ink: SetColor,
     paper: SetColor,
     cursor: SetColor,
@@ -93,8 +101,67 @@ impl Tint {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+struct AnsiPalette {
+    normal: Option<[RGBA; 8]>,
+    bright: Option<[RGBA; 8]>,
+    guard: bool,
+    previous: Cell<Option<RGBA>>,
+}
+
+impl AnsiPalette {
+    // GTK 3 VTE accepts a contiguous palette starting at index zero.
+    // Keep its standard cube in the half the profile did not specify.
+    fn default_entry(index: usize) -> RGBA {
+        let channel = |bit: usize| {
+            let base = if index & bit == 0 { 0. } else { 192. };
+            (base + if index >= 8 { 63. } else { 0. }) / 255.
+        };
+        RGBA::new(channel(1), channel(2), channel(4), 1.)
+    }
+
+    fn entry(&self, index: usize, paper: &RGBA) -> RGBA {
+        let bank = if index < 8 {
+            &self.normal
+        } else {
+            &self.bright
+        };
+        let Some(colors) = bank else {
+            return Self::default_entry(index);
+        };
+        let fg = colors[index % 8];
+        if !self.guard || index == 0 {
+            return fg;
+        }
+        let minimum = if index == 8 { 4.5 } else { 3. };
+        if contrast(&fg, paper) >= minimum {
+            return fg;
+        }
+        // Match Rust Terminal's 5% steps, rounding each channel to
+        // eight bits. Mid tones may need the opposite endpoint.
+        let luma = 0.2126 * paper.red() + 0.7152 * paper.green() + 0.0722 * paper.blue();
+        let target = if luma * 255. > 140. { 0. } else { 1. };
+        for end in [target, 1. - target] {
+            for step in 1..=20 {
+                let t = f64::from(step) / 20.;
+                let mix = |c: f64| ((c * 255.).round() * (1. - t) + end * 255. * t).round() / 255.;
+                let candidate = RGBA::new(mix(fg.red()), mix(fg.green()), mix(fg.blue()), 1.);
+                if contrast(&candidate, paper) >= minimum {
+                    return candidate;
+                }
+            }
+        }
+        fg
+    }
+
+    fn changed(&self, paper: &RGBA) -> bool {
+        let previous = self.previous.replace(Some(*paper));
+        previous.is_none() || (self.guard && previous != Some(*paper))
+    }
+}
+
+#[derive(Clone, Default)]
 struct PaneColors {
+    ansi: Option<Rc<AnsiPalette>>,
     ink: Option<RGBA>,
     paper: Option<RGBA>,
     accent: Option<RGBA>,
@@ -103,7 +170,7 @@ struct PaneColors {
 }
 
 impl PaneColors {
-    fn grid(self, ink: RGBA, paper: RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA) {
+    fn grid(&self, ink: RGBA, paper: RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA) {
         // A partial profile can lose contrast when the desktop switches
         // themes. In that case keep the live pair together.
         let foreground = self.ink.unwrap_or(ink);
@@ -116,7 +183,7 @@ impl PaneColors {
         }
     }
 
-    fn highlights(self, ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA, RGBA) {
+    fn highlights(&self, ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA, RGBA) {
         let visible = |color: &RGBA| contrast(color, paper) >= 3.;
         let fallback = if visible(&accent) { accent } else { *ink };
         let cursor = self
@@ -189,9 +256,10 @@ fn selection_and_cursor_remain_visible_against_identical_accents() {
 
 impl Colors {
     fn load(lib: &Library) -> Result<Self, libloading::Error> {
-        // All six setters take a borrowed GTK 3 GdkRGBA and copy its value.
+        // GTK 3 VTE borrows the GdkRGBA values for the duration of the call.
         unsafe {
             Ok(Self {
+                palette: *lib.get(b"vte_terminal_set_colors\0")?,
                 ink: *lib.get(b"vte_terminal_set_color_foreground\0")?,
                 paper: *lib.get(b"vte_terminal_set_color_background\0")?,
                 cursor: *lib.get(b"vte_terminal_set_color_cursor\0")?,
@@ -202,7 +270,7 @@ impl Colors {
         }
     }
 
-    fn apply(&self, terminal: &Widget, profile: PaneColors) {
+    fn apply(&self, terminal: &Widget, profile: &PaneColors) {
         let Some(window) = terminal.toplevel() else {
             return;
         };
@@ -221,7 +289,32 @@ impl Colors {
         let (r, g, b, a) = finn_ui::preferences::accent_rgba();
         let (ink, paper, accent) = profile.grid(ink, paper, RGBA::new(r, g, b, a));
         let (cursor, character, selection, text) = profile.highlights(&ink, &paper, accent);
-        // Preserve explicitly colored output and programs' indexed palettes.
+        if let Some(saved) = &profile.ansi {
+            // Leave an application's palette alone on remap, accent
+            // changes and other updates that do not affect contrast.
+            if saved.changed(&paper) {
+                let colors: [_; 16] = std::array::from_fn(|i| {
+                    let c = saved.entry(i, &paper);
+                    gtk::gdk::ffi::GdkRGBA {
+                        red: c.red(),
+                        green: c.green(),
+                        blue: c.blue(),
+                        alpha: 1.,
+                    }
+                });
+                // This is a live GTK 3 VTE. The C array stays in scope
+                // until set_colors has copied all sixteen entries.
+                unsafe {
+                    (self.palette)(
+                        terminal.as_ptr(),
+                        ink.to_glib_none().0,
+                        paper.to_glib_none().0,
+                        colors.as_ptr(),
+                        colors.len(),
+                    );
+                }
+            }
+        }
         for (set, color) in [
             (self.paper, paper),
             (self.ink, ink),
@@ -1347,6 +1440,16 @@ mod preferences {
         Some(super::RGBA::new(channel(16), channel(8), channel(0), 1.))
     }
 
+    fn ansi_bank(text: &str) -> Option<[super::RGBA; 8]> {
+        // Reject malformed entries instead of shifting the later colors.
+        let mut parts = text.split(',');
+        let mut bank = [color(parts.next()?)?; 8];
+        for c in &mut bank[1..] {
+            *c = color(parts.next()?)?;
+        }
+        parts.next().is_none().then_some(bank)
+    }
+
     fn colors(text: &str) -> super::PaneColors {
         let tint = |key, opacity, min, default| {
             let color = value(text, key).and_then(color);
@@ -1360,17 +1463,21 @@ mod preferences {
             })
         };
         let custom = flag(text, "customTheme", false);
-        let channel = |key| {
-            if custom {
-                value(text, key).and_then(color)
-            } else {
-                None
-            }
-        };
+        let saved = |key| if custom { value(text, key) } else { None };
+        let normal = saved("customNormal").and_then(ansi_bank);
+        let bright = saved("customBright").and_then(ansi_bank);
         super::PaneColors {
-            ink: channel("customInk"),
-            paper: channel("customBg"),
-            accent: channel("customAccent"),
+            ansi: (normal.is_some() || bright.is_some()).then(|| {
+                super::Rc::new(super::AnsiPalette {
+                    normal,
+                    bright,
+                    guard: flag(text, "contrastGuard", true),
+                    previous: super::Cell::new(None),
+                })
+            }),
+            ink: saved("customInk").and_then(color),
+            paper: saved("customBg").and_then(color),
+            accent: saved("customAccent").and_then(color),
             cursor: tint("cursorColor", "cursorOpacity", 0.1, 0.95),
             selection: tint("selectionColor", "selectionOpacity", 0.05, 0.24),
         }
@@ -1645,6 +1752,93 @@ mod preferences {
         assert_eq!(c.cursor.unwrap().opacity, 0.1);
         assert_eq!(c.selection.unwrap().opacity, 0.05);
         assert_eq!(colors("selectionOpacity=2").selection.unwrap().opacity, 1.);
+    }
+
+    #[test]
+    fn custom_ansi_banks_keep_their_indices() {
+        let values = "000001, 001102,002203,003304,004405,005506,006607,007708";
+        let first = colors(&format!(
+            "customTheme=true\ncontrastGuard=0\ncustomNormal={values}"
+        ));
+        let second = colors(&format!(
+            "customTheme=1\ncontrastGuard=0\ncustomBright={values}"
+        ));
+        let black = color("000000").unwrap();
+        for (profile, offset) in [(first, 0), (second, 8)] {
+            let palette = profile.ansi.as_ref().unwrap();
+            for i in 0..8 {
+                let index = offset + i;
+                let rgb = color(values.split(',').nth(i).unwrap()).unwrap();
+                assert_eq!(palette.entry(index, &black), rgb);
+                assert_eq!(
+                    palette.entry(index ^ 8, &black),
+                    super::AnsiPalette::default_entry(index ^ 8)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn custom_ansi_requires_whole_banks_and_an_explicit_theme() {
+        let bank = "#110000,#220000,#330000,#440000,#550000,#660000,#770000,#880000";
+        for setting in ["", "off", "false", "unknown", "true\ncustomTheme=no"] {
+            let text = format!("customTheme={setting}\ncustomNormal={bank}\ncustomBright={bank}");
+            assert!(colors(&text).ansi.is_none());
+        }
+        for invalid in [
+            format!("{bank},#990000"),
+            bank.replace("#330000", "broken"),
+            bank.replace("#220000,", ""),
+            bank.replace("#440000", ""),
+            format!("{bank},"),
+        ] {
+            let text = format!("customTheme=yes\ncustomBright={bank}\ncustomBright={invalid}");
+            assert!(colors(&text).ansi.is_none());
+            let saved = colors(&format!("{text}\ncustomNormal={bank}"));
+            assert!(saved.ansi.unwrap().normal.is_some());
+        }
+    }
+
+    #[test]
+    fn custom_ansi_lifts_unreadable_text_without_changing_normal_black() {
+        for paper in ["0c1420", "ffffff", "757575", "808080"] {
+            let bank = [paper; 8].join(",");
+            let text = format!("customTheme=yes\ncustomNormal={bank}\ncustomBright={bank}");
+            let palette = colors(&text).ansi.unwrap();
+            let paper = color(paper).unwrap();
+            assert_eq!(palette.entry(0, &paper), paper);
+            for i in 1..16 {
+                let fg = palette.entry(i, &paper);
+                assert!(super::contrast(&fg, &paper) >= if i == 8 { 4.5 } else { 3.0 });
+            }
+        }
+    }
+
+    #[test]
+    fn custom_ansi_can_keep_exact_user_colors() {
+        let values = ["#161616"; 8].join(",");
+        let text = format!("customTheme=on\ncustomNormal={values}\ncustomBright={values} # saved\ncontrastGuard=off");
+        let saved = colors(&text).ansi.unwrap();
+        let paper = color("161616").unwrap();
+        for i in 0..16 {
+            assert_eq!(saved.entry(i, &paper), paper);
+        }
+    }
+
+    #[test]
+    fn custom_ansi_rechecks_only_when_the_grid_background_changes() {
+        let values = ["#ffffff"; 8].join(",");
+        let text = format!("customTheme=on\ncustomBright={values}");
+        let saved = colors(&text).ansi.unwrap();
+        let light = color("ffffff").unwrap();
+        let dark = color("101010").unwrap();
+        assert!(saved.changed(&dark));
+        assert!(!saved.changed(&dark));
+        assert!(saved.changed(&light));
+        assert!(!saved.changed(&light));
+        assert!(saved.changed(&dark));
+        assert_eq!(saved.entry(8, &dark), light);
+        assert_ne!(saved.entry(8, &light), light);
     }
 
     #[test]
@@ -2668,12 +2862,13 @@ fn start(
             None
         }
     });
+    let colors = profile.colors.clone();
     finn_ui::preferences::subscribe_widget(&terminal, move |w, prefs| {
         update_cursor(w, prefs.reduced);
-        api.colors.apply(w, profile.colors);
+        api.colors.apply(w, &colors);
     });
     terminal.connect_map(move |w| {
-        api.colors.apply(w, profile.colors);
+        api.colors.apply(w, &profile.colors);
         w.grab_focus();
     });
     let launch = Box::new(Launch {
