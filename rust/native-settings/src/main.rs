@@ -2098,6 +2098,8 @@ impl Settings {
                 (split || !self.menu) && self.list_button_enabled(id)
             }
             #[cfg(feature = "sdk-preferences")]
+            _ if self.page == MOUSE && self.mouse.space_button(id) => !self.menu,
+            #[cfg(feature = "sdk-preferences")]
             hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
             #[cfg(feature = "sdk-preferences")]
             schedules::OPEN | wallpaper::OPEN => self.page == APPEARANCE && overview,

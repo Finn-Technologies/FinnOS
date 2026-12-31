@@ -5285,6 +5285,25 @@ reference for that edit. Cancellation shows the latest values. Saving
 uses the SDK readback and discards any observation from before the save.
 A conflict or failed manual reload still requires Refresh or F5.
 
+In the integrated client, use Tab and Space to open Pointer size,
+reload either page or open full pointer settings. Space on Done
+returns to the mouse controls even if a read is still pending.
+When you activate Refresh, the button keeps focus through a failed
+read and the next retry. Moving to Search while the read finishes
+keeps the focus in Search.
+
+Check the switches and the two-finger speed in a disposable profile.
+Shift+Space used to toggle each switch and Shift+Right changed the
+speed from 100% to 105%. Both modified keys should now leave the
+file untouched. Plain Space still toggles once. Right followed by
+Left should show 105% and then 100%.
+
+The session broker check temporarily replaces its private settings
+file with a directory. The automatic check keeps the last values.
+Space on Refresh should show the read error. Restore the file and
+press Space again without tabbing. The same values should return,
+with the original file contents and modification time.
+
 Tap to click and Natural scrolling include the descriptions from
 the FinnOS Settings rows. Both rows use the same type sizes. On
 narrow cards the descriptions can wrap onto a second line inside

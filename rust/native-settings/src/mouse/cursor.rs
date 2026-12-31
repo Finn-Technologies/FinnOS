@@ -92,12 +92,6 @@ impl Page {
     }
 
     pub(super) fn size_key(&mut self, key: NamedKey, i: &mut Input) -> bool {
-        if i.shortcut || i.shift {
-            return false;
-        }
-        if key == NamedKey::Space && i.focus == Action::Control(CLOSE) {
-            return self.navigate(CLOSE, i);
-        }
         let (Some(prefs), Action::Control(id)) = (self.current, i.focus) else {
             return false;
         };

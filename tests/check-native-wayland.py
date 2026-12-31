@@ -1479,6 +1479,36 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         if extra not in prefs.read_text():
             raise RuntimeError("Pointer save lost unrelated settings")
 
+        # Tab from Natural scrolling to Refresh. A modified Space must
+        # leave the switch alone. Wait for focus before testing the read.
+        saved = prefs.read_bytes()
+        stamp = prefs.stat().st_mtime_ns
+        ring = (518, 569, 574, 576)
+
+        def refresh_focused(data):
+            if prefs.read_bytes() != saved or prefs.stat().st_mtime_ns != stamp:
+                raise RuntimeError("Shift+Space rewrote the pointer preferences")
+            return loaded(data) and focus_ring(data, ring)
+
+        desktop.form_action(key("Shift+Space"), key("Tab"))
+        desktop.still("pointer-refresh", refresh_focused)
+
+        # Only the explicit read should expose this error. The passive
+        # observer keeps the last good values. Retry without another Tab.
+        backup = root / "pointer-before-refresh"
+        prefs.rename(backup)
+        prefs.mkdir()
+        try:
+            desktop.form_action(key("Space"))
+            desktop.still("pointer-read-error", lambda d: not loaded(d) and focus_ring(d, ring))
+        finally:
+            prefs.rmdir()
+            backup.rename(prefs)
+        desktop.form_action(key("Space"))
+        desktop.still("pointer-read-retry", lambda d: loaded(d) and focus_ring(d, ring))
+        if prefs.read_bytes() != saved or prefs.stat().st_mtime_ns != stamp:
+            raise RuntimeError("Retry changed the saved pointer preferences")
+
         # Exercise a complete external edit while the page stays open.
         # The Sway test holds a real slider press across a conflicting edit.
         values = dict(pointer_speed="0.65", trackpad_speed="1.65", scroll_speed="0.40",
@@ -1538,7 +1568,13 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                           at_size(frame, size) and not saving(frame))
         desktop.form_action(key("Escape"))
         desktop.still("pointer-size-closed", lambda frame: loaded(frame) and not pending(frame))
-        desktop.act(click(755, 590))
+        if desktop.scale == 1:
+            # From Pointer size, pass four sliders, two switches and Refresh.
+            desktop.form_action(*[key("Tab") for _ in range(8)])
+            desktop.still("pointer-handoff", lambda d: focus_ring(d, (644, 569, 972, 576)))
+            desktop.act(key("Space"))
+        else:
+            desktop.act(click(755, 590))
 
     def device_page(rows, previous=False, following=False):
         # Distinguish pending probes and adjacent pages even if the title

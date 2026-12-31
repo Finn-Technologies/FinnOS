@@ -143,7 +143,8 @@ impl Page {
             Err(e) => {
                 self.error = Some(e.to_string());
                 self.current = None;
-                self.restore = None;
+                // A failed read hides the sliders and switches. Keep the retry.
+                self.restore = self.restore.filter(|&id| id == REFRESH);
             }
         }
         self.pending = None;
@@ -166,6 +167,11 @@ impl Page {
         }
         if id == REFRESH {
             self.refresh();
+            // A pending frame temporarily hides this button. Restore it
+            // after the read unless the user moved to another control.
+            if input.focus == Action::Control(REFRESH) {
+                self.restore = Some(REFRESH);
+            }
             return;
         }
         let Some(prefs) = self.current else { return };
@@ -186,12 +192,26 @@ impl Page {
         self.save(prefs, id, change);
     }
 
+    pub fn space_button(&self, id: usize) -> bool {
+        match id {
+            cursor::CLOSE => self.sizing,
+            _ if self.pending() => false,
+            REFRESH => true,
+            MORE => !self.sizing,
+            SIZE | TAP | NATURAL => !self.sizing && self.current.is_some(),
+            _ => false,
+        }
+    }
+
     pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {
         if self.sizing && key == NamedKey::Escape {
             return self.navigate(cursor::CLOSE, input);
         }
+        if input.shortcut || input.shift {
+            return false;
+        }
         if key == NamedKey::F5 {
-            self.refresh();
+            self.activate(REFRESH, input);
             return true;
         }
         if self.pending.is_some() {
@@ -203,13 +223,6 @@ impl Page {
         let (Some(prefs), Action::Control(id)) = (self.current, input.focus) else {
             return false;
         };
-        if key == NamedKey::Space && id == SIZE {
-            return self.navigate(SIZE, input);
-        }
-        if key == NamedKey::Space && matches!(id, TAP | NATURAL) {
-            self.activate(id, input);
-            return true;
-        }
         let Some(speed) = speed(id) else { return false };
         let current = prefs.percent(speed);
         let value = match key {
@@ -355,6 +368,102 @@ mod tests {
     use finn_native::{Renderer, Theme};
 
     #[test]
+    fn pointer_keys_keep_refresh_on_both_panels_after_a_failed_read() {
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        for sizing in [false, true] {
+            for key in [NamedKey::Space, NamedKey::F5] {
+                let mut s = crate::Settings::new();
+                s.page = crate::MOUSE;
+                s.mouse.sizing = sizing;
+                let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+                let mut i = Input::default();
+                s.paint(&mut f, &mut i, 360., 480.);
+                i.focus = i.hit(50., 422.);
+                assert_eq!(i.focus, Action::Control(REFRESH));
+                s.key(&Key::Named(key), &mut i);
+                assert!(s.mouse.pending());
+
+                // Hold the reply until Refresh has left the Tab order.
+                let (tx, rx) = mpsc::channel();
+                s.mouse.pending = Some(rx);
+                i = Input::default();
+                s.paint(&mut f, &mut i, 360., 480.);
+                assert_eq!(i.hit(50., 422.), Action::None);
+                drop(tx);
+                assert!(s.poll());
+                i = Input::default();
+                s.paint(&mut f, &mut i, 360., 480.);
+                assert_eq!(i.focus, Action::Control(REFRESH));
+                assert!(s.mouse.error.is_some());
+                s.key(&Key::Named(NamedKey::Space), &mut i);
+                assert!(s.mouse.pending());
+
+                let (tx, rx) = mpsc::channel();
+                s.mouse.pending = Some(rx);
+                drop(tx);
+                assert!(s.poll());
+                let mut sidebar = Input::default();
+                sidebar.focus = Action::Control(crate::SEARCH);
+                let mut wide = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+                s.paint(&mut wide, &mut sidebar, 800., 500.);
+                assert_eq!(sidebar.focus, Action::Control(crate::SEARCH));
+                assert!(s.mouse.restore.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_keys_require_a_presented_button_and_allow_done_while_loading() {
+        use finn_native::window::{Client, Key};
+
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut s = crate::Settings::new();
+        s.page = crate::MOUSE;
+        s.mouse.sizing = true;
+        let space = Key::Named(NamedKey::Space);
+        let mut i = Input::default();
+        i.focus = Action::Control(cursor::CLOSE);
+        s.key(&space, &mut i);
+        assert!(s.mouse.sizing);
+        let (_tx, rx) = mpsc::channel();
+        s.mouse.pending = Some(rx);
+        s.paint(&mut f, &mut i, 360., 480.);
+        i.focus = i.hit(285., 420.);
+        assert_eq!(i.focus, Action::Control(cursor::CLOSE));
+        i.shift = true;
+        s.key(&space, &mut i);
+        i.shift = false;
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        assert!(s.mouse.sizing);
+        i.shortcut = false;
+        s.key(&space, &mut i);
+        assert!(!s.mouse.sizing && s.mouse.pending());
+        assert_eq!(i.focus, Action::Control(SIZE));
+    }
+
+    #[test]
+    fn pointer_keys_ignore_modified_reload_shortcuts() {
+        for sizing in [true, false] {
+            let mut page = Page {
+                sizing,
+                ..Page::default()
+            };
+            let mut i = Input::default();
+            i.focus = Action::Control(REFRESH);
+            i.shift = true;
+            assert!(!page.key(NamedKey::F5, &mut i));
+            i.shift = false;
+            i.shortcut = true;
+            assert!(!page.key(NamedKey::F5, &mut i));
+            assert!(!page.pending() && page.restore.is_none());
+        }
+    }
+
+    #[test]
     fn pointer_labels_and_messages_fit_each_card() {
         use crate::i18n::{lines, Language::*};
         let mut renderer = Renderer::new().unwrap();
@@ -397,6 +506,11 @@ mod tests {
                     }
                 }
                 for error in [
+                    "Expected a regular settings file",
+                    "Home directory unavailable",
+                    "Invalid preference path",
+                    "Invalid preference",
+                    "Settings changed during save",
                     "Pointer setting changed. Refresh and try again.",
                     "Pointer setting changed during save",
                     "Missing pointer settings",
