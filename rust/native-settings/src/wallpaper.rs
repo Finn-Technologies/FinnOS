@@ -488,16 +488,38 @@ impl Editor {
     }
 
     pub fn key(&self, key: NamedKey, input: &mut Input) -> Option<usize> {
-        if self.pending() || !self.tiles_presented || self.review.is_some() {
-            return None;
-        }
         let Action::Control(id) = input.focus else {
             return None;
         };
+        // Cancel can close a loading page or a review. A failed read
+        // still offers Refresh even though there are no tiles.
+        if id == CANCEL {
+            return input.choice_key(key, id..id + 1);
+        }
+        if self.pending() || self.review.is_some() {
+            return None;
+        }
+        if id == REFRESH
+            && !self
+                .options
+                .as_ref()
+                .is_some_and(options::Options::previewing)
+        {
+            return input.choice_key(key, id..id + 1);
+        }
+        if !self.tiles_presented {
+            return None;
+        }
         // Stay in the visible row. In particular, a photo and its trash
         // badge are separate controls even when their targets overlap.
         let row = if let Some(options) = &self.options {
-            options.choices()
+            if id == SAVE && !options.previewing() {
+                id..id + 1
+            } else {
+                options.choices()
+            }
+        } else if matches!(id, ADD | PREV | NEXT | PHOTOS | options::OPEN | SAVE) {
+            id..id + 1
         } else if (FIRST_PLACE..=UP).contains(&id) {
             let start = FIRST_PLACE + (id - FIRST_PLACE) / PAGE * PAGE;
             start..start + PAGE
@@ -1351,6 +1373,117 @@ mod tests {
     }
 
     #[test]
+    fn wallpaper_space_photo_badges_keep_their_tab_order_between_frames() {
+        let mut r = Renderer::new().unwrap();
+        let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        let editor = Editor {
+            tiles_presented: true,
+            ..Editor::default()
+        };
+        for focus in [
+            Action::None,
+            Action::Control(FIRST_IMAGE),
+            Action::Control(trash::FIRST),
+        ] {
+            let mut i = Input::default();
+            i.focus = focus;
+            i.hover = Action::Control(FIRST_IMAGE + 1);
+            for n in 0..PAGE {
+                let x = n as f32 * 120.;
+                let tile = Area(x, 150., 108., 114.);
+                let photo = Action::Control(FIRST_IMAGE + n);
+                i.register(tile, photo);
+                trash::badge(&mut frame, &mut i, tile, n);
+                let visible = n == 1 || (n == 0 && focus != Action::None);
+                let hit = if visible {
+                    Action::Control(trash::FIRST + n)
+                } else {
+                    photo
+                };
+                assert_eq!(i.hit(x + 89., 169.), hit);
+                assert_eq!(i.hit(x, 150.), photo);
+            }
+            i.register(Area(0., 275., 108., 32.), Action::Control(PREV));
+            i.focus = Action::None;
+            // No intervening paint between these keystrokes.
+            for n in 0..PAGE {
+                i.traverse(false);
+                assert_eq!(i.focus, Action::Control(FIRST_IMAGE + n));
+                i.traverse(false);
+                assert_eq!(i.focus, Action::Control(trash::FIRST + n));
+                assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+            }
+            i.traverse(false);
+            assert_eq!(i.focus, Action::Control(PREV));
+            for n in (0..PAGE).rev() {
+                i.traverse(true);
+                assert_eq!(i.focus, Action::Control(trash::FIRST + n));
+                i.traverse(true);
+                assert_eq!(i.focus, Action::Control(FIRST_IMAGE + n));
+            }
+        }
+    }
+
+    #[test]
+    fn wallpaper_space_activates_only_presented_gallery_buttons() {
+        let mut editor = Editor::default();
+        let mut i = Input::default();
+        for id in [ADD, PREV, NEXT, PHOTOS, options::OPEN, SAVE] {
+            i.focus = Action::Control(id);
+            assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+            i.register(Area(0., 0., 30., 30.), i.focus);
+            // New page, old buttons. Wait until the new gallery is shown.
+            editor.tiles_presented = false;
+            assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+            editor.tiles_presented = true;
+            i.pressed = Action::Control(FIRST_IMAGE);
+            i.shift = true;
+            assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+            i.shift = false;
+            i.shortcut = true;
+            assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+            i.shortcut = false;
+            assert_eq!(editor.key(NamedKey::ArrowRight, &mut i), None);
+            assert_eq!(i.focus, Action::Control(id));
+            assert_eq!(editor.key(NamedKey::Space, &mut i), Some(id));
+            assert_eq!(i.pressed, Action::None);
+        }
+        for id in [trash::FIRST, CONFIRM, HOME, END] {
+            i.focus = Action::Control(id);
+            i.register(Area(0., 0., 30., 30.), i.focus);
+            assert_eq!(editor.key(NamedKey::Space, &mut i), None);
+        }
+    }
+
+    #[test]
+    fn wallpaper_space_can_cancel_a_load_without_waiting_for_the_gallery() {
+        use finn_native::window::{Client, Key};
+
+        let (tx, rx) = mpsc::channel();
+        let mut s = crate::Settings::new();
+        s.page = crate::APPEARANCE;
+        s.wallpaper = Some(Editor {
+            loading: Some(rx),
+            ..Editor::default()
+        });
+        let mut r = Renderer::new().unwrap();
+        let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        let space = Key::Named(NamedKey::Space);
+        i.focus = Action::Control(REFRESH);
+        s.key(&space, &mut i);
+        assert!(s.wallpaper.as_ref().unwrap().pending());
+        i.focus = i.hit(80., 430.);
+        assert_eq!(i.focus, Action::Control(CANCEL));
+        s.key(&space, &mut i);
+        assert!(s.wallpaper.is_none());
+        assert_eq!(i.focus, Action::Control(OPEN));
+        assert!(s.pending.is_none());
+        assert!(tx.send(Err(io::Error::other("Cancelled"))).is_err());
+    }
+
+    #[test]
     fn gallery_keys_require_a_presented_page_and_respect_row_boundaries() {
         let mut editor = Editor::default();
         let mut input = Input::default();
@@ -1443,6 +1576,8 @@ mod tests {
         assert_eq!(input.hit(280., 78.), Action::Control(REFRESH));
         assert_eq!(input.hit(80., 200.), Action::None);
         assert_eq!(input.hit(263., 430.), Action::None);
+        input.focus = Action::Control(REFRESH);
+        assert_eq!(editor.key(NamedKey::Space, &mut input), Some(REFRESH));
         assert!(editor.activate(SAVE).is_none());
     }
 }

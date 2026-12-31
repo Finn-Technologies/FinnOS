@@ -168,6 +168,9 @@ pub(super) fn badge(f: &mut Frame, input: &mut Input, tile: Area, slot: usize) {
         .iter()
         .any(|&a| a == photo || a == button)
     {
+        // Tabs can arrive before the next frame. Reserve the same stop
+        // beside each eligible photo without making a hidden badge clickable.
+        input.register(Area(tile.0, tile.1, 0., 0.), button);
         return;
     }
     let area = Area(tile.0 + tile.2 - 31., tile.1 + 7., 24., 24.);

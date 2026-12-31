@@ -8171,6 +8171,34 @@ presentation latency and sustained frame rate still need measurement.
   draft or **Show on Lock Screen** in Options. Enter still activates
   the focused control. Save, Apply or Import commits the change.
 
+  In the integrated client, Space also activates enabled buttons for
+  paging, Refresh, Add, Your Photos, Options, Preview, Back, Cancel
+  and Save (including Apply and Import). Cancel remains available
+  while photos load. Shift+Space and Ctrl+Space leave the draft alone.
+  Space cannot start a reset, open a photo removal review or confirm
+  a removal. To review a photo, press Delete on its tile or Enter on
+  its badge. Cancel receives focus first.
+
+  On the previous build, a photo's badge entered the Tab order only
+  after a repaint. Six rapid Tabs from the first of three removable
+  photos could land on Dim or Options instead of Previous. Eligible
+  badges now keep their place in both directions. A hidden badge
+  has no pointer target. It appears when its photo or the badge has
+  focus or the pointer moves over it.
+
+  To reproduce, use six disposable photos in My Wallpapers. Open the
+  gallery, press End and wait for the first tile on page two to gain
+  focus. Press Tab six times quickly, then Space. The gallery should
+  return to the first page with its first photo focused. Repeat
+  slowly and with Enter. The check requires a working GIO Trash
+  provider and three eligible photos on the second page.
+
+  Run `--wallpaper-editor assets/wallpaper` for paging and a lock
+  screen draft. Preview and Back should keep the draft until Save.
+  Run `--photo-trash` to check Space on the badge, confirmation and
+  Cancel. The fixture checks the request log and the preference file
+  in a temporary home.
+
   The SDK's `Input::choice_key` takes a range of control IDs in visual
   order. It uses the hit targets registered for the displayed frame.
   Moving focus cancels a held press, and Space returns the selected ID

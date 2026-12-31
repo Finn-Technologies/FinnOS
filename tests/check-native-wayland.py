@@ -3028,6 +3028,9 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         desktop.act(click(934, 596))
         return desktop.still(label, thumbnails)
 
+    def keys(*chords):
+        desktop.act(*(dict(action="key", chord=chord) for chord in chords))
+
     original = values()
     with process([client, "--page=appearance"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
@@ -3035,12 +3038,22 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         first = open_gallery("gallery")
         check_switch_descriptions(first, 508)
         check_decodes(3, "opening the gallery")
-        desktop.act(dict(action="key", chord="PageDown"))
         gone = changed(first, (854, 323, 1018, 398), 55)
+
         def unreadable(frame):
             with Image.open(io.BytesIO(frame)) as image:
                 ink = ImageStat.Stat(image.crop((506, 540, 690, 566)).convert("L"))
             return ink.stddev[0] > 6 and not thumbnails(frame) and gone(frame)
+
+        # Backward from a fresh gallery reaches Options, Dim and Next.
+        # The unavailable photo on page two leaves focus on Refresh,
+        # with Previous as the next enabled button.
+        keys("Shift+Tab", "Shift+Tab", "Shift+Tab", "Space")
+        desktop.still("gallery-key-next", unreadable)
+        keys("Tab", "Space")
+        desktop.still("gallery-key-previous", thumbnails)
+        check_decodes(3, "paging with Space")
+        keys("PageDown")
         desktop.still("unreadable", unreadable)
         desktop.act(click(585, 356), click(910, 596))
         pause(0.4)
@@ -3084,7 +3097,15 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
         enabled = changed(first, save_area, 38)
         dim_changed = changed(first, (971, 497, 1016, 519), 25)
         desktop.still("lock-draft", lambda data: enabled(data) and dim_changed(data))
-        desktop.act(click(912, 596))
+        # Preview the selected lock photo. Back must return to Preview
+        # with the draft intact and leave Save one Tab away.
+        keys("Tab", "Space")
+        desktop.still("gallery-key-preview", lambda d: not thumbnails(d) and gone(d))
+        keys("Space")
+        desktop.still("gallery-key-back", lambda d: thumbnails(d) and enabled(d) and dim_changed(d))
+        if prefs.read_text() != initial:
+            raise RuntimeError("Returning from the wallpaper preview saved a draft")
+        keys("Tab", "Space")
         separate = dict(original, lock_wallpaper=str(gallery / "dark.webp"),
                         dim_wallpaper_in_dark_mode="0")
         verify(separate, "wallpaper-lock.txt")
@@ -3220,6 +3241,7 @@ def wallpaper_editor(client, desktop, env, root, dark, pause, changed, assets):
             raise RuntimeError("Wallpaper editor exited abnormally")
         wait_until(lambda: not desktop.windows(), "Wallpaper window leaked")
     print("Verified portrait and landscape previews, paging, active paths, both targets, cancellation and stale edits")
+    print("Verified Space on Next, Previous, Preview, Back and Save in Wallpaper")
 
 
 def wallpaper_sample(rgb, dim, scheme):
@@ -4398,6 +4420,24 @@ esac
         desktop.still("escaped", lambda d: gallery(d) and remove(d) and not cancel_focus(d))
         verify()
 
+        # Escape returns to the photo. Space must skip removal actions,
+        # including the confirmation, while still working on Cancel.
+        desktop.act(key("Tab"), key("Space"))
+        pause(0.3)
+        desktop.still("badge-space", lambda d: gallery(d) and remove(d))
+        desktop.act(key("Enter"))
+        desktop.still("badge-review", ready)
+        desktop.act(key("Tab"))
+        confirm_ring = (790, 576, 1000, 581)
+        desktop.still("confirm-focus", lambda d: reviewing(d) and focus_ring(d, confirm_ring))
+        desktop.act(key("Space"))
+        pause(0.3)
+        desktop.still("confirm-space", lambda d: reviewing(d) and focus_ring(d, confirm_ring))
+        verify()
+        desktop.act(key("Shift+Tab"), key("Space"))
+        desktop.still("review-space-cancel", lambda d: gallery(d) and remove(d))
+        verify()
+
         # A search can return to the draft, but a removal must be reviewed again.
         desktop.act(click(585, 360), key("Delete"), park())
         desktop.still("search-review", ready)
@@ -4575,6 +4615,7 @@ esac
             raise RuntimeError("Settings exited abnormally after Trash review")
         wait_until(lambda: not desktop.windows(), "Trash review window leaked")
     print("Verified separate reset and Trash, cancellation, replacement, denial, readback and recovery metadata")
+    print("Verified Space on Cancel and no Space activation on the photo badge or confirmation")
 
 
 def network_sign_in(broker, client, desktop, env, root, pause):
