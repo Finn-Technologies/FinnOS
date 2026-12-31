@@ -2379,6 +2379,30 @@ The same build passed the rerun and 14 separate copy checks with two
 confirmed reads each. The original miss remains unexplained. Physical
 devices and installed sessions remain unverified.
 
+#### Scrollbars beside the detail cards
+
+With the integrated SDK, open Network on a machine with more addresses
+than fit in the list. A narrow scrollbar appears beside the cards.
+Drag its handle to the bottom to see the last two addresses together.
+Move past the bottom and back without releasing. The handle follows
+when the pointer comes back inside its range. You can still resize the
+window from the outer edge. Dragging the empty space below the handle
+leaves the list in place.
+
+Page Down can show the final address on its own. From there, pull the
+handle up partway and then return to the bottom in the same drag.
+The single last card should return to its original position. Page Up
+during a drag ends the grab. Moving the pointer after that must leave
+the new page in place. The summary and action buttons stay fixed.
+
+The private Wayland checks use nine fixture addresses. On x86_64 and
+emulated ARM64 the old build left the first two cards in place. The
+updated build showed the same two rows as the bottom of page four
+and the start of page five. Additional checks covered compact windows,
+Wi-Fi and saved networks in English at 1× and dark Turkish at 2×.
+These checks use synthetic device data. Installed sessions, physical
+input and live radios still need testing.
+
 ### FinnIntelligence
 
 With the integrated SDK, open `--page=deepsystem` or search for

@@ -1969,7 +1969,9 @@ impl Client for Settings {
                     self.page,
                     WIFI | BLUETOOTH | NETWORK | DISPLAY | POWER | COMPAT | USERS
                 )
-                && self.list().is_some_and(|list| list.scroll_by(at, distance)))
+                && self
+                    .list()
+                    .is_some_and(|list| list.scroll_pixels(at, distance, i)))
     }
     #[cfg(feature = "sdk-preferences")]
     fn scroll_page(&mut self, at: (f32, f32), page: NamedKey, i: &mut Input) {

@@ -1338,6 +1338,53 @@ PY
         wait_region network-second network-first rows
         echo up >&"${POINTER[1]}"
         wait_region network-up network-first same
+        # Nine addresses, two cards at a time. Drag to the last full
+        # viewport and back. Keep the pointer out of the sample so that
+        # a cursor change by itself cannot satisfy the comparison.
+        region="502,314 180x114"
+        grim -g "$region" "$dest/address-start.png"
+        swaymsg -q 'seat seat0 cursor set 1031 326; seat seat0 cursor press button1'
+        drag_by 111
+        wait_region address-bottom address-start rows
+        drag_by -12
+        wait_region address-beyond address-bottom same
+        drag_by -99
+        wait_region address-back address-start same
+        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 700 422'
+        # Page Down can show the ninth card on its own. Pull back from
+        # there, then reverse. The last row must return to the same spot.
+        previous=address-start
+        for page in 2 3 4; do
+            wtype -k Page_Down
+            wait_region "address-$page" "$previous" rows
+            previous="address-$page"
+        done
+        wtype -k Page_Down
+        wait_region address-last address-4 different
+        python3 -B - "$dest" <<'PY'
+from pathlib import Path
+import sys
+from PIL import Image
+
+def row(name, y):
+    with Image.open(Path(sys.argv[1]) / f"address-{name}.png") as frame:
+        return frame.crop((8, y + 6, 146, y + 48)).convert("RGB").tobytes()
+
+# The last full viewport contains row eight from page four followed
+# by the only row from page five.
+if row("bottom", 0) != row("4", 60) or row("bottom", 60) != row("last", 0):
+    raise SystemExit("Dragging the Network scrollbar skipped a fixture address")
+PY
+        swaymsg -q 'seat seat0 cursor set 1031 416; seat seat0 cursor press button1'
+        drag_by -35
+        wait_region address-partway address-last different
+        drag_by 35
+        wait_region address-return address-last same
+        drag_by -125
+        wait_region address-top address-start same
+        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 700 422'
+        echo 'Verified Network scrollbar at both ends and a round trip from a short last page'
+        region="502,314 526x114"
         grim -g "502,230 526x72" "$dest/network-restored.png"
         cmp "$dest/network-summary.png" "$dest/network-restored.png"
         grep '^ip ' "$runtime/fixtures/calls" >"$dest/network-calls.txt"

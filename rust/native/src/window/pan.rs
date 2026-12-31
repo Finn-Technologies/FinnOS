@@ -126,6 +126,17 @@ impl Input {
         }
     }
 
+    /// Current content offset and original scroll limit for this thumb
+    /// grab. Paged lists can keep the range stable when dragging back
+    /// from a short final page. A content drag has no thumb position.
+    pub fn scroll_thumb_drag(&self, track: Area) -> Option<(f32, f32)> {
+        let pan = self.pan?;
+        let Kind::Thumb { limit, .. } = pan.region.kind else {
+            return None;
+        };
+        (pan.region.area == track).then_some((pan.last?, limit))
+    }
+
     pub(super) fn thumb_cursor(&self, at: Point) -> Option<CursorIcon> {
         if let Some(pan) = self.pan {
             return matches!(pan.region.kind, Kind::Thumb { .. }).then_some(CursorIcon::Grabbing);
@@ -306,6 +317,36 @@ mod tests {
         assert!(!i.panning());
         assert_eq!(i.pan_motion(at, 1.), None);
         assert_eq!(i.pressed, Action::None);
+    }
+
+    #[test]
+    fn a_thumb_reports_its_own_position_until_the_grab_ends() {
+        let mut i = Input::default();
+        let at = (245., 430.);
+        i.drag_scroll_thumb(TRACK, 216., 480., 480.);
+        assert_eq!(i.scroll_thumb_drag(TRACK), None);
+        i.begin_pan(at);
+        assert_eq!(i.scroll_thumb_drag(PANE), None);
+        assert_eq!(i.scroll_thumb_drag(TRACK), Some((480., 480.)));
+        assert_eq!(
+            i.pan_motion((30., at.1 - 81.), 1.),
+            Some(Motion::Pixels(at, -240.))
+        );
+        assert_eq!(i.scroll_thumb_drag(TRACK), Some((240., 480.)));
+        i.pan_areas.clear();
+        i.drag_scroll_thumb(TRACK, 216., 240., 480.);
+        i.prune_pan();
+        assert_eq!(
+            i.pan_motion((30., at.1 + 20.), 1.),
+            Some(Motion::Pixels(at, 240.))
+        );
+        assert_eq!(i.scroll_thumb_drag(TRACK), Some((480., 480.)));
+        i.cancel_pan();
+        assert_eq!(i.scroll_thumb_drag(TRACK), None);
+        i.drag_scroll_area(PANE);
+        i.begin_pan(AT);
+        assert!(i.pan_motion((AT.0, AT.1 - 24.), 1.).is_some());
+        assert_eq!(i.scroll_thumb_drag(PANE), None);
     }
 
     #[test]

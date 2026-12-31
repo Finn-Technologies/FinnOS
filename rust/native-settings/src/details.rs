@@ -267,6 +267,34 @@ pub struct Source {
     pub more: &'static str,
 }
 
+#[cfg(feature = "sdk-preferences")]
+fn thumb_track(Area(x, y, width, height): Area) -> Area {
+    // One pixel clear of the card outline. The window resize border
+    // has priority over the outer part of this gutter.
+    Area(x + width - SP_3 + 1., y, SP_3 - 2., height)
+}
+
+#[cfg(feature = "sdk-preferences")]
+fn paint_thumb(f: &mut Frame, i: &mut Input, area: Area, offset: f32, limit: f32, same_list: bool) {
+    let track = thumb_track(area);
+    let height = track.3;
+    let length = (height * height / (height + limit)).max(24.);
+    // Page Down can reveal a short last page. Include that position
+    // for the whole grab so the pointer stays anchored to the thumb.
+    let end = i
+        .scroll_thumb_drag(track)
+        .filter(|_| same_list)
+        .map_or(limit.max(offset), |(_, held)| held);
+    let top = track.1 + offset / end * (height - length);
+    i.drag_scroll_thumb(track, length, offset, end);
+    f.rect(
+        Area(track.0 + 1., top, 3., length),
+        R_PILL,
+        TRACK.scale_alpha(0.44),
+        None,
+    );
+}
+
 pub struct List {
     #[cfg(feature = "sdk-preferences")]
     directory: Option<Box<crate::users::directory::Directory>>,
@@ -433,6 +461,26 @@ impl List {
     }
 
     #[cfg(feature = "sdk-preferences")]
+    pub(super) fn scroll_pixels(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
+        if let Some((position, _)) = self
+            .scroll_bounds
+            .and_then(|area| i.scroll_thumb_drag(thumb_track(area)))
+        {
+            // Use the absolute offset so reversing the drag can return to
+            // the original short page, even after passing a full page.
+            self.set_position(position, STRIDE);
+            return true;
+        }
+        self.scroll_by(at, distance)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    fn set_position(&mut self, position: f32, stride: f32) {
+        self.offset = (position / stride).floor() as usize;
+        self.shift = position % stride;
+    }
+
+    #[cfg(feature = "sdk-preferences")]
     pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
         let Some(Ok(rows)) = &self.data else {
             return false;
@@ -457,8 +505,7 @@ impl List {
         let limit = (count - size) as f32 * stride;
         let next = (current + distance).clamp(0., limit.max(current));
         if next != current {
-            self.offset = (next / stride).floor() as usize;
-            self.shift = next % stride;
+            self.set_position(next, stride);
             let first = self.offset == 0 && self.account_palette();
             if let Some(directory) = &mut self.directory {
                 directory.clear_targets();
@@ -1021,15 +1068,20 @@ impl List {
         let list_height = self.list_height();
         #[cfg(feature = "sdk-preferences")]
         {
-            self.scroll_bounds = (!busy
-                && self.pending.is_none()
-                && self.directory.is_none()
-                && matches!(&self.data, Some(Ok(rows)) if rows.len() > self.page_size()))
-            .then_some(Area(left, top, width, list_height));
-            if self.scroll_bounds.is_some() {
-                // The touchpad also accepts the margins. Start a mouse
-                // drag inside the cards, away from the window borders.
-                i.drag_scroll_area(Area(x, top, w, list_height));
+            // A new inventory invalidates the old range even when the
+            // number of rows is large enough to clamp both thumb lengths.
+            let previous = self.scroll_bounds.take();
+            if let Some(Ok(rows)) = &self.data {
+                let size = self.page_size();
+                if !busy && self.pending.is_none() && self.directory.is_none() && rows.len() > size
+                {
+                    let area = Area(left, top, width, list_height);
+                    self.scroll_bounds = Some(area);
+                    i.drag_scroll_area(Area(x, top, w, list_height));
+                    let offset = self.offset as f32 * STRIDE + self.shift;
+                    let limit = (rows.len() - size) as f32 * STRIDE;
+                    paint_thumb(f, i, area, offset, limit, previous == Some(area));
+                }
             }
         }
         let message = match &self.data {
@@ -1836,6 +1888,72 @@ mod tests {
         assert!(list.has_next());
         list.activate(PREVIOUS);
         assert_eq!(list.offset, 2);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn detail_thumb_follows_the_cards_without_covering_the_resize_border() {
+        let mut renderer = Renderer::new().unwrap();
+        for (left, width, top, scale) in [
+            (250., 550., 148., 1.),
+            (0., 360., 180., 2.),
+            (250., 370., 180., 1.25),
+        ] {
+            let mut list = sample_list(crate::network::SOURCE);
+            list.set_summary(Some(cards()));
+            let right = left + width;
+            let mut read = |list: &mut List, busy: bool| {
+                let mut frame = renderer
+                    .frame(
+                        (right * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                list.paint(
+                    &mut frame,
+                    &mut Input::default(),
+                    left,
+                    width,
+                    busy,
+                    Language::English,
+                );
+                let column = ((right - 8.5) * scale) as usize;
+                let cols = frame.pixels.width() as usize;
+                let y = (top * scale) as usize;
+                let end = ((top + 114.) * scale) as usize;
+                let values = frame.pixels.pixels();
+                let background = values[((y + end) / 2) * cols + column];
+                (y + 1..end)
+                    .filter(|row| values[row * cols + column] != background)
+                    .map(|row| row - y)
+                    .collect::<Vec<_>>()
+            };
+            let track = thumb_track(Area(left, top, width, 114.));
+            assert!(track.contains(right - 8.5, top + 12.));
+            assert!(!track.contains(right - SP_3, top + 12.));
+            assert!(!track.contains(right, top + 12.));
+            let first = read(&mut list, false);
+            assert!(!first.is_empty());
+            assert!(*first.last().unwrap() < (40. * scale) as usize);
+            assert!(list.scroll_pixels((right - 14., top + 12.), 1000., &Input::default()));
+            let bottom = read(&mut list, false);
+            assert!(!bottom.is_empty());
+            assert!(bottom[0] > (74. * scale) as usize);
+            assert_eq!(list.offset, 5);
+            list.activate(PREVIOUS);
+            assert_eq!(list.offset, 4);
+            list.activate(NEXT);
+            assert_eq!(list.offset, 6);
+            assert_eq!(read(&mut list, false), bottom);
+            assert!(read(&mut list, true).is_empty());
+            assert!(list.scroll_bounds.is_none());
+            list.offset = 0;
+            list.data.as_mut().unwrap().as_mut().unwrap().truncate(2);
+            assert!(read(&mut list, false).is_empty());
+            assert!(list.scroll_bounds.is_none());
+        }
     }
 
     #[cfg(feature = "sdk-preferences")]
