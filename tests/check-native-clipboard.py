@@ -961,25 +961,47 @@ def terminal_status(root, output, run, rect, settle, enabled):
     return tuple(map(int, size.read_text().split()))
 
 
-def verify_terminal_scheme(root, output, check):
-    """Compare Solarized Light against the guarded Rust Terminal palette."""
+def install_terminal_themes(profile):
+    """Keep the first slot when a later file replaces the same name."""
+    directory = profile.with_name("terminal-themes")
+    directory.mkdir()
+    theme = ("name=Harbor\nbg=#33212e\nfg=#fffef3\naccent=#e8a238\n"
+             "normal=121212,ffb2a1,abf6c1,ffc07f,90ccf8,bd94fe,8acbee,e1f0fc\n"
+             "bright=103353,764623,57dbcf,d4a24e,2a6097,9a3f7b,00929e,e7d9c2\n")
+    files = {"40-evening.conf": theme,
+             "10-no-palette.conf": "name=Partial\n",
+             "30-other.conf": theme.replace("Harbor", "Garden").replace("33212e", "102636"),
+             "20-first.conf": theme.replace("33212e", "551133")}
+    for name, content in files.items():
+        (directory / name).write_text(content)
+    return files
+
+
+def verify_terminal_scheme(root, output, check, scheme):
+    """Compare a built-in or local scheme with the Rust Terminal palette."""
     from PIL import Image
 
+    if scheme == "Harbor":
+        paper, ink = (51, 33, 46), (255, 254, 243)
+        expected = ("121212 ffb2a1 abf6c1 ffc07f 90ccf8 bd94fe 8acbee e1f0fc "
+                    "7c8fa0 916b4f 57dbcf d4a24e 4a78a7 a95c8f 00929e e7d9c2").split()
+    else:
+        paper, ink = (248, 243, 231), (66, 84, 90)
+        expected = ("073642 ae4b44 6a7b34 8a6b24 2f6b90 984b71 3d807b 90897b "
+                    "42545a c46a62 839250 a18646 4a8cb0 b16c92 56938e 8c8b87").split()
     check("scheme", b"")
     with Image.open(output / "scheme.png") as frame:
         # Reverse video spaces expose the foreground without antialiasing.
         grid = frame.crop((17, 145, frame.width - 24, 296)).convert("RGB")
         colors = {rgb: n for n, rgb in grid.getcolors(grid.width * grid.height)}
-        if colors.get((248, 243, 231), 0) < 50000 or colors.get((66, 84, 90), 0) < 300:
-            raise RuntimeError("Unexpected Solarized Light paper or ink")
-    expected = ("073642 ae4b44 6a7b34 8a6b24 2f6b90 984b71 3d807b 90897b "
-                "42545a c46a62 839250 a18646 4a8cb0 b16c92 56938e 8c8b87").split()
+        if colors.get(paper, 0) < 50000 or colors.get(ink, 0) < 300:
+            raise RuntimeError(f"Unexpected {scheme} paper or ink")
     verify_terminal_palette(root, output, check, expected)
-    print("Verified saved Terminal scheme with contrast correction")
+    print(f"Verified saved Terminal scheme with contrast correction ({scheme})")
 
 
 def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical,
-                         speed=None, status=None, scheme=False):
+                         speed=None, status=None, scheme=None):
     """Run the requested Terminal checks on a private seat with PRIMARY support."""
     import json
 
@@ -1131,7 +1153,10 @@ with open("received", "wb", buffering=0) as out:
                              "statusGpu=0\nstatusDisk=0\nstatusLoad=0\nstatusClock=0\n"
                              f"statusCmd={int(status)}\n")
             if scheme:
-                settings = "cursorBlink=false\n[General]\ncolorScheme=5\ncontrastGuard=true\n"
+                index = {"Solarized Light": 5, "Harbor": 7}[scheme]
+                settings = f"cursorBlink=false\n[General]\ncolorScheme={index}\ncontrastGuard=true\n"
+                if scheme == "Harbor":
+                    themes = install_terminal_themes(profile)
             profile.write_text(settings)
             if dark_2x or icons:
                 profile.with_name("settings").write_text(
@@ -1176,7 +1201,7 @@ with open("received", "wb", buffering=0) as out:
             return grid
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
         if scheme:
-            (root / "draft-input").write_bytes(b"\x1b[7m        \x1b[0m Solarized Light")
+            (root / "draft-input").write_bytes(b"\x1b[7m        \x1b[0m " + scheme.encode())
         elif speed:
             # The foreground reader prints one background color per row.
             sample = "".join(f"\x1b[48;2;{n};128;162m\x1b[K\x1b[0m\r\n" for n in range(160))
@@ -1218,9 +1243,13 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
 
         if scheme:
-            verify_terminal_scheme(root, output, check)
+            verify_terminal_scheme(root, output, check, scheme)
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal changed the saved color scheme")
+            if scheme == "Harbor":
+                files = profile.with_name("terminal-themes").iterdir()
+                if {p.name: p.read_text() for p in files} != themes:
+                    raise RuntimeError("Terminal changed the local theme files")
             return
         if speed:
             samples = terminal_scroll_samples(output, check, seat, run, x, y, speed)
@@ -3092,7 +3121,7 @@ def main(argv=None):
         terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
         if not terminal.is_file():
             raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
-        def review(output, speed=None, status=None, scheme=False):
+        def review(output, speed=None, status=None, scheme=None):
             with tempfile.TemporaryDirectory() as runtime:
                 return verify_terminal_sway(Path(runtime), output, terminal,
                                             resolve_compiler(args.cc), args.settle,
@@ -3114,7 +3143,8 @@ def main(argv=None):
                 raise RuntimeError("Unexpected Terminal grid after enabling the status bar")
             print("Verified Terminal status bar, shell timer, exit and PTY dimensions")
         if args.terminal_primary and os.getenv("FINN_TEST_VTE_SCHEME") == "1":
-            review(output / "scheme", scheme=True)
+            review(output / "scheme", scheme="Solarized Light")
+            review(output / "local-scheme", scheme="Harbor")
         return
     calc_bin = (
         args.calculator_bin.resolve()

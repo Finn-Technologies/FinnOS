@@ -1507,8 +1507,7 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   5 Solarized Light and 6 Hacker. The selection supplies the paper,
   ink, accent and both ANSI banks. Title bars and controls still use
   the desktop theme. An absent, malformed or unknown index keeps
-  the usual desktop colors and VTE palette. This preview currently
-  supports the seven built-ins. It does not load local theme files.
+  the usual desktop colors and VTE palette.
 
   Set `FINN_TEST_VTE_SCHEME=1` with `--terminal-primary` and Pillow to
   check Solarized Light in reverse video and on the alternate screen.
@@ -1517,6 +1516,32 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   contrast correction on and off at 1× and off at 2×. All 21 pairs of
   windows matched. Three shells retained separate profiles across
   a theme change, a tab switch and hiding and restoring a split.
+- [x] On Linux x86_64 and ARM64, new GTK Terminal panes also read
+  `finn/terminal-themes/*.conf` under the XDG configuration directory
+  when `colorScheme` is set. Files load in filename order. A matching
+  `name` replaces the colors at that index, including a built-in.
+  New names start at 7. Names are case sensitive. A running shell
+  keeps its colors if the file changes or disappears.
+
+  Each file needs a nonempty `name`, six-digit `bg` and `fg` colors,
+  plus `normal` and `bright` lists with eight valid comma-separated
+  hexadecimal colors each. A leading `#` is optional. Without a valid
+  `accent`, the fifth normal color supplies the cursor and selection
+  tint. Inline overrides still take precedence.
+
+  This lookup uses `/proc/self/fd`. It skips links, nonregular files,
+  invalid UTF-8 and files larger than 64 KiB. To keep pane creation
+  bounded, a directory with over 128 entries or over 1 MiB of eligible
+  files falls back to the built-in list. Both limits were tested at
+  the boundary and one entry or byte above it.
+
+  Run the same `FINN_TEST_VTE_SCHEME=1` check to inspect Harbor in
+  `local-scheme/`. The first local palette keeps its index after a
+  later file replaces it. Private x86_64 and emulated ARM64 checks
+  also compared a Nord replacement, two local names and fallback
+  behavior at 1× and 2×. One restored split differed only in the
+  tab arrows. Without the SVG loader, GTK drew triangles on both
+  builds. Check the loader and arrows on installed systems.
 - [x] With `customTheme=true`, each new GTK Terminal pane reads
   `customBg`, `customInk` and `customAccent` from `finn/finn-terminal.conf`.
   Use six hexadecimal digits with an optional leading `#`. Missing or

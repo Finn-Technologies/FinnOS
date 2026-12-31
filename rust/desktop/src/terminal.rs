@@ -1455,6 +1455,7 @@ mod preferences {
 
     // Stable profile order and grid colors from apps/terminal/src/theme.rs.
     // The standalone GTK build does not include that crate or its renderer.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct Scheme {
         paper: u32,
         ink: u32,
@@ -1550,13 +1551,335 @@ mod preferences {
         },
     ];
 
-    fn selected_scheme(text: &str) -> Option<&'static Scheme> {
-        // Unconfigured GTK panes follow the desktop. A profile may
-        // refer to an additional local scheme absent in this preview.
-        SCHEMES.get(value(text, "colorScheme")?.parse::<usize>().ok()?)
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    mod local {
+        use super::{read, Scheme, MAX_BYTES, SCHEMES};
+        use std::{
+            fs::{self, File},
+            os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+            path::{Path, PathBuf},
+        };
+
+        const NAMES: [&str; SCHEMES.len()] = [
+            "FinnOS",
+            "Dracula",
+            "Nord",
+            "Gruvbox Dark",
+            "Tokyo Night",
+            "Solarized Light",
+            "Hacker",
+        ];
+        // Loading a pane runs on the GTK thread. If we cannot consider the
+        // whole directory within these limits, don't assign partial indices.
+        const MAX_ENTRIES: usize = 128;
+        const MAX_TOTAL: u64 = 1024 * 1024;
+
+        fn hex(s: &str) -> Option<u32> {
+            let h = s.trim().trim_start_matches('#');
+            if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(h, 16).ok()
+        }
+
+        fn bank(s: &str) -> Option<[u32; 8]> {
+            // Theme files count parsed colors, unlike inline overrides.
+            let mut colors = s.split(',').filter_map(hex);
+            let mut out = [0; 8];
+            for value in &mut out {
+                *value = colors.next()?;
+            }
+            colors.next().is_none().then_some(out)
+        }
+
+        fn parse(text: &str) -> Option<(&str, Scheme)> {
+            let mut name = "";
+            let (mut paper, mut ink, mut accent) = (None, None, None);
+            let (mut normal, mut bright) = (None, None);
+            for line in text.lines() {
+                let Some((key, value)) = line.split_once('=') else {
+                    continue;
+                };
+                match key.trim() {
+                    "name" => name = value.trim(),
+                    "bg" => paper = hex(value),
+                    "fg" => ink = hex(value),
+                    "accent" => accent = hex(value),
+                    "normal" => normal = bank(value),
+                    "bright" => bright = bank(value),
+                    _ => {}
+                }
+            }
+            if name.is_empty() {
+                return None;
+            }
+            let normal = normal?;
+            Some((
+                name,
+                Scheme {
+                    paper: paper?,
+                    ink: ink?,
+                    accent: accent.unwrap_or(normal[4]),
+                    normal,
+                    bright: bright?,
+                },
+            ))
+        }
+
+        // Pin the object without opening a FIFO or device for I/O. Reopen
+        // only the checked regular file, even if its name is replaced.
+        fn pin(path: &Path) -> Option<File> {
+            const O_PATH: i32 = 0o10000000;
+            #[cfg(target_arch = "x86_64")]
+            const O_NOFOLLOW: i32 = 0x20000;
+            #[cfg(target_arch = "aarch64")]
+            const O_NOFOLLOW: i32 = 0x8000;
+            File::options()
+                .read(true)
+                .custom_flags(O_PATH | O_NOFOLLOW)
+                .open(path)
+                .ok()
+        }
+
+        fn pinned(file: &File) -> PathBuf {
+            PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+        }
+
+        pub(super) fn lookup(root: &Path, index: usize) -> Option<Scheme> {
+            if !root.is_absolute() || index >= NAMES.len() + MAX_ENTRIES {
+                return None;
+            }
+            let finn = pin(&root.join("finn"))?;
+            if !finn.metadata().ok()?.is_dir() {
+                return None;
+            }
+            let dir = pin(&pinned(&finn).join("terminal-themes"))?;
+            if !dir.metadata().ok()?.is_dir() {
+                return None;
+            }
+            let mut files = Vec::new();
+            for (i, entry) in fs::read_dir(pinned(&dir)).ok()?.enumerate() {
+                if i == MAX_ENTRIES {
+                    return None;
+                }
+                let path = entry.ok()?.path();
+                if path.extension().is_some_and(|ext| ext == "conf") {
+                    files.push(path);
+                }
+            }
+            files.sort_unstable();
+            let mut names = Vec::from(NAMES.map(str::to_owned));
+            let mut selected = None;
+            let mut budget = MAX_TOTAL;
+            for path in files {
+                let Some(file) = pin(&path) else { continue };
+                let Ok(meta) = file.metadata() else { continue };
+                if !meta.is_file() || meta.len() > MAX_BYTES {
+                    continue;
+                }
+                let size = meta.len();
+                if size > budget {
+                    return None;
+                }
+                let contents = read(&pinned(&file));
+                // Count an invalid or concurrently extended file as well.
+                let bytes = contents.as_ref().map_or(size, |s| size.max(s.len() as u64));
+                budget = budget.checked_sub(bytes)?;
+                let Some(contents) = contents else { continue };
+                let Some((name, scheme)) = parse(&contents) else {
+                    continue;
+                };
+                // Replacements keep the slot of the first valid definition.
+                let slot = names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    names.push(name.to_owned());
+                    names.len() - 1
+                });
+                if slot == index {
+                    selected = Some(scheme);
+                }
+            }
+            selected
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::super::{pane_colors, rgb, selected_scheme};
+            use super::*;
+            use std::os::unix::{fs::symlink, net::UnixListener};
+
+            fn theme(name: &str, bg: &str) -> String {
+                format!(
+                    "# Local\n name = {name}  \r\nbg={bg}\nfg=#fffef3\n\
+                         normal = #121212, ffb2a1, abf6c1, ffc07f, 90ccf8, bd94fe, 8acbee, e1f0fc\n\
+                         bright = 103353, 764623, 57dbcf, d4a24e, 2a6097, 9a3f7b, 00929e, e7d9c2\n"
+                )
+            }
+
+            #[test]
+            fn local_theme_requires_named_complete_colors() {
+                let s = theme("Garden", "33212e");
+                let (name, g) = parse(&s).unwrap();
+                assert_eq!(name, "Garden");
+                assert_eq!(g.paper, 0x33212e);
+                assert_eq!(g.ink, 0xfffef3);
+                assert_eq!(g.accent, 0x90ccf8);
+                assert_eq!(g.bright[7], 0xe7d9c2);
+                assert_eq!(
+                    parse(&format!("{s}accent=#e8a238")).unwrap().1.accent,
+                    0xe8a238
+                );
+                assert_eq!(parse(&format!("{s}accent=oops")).unwrap().1, g);
+                assert_eq!(parse(&s.replace("121212,", "121212,,")), Some((name, g)));
+                for bad in [
+                    theme(" ", "000000"),
+                    theme("No", ""),
+                    s.replace("ffb2a1", "oops"),
+                    s.replace("e7d9c2", "e7d9c2,000000"),
+                    format!("{s}fg=bad"),
+                    format!("{s}name = "),
+                    format!("{s}bright=000000"),
+                ] {
+                    assert!(parse(&bad).is_none());
+                }
+            }
+
+            fn directory(check: impl FnOnce(&Path, &Path)) {
+                let root = std::env::temp_dir().join(format!(
+                    "finn-theme-{}-{:?}",
+                    std::process::id(),
+                    std::thread::current().id()
+                ));
+                fs::create_dir(&root).unwrap();
+                let dir = root.join("finn/terminal-themes");
+                fs::create_dir_all(&dir).unwrap();
+                check(&root, &dir);
+                fs::remove_dir_all(root).unwrap();
+            }
+
+            #[test]
+            fn local_theme_slots_follow_sorted_files_and_last_valid_name() {
+                directory(|root, dir| {
+                    for (file, name, value) in [
+                        ("60.conf", "Harbor", "33212e"),
+                        ("55.conf", "Garden", "e1f7f3"),
+                        ("30.conf", "Harbor", "551133"),
+                        ("10.conf", "Nord", "202039"),
+                        ("00.conf", "Early", ""),
+                        ("20.txt", "Wrong", "111111"),
+                        ("65.conf", "Harbor", "broken"),
+                        ("70.conf", "garden", "121212"),
+                    ] {
+                        fs::write(dir.join(file), theme(name, value)).unwrap();
+                    }
+                    let get = |i: usize| selected_scheme(&format!("colorScheme={i}"), Some(root));
+                    assert_eq!(get(0), Some(SCHEMES[0]));
+                    assert_eq!(get(2).unwrap().paper, 0x202039);
+                    assert_eq!(get(7).unwrap().paper, 0x33212e);
+                    assert_eq!(get(8).unwrap().paper, 0xe1f7f3);
+                    assert_eq!(get(9).unwrap().paper, 0x121212);
+                    assert_eq!(get(10), None);
+                    assert_eq!(get(usize::MAX), None);
+                    assert_eq!(selected_scheme("", Some(root)), None);
+                });
+            }
+
+            #[test]
+            fn local_theme_overrides_and_panes_are_independent() {
+                directory(|root, dir| {
+                    let p = dir.join("test.conf");
+                    fs::write(&p, theme("Garden", "33212e")).unwrap();
+                    let earlier = pane_colors("colorScheme=7", Some(root));
+                    fs::write(&p, theme("Garden", "000022")).unwrap();
+                    let text="colorScheme=7\ncustomTheme=yes\ncustomInk=ff9900\ncustomBright=no\ncontrastGuard=0";
+                    let later = pane_colors(text, Some(root));
+                    assert_eq!(earlier.paper, Some(rgb(0x33212e)));
+                    assert_eq!(earlier.ink, Some(rgb(0xfffef3)));
+                    assert_eq!(later.ink, Some(rgb(0xff9900)));
+                    assert_eq!(later.paper, Some(rgb(0x000022)));
+                    assert_eq!(later.ansi.unwrap().entry(9, &rgb(0x000022)), rgb(0x764623));
+                    assert_eq!(fs::read_to_string(p).unwrap(), theme("Garden", "000022"));
+                });
+            }
+
+            #[test]
+            fn local_theme_skips_links_nonfiles_and_invalid_data() {
+                directory(|root, dir| {
+                    let plain = root.join("other.conf");
+                    fs::write(&plain, theme("Nord", "123456")).unwrap();
+                    symlink(&plain, dir.join("0.conf")).unwrap();
+                    fs::create_dir(dir.join("1.conf")).unwrap();
+                    let _sock = UnixListener::bind(dir.join("2.conf")).unwrap();
+                    fs::write(dir.join("3.conf"), [0xff]).unwrap();
+                    fs::write(
+                        dir.join("4.conf"),
+                        format!(
+                            "{}{}",
+                            theme("Nord", "123456"),
+                            " ".repeat(MAX_BYTES as usize)
+                        ),
+                    )
+                    .unwrap();
+                    fs::write(dir.join("5.conf"), theme("New", "654321")).unwrap();
+                    assert_eq!(lookup(root, 2), None);
+                    assert_eq!(lookup(root, 7).unwrap().paper, 0x654321);
+                    assert_eq!(lookup(Path::new("."), 7), None);
+                    let moved = root.join("other");
+                    fs::rename(dir, &moved).unwrap();
+                    symlink(&moved, dir).unwrap();
+                    assert_eq!(lookup(root, 7), None);
+                    assert_eq!(fs::read_to_string(plain).unwrap(), theme("Nord", "123456"));
+                });
+            }
+
+            #[test]
+            fn local_theme_refuses_partial_catalogs() {
+                directory(|root, dir| {
+                    let mut padded = theme("Nord", "123456").into_bytes();
+                    padded.resize(MAX_BYTES as usize, b' ');
+                    for i in 0..MAX_TOTAL / MAX_BYTES {
+                        fs::write(dir.join(format!("{i}.conf")), &padded).unwrap();
+                    }
+                    assert_eq!(lookup(root, 2).unwrap().paper, 0x123456);
+                    fs::write(dir.join("extra.conf"), "x").unwrap();
+                    assert_eq!(
+                        selected_scheme("colorScheme=2", Some(root)),
+                        Some(SCHEMES[2])
+                    );
+                });
+                directory(|root, dir| {
+                    fs::write(dir.join("0.conf"), theme("New", "654321")).unwrap();
+                    for i in 1..MAX_ENTRIES {
+                        File::create(dir.join(i.to_string())).unwrap();
+                    }
+                    assert_eq!(lookup(root, 7).unwrap().paper, 0x654321);
+                    File::create(dir.join("extra")).unwrap();
+                    assert_eq!(lookup(root, 7), None);
+                });
+            }
+        }
     }
 
+    fn selected_scheme(text: &str, root: Option<&Path>) -> Option<Scheme> {
+        let index = value(text, "colorScheme")?.parse::<usize>().ok()?;
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ))]
+        if let Some(scheme) = root.and_then(|dir| local::lookup(dir, index)) {
+            return Some(scheme);
+        }
+        SCHEMES.get(index).copied()
+    }
+
+    #[cfg(test)]
     fn colors(text: &str) -> super::PaneColors {
+        pane_colors(text, None)
+    }
+
+    fn pane_colors(text: &str, root: Option<&Path>) -> super::PaneColors {
         let tint = |key, opacity, min, default| {
             let color = value(text, key).and_then(color);
             let alpha = value(text, opacity)
@@ -1570,7 +1893,7 @@ mod preferences {
         };
         let custom = flag(text, "customTheme", false);
         let saved = |key| if custom { value(text, key) } else { None };
-        let scheme = selected_scheme(text);
+        let scheme = selected_scheme(text, root);
         let normal = saved("customNormal")
             .and_then(ansi_bank)
             .or_else(|| scheme.map(|s| s.normal.map(rgb)));
@@ -1630,7 +1953,7 @@ mod preferences {
     pub(super) fn pane() -> Pane {
         let text = load();
         Pane {
-            colors: colors(&text),
+            colors: pane_colors(&text, Some(&gtk::glib::user_config_dir())),
             split_ratio: split_ratio(&text),
             scrollback_rows: rows(&text),
             scroll_speed: scroll_speed(&text),
