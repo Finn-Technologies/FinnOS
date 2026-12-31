@@ -5490,6 +5490,13 @@ private devices and did not test playback.
   Require one highlighted span with unselected text on both sides
   before copying the word. Keep the separate logical clipboard check.
 
+  Send both presses and both releases of each word double-click in
+  one Sway request. On a busy emulated AArch64 run, four separate
+  commands delivered the second press 428 ms after the first. That
+  exceeded the 400 ms interval, so the field correctly treated the
+  presses as separate clicks. The check still compares the clipboard
+  bytes for `café`, `I’m` and, with Noto, `אבג`.
+
 - [x] Settings keeps up to 32 native page visits in each window. Back and
   Forward appear beside the window controls after the first page change.
   Ctrl+[ and Ctrl+] (or the corresponding Super shortcuts) and dedicated

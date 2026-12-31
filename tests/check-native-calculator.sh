@@ -1772,9 +1772,15 @@ PY
             swaymsg -q seat seat0 cursor press button1
             swaymsg -q seat seat0 cursor release button1
         }
+        double_click_text() {
+            # A loaded compositor can take longer than the 400 ms
+            # double-click interval to process four separate IPC calls.
+            # Keep two distinct presses and releases in a single request.
+            local click='seat seat0 cursor press button1; seat seat0 cursor release button1'
+            swaymsg -q "$click; $click"
+        }
         swaymsg -q seat seat0 cursor set 298 245
-        click_text
-        click_text
+        double_click_text
         expect_copy 'café'
         capture_change word search-all
         wtype 'ice'
@@ -1812,8 +1818,7 @@ PY
         wtype -M ctrl -k a -m ctrl -s 200 'I’m here'
         capture_change apostrophe line typed-left
         swaymsg -q seat seat0 cursor set 290 245
-        click_text
-        click_text
+        double_click_text
         expect_copy 'I’m'
         # Return to the left of the glyphs so the pointer does not
         # obscure the first selected letter or the next typed sample.
@@ -1875,8 +1880,7 @@ PY
             expect_copy 'ABC אב'
             sleep .5
             swaymsg -q seat seat0 cursor set 321 245
-            click_text
-            click_text
+            double_click_text
             # Verify the new word highlight is on screen before sending
             # the copy shortcut from a separate virtual input device.
             swaymsg -q seat seat0 cursor set 1 1
