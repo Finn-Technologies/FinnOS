@@ -80,6 +80,10 @@ if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Primary selection test needs Settings' >&2; exit 1; }
     command -v wl-copy >/dev/null
 fi
+if [[ ${FINN_TEST_GTK3:-0} == 1 ]]; then
+    [[ -n $settings ]] || { echo 'GTK 3 clipboard test needs Settings' >&2; exit 1; }
+    "${FINN_GTK3_PYTHON:-python3}" -B -c 'import gi; gi.require_version("Gtk", "3.0")'
+fi
 if [[ ${FINN_TEST_GTK4:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'GTK 4 clipboard test needs Settings' >&2; exit 1; }
     "${FINN_GTK4_PYTHON:-python3}" -B -c 'import gi; gi.require_version("Gtk", "4.0")'
@@ -88,6 +92,20 @@ if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Qt clipboard test needs Settings' >&2; exit 1; }
     command -v "${CXX:-c++}" >/dev/null || { echo 'Qt clipboard test needs a C++20 compiler' >&2; exit 1; }
     pkg-config --print-errors --exists Qt6Widgets
+fi
+# Read the whole list before matching. An early grep exit can break
+# the producer's pipe under pipefail. Reject requests for integrated
+# features before starting any unrelated Calculator or paging checks.
+pages=
+if [[ -n $settings ]]; then
+    pages=$("$settings" --list-native-pages)
+fi
+if [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ||
+      ${FINN_TEST_PRIMARY:-0} == 1 || ${FINN_TEST_OUTPUT:-0} == 1 ||
+      ${FINN_TEST_GTK3:-0} == 1 || ${FINN_TEST_GTK4:-0} == 1 ||
+      ${FINN_TEST_QT:-0} == 1 ]] && ! grep -qx mouse <<<"$pages"; then
+    echo 'The requested Settings checks require the integrated Settings review build' >&2
+    exit 1
 fi
 # Advertise a keyboard before the client binds its seats. On a slow
 # start the clipboard listener can see a newly added keyboard before
@@ -481,9 +499,6 @@ echo 'Verified fullscreen corners and restoration from the window controls'
 if [[ -n $settings ]]; then
     kill "$client"
     wait "$client" || true
-    # Read all pages before matching. An early grep exit can break the
-    # producer's pipe and silently skip this block under pipefail.
-    pages=$("$settings" --list-native-pages)
     if grep -qx mouse <<<"$pages"; then
         # F1 offers the samples and F2 requests a paste on the private seat.
         # Each read must come from the new native offer, even when a
@@ -563,34 +578,46 @@ if [[ -n $settings ]]; then
             peer_field=
             echo "Verified $toolkit and Settings UTF-8, primary middle click and Calculator to $toolkit"
         }
-        if [[ ${FINN_TEST_GTK4:-0} == 1 ]]; then
-            # PyGObject is required only for this separate GTK 4 peer.
+        gtk_field() {
+            local version=$1 python=$2
             cat >"$runtime/gtk-field.py" <<'PY'
 import os
+import sys
 import gi
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
+major = sys.argv[1]
+gi.require_version("Gtk", major + ".0")
+gi.require_version("Gdk", major + ".0")
 from gi.repository import Gdk, GLib, Gtk
 
 Gtk.init()
 display = Gdk.Display.get_default()
 if not display or display.get_name() != os.environ["WAYLAND_DISPLAY"]:
-    raise SystemExit("GTK 4 needs the private Wayland display")
+    raise SystemExit(f"GTK {major} needs the private Wayland display")
 
 window = Gtk.Window()
 field = Gtk.Entry()
-window.set_child(field)
-clipboard = display.get_clipboard()
-primary = display.get_primary_clipboard()
 
 
-def handle_key(_controller, keyval, _code, _state):
+def pasted(entry):
+    if entry.get_text():
+        print("PASTE", entry.get_text().encode().hex(), flush=True)
+
+
+def handle_key(keyval):
     if keyval == Gdk.KEY_F1:
-        clipboard.set("İzmir é مرحبا 🪿")
-        primary.set("Göl")
+        seed = "İzmir é مرحبا 🪿"
+        if major == "3":
+            clipboard.set_text(seed, -1)
+            primary.set_text("Göl", -1)
+        else:
+            clipboard.set(seed)
+            primary.set("Göl")
     elif keyval == Gdk.KEY_F2:
-        if clipboard.is_local():
+        if major == "3":
+            field.set_text("")
+            field.paste_clipboard()
+        elif clipboard.is_local():
             print("Still owns the clipboard", flush=True)
         else:
             field.set_text("")
@@ -600,25 +627,36 @@ def handle_key(_controller, keyval, _code, _state):
     return True
 
 
-def pasted(entry):
-    if entry.get_text():
-        print("PASTE", entry.get_text().encode().hex(), flush=True)
-
-
-keys = Gtk.EventControllerKey()
-keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-keys.connect("key-pressed", handle_key)
-window.add_controller(keys)
+if major == "3":
+    clipboard = Gtk.Clipboard.get_for_display(display, Gdk.SELECTION_CLIPBOARD)
+    primary = Gtk.Clipboard.get_for_display(display, Gdk.SELECTION_PRIMARY)
+    window.add(field)
+    window.connect("key-press-event", lambda _w, event: handle_key(event.keyval))
+    window.show_all()
+else:
+    clipboard = display.get_clipboard()
+    primary = display.get_primary_clipboard()
+    window.set_child(field)
+    keys = Gtk.EventControllerKey()
+    keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", lambda _c, key, _code, _state: handle_key(key))
+    window.add_controller(keys)
 field.connect("changed", pasted)
 window.present()
 field.grab_focus()
 print(f"GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()} wayland", flush=True)
 GLib.MainLoop().run()
 PY
-            GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+            GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory \
                 DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/absent" \
-                "${FINN_GTK4_PYTHON:-python3}" -B "$runtime/gtk-field.py" >"$dest/gtk4-field.log" 2>&1 &
-            check_clipboard_field "GTK 4" gtk4 "$dest/gtk4-field.log" "$!"
+                "$python" -B "$runtime/gtk-field.py" "$version" >"$dest/gtk$version-field.log" 2>&1 &
+            check_clipboard_field "GTK $version" "gtk$version" "$dest/gtk$version-field.log" "$!"
+        }
+        if [[ ${FINN_TEST_GTK3:-0} == 1 ]]; then
+            gtk_field 3 "${FINN_GTK3_PYTHON:-python3}"
+        fi
+        if [[ ${FINN_TEST_GTK4:-0} == 1 ]]; then
+            gtk_field 4 "${FINN_GTK4_PYTHON:-python3}"
         fi
         if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
             # Use an independent Qt widget only on this isolated seat.
@@ -1347,11 +1385,21 @@ PY
     fi
     wtype -k Page_Down
     wait_region wifi-second wifi-first rows
-    echo up >&"${POINTER[1]}"
-    wait_region wifi-up wifi-first same
-    echo down >&"${POINTER[1]}"
-    wait_region wifi-down wifi-second same
-    echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
+    if grep -qx mouse <<<"$pages"; then
+        echo up >&"${POINTER[1]}"
+        wait_region wifi-up wifi-first same
+        echo down >&"${POINTER[1]}"
+        wait_region wifi-down wifi-second same
+        echo 'Verified Settings wheel pages match keyboard pages on fixture Wi-Fi'
+    else
+        # The pinned standalone SDK has no mouse wheel event handler.
+        wtype -k Page_Up
+        wait_region wifi-key-up wifi-first same
+        wtype -k Page_Down
+        wait_region wifi-key-down wifi-second same
+        echo 'Verified Settings keyboard paging on fixture Wi-Fi'
+        echo 'SKIP Settings wheel paging requires the integrated SDK'
+    fi
 
     # The second row changes from wlan4 to wlan0 under the held pointer.
     # Wait for the radio header before releasing over the new Scan button.
@@ -2477,10 +2525,5 @@ PY
         swaymsg -q seat seat0 cursor set 100 250
         capture_calculation fitted-calculator
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
-    elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ||
-            ${FINN_TEST_PRIMARY:-0} == 1 || ${FINN_TEST_QT:-0} == 1 ||
-            ${FINN_TEST_GTK4:-0} == 1 ]]; then
-        echo 'The font, input, primary and clipboard checks require the integrated Settings review build' >&2
-        exit 1
     fi
 fi

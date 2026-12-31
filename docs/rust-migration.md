@@ -6763,6 +6763,27 @@ private devices and did not test playback.
   Wayland seat. Keep the installed compositor and physical input
   checks open.
 
+- [x] Set `FINN_TEST_GTK3=1` for the same Settings and Calculator
+  exchanges with a GTK 3 entry. Use `FINN_GTK3_PYTHON` to select
+  Python with PyGObject and GTK 3 introspection data. Set any
+  combination of the GTK 3, GTK 4 and Qt options. Each field runs
+  in a separate process and records its own transfers. Check
+  `gtk3-field.log` against `gtk3-settings.log` and `gtk3-calculator.log`.
+
+  Supply the integrated Settings binary for the optional checks.
+  With the pinned standalone Settings build the script rejects
+  those options before testing Calculator. Without the options,
+  it checks Page Up and Page Down against both Wi-Fi pages and
+  reports a skip for wheel paging. SDK `ccb9753` has no wheel
+  handler. The integrated test still requires wheel and keyboard
+  navigation to show the same rows.
+
+  An x86_64 GTK 3.24.49 entry pasted the mixed text, the primary
+  word and the number from the native clients on both targets and
+  from the extracted x86_64 tools. The same three substitutions
+  with `wl-copy` failed the source check on each target even with
+  identical bytes in the entry.
+
 - [x] Exchange text between Settings and an x86_64 SDL 2.32.4 client
   on Wayland and through Xwayland. Each isolated Sway 1.10.1 seat
   used software rendering. The peer read back the regular clipboard
