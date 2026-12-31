@@ -1202,6 +1202,36 @@ mod tests {
     }
 
     #[test]
+    fn shifted_space_edits_the_test_and_filter_but_never_selects_a_layout() {
+        use finn_native::window::Client;
+
+        let mut s = crate::Settings::new();
+        s.page = crate::LANGUAGE;
+        s.language.current = Some(catalog::fixture(true));
+        let mut i = Input::default();
+        i.focus = Action::Control(TEST);
+        i.shift = true;
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert_eq!(s.language.sample.text(), " ");
+        s.language.activate(OPEN + 1, &mut i);
+        assert_eq!(i.focus, Action::Control(FILTER));
+        s.key(&space, &mut i);
+        assert_eq!(s.language.picker.as_ref().unwrap().query.text(), " ");
+        s.language.activate(CLEAR_FILTER, &mut i);
+        i = paint(&mut s.language, 360, false);
+        i.focus = Action::Control(FIRST + 1);
+        i.shift = true;
+        s.key(&space, &mut i);
+        assert!(s.language.picker.as_ref().unwrap().selected.is_none());
+        assert_eq!(i.focus, Action::Control(FIRST + 1));
+        i.shift = false;
+        s.key(&space, &mut i);
+        assert_eq!(i.focus, Action::Control(SAVE));
+        assert!(!s.language.pending());
+    }
+
+    #[test]
     fn layout_test_search_refocuses_the_local_sample_without_a_reload() {
         use crate::{Settings, LANGUAGE};
         use finn_native::window::Client;

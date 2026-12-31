@@ -2058,6 +2058,15 @@ impl Client for Settings {
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
         if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+            // Shift+Space types a space in a field. It must not activate
+            // the selected row or apply a setting such as a manual theme.
+            if *k == NamedKey::Space && i.shift && id != SEARCH {
+                #[cfg(feature = "sdk-preferences")]
+                if self.edit_state(id, window::EditState::Empty).is_some() {
+                    self.handle_key(key, i);
+                }
+                return;
+            }
             if !i.shortcut && self.pending.is_none() {
                 if id <= SEARCH && self.sidebar_key(*k, id, i) {
                     return;
@@ -3231,6 +3240,27 @@ mod tests {
             assert_eq!(s.page, ABOUT);
             assert!(s.menu);
         }
+    }
+
+    #[test]
+    fn shifted_space_edits_search_but_does_not_open_a_result() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.key(&Key::Character("General".into()), &mut i);
+        i.shift = true;
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert_eq!(s.search.text(), "General ");
+        i.shift = false;
+        s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+        assert_eq!(i.focus, Action::Control(GENERAL));
+        i.shift = true;
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert_eq!(s.page, ABOUT);
+        assert_eq!(s.search.text(), "General ");
+        assert_eq!(i.focus, Action::Control(GENERAL));
+        i.shift = false;
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert_eq!(s.page, GENERAL);
     }
 
     #[test]

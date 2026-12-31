@@ -1395,14 +1395,19 @@ PY
         wait_region sidebar-top-detail sidebar-detail same
         region="252,280 236x360"
         grim -g "$region" "$dest/sidebar-first.png"
+        # Save the narrower thumb comparison before pressing a row.
+        # After release a delayed hover can briefly shade Appearance
+        # even after the list has returned to the top.
+        thumb_region="252,280 204x360"
+        grim -g "$thumb_region" "$dest/scrollbar-start.png"
         check_finger_step sidebar
         check_mouse_step sidebar "252,280 192x110" "376 479" "489 400"
         # The scroll thumb is 216 px tall on a 378 px track in this
         # 800 x 500 window. Drag past the bottom, then reverse without
         # crossing the limit yet. Keep the captured pointer out of
         # the sample, including its grab cursor.
-        region="252,280 204x360"
-        grim -g "$region" "$dest/scrollbar-start.png"
+        region=$thumb_region
+        wait_region scrollbar-ready scrollbar-start same
         swaymsg -q 'seat seat0 cursor set 485 400; seat seat0 cursor press button1'
         drag_by 220
         # Grabbing the thumb can paint a hover before the drag arrives.

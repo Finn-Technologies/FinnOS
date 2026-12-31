@@ -2544,11 +2544,16 @@ then check that Refresh regains focus after reading the interfaces.
 A loading screen can otherwise pass as an unchanged list. For the title
 double-click check, let the previous Maximize highlight clear before
 saving the restored reference.
+
+The separate session broker test also waits for both Refresh and the
+full Settings link on Network. The link alone was already available
+while the client was still reading interfaces.
+
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
-The 16 delivered arguments matched on x86_64 at 1× light and 2× dark
-and AArch64 under QEMU user mode at 1× light. The recorder ran on the
-host. Both clients, MCP, compositor and broker used target builds.
+All 17 arguments matched in order on x86_64 and emulated AArch64 at
+1× light and 2× dark. The recorder ran on the host. Both clients, MCP,
+compositor and broker used target builds.
 
 #### Dragging the Settings sidebar
 
@@ -2613,6 +2618,13 @@ client with both native apps. It pulls 220 pixels on a track with 162
 pixels of travel, reverses by 28, then returns through the midpoint.
 At the bottom, the list must show the same rows as the End key.
 Compare the rows away from the cursor and focus ring.
+
+Take the thumb comparison image before dragging any row. On one
+emulated ARM64 run, the capture just after a row drag still showed
+a hover on Appearance. The thumb returned to the correct position
+and matched the original sidebar, but that later capture differed
+in a single 36 px row. The test waits for the original rows both
+before the thumb drag and after returning to the top.
 
 
 On private Sway seats, the x86_64 and emulated ARM64 builds agreed on
@@ -5702,6 +5714,18 @@ private devices and did not test playback.
   Home and End move the caret there and move to the first and last
   results when a row has focus.
 
+  Shift+Space inserts a space in Search, in the keyboard sample and
+  in the layout filter. Select and copy the text to check that the
+  space is present. Move to a result with Down. Shift+Space should
+  leave the page and search text alone. Space opens the result.
+  The integrated client's Ctrl+Shift+Space shortcut is unchanged.
+
+  In private 360 × 480 windows, the text copied from each field
+  matched the typed UTF-8 bytes in German light mode at 1× and
+  Turkish dark mode at 2×. Across these checks and the appearance
+  shortcuts, 33 pairs of x86_64 and emulated ARM64 frames matched.
+  The contrast fixture below contributed 18 more matching pairs.
+
   On a row, Page Down and Page Up move focus without changing the
   open page. Focus moves to the farthest whole row that fits on one
   screen with the starting row. Section gaps and wrapped captions
@@ -8185,6 +8209,16 @@ presentation latency and sustained frame rate still need measurement.
   checks that Settings and Calculator repaint and then restore their
   previous appearance in a private session. The pinned standalone
   Settings build keeps the full Appearance link for this preference.
+
+  Check the focus ring as you move from High contrast through Light
+  and Dark and back. The contrast fixture presses Shift+Space on
+  each control and checks the contents and modification time of the
+  preferences file. Use an active schedule in a disposable profile
+  for a second check. Previously, Shift+Space on the opposite theme
+  selected it and disabled the schedule. Both settings should now
+  survive. Space alone still chooses a manual theme. Also check that
+  Shift+Space leaves the accent and reduced motion setting alone.
+
 - [x] With the integrated SDK, open Appearance → Wallpaper. Choose
   Desktop, Lock Screen or Both, then an image and Save. Both clears
   the separate lock wallpaper so it follows future desktop changes.

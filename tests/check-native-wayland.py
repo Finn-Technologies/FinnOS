@@ -1825,6 +1825,10 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     refreshed = changed(before, (850, 471, 1032, 515), 2)
                     desktop.still("route-displays-refresh",
                                   lambda data: device_list_ready(data) and refreshed(data))
+                elif page == "network":
+                    # The full Settings link is usable during the initial
+                    # read. Wait for Refresh before recording the page.
+                    desktop.still("route-network", device_list_ready)
                 else:
                     pause(1.3)
                     desktop.capture("route-" + page)
@@ -7290,6 +7294,31 @@ def contrast_fixture(bin_dir, desktop, env, root, dark, pause, changed):
         if calc.wait(timeout=30):
             raise RuntimeError("Calculator exited abnormally after contrast changes")
         desktop.expect(focused=True)
+        # Focus starts on the switch. Visit both themes and return
+        # without saving a manual override or changing contrast.
+        saved = prefs.read_bytes()
+        stamp = prefs.stat().st_mtime_ns
+        desktop.form_action()
+        base = desktop.still("contrast-keyboard", lambda _: True)
+        themes = (510, 260, 1022, 318)
+        left_switch = changed(base, themes, 0.1)
+
+        def unchanged(data, moved):
+            if prefs.read_bytes() != saved or prefs.stat().st_mtime_ns != stamp:
+                raise RuntimeError("Shift+Space changed appearance settings")
+            return left_switch(data) == moved
+
+        def keys(*chords):
+            desktop.form_action(*(dict(action="key", chord=k) for k in chords))
+
+        keys("Shift+Space", "Tab")
+        light = desktop.still("contrast-light-focus", lambda d: unchanged(d, True))
+        left_light = changed(light, themes, 0.1)
+        keys("Shift+Space", "Tab")
+        desktop.still("contrast-dark-focus", lambda d: unchanged(d, True) and left_light(d))
+        keys("Shift+Space", "Shift+Tab", "Shift+Tab")
+        desktop.still("contrast-switch-focus", lambda d: unchanged(d, False))
+
         # The switch's hit target disappears during each asynchronous save.
         # Focus should return to the switch without another pointer action.
         for chord, value in (("Space", 1), ("Enter", 0)):
