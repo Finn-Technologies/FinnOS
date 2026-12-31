@@ -1342,6 +1342,20 @@ PY
         [[ $(cat "$dest/saved-calls.txt") == "nmcli -t -f NAME,UUID,TYPE,AUTOCONNECT,ACTIVE connection show" ]]
         echo 'Verified scrolling saved Wi-Fi profiles and returning to the previous scan page'
 
+        # The idle split view leaves the scrollbar gutter clear.
+        # Cross between two empty areas so no button hover is needed.
+        detail_region=$region
+        swaymsg -q seat seat0 cursor set 491 400
+        grim -g "480,294 3x50" "$dest/sidebar-gutter.png"
+        region="484,294 3x50"
+        wait_region sidebar-idle sidebar-gutter same
+        swaymsg -q seat seat0 cursor set 345 405
+        wait_region sidebar-over sidebar-idle different
+        swaymsg -q seat seat0 cursor set 491 400
+        wait_region sidebar-away sidebar-idle same
+        region=$detail_region
+        echo 'Verified sidebar scrollbar appears on entry and hides on exit'
+
         # The last sidebar pixel is outside the thumb hit area. Park
         # there so the grab cursor cannot cover the moving rows. A
         # wheel at the top must not turn the Wi-Fi page.

@@ -394,12 +394,20 @@ impl Sidebar {
             if let Some(input) = _input {
                 // Extend the three-pixel thumb across the empty gutter.
                 // The SDK keeps window resize edges ahead of this grab.
-                input.drag_scroll_thumb(
-                    Area(w - SP_3, TOP, SP_3 - 1., track),
-                    length,
-                    self.offset,
-                    limit,
-                );
+                let rail = Area(w - SP_3, TOP, SP_3 - 1., track);
+                input.drag_scroll_thumb(rail, length, self.offset, limit);
+                // The About and Sound references leave the gutter clear
+                // at rest. Reveal the thumb across the entire sidebar,
+                // including group gaps, before the pointer reaches it.
+                if !compact
+                    && !f.theme.high_contrast
+                    && self.offset == 0.
+                    && !matches!(input.focus, Action::Control(id) if id <= super::SEARCH)
+                    && !input.pointer_over(Area(0., 0., w, y + h))
+                    && input.scroll_thumb_drag(rail).is_none()
+                {
+                    return;
+                }
             }
             // In compact navigation the gutter touches the window edge.
             // Keep the whole mark inside the draggable part of the gutter.
@@ -707,6 +715,44 @@ mod tests {
         assert!(view.drag_area().is_none());
         view.hide();
         assert!(view.drag_area().is_none());
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn idle_thumb_stays_visible_for_navigation_and_high_contrast() {
+        use crate::{Input, SEARCH};
+        use finn_native::{Renderer, Theme};
+        let mut renderer = Renderer::new().unwrap();
+        let mut view = Sidebar::default();
+        view.layout((0..14).collect(), true, 250., 500., ABOUT, Action::None);
+        let mut visible = |view: &Sidebar, focus, compact, high_contrast| {
+            let mut input = Input::default();
+            input.focus = focus;
+            let theme = Theme {
+                high_contrast,
+                ..Theme::default()
+            };
+            let mut frame = renderer.frame(250, 500, 1., theme).unwrap();
+            let at =
+                |frame: &Frame| frame.pixels.pixels()[250 * 200 + if compact { 241 } else { 245 }];
+            let background = at(&frame);
+            view.indicator(&mut frame, compact, Some(&mut input));
+            at(&frame) != background
+        };
+        assert!(!visible(&view, Action::None, false, false));
+        assert!(!visible(&view, Action::Control(SEARCH + 1), false, false));
+        for id in [ABOUT, SEARCH] {
+            assert!(visible(&view, Action::Control(id), false, false));
+        }
+        assert!(visible(&view, Action::None, false, true));
+        assert!(visible(&view, Action::None, true, false));
+        let mut focus = Action::None;
+        assert!(view.scroll_by((120., 190.), 24., &mut focus));
+        assert!(visible(&view, focus, false, false));
+        assert!(view.scroll_by((120., 190.), -24., &mut focus));
+        assert!(!visible(&view, focus, false, false));
+        view.layout(vec![GENERAL], false, 250., 500., GENERAL, Action::None);
+        assert!(!visible(&view, Action::Control(GENERAL), true, true));
     }
 
     #[test]

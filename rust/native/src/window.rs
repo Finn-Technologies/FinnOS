@@ -325,6 +325,8 @@ pub struct Input {
     pan_areas: Vec<pan::Region>,
     pan: Option<pan::Pan>,
     grip_cursor: Option<CursorIcon>,
+    painted_pointer: Option<(f32, f32)>,
+    pointer_areas: Vec<Area>,
     edit_labels: Option<EditLabels>,
     ime: ime::Composition,
     sliding: Option<(usize, f32)>,
@@ -430,6 +432,30 @@ impl Input {
     pub fn request_width(&mut self, width: u32) {
         self.requested_width = Some(width);
     }
+    fn begin_pointer_frame(&mut self, (x, y): (f32, f32)) {
+        self.painted_pointer = (x >= 0. && y >= 0.).then_some((x, y));
+        self.pointer_areas.clear();
+    }
+
+    /// Watch a region in window coordinates for this frame. Entering or
+    /// leaving it requests a repaint even in the gaps between controls.
+    /// This adds no click target and does not change the cursor.
+    pub fn pointer_over(&mut self, area: Area) -> bool {
+        self.pointer_areas.push(area);
+        self.painted_pointer
+            .is_some_and(|(x, y)| area.contains(x, y))
+    }
+
+    fn pointer_crossed(&self, (x, y): (f32, f32)) -> bool {
+        self.pointer_areas.iter().any(|area| {
+            let inside = x >= 0. && y >= 0. && area.contains(x, y);
+            inside
+                != self
+                    .painted_pointer
+                    .is_some_and(|(a, b)| area.contains(a, b))
+        })
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Action {
         self.targets
             .iter()
@@ -1449,6 +1475,9 @@ impl<C: Client> App<C> {
             && !self.menu_motion.active()
             && !self.toast.visible()
             && InitialLayout::idle(&self.input)
+            && !self
+                .input
+                .pointer_crossed(content_point(self.cursor, self.fit))
             && !self.client.wants_output_mode()
             && !self.client.work_pending()
             && self.input.mode == WindowMode::read(win)
@@ -1556,6 +1585,8 @@ impl<C: Client> App<C> {
         let width = w.get() as f32 / scale;
         let height = h.get() as f32 / scale;
         self.input.toast_active = self.toast.active_at(now, f.theme.reduced);
+        self.input
+            .begin_pointer_frame(content_point(self.cursor, self.fit));
         self.client.paint(&mut f, &mut self.input, width, height);
         self.toast.apply(&mut self.input, now);
         self.toast.paint(&mut f, width, height, now);
@@ -2026,10 +2057,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                     self.client.select_text(id, selection);
                     dragging = true;
                 }
-                if !i.update_pointer(&win, self.cursor, self.fit) && !dragging {
+                let crossed = i.pointer_crossed((x, y));
+                if !i.update_pointer(&win, self.cursor, self.fit) && !dragging && !crossed {
                     return;
                 }
-                i.sync_transitions(now, theme) || dragging
+                i.sync_transitions(now, theme) || dragging || crossed
             }
             WindowEvent::Focused(false) => {
                 i.ime.disconnect(&win);
@@ -2062,7 +2094,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 i.grip_cursor = None;
                 i.pressed = Action::None;
                 let cancelled = i.sliding.take().is_some();
-                i.sync_transitions(now, theme) || cancelled
+                i.sync_transitions(now, theme) || cancelled || i.pointer_crossed(self.cursor)
             }
             WindowEvent::Touch(t) => {
                 if t.phase == TouchPhase::Started {
@@ -2212,6 +2244,9 @@ impl<C: Client> ApplicationHandler for App<C> {
                 state: ElementState::Released,
                 ..
             } => {
+                // A thumb can remain visible throughout a grab outside
+                // the watched region. Let the client hide it on release.
+                let released = i.panning() && !i.pointer_areas.is_empty();
                 if i.pan.take().is_some() {
                     i.update_pointer(&win, self.cursor, self.fit);
                 }
@@ -2219,7 +2254,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                 if pressed == Action::Drag {
                     self.title_gesture.release();
                 }
-                let mut changed = i.sync_transitions(now, theme);
+                let mut changed = i.sync_transitions(now, theme) || released;
                 if i.fields.dragging.take().is_some() {
                     changed = true;
                 } else if pressed == i.hover || i.sliding.is_some() {
@@ -2492,6 +2527,42 @@ mod tests {
     }
 
     #[test]
+    fn passive_areas_track_crossings_without_claiming_controls() {
+        let mut input = Input::default();
+        let area = Area(0., 0., 250., 500.);
+        let gap = (105., 239.);
+        let row = Action::Control(3);
+        input.register(Area(12., 114., 226., 36.), row);
+        assert!(!input.pointer_over(area));
+        assert!(input.pointer_crossed(gap));
+        assert!(!input.pointer_crossed((250., 239.)));
+        input.begin_pointer_frame(gap);
+        assert!(input.pointer_over(area));
+        assert_eq!(input.hit(gap.0, gap.1), Action::None);
+        assert_eq!(input.hit(36., 128.), row);
+        assert_eq!(input.pointer_target(gap, 1.), (Action::None, None));
+        assert!(!input.pointer_crossed((249.5, 499.5)));
+        assert!(input.pointer_crossed((250., 239.)));
+        assert!(input.pointer_crossed((-1., -1.)));
+
+        // A nested area and a fitted layout each use the current scale.
+        let inner = Area(20., 120., 100., 30.);
+        assert!(!input.pointer_over(inner));
+        let inside = content_point((18., 64.), 0.5);
+        assert!(input.pointer_crossed(inside));
+        input.begin_pointer_frame(inside);
+        assert!(input.pointer_over(inner));
+        assert!(!input.pointer_crossed((119., 149.)));
+        assert!(input.pointer_crossed(gap));
+        input.begin_pointer_frame((-1., -1.));
+        assert!(!input.pointer_crossed(inside));
+        assert!(!input.pointer_over(Area(-4., -4., 120., 180.)));
+        assert!(!input.pointer_crossed((-1., -1.)));
+        assert!(input.pointer_crossed((0., 0.)));
+        assert!(!input.has_active_transitions());
+    }
+
+    #[test]
     #[cfg(target_os = "linux")]
     fn confirmation_restores_hit_regions_only_when_the_buffer_is_presented() {
         let mut renderer = Renderer::new().unwrap();
@@ -2513,7 +2584,11 @@ mod tests {
         for y in [36., 88., 136.] {
             assert_ne!(input.hit(52., y), Action::None);
         }
+        assert!(!input.pointer_over(Area(0., 0., 200., 270.)));
         let saved = InitialLayout::take(&mut input);
+        // A scale confirmation can replay the pixels but still needs
+        // to notice movement over a gap in the current layout.
+        assert!(input.pointer_crossed((10., 190.)));
         for y in [36., 88., 136.] {
             assert_eq!(input.hit(52., y), Action::None);
         }
@@ -2523,6 +2598,8 @@ mod tests {
         // Modifier events can arrive between configure and redraw.
         input.shift = true;
         saved.restore(&mut input);
+        assert!(input.pointer_crossed((10., 190.)));
+        assert!(!input.pointer_crossed((300., 190.)));
         assert!(input.shift);
         assert_eq!(input.buttons, buttons);
         assert_eq!(input.sliders[0].0, 2);

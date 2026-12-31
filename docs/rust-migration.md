@@ -2319,6 +2319,13 @@ offscreen reference checks. Installed pointer hardware remains untested.
 #### Dragging the Settings scrollbar
 
 In the integrated build, use a short window so the sidebar overflows.
+At the top of the list, the split view leaves the gutter clear when
+the pointer and keyboard focus are outside the sidebar. The About and
+Sound reference frames show this resting state. Move over the search
+field, a row or a gap between groups to reveal the scrollbar. It stays
+visible while scrolled, during a grab, with focus in the sidebar, in
+compact navigation and in high contrast mode.
+
 Point at the three-pixel scroll thumb. The cursor changes on press.
 Drag it toward the bottom to reveal the last rows. A thumb grab starts
 immediately, even when the pointer moves less than the row drag threshold.

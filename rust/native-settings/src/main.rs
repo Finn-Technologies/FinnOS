@@ -2553,27 +2553,32 @@ mod tests {
     #[cfg(feature = "sdk-preferences")]
     fn compact_thumb_sits_clear_of_the_window_resize_edge() {
         let mut renderer = Renderer::new().unwrap();
-        for (width, compact, inset) in [(250, false, 6), (360, true, 10)] {
+        for (width, compact, focus, inset) in [
+            (250, false, Action::None, None),
+            (250, false, Action::Control(WIFI), Some(6)),
+            (360, true, Action::None, Some(10)),
+            (360, true, Action::Control(WIFI), Some(10)),
+        ] {
             for scale in [1, 2] {
                 let mut frame = renderer
                     .frame(width * scale, 480 * scale, scale as f32, Theme::default())
                     .unwrap();
                 let mut s = Settings::new();
                 s.page = WIFI;
-                s.sidebar(
-                    &mut frame,
-                    &mut Input::default(),
-                    width as f32,
-                    480.,
-                    compact,
-                );
-                let x = (width - inset) * scale;
-                // Only the three-pixel thumb should occupy this gutter.
+                let mut input = Input::default();
+                input.focus = focus;
+                s.sidebar(&mut frame, &mut input, width as f32, 480., compact);
+                // The split gutter is empty at rest. When visible, the
+                // thumb still occupies exactly three logical pixels.
+                let thumb = inset.map(|inset| {
+                    let x = (width - inset) * scale;
+                    x..x + 3 * scale
+                });
                 for col in (width - 11) * scale..width * scale {
                     assert_eq!(
                         frame.pixels.pixel(col, 150 * scale).unwrap().alpha() > 0,
-                        (x..x + 3 * scale).contains(&col),
-                        "column {col} at {scale}x"
+                        thumb.as_ref().is_some_and(|span| span.contains(&col)),
+                        "column {col} at {scale}x with {focus:?}"
                     );
                 }
             }
