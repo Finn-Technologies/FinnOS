@@ -6453,6 +6453,12 @@ def system_info(client, desktop, env, root, changed):
         desktop.still("system-back-focus", lambda d: focus_ring(d, (514, 571, 1015, 578)))
         desktop.act(key("Space"))
         desktop.still("system-back", in_general)
+        desktop.act(key("Space"))
+        desktop.still("system-reopen", summary)
+        desktop.act(key("Ctrl+F"), key("Shift+Tab"))
+        desktop.still("system-reverse-tab", lambda d: focus_ring(d, (514, 571, 1015, 578)))
+        desktop.act(key("Space"))
+        desktop.still("system-return-from-search", in_general)
         for term in ("Kernel", "Uptime", "Load average", "Operating system"):
             tag = term.lower().replace(" ", "-")
             desktop.form_action(key("Ctrl+F"), dict(action="type", text=term), key("Enter"))

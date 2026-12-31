@@ -293,6 +293,9 @@ enum Operation {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
+    // Before the first paint a focus ID alone cannot establish that a
+    // detail control is visible alongside the sidebar.
+    Unmeasured,
     Split,
     Compact,
     // The sidebar is open only to keep a control visible on resize.
@@ -400,7 +403,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             saved_appearance: None,
             menu: false,
-            layout: Layout::Split,
+            layout: Layout::Unmeasured,
             operation: Operation::OpenSettings,
             pending: None,
             error: None,
@@ -646,11 +649,22 @@ impl Settings {
         i.focus = Action::Control(SEARCH);
     }
 
+    fn sync_detail_focus(&mut self, i: &Input) {
+        // In a split view Tab can leave Search without visiting a
+        // result. Keep the filter, but give the visible page its keys
+        // back. The compact sidebar still covers the entire page.
+        if self.layout == Layout::Split
+            && matches!(i.focus, Action::Control(id) if id > search::CLEAR)
+        {
+            self.menu = false;
+        }
+    }
+
     fn reflow(&mut self, compact: bool, i: &mut Input) {
         // Tab moves focus without activating a row. Keep its pane
         // visible when the other pane has to go. An ordinary repaint
         // must never reopen the sidebar over an active detail page.
-        if compact && self.layout == Layout::Split {
+        if compact && matches!(self.layout, Layout::Unmeasured | Layout::Split) {
             self.layout = Layout::Compact;
             if let Action::Control(id) = i.focus {
                 let sidebar = id <= SEARCH || id == search::CLEAR;
@@ -1082,6 +1096,7 @@ impl Client for Settings {
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
         let compact = w < 620.;
         self.reflow(compact, i);
+        self.sync_detail_focus(i);
         #[cfg(feature = "sdk-preferences")]
         self.update_report_feedback(i);
         #[cfg(feature = "sdk-preferences")]
@@ -1392,6 +1407,7 @@ impl Client for Settings {
         }
     }
     fn activate(&mut self, id: usize, i: &mut Input) {
+        self.sync_detail_focus(i);
         #[cfg(feature = "sdk-preferences")]
         if self.pending_panel.take().is_some() && id == navigation::BACK {
             return;
@@ -2099,6 +2115,8 @@ impl Client for Settings {
         }
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
+        // Another key may follow Tab before the next frame.
+        self.sync_detail_focus(i);
         if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
             // Shift+Space types a space in a field. It must not activate
             // the selected row or apply a setting such as a manual theme.
@@ -2142,7 +2160,7 @@ impl Settings {
         let split = self.layout == Layout::Split;
         let overview = (split || !self.menu) && !self.detail_editor_open();
         let visible = match id {
-            MENU => !split && !self.menu,
+            MENU => matches!(self.layout, Layout::Compact | Layout::CompactForFocus) && !self.menu,
             search::CLEAR => (split || self.menu) && !self.search.text().is_empty(),
             navigation::BACK | navigation::FORWARD => overview,
             details::PREVIOUS | details::NEXT | details::REFRESH | details::MORE => {
@@ -3373,6 +3391,53 @@ mod tests {
         s.key(&Key::Named(NamedKey::Space), &mut compact);
         assert_eq!(s.page, GENERAL);
         assert!(!s.menu);
+    }
+
+    #[test]
+    fn pane_return_releases_search_when_tab_reaches_a_visible_detail() {
+        let mut r = Renderer::new().unwrap();
+        for width in [620, 800] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            s.page = GENERAL;
+            s.search.edit(&Key::Character("kernel".into()), &mut i);
+            s.focus_search(&mut i);
+            let mut frame = r.frame(width, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, width as f32, 480.);
+            assert!(s.menu);
+            i.traverse(true);
+            let detail = i.focus;
+            assert!(matches!(detail, Action::Control(n) if n > search::CLEAR));
+            let mut after = Input::default();
+            after.focus = detail;
+            s.paint(&mut frame, &mut after, width as f32, 480.);
+            assert!(!s.menu);
+            assert_eq!(after.focus, detail);
+            assert_eq!(s.search.text(), "kernel");
+            assert_eq!(s.page, GENERAL);
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn pane_return_accepts_space_after_reverse_tab_without_waiting_for_paint() {
+        let mut r = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.page = GENERAL;
+        s.form = Some(Box::new(general::system::Info::default()));
+        let mut frame = r.frame(800, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 800., 480.);
+        i.shortcut = true;
+        s.key(&Key::Character("f".into()), &mut i);
+        i.shortcut = false;
+        assert_eq!(i.focus, Action::Control(SEARCH));
+        i.traverse(true);
+        assert_eq!(i.focus, Action::Control(form::CANCEL));
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert!(s.form.is_none());
+        assert_eq!(i.focus, Action::Control(general::system::OPEN));
+        assert!(!s.menu && s.pending.is_none());
     }
 
     #[test]

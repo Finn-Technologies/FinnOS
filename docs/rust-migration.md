@@ -4360,6 +4360,16 @@ a disposable profile and keep the captures private because they include
 the device name and host readings. The test checks the four links,
 keyboard navigation and the settings file's bytes and modification time.
 
+In a split window, press Ctrl+F with the panel open and Shift+Tab
+to move back to the panel's Back button. Space should close the panel
+on the first press. Tab can leave Search without choosing a result.
+The query stays in the sidebar. At widths below 620 logical pixels
+the sidebar occupies the window and only its own controls are active.
+Before the first paint, a remembered control ID alone must not
+activate a hidden button. The `pane_return_` tests exercise both
+event orders. Run them together with the hidden auto-lock Cancel
+test in `security.rs`.
+
 The integrated Settings sidebar keeps the first eight rows in their
 original positions and reveals six more native destinations as space
 permits. The last row is Compatibility. A thin position indicator
