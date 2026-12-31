@@ -3480,6 +3480,26 @@ Refresh, all 34 German light and Turkish dark frame pairs matched
 between x86_64 and emulated AArch64. Physical Macs, live firmware,
 driver loading and installed network setup still need testing.
 
+#### Handshake
+
+In the integrated client, open Network → Handshake or search for
+Nearby sharing, Quick Share, AirDrop or LocalSend. Settings reads
+the device name, download folder and saved sharing preferences with
+`finnshare settings` on entry and on Refresh (F5). Escape and Back
+return to Network. Typing a search alone makes no request.
+
+The client can read local settings when the service is offline. An
+On value describes the saved preference. It cannot confirm that the
+service is running or that anyone can see the device. A failed read
+or an unexpected reply leaves the values unavailable until a
+successful refresh. This panel does not change sharing preferences.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/nearby --nearby-sharing`.
+Repeat with a fresh output folder and `--dark --scale 2`. A private
+command fixture checks the read requests and simulates a change, an
+invalid response, a missing service and recovery. Check against the
+installed client separately. Keep names and download paths private.
+
 #### Network Details
 
 The integrated client uses the shell's Wi-Fi and Ethernet artwork in

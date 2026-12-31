@@ -1259,6 +1259,17 @@ impl Client for Settings {
                 if page == USERS {
                     list.paint_with(f, i, (sidebar, w - sidebar), busy, labels, users::paint);
                 } else {
+                    #[cfg(feature = "sdk-preferences")]
+                    if page == NETWORK {
+                        i.button_enabled(
+                            f,
+                            Area(w - SP_3 - 110., 36., 110., 26.),
+                            network::sharing::OPEN,
+                            "Handshake",
+                            false,
+                            !busy,
+                        );
+                    }
                     list.paint(f, i, sidebar, w - sidebar, busy, labels);
                     #[cfg(feature = "sdk-preferences")]
                     if page == NETWORK && !busy {
@@ -1488,7 +1499,9 @@ impl Client for Settings {
                         .network
                         .as_ref()
                         .is_some_and(network::Panel::can_import))
-                || (self.page == NETWORK && id == proxy::OPEN && self.network.is_none())
+                || (self.page == NETWORK
+                    && matches!(id, proxy::OPEN | network::sharing::OPEN)
+                    && self.network.is_none())
                 || (self.page == GENERAL
                     && matches!(id, hostname::OPEN | general::system::OPEN)
                     && self.security.is_none()))
@@ -1514,6 +1527,8 @@ impl Client for Settings {
                     Box::new(hostname::Editor::open())
                 } else if id == general::system::OPEN {
                     Box::new(general::system::Info::read())
+                } else if id == network::sharing::OPEN {
+                    Box::new(network::sharing::Sharing::open())
                 } else {
                     Box::new(proxy::Editor::open())
                 });
@@ -2112,7 +2127,9 @@ impl Settings {
             }
             appearance::MORE => self.page == APPEARANCE && overview,
             #[cfg(feature = "sdk-preferences")]
-            network::DETAILS | proxy::OPEN | network::VPN => self.page == NETWORK && overview,
+            network::DETAILS | proxy::OPEN | network::VPN | network::sharing::OPEN => {
+                self.page == NETWORK && overview
+            }
             #[cfg(feature = "sdk-preferences")]
             network::SAVED => {
                 self.page == WIFI
@@ -3073,6 +3090,57 @@ mod tests {
         i.focus = link;
         s.key(&space, &mut i);
         assert!(s.menu && s.page == GENERAL);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn nearby_sharing_search_opens_only_the_network_panel() {
+        use i18n::Language::*;
+        let target = sidebar::filter("Handshake", English)
+            .editor(NETWORK)
+            .unwrap();
+        for lang in [English, German, Turkish] {
+            for name in [
+                "Handshake",
+                "Nearby sharing",
+                "Quick Share",
+                "AirDrop",
+                "LocalSend",
+            ] {
+                for text in [name, lang.text(name)] {
+                    let found = sidebar::filter(text, lang);
+                    assert_eq!(found.pages.first(), Some(&NETWORK), "{text}");
+                    assert_eq!(found.editor(NETWORK), Some(target));
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn nearby_sharing_link_stays_clear_of_the_window_controls_and_footer() {
+        let mut s = Settings::new();
+        s.page = NETWORK;
+        s.lists[NETWORK] = Some(details::List::new(network::SOURCE));
+        let mut renderer = Renderer::new().unwrap();
+        for (width, scale) in [(360, 1.), (620, 1.25), (800, 2.)] {
+            let mut input = Input::default();
+            let mut f = renderer.frame(width, 480, scale, Theme::default()).unwrap();
+            s.paint(&mut f, &mut input, width as f32, 480.);
+            let hit = input.hit(width as f32 - 60., 50.);
+            let entry = sidebar::filter("Nearby sharing", s.labels)
+                .editor(NETWORK)
+                .unwrap();
+            assert_eq!(hit, Action::Control(entry), "{width}");
+            assert_eq!(
+                input.hit(width as f32 - 60., 418.),
+                Action::Control(network::VPN)
+            );
+            input.focus = hit;
+            input.shift = true;
+            s.key(&Key::Named(NamedKey::Space), &mut input);
+            assert!(s.form.is_none() && s.pending.is_none());
+        }
     }
 
     #[cfg(feature = "sdk-preferences")]

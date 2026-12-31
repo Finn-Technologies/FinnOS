@@ -6026,6 +6026,117 @@ esac
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
+def nearby_sharing(client, desktop, env, root, changed):
+    """Read saved options from a private Handshake CLI fixture."""
+    from PIL import Image
+
+    folder = root / "share-bin"
+    folder.mkdir()
+    prefs = root / ".config/finn/settings"
+    original = prefs.read_bytes(), prefs.stat().st_mtime_ns
+    mode = root / "share-mode"
+    log = root / "share-requests"
+    mode.write_text("first\n")
+    log.touch()
+    ip = folder / "ip"
+    ip.write_text("#!/bin/sh\necho 'example0 UP 192.0.2.8/24'\n")
+    ip.chmod(0o700)
+    cli = folder / "finnshare"
+    cli.write_text(r"""#!/bin/sh
+set -eu
+IFS= read -r mode < "$HOME/share-mode"
+printf '%s %s\n' "$mode" "$*" >> "$HOME/share-requests"
+test "$#" = 1 && test "$1" = settings || exit 1
+case "$mode" in
+    first) alias='İzmir: Lab'; enabled=on ;;
+    second) alias='Studio'; enabled=off ;;
+    unavailable) exit 1 ;;
+    invalid) echo 'Unreadable summary'; exit 0 ;;
+    *) exit 2 ;;
+esac
+echo 'finnshare 0.1.0'
+echo "enabled:      $enabled, visible at lock screen=off"
+echo "alias:        $alias"
+echo 'download dir: /home/user/My Downloads'
+echo 'prefer:       quickshare > localsend'
+echo 'protocols:    localsend=on quickshare=off airdrop=on'
+""")
+    cli.chmod(0o700)
+    private = dict(env, PATH=str(folder), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
+    expected = []
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def overview(data):
+        with Image.open(io.BytesIO(data)) as frame:
+            return has_network_overview(frame)
+
+    def ink(data, box):
+        with Image.open(io.BytesIO(data)) as frame:
+            low, high = frame.crop(box).convert("L").getextrema()
+        return high - low > 70
+
+    def ready(data):
+        return not overview(data) and ink(data, (509, 530, 679, 556))
+
+    def check():
+        if log.read_text().splitlines() != expected:
+            raise RuntimeError("Unexpected Handshake query")
+        if original != (prefs.read_bytes(), prefs.stat().st_mtime_ns):
+            raise RuntimeError("Reading Handshake preferences changed Settings")
+
+    def read(tag, state, *actions, shown=ready):
+        mode.write_text(state + "\n")
+        expected.append(state + " settings")
+        desktop.form_action(*actions)
+        wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                   "No Handshake query for " + tag)
+        frame = desktop.still("share-" + tag, shown)
+        check()
+        return frame
+
+    with process([client, "--page=network"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.still("share-network", overview)
+        check()
+        first = read("first", "first", click(970, 214))
+        alias = changed(first, (512, 282, 833, 310), .5)
+        status = changed(first, (925, 311, 1019, 335), .5)
+        read("second", "second", click(969, 241),
+             shown=lambda d: ready(d) and alias(d) and status(d))
+        read("again", "first", key("F5"),
+             shown=lambda d: ready(d) and not alias(d) and not status(d))
+
+        def problem(data):
+            return not ready(data) and ink(data, (650, 298, 678, 322))
+
+        bad = read("invalid", "invalid", key("F5"), shown=problem)
+        other = changed(bad, (510, 296, 905, 322), .5)
+        read("unavailable", "unavailable", key("F5"), shown=lambda d: problem(d) and other(d))
+        read("recovered", "first", key("F5"))
+        desktop.act(key("Escape"))
+        back = desktop.still("share-return", overview)
+        desktop.act(key("Shift+Space"), key("Ctrl+Space"))
+        desktop.still("share-guarded", lambda d: d == back)
+        check()
+        read("keyboard", "first", key("Space"))
+        desktop.form_action(click(738, 592))
+        desktop.still("share-back", overview)
+        for term in ("Handshake", "Nearby sharing", "Quick Share", "AirDrop", "LocalSend"):
+            tag = term.lower().replace(" ", "-")
+            read("search-" + tag, "first", key("Ctrl+F"), dict(action="type", text=term), key("Enter"))
+            desktop.act(key("Escape"))
+            desktop.still("share-back-" + tag, overview)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings did not close after Handshake review")
+        wait_until(lambda: not desktop.windows(), "Handshake panel leaked")
+        check()
+    (desktop.destination / "share-requests.txt").write_text(log.read_text())
+    print("Verified the read-only Handshake panel, recovery and five search terms")
+
+
 def system_info(client, desktop, env, root, changed):
     """Read General's system snapshot without modifying the machine."""
     prefs = root / ".config/finn/settings"
@@ -7536,7 +7647,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
            forget=False, interfaces=False, sign_in=None, wired=False, small_png=False,
-           restore=False, launch_broker=None, information=False):
+           restore=False, launch_broker=None, information=False, sharing=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -7581,6 +7692,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
+        if sharing:
+            return nearby_sharing(bin_dir / "finn-settings-native", desktop, env, root, changed)
         if information:
             return system_info(bin_dir / "finn-settings-native", desktop, env, root, changed)
         if hostname:
@@ -7891,6 +8004,8 @@ if __name__ == "__main__":
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
     parser.add_argument("--address-editor", action="store_true",
                         help="check IPv4 and DNS profile editing on synthetic connections")
+    parser.add_argument("--nearby-sharing", action="store_true",
+                        help="check Handshake settings against a private CLI fixture")
     parser.add_argument("--system-info", action="store_true",
                         help="check the read-only System panel in General")
     parser.add_argument("--hostname-editor", action="store_true",
@@ -7933,7 +8048,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.launch_broker, args.radio_fixture, args.wired_only,
-                     args.brightness_fixture, args.system_info,
+                     args.brightness_fixture, args.system_info, args.nearby_sharing,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats, args.small_png,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
@@ -7963,4 +8078,5 @@ if __name__ == "__main__":
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
                    args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
                    small_png=args.small_png, restore=args.restore_photo, information=args.system_info,
+                   sharing=args.nearby_sharing,
                    launch_broker=args.launch_broker.resolve() if args.launch_broker else None)

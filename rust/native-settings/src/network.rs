@@ -14,6 +14,8 @@ mod panels;
 #[cfg(feature = "sdk-preferences")]
 mod portal;
 #[cfg(feature = "sdk-preferences")]
+pub mod sharing;
+#[cfg(feature = "sdk-preferences")]
 pub use panels::{
     links, saved_link, Binding, Import, Interface, Link, Panel, Profile, Tunnel, ADAPTERS, BACK,
     DETAILS, IMPORT, SAVED, VPN,

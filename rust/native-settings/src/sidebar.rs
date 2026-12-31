@@ -33,6 +33,9 @@ impl Results {
             (super::LANGUAGE, caption) => super::language::editor_for(caption),
             (super::WIFI, "Saved networks") => Some(network::SAVED),
             (NETWORK, "Network Details") => Some(network::DETAILS),
+            (NETWORK, "Handshake" | "Nearby sharing" | "Quick Share" | "AirDrop" | "LocalSend") => {
+                Some(network::sharing::OPEN)
+            }
             (NETWORK, "Proxy") => Some(proxy::OPEN),
             (NETWORK, "VPN") => Some(network::VPN),
             (super::SOUND, "Output device") => Some(super::sound::SELECT),
