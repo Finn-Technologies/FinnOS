@@ -68,19 +68,34 @@ impl Interface {
             let text_y = i18n::label_center(y, LABEL);
             let title = labels.text(source);
             let right = x + w - 10.;
-            let mut text_value = |value: &str| {
+            let mut text_value = |alert: Option<&str>| {
+                let value = labels.text(alert.unwrap_or("Unavailable"));
                 let width = f.measure(value, LABEL).ceil();
-                f.label(value, right - width, text_y, LABEL, width, WINDOW_CAPTION);
-                w - width - 30.
+                let space = w - width - 30.;
+                #[cfg(not(feature = "sdk-preferences"))]
+                let inset = 0.;
+                #[cfg(feature = "sdk-preferences")]
+                let inset = if alert.is_some() && space >= f.measure(title, LABEL).ceil() + 51. {
+                    alert_icons(f, right, y)
+                } else {
+                    0.
+                };
+                f.label(
+                    value,
+                    right - width - inset,
+                    text_y,
+                    LABEL,
+                    width,
+                    WINDOW_CAPTION,
+                );
+                space - inset
             };
             #[cfg(not(feature = "sdk-preferences"))]
-            let space = text_value(labels.text("Unavailable"));
+            let space = text_value(None);
             #[cfg(feature = "sdk-preferences")]
             let space = match (saved, n) {
-                (None, _) => text_value(labels.text("Unavailable")),
-                (Some(settings), 0) => {
-                    text_value(labels.text(settings.alert.unwrap_or("Unavailable")))
-                }
+                (None, _) => text_value(None),
+                (Some(settings), 0) => text_value(settings.alert),
                 (Some(settings), 1) => {
                     let width = f.measure(title, LABEL).ceil();
                     let bar = (w - width - 82.).min(150.);
@@ -104,6 +119,26 @@ impl Interface {
             }
         }
     }
+}
+
+#[cfg(feature = "sdk-preferences")]
+fn alert_icons(f: &mut Frame, right: f32, y: f32) -> f32 {
+    // Match the disabled Qt row. These indicators have no input
+    // targets. Reserve space only for artwork the SDK actually drew.
+    let mut inset = 0.;
+    if f.status_icon("play", right - 15., y - 9., 18., WINDOW_CAPTION) {
+        inset = 32.;
+    }
+    if f.status_icon(
+        "chevrons-up-down",
+        right - inset - 14.,
+        y - 8.,
+        16.,
+        WINDOW_HINT,
+    ) {
+        inset += 19.;
+    }
+    inset
 }
 
 #[cfg(feature = "sdk-preferences")]
@@ -159,6 +194,92 @@ mod tests {
         window::{Action, Input},
         Renderer, Theme,
     };
+
+    #[test]
+    fn alert_name_uses_one_layer_of_theme_ink_without_a_hit_target() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 1.5, 2.] {
+            for dark in [false, true] {
+                for high_contrast in [false, true] {
+                    let theme = Theme {
+                        dark,
+                        high_contrast,
+                        ..Theme::default()
+                    };
+                    let mut frame = renderer.frame(144, 48, scale, theme).unwrap();
+                    assert_eq!(alert_icons(&mut frame, 56., 12.), 51.);
+                    let alpha = theme.color(WINDOW_CAPTION).to_color_u8().alpha();
+                    let mut peak = [0; 2];
+                    for (n, pixel) in frame.pixels.pixels().iter().enumerate() {
+                        if pixel.alpha() > 0 {
+                            let x = (n % 144) as f32 / scale;
+                            let index = if (10.0..26.0).contains(&x) {
+                                0
+                            } else {
+                                assert!((41.0..59.0).contains(&x));
+                                1
+                            };
+                            peak[index] = peak[index].max(pixel.alpha());
+                        }
+                    }
+                    assert!(peak[0] > theme.color(WINDOW_HINT).to_color_u8().alpha() / 2);
+                    assert_eq!(peak[1], alpha);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alert_name_leaves_both_disabled_symbols_in_fixed_positions() {
+        let mut renderer = Renderer::new().unwrap();
+        for (scale, dark, high_contrast) in [
+            (1., false, false),
+            (1.25, true, false),
+            (1.5, false, true),
+            (2., true, true),
+        ] {
+            let theme = Theme {
+                dark,
+                high_contrast,
+                ..Theme::default()
+            };
+            // At 526 px the right edge of the value is x=516.
+            // Both symbols stay put when the saved name changes.
+            let mut render = |alert| {
+                let panel = Interface {
+                    saved: Some(InterfaceSounds {
+                        alert,
+                        ..InterfaceSounds::default()
+                    }),
+                };
+                let mut frame = renderer.frame(1052, 480, scale, theme).unwrap();
+                panel.paint(&mut frame, 0., 526., Language::English);
+                frame.pixels
+            };
+            let first = render(Some("Crystal"));
+            let next = render(Some("Glass"));
+            let missing = render(None);
+            let differences = |left: f32, right: f32| {
+                let span = |p: f32| (p * scale).round() as u32;
+                let mut renamed = 0;
+                let mut unavailable = 0;
+                for x in span(left)..span(right) {
+                    for y in span(72.)..span(88.) {
+                        let pixel = first.pixel(x, y);
+                        renamed += usize::from(pixel != next.pixel(x, y));
+                        unavailable += usize::from(pixel != missing.pixel(x, y));
+                    }
+                }
+                (renamed, unavailable)
+            };
+            assert!(differences(397., 465.).0 > 10);
+            for (left, right) in [(470., 486.), (501., 519.)] {
+                let (renamed, unavailable) = differences(left, right);
+                assert_eq!(renamed, 0);
+                assert!(unavailable > 10);
+            }
+        }
+    }
 
     #[test]
     fn alert_volume_uses_slider_silhouettes_and_one_layer_of_caption_ink() {
@@ -227,7 +348,7 @@ mod tests {
                 Language::English,
             );
             for y in [80., 112., 144., 176., 208.] {
-                for x in [22., 370., 510., 524.] {
+                for x in [22., 370., 490., 510., 522., 524.] {
                     assert_eq!(input.hit(x, y), Action::None);
                 }
             }

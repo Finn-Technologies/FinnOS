@@ -20,6 +20,8 @@ fn status_icons() {
         "volume-max",
         "volume-slider-min",
         "volume-slider-max",
+        "chevrons-up-down",
+        "play",
         "battery-empty",
         "battery-low",
         "battery-medium",

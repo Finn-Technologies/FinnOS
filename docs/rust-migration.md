@@ -5456,8 +5456,21 @@ Compare with the 1280 × 832 Sound frame. Preserve the 800 × 500 window,
 250 px sidebar, five 32 px rows, 150 × 18 volume bar and 30 × 18 switches.
 The bar can shrink beside long translations. The actual settings determine
 the fill and switch positions. The unavailable notice and disabled colors
-are deliberate. The alert selector and playback button remain absent.
+are deliberate. When there is room next to a known alert, the integrated
+client displays the same selector and play symbols as the original
+disabled row. Neither symbol receives focus or responds to a click.
+The row keeps the space for text when the artwork is unavailable.
 Live output controls and the full Settings link remain below the card.
+
+In the English 1× Sound frame, compare the Default label and the
+two symbols with the original 1280 × 832 reference. In the reference,
+the label ends at x=966. The selector occupies x=976–983 and the
+play symbol x=1007–1016. Both span y=240–251. The earlier build put
+the label 51 px farther right and omitted both symbols. Compare the
+positions separately from ink intensity since the status is disabled.
+Use `--sound-fixture` to check that clicks on the symbols leave the
+settings file and live output unchanged.
+
 The integrated alert bar uses the SDK’s 18 × 18 slider icons, each
 10 logical pixels from the track. The quiet speaker has no waves.
 The loud one has three. Apply the caption opacity once so the symbols

@@ -15,9 +15,9 @@ impl Frame<'_> {
         };
         if let Entry::Vacant(entry) = self.renderer.icons.entry(key) {
             let mut options = usvg::Options::default();
-            if key.starts_with("volume-slider-") {
-                // These control SVGs supply their own 50% ink. Use the
-                // theme's caption alpha once, including full high contrast.
+            if key.starts_with("volume-slider-") || matches!(key, "chevrons-up-down" | "play") {
+                // These controls ship with translucent fills or strokes.
+                // Apply the theme opacity only once, including high contrast.
                 options.style_sheet = Some("path { fill-opacity: 1; stroke-opacity: 1 }".into());
             }
             let Ok(tree) = usvg::Tree::from_data(svg, &options) else {

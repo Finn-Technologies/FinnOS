@@ -2091,9 +2091,8 @@ if mode == "denied" and args[0].startswith("set-"):
         desktop.act(away)
         initial = prefs.read_bytes()
         baseline = saved_sounds("default", (True, True, True), False)
-        # The rendered glyphs are indicators only. Check both ends of the
-        # card, including the space reserved for alert playback.
-        for x, y in ((1008, 246), (910, 278), (1008, 310), (1008, 342), (1008, 374)):
+        # The selector and playback symbols are both disabled.
+        for x, y in ((980, 246), (1012, 246), (910, 278), (1008, 310), (1008, 342), (1008, 374)):
             desktop.act(click(x, y), away)
         if saved_sounds("inert", (True, True, True), False) != baseline or prefs.read_bytes() != initial:
             raise RuntimeError("An unavailable interface sound control was activated")
