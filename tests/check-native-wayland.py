@@ -1212,6 +1212,21 @@ def has_power_badge(image, box):
     return sum(n for n, (r, g, b) in colors if g - max(r, b) > 36) >= 180
 
 
+def refresh_enabled(frame, rect):
+    from PIL import Image
+
+    # During the first read Sound dims Refresh and Network omits
+    # it. In both themes the enabled label spans over 220 levels
+    # of luminance in the JPEG, the dimmed label under 180.
+    with Image.open(io.BytesIO(frame)) as image:
+        low, high = image.crop(rect).convert("L").getextrema()
+        return high - low > 200
+
+
+def sound_output_ready(frame):
+    return refresh_enabled(frame, (920, 460, 996, 485))
+
+
 def device_list_ready(data, shift=0):
     from PIL import Image
 
@@ -1834,6 +1849,10 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     # The full Settings link is usable during the initial
                     # read. Wait for Refresh before recording the page.
                     desktop.still("route-network", device_list_ready)
+                elif page == "sound":
+                    # The handoff is clickable even while the initial
+                    # mixer query is pending. Capture the result first.
+                    desktop.still("route-sound", sound_output_ready)
                 else:
                     pause(1.3)
                     desktop.capture("route-" + page)
@@ -6128,6 +6147,69 @@ echo 'protocols:    localsend=on quickshare=off airdrop=on'
             read("search-" + tag, "first", key("Ctrl+F"), dict(action="type", text=term), key("Enter"))
             desktop.act(key("Escape"))
             desktop.still("share-back-" + tag, overview)
+
+        missing = read("missing-app", "first", click(970, 214))
+        desktop.form_action(click(951, 294), click(965, 429))
+        desktop.still("share-disabled", lambda d: d == missing)
+        check()
+
+        app = folder / "finn-share-ui"
+        app.write_text(r"""#!/bin/sh
+set -eu
+printf 'ui %s %s\n' "$#" "$*" >> "$HOME/share-requests"
+test "$#" = 1 && test ! -e "$HOME/refuse-share"
+""")
+        app.chmod(0o700)
+        enabled = changed(missing, (888, 280, 1014, 308), 1.)
+        installed = read("installed", "first", key("F5"),
+                         shown=lambda d: ready(d) and enabled(d))
+
+        def dispatch(tag, expected_arg, action, shown):
+            expected.append("ui 1 --" + expected_arg)
+            desktop.form_action(action)
+            wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                       "No Handshake launch for " + tag)
+            desktop.still("share-" + tag, shown)
+            check()
+
+        dispatch("files", "share", click(951, 294), lambda d: ready(d) and enabled(d))
+        desktop.form_action(click(965, 429))
+
+        def actions(data):
+            return enabled(data) and all(ink(data, (691, y - 10, 852, y + 11))
+                                         for y in (465, 505, 545))
+
+        desktop.still("share-actions", actions)
+        check()
+        dispatch("show", "pair-show", click(759, 465), actions)
+        desktop.form_action(key("Tab"))
+        focused = desktop.still("share-enter-focus", lambda d: actions(d) and
+                                focus_ring(d, (530, 484, 1004, 493)))
+        desktop.form_action(key("Ctrl+Space"), key("Shift+Space"))
+        desktop.still("share-enter-guard", lambda d: d == focused)
+        check()
+        desktop.form_action(key("Ctrl+Enter"), key("Shift+Enter"))
+        desktop.still("share-enter-modified", lambda d: d == focused)
+        check()
+        dispatch("enter", "pair-enter", key("Space"), actions)
+        dispatch("airplay", "airplay", click(759, 545), actions)
+        desktop.form_action(click(965, 429))
+        desktop.still("share-methods", lambda d: ready(d) and enabled(d))
+
+        failed = changed(installed, (505, 418, 820, 442), .5)
+        refuse = root / "refuse-share"
+        refuse.touch()
+        dispatch("refused", "share", click(951, 294), lambda d: ready(d) and enabled(d) and failed(d))
+        refuse.unlink()
+        dispatch("retry", "share", key("Space"),
+                 lambda d: ready(d) and not failed(d) and enabled(d))
+        app.unlink()
+        desktop.form_action(key("Space"))
+        desktop.still("share-removed", lambda d: ready(d) and enabled(d) and failed(d))
+        check()
+        read("gone", "first", key("F5"), shown=lambda d: ready(d) and not enabled(d))
+        desktop.act(key("Escape"))
+        desktop.still("share-finish", overview)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings did not close after Handshake review")
@@ -6135,6 +6217,7 @@ echo 'protocols:    localsend=on quickshare=off airdrop=on'
         check()
     (desktop.destination / "share-requests.txt").write_text(log.read_text())
     print("Verified the read-only Handshake panel, recovery and five search terms")
+    print("Verified four Handshake actions, early refusal, retry and removal")
 
 
 def system_info(client, desktop, env, root, changed):
@@ -7812,17 +7895,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         heading_changed = changed(hover, (502, 194, 755, 224), 4)
         rows_changed = changed(hover, detail, 2)
 
-        def refresh_enabled(frame, rect):
-            # During the first read Sound dims Refresh and Network omits
-            # it. In both themes the enabled label spans over 220 levels
-            # of luminance in the JPEG, the dimmed label under 180.
-            with Image.open(io.BytesIO(frame)) as image:
-                low, high = image.crop(rect).convert("L").getextrema()
-                return high - low > 200
-
         def sound_ready(frame):
-            return (heading_changed(frame) and rows_changed(frame)
-                    and refresh_enabled(frame, (920, 460, 996, 485)))
+            return heading_changed(frame) and rows_changed(frame) and sound_output_ready(frame)
 
         sound = desktop.capture("sound", sound_ready)
         # The title and left column identify the page. About refreshes

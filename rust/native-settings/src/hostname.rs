@@ -445,6 +445,67 @@ mod tests {
     }
 
     #[test]
+    fn form_return_requires_a_visible_enabled_control() {
+        use finn_native::window::{Key, NamedKey};
+        let mut editor = Editor {
+            original: Some("review-10".into()),
+            ..Editor::default()
+        };
+        editor.paste(NAME, "review-11");
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        for busy in [false, true] {
+            let mut i = Input::default();
+            editor.paint(&mut frame, &mut i, 0., 360., busy, Language::English);
+            for id in [NAME, CLEAR, REFRESH, CANCEL, APPLY] {
+                for (shift, shortcut) in
+                    [(false, true), (true, false), (true, true), (false, false)]
+                {
+                    i.focus = Action::Control(id);
+                    i.pressed = Action::Control(CLEAR);
+                    i.shift = shift;
+                    i.shortcut = shortcut;
+                    let accept = !busy && !shift && !shortcut;
+                    assert_eq!(
+                        editor.key(&Key::Named(NamedKey::Enter), &mut i),
+                        accept.then_some(id)
+                    );
+                    assert_eq!(
+                        i.pressed,
+                        if accept {
+                            Action::None
+                        } else {
+                            Action::Control(CLEAR)
+                        }
+                    );
+                    assert_eq!(editor.name.text(), "review-11");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn form_return_keeps_a_draft_on_modified_refresh() {
+        use finn_native::window::{Key, NamedKey};
+        let mut editor = Editor {
+            original: Some("review-10".into()),
+            ..Editor::default()
+        };
+        editor.paste(NAME, "review-11");
+        let mut i = Input::default();
+        i.focus = Action::Control(NAME);
+        for (shift, shortcut) in [(true, false), (false, true), (true, true), (false, false)] {
+            i.shift = shift;
+            i.shortcut = shortcut;
+            assert_eq!(
+                editor.key(&Key::Named(NamedKey::F5), &mut i),
+                (!shift && !shortcut).then_some(REFRESH)
+            );
+            assert_eq!(editor.name.text(), "review-11");
+        }
+    }
+
+    #[test]
     fn form_space_ignores_shortcuts_and_requires_a_visible_button() {
         use finn_native::window::{Key, NamedKey};
 

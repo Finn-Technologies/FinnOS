@@ -1126,7 +1126,7 @@ impl Client for Settings {
             self.deferred_focus = None;
         } else if !waiting {
             if let Some(id) = self.deferred_focus.take() {
-                if matches!(self.page, APPEARANCE | USERS | GENERAL) {
+                if matches!(self.page, APPEARANCE | USERS | GENERAL | NETWORK) {
                     i.focus = Action::Control(id);
                 }
             }
@@ -1517,6 +1517,9 @@ impl Client for Settings {
                 }
             } else if let Some(editor) = &mut self.form {
                 if let Some(result) = editor.activate(id, i) {
+                    if editor.opener() == network::sharing::OPEN {
+                        self.defer_focus(id, i);
+                    }
                     self.operation = Operation::SaveForm;
                     self.pending = Some(result);
                 }

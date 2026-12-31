@@ -58,7 +58,7 @@ pub trait Form {
     fn key(&mut self, key: &Key, i: &mut Input) -> Option<usize> {
         match key {
             Key::Named(NamedKey::Escape) => return Some(CANCEL),
-            Key::Named(NamedKey::F5) => return Some(REFRESH),
+            Key::Named(NamedKey::F5) => return (!i.shift && !i.shortcut).then_some(REFRESH),
             _ => {}
         }
         if let Action::Control(id) = i.focus {
@@ -69,13 +69,10 @@ pub trait Form {
                     return None;
                 }
             }
-            // Form editors receive text and shortcuts before the page.
-            // A modified Space must not clear, dismiss or submit a draft.
-            if matches!(key, Key::Named(NamedKey::Space)) {
+            // Text fields consumed Space above. Return can submit a field
+            // or a button, but only if it is enabled in this frame.
+            if matches!(key, Key::Named(NamedKey::Space | NamedKey::Enter)) {
                 return i.choice_key(NamedKey::Space, id..id.checked_add(1)?);
-            }
-            if matches!(key, Key::Named(NamedKey::Enter)) {
-                return Some(id);
             }
         }
         None

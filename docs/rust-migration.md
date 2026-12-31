@@ -3500,6 +3500,25 @@ command fixture checks the read requests and simulates a change, an
 invalid response, a missing service and recovery. Check against the
 installed client separately. Keep names and download paths private.
 
+**Opening the Share window.** With a valid Handshake summary and
+`finn-share-ui` installed, choose Share files. Actions switches the
+methods list to Show pairing code, Enter pairing code and Open
+AirPlay. Methods restores the list. Back or Escape returns to Network.
+Settings passes just the selected action to the window. It never
+passes the device name or download path, selects a file, enters
+a pairing code or requests a transfer. Return activates the focused
+button only when it is available in the form. Holding Ctrl or Shift
+with Return leaves the button alone. The same modifiers with F5
+preserve drafts.
+
+An unavailable app leaves the controls disabled. Refresh after
+installing the app. A launch failure leaves the panel open for retry.
+The private `--nearby-sharing` check installs a temporary stand-in on
+an isolated search path. It compares all four requests, modified
+Space and Return, an immediate refusal, retry and removal. Check
+the window on a real installation, including when it is already
+running. A successful start alone cannot establish an active session.
+
 #### Network Details
 
 The integrated client uses the shell's Wi-Fi and Ethernet artwork in

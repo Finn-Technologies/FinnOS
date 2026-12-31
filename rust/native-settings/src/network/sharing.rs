@@ -1,5 +1,6 @@
 //! Handshake preferences reported by the local Share client.
 //! A saved setting alone cannot tell us whether the service is running.
+mod handoff;
 use crate::{
     form::{Form, CANCEL, REFRESH},
     i18n::Language,
@@ -86,9 +87,12 @@ fn parse(output: &str) -> Option<Preferences> {
 
 type Reading = Result<Preferences, &'static str>;
 
+type Reply = (Reading, Option<std::path::PathBuf>);
+
 pub struct Sharing {
-    query: Option<Receiver<Reading>>,
+    query: Option<Receiver<Reply>>,
     reading: Option<Reading>,
+    app: handoff::App,
 }
 
 impl Sharing {
@@ -97,11 +101,15 @@ impl Sharing {
         std::thread::spawn(move || {
             let result = crate::probe::run("finnshare", &["settings"], UNAVAILABLE)
                 .and_then(|s| parse(&s).ok_or(INVALID));
-            let _ = tx.send(result);
+            let app = std::env::var_os("PATH")
+                .as_deref()
+                .and_then(handoff::installed);
+            let _ = tx.send((result, app));
         });
         Self {
             query: Some(rx),
             reading: None,
+            app: handoff::App::default(),
         }
     }
 }
@@ -119,7 +127,10 @@ impl Form for Sharing {
             return false;
         };
         self.reading = Some(match rx.try_recv() {
-            Ok(value) => value,
+            Ok((value, app)) => {
+                self.app.binary = app;
+                value
+            }
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => Err(UNAVAILABLE),
         });
@@ -131,12 +142,17 @@ impl Form for Sharing {
         None
     }
     fn edited(&mut self) {}
-    fn finished(&mut self, _: Option<String>) {}
+    fn finished(&mut self, error: Option<String>) {
+        self.app.failed = error.is_some();
+    }
 
     fn activate(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
         if id == REFRESH && !self.pending() {
             i.pressed = Action::None;
             *self = Self::open();
+        } else if !self.pending() && matches!(self.reading, Some(Ok(_))) {
+            i.pressed = Action::None;
+            return self.app.activate(id);
         }
         None
     }
@@ -187,7 +203,17 @@ impl Form for Sharing {
         };
 
         f.card(Area(x, 106., w, 74.), false);
-        f.label(&p.name, start, 129., SECTION, inner, WINDOW_INK);
+        let installed = self.app.binary.is_some();
+        let active = installed && !busy;
+        f.label(&p.name, start, 129., SECTION, inner - 140., WINDOW_INK);
+        i.button_enabled(
+            f,
+            Area(start + inner - 132., 111., 132., 34.),
+            handoff::SHARE,
+            labels.text("Share files"),
+            active,
+            active,
+        );
         f.label(
             labels.text("Nearby sharing"),
             start,
@@ -213,14 +239,41 @@ impl Form for Sharing {
             WINDOW_CAPTION,
         );
         f.label(&p.folder, start, 228., BODY, inner, WINDOW_INK);
-        f.label(
-            labels.text("Sharing methods"),
-            x,
-            266.,
-            LABEL,
-            w,
-            WINDOW_CAPTION,
+        let title = if self.app.failed {
+            handoff::FAILED
+        } else if !installed {
+            handoff::MISSING
+        } else if self.app.actions {
+            "Actions"
+        } else {
+            "Sharing methods"
+        };
+        f.label(labels.text(title), x, 264., LABEL, w - 120., WINDOW_CAPTION);
+        i.button_enabled(
+            f,
+            Area(x + w - 112., 248., 112., 30.),
+            handoff::SWITCH,
+            labels.text(if self.app.actions {
+                "Methods"
+            } else {
+                "Actions"
+            }),
+            false,
+            active,
         );
+        if self.app.actions {
+            for (n, (label, _)) in handoff::ACTIONS.iter().enumerate() {
+                i.button_enabled(
+                    f,
+                    Area(x, 282. + 40. * n as f32, w, 34.),
+                    handoff::FIRST + n,
+                    labels.text(label),
+                    false,
+                    active,
+                );
+            }
+            return;
+        }
         f.card(Area(x, 282., w, 114.), false);
         for (n, (label, on)) in [
             ("Quick Share", p.quick_share),
@@ -243,6 +296,28 @@ mod tests {
     use finn_native::{Renderer, Theme};
 
     const SAMPLE: &str="finnshare 0.1.0\nenabled:      on, visible at lock screen=off\nalias:        İzmir: Lab\ndownload dir: /home/user/My Downloads\nprefer:       quickshare > localsend\nprotocols:    localsend=on quickshare=off airdrop=on\naccept:       ask\n";
+
+    #[test]
+    fn share_handoff_controls_use_the_selected_language() {
+        let mut renderer = Renderer::new().unwrap();
+        let f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        for lang in [Language::German, Language::Turkish] {
+            for (text, width) in [
+                ("Share files", 124.),
+                ("Actions", 104.),
+                ("Methods", 104.),
+                ("Open AirPlay", 328.),
+                ("Show pairing code", 328.),
+                ("Enter pairing code", 328.),
+                ("Share app unavailable", 216.),
+                ("Could not open Handshake", 216.),
+            ] {
+                let caption = lang.text(text);
+                assert_ne!(caption, text);
+                assert!(f.measure(caption, LABEL) <= width, "{caption}");
+            }
+        }
+    }
 
     #[test]
     fn nearby_sharing_reads_the_saved_protocols_and_preserves_path_text() {
@@ -281,16 +356,128 @@ mod tests {
     }
 
     #[test]
+    fn share_handoff_buttons_follow_the_visible_view_and_availability() {
+        let mut renderer = Renderer::new().unwrap();
+        for (width, left, labels) in [
+            (360, 0., Language::German),
+            (620, 194., Language::Turkish),
+            (800, 250., Language::English),
+        ] {
+            let mut panel = Sharing {
+                query: None,
+                reading: Some(Ok(parse(SAMPLE).unwrap())),
+                app: handoff::App::default(),
+            };
+            let end = width as f32;
+            for (installed, busy, actions) in [
+                (false, false, false),
+                (true, false, false),
+                (true, false, true),
+                (true, true, true),
+            ] {
+                panel.app.binary = installed.then(|| "unused".into());
+                panel.app.actions = actions;
+                let mut f = renderer.frame(width, 480, 1., Theme::default()).unwrap();
+                let mut i = Input::default();
+                panel.paint(&mut f, &mut i, left, end - left, busy, labels);
+                let expected = |id: usize| {
+                    if installed && !busy {
+                        Action::Control(id)
+                    } else {
+                        Action::None
+                    }
+                };
+                assert_eq!(i.hit(end - 80., 128.), expected(handoff::SHARE));
+                assert_eq!(i.hit(end - 80., 263.), expected(handoff::SWITCH));
+                for n in 0..3 {
+                    assert_eq!(
+                        i.hit(end - 80., 299. + 40. * n as f32),
+                        if actions {
+                            expected(handoff::FIRST + n)
+                        } else {
+                            Action::None
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn share_handoff_needs_a_reading_and_clears_the_held_press() {
+        let mut panel = Sharing {
+            query: None,
+            reading: Some(Err(INVALID)),
+            app: handoff::App {
+                binary: Some("unused".into()),
+                ..Default::default()
+            },
+        };
+        let mut i = Input::default();
+        assert!(panel.activate(handoff::SWITCH, &mut i).is_none());
+        assert!(!panel.app.actions);
+        i.pressed = Action::Control(handoff::SHARE);
+        panel.reading = Some(Ok(parse(SAMPLE).unwrap()));
+        panel.activate(handoff::SWITCH, &mut i);
+        assert!(panel.app.actions);
+        assert_eq!(i.pressed, Action::None);
+        panel.finished(Some("private failure".into()));
+        assert!(panel.app.failed);
+        panel.activate(handoff::SWITCH, &mut i);
+        assert!(!panel.app.actions && !panel.app.failed);
+    }
+
+    #[test]
+    fn share_handoff_restores_focus_unless_the_user_moved_away() {
+        use finn_native::window::Client;
+        let mut renderer = Renderer::new().unwrap();
+        let mut f = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        for moved in [false, true] {
+            let mut settings = crate::Settings::new();
+            settings.page = crate::NETWORK;
+            settings.form = Some(Box::new(Sharing {
+                query: None,
+                reading: Some(Ok(parse(SAMPLE).unwrap())),
+                app: handoff::App {
+                    binary: Some("/dev/null/finn-share-ui".into()),
+                    ..Default::default()
+                },
+            }));
+            let mut i = Input::default();
+            i.focus = Action::Control(handoff::SHARE);
+            settings.activate(handoff::SHARE, &mut i);
+            assert_eq!(i.focus, Action::None);
+            assert_eq!(settings.deferred_focus, Some(handoff::SHARE));
+            if moved {
+                i.focus = Action::Control(crate::SEARCH);
+            }
+            settings.paint(&mut f, &mut i, 800., 500.);
+            let receiver = settings.pending.take().unwrap();
+            assert!(receiver
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .is_err());
+            settings.paint(&mut f, &mut i, 800., 500.);
+            assert_eq!(
+                i.focus,
+                Action::Control(if moved { crate::SEARCH } else { handoff::SHARE })
+            );
+            assert!(settings.deferred_focus.is_none());
+        }
+    }
+
+    #[test]
     fn nearby_sharing_refresh_waits_for_one_reply_and_shows_disconnection() {
         let (tx, rx) = mpsc::channel();
         let mut panel = Sharing {
             query: Some(rx),
             reading: None,
+            app: handoff::App::default(),
         };
         let mut input = Input::default();
         assert!(!panel.poll());
         assert!(panel.activate(REFRESH, &mut input).is_none());
-        tx.send(Ok(parse(SAMPLE).unwrap())).unwrap();
+        tx.send((Ok(parse(SAMPLE).unwrap()), None)).unwrap();
         assert!(panel.poll() && !panel.poll());
         assert!(!panel.pending() && matches!(&panel.reading, Some(Ok(_))));
         assert!(panel.field(CANCEL).is_none());
@@ -316,6 +503,7 @@ mod tests {
                 let panel = Sharing {
                     query: loading.then_some(rx),
                     reading: (!loading).then(|| Ok(parse(SAMPLE).unwrap())),
+                    app: handoff::App::default(),
                 };
                 let mut i = Input::default();
                 let end = width as f32;
