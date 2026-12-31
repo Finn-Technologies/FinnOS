@@ -2443,6 +2443,10 @@ impl Settings {
                     return;
                 }
                 if *k == NamedKey::Space && appearance::preference(id).is_some() {
+                    #[cfg(feature = "sdk-preferences")]
+                    if i.choice_key(*k, id..id + 1).is_none() {
+                        return;
+                    }
                     return self.activate(id, i);
                 }
             }

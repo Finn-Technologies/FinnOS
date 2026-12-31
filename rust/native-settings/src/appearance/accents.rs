@@ -235,6 +235,48 @@ mod tests {
     }
 
     #[test]
+    fn appearance_keys_preserve_the_choice_with_modifiers() {
+        use super::super::{navigate as move_focus, DARK, FULL, LIGHT, REDUCED};
+        let mut i = Input::default();
+        for selected in [DARK, LIGHT, FULL, REDUCED, id(0), id(5), id(COUNT - 1)] {
+            for (shift, command) in [(true, false), (false, true), (true, true)] {
+                i.shift = shift;
+                i.shortcut = command;
+                for key in [
+                    NamedKey::Home,
+                    NamedKey::End,
+                    NamedKey::ArrowLeft,
+                    NamedKey::ArrowRight,
+                ] {
+                    i.focus = Action::Control(selected);
+                    i.pressed = Action::Control(id(1));
+                    assert!(!move_focus(key, &mut i));
+                    assert_eq!(i.focus, Action::Control(selected));
+                    assert_eq!(i.pressed, Action::Control(id(1)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn appearance_keys_release_a_press_after_keyboard_navigation() {
+        use super::super::{navigate as move_focus, DARK, FULL, LIGHT, REDUCED};
+        let mut i = Input::default();
+        for (from, key, to) in [
+            (LIGHT, NamedKey::ArrowRight, DARK),
+            (REDUCED, NamedKey::Home, FULL),
+            (id(0), NamedKey::End, id(COUNT - 1)),
+            (id(4), NamedKey::ArrowLeft, id(3)),
+        ] {
+            i.focus = Action::Control(from);
+            i.pressed = i.focus;
+            assert!(move_focus(key, &mut i));
+            assert_eq!(i.focus, Action::Control(to));
+            assert_eq!(i.pressed, Action::None);
+        }
+    }
+
+    #[test]
     fn keyboard_traversal_preserves_the_four_theme_values_and_all_user_choices() {
         let mut i = Input::default();
         i.focus = Action::Control(super::super::MORE);

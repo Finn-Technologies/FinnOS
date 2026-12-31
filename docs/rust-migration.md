@@ -8322,7 +8322,10 @@ presentation latency and sustained frame rate still need measurement.
   standalone SDK retains the text buttons.
 
   Within Color scheme or Motion, Left and Right move focus between the
-  two options. Home and End go to the first and last. Click or press
+  two options. Home and End go to the first and last. Try Shift+Home
+  on the last accent and hold Shift while navigating the two option
+  rows. Focus should stay on the same choice. Ctrl+Space and Shift+Space
+  must preserve the selection and the settings file. Click or press
   Enter or Space to apply. The accent fixture below also clicks a
   preview, changes motion and checks keyboard restoration, file contents
   and repaint. Use the integrated SDK to run the preview checks.

@@ -7708,12 +7708,23 @@ def accent_fixture(client, desktop, env, root, source, dark, pause, changed):
         pause(.25)
         return desktop.still(label, ready(value))
 
+    def protected(previous, label, arrow, box):
+        before = prefs.read_bytes(), prefs.stat().st_mtime_ns
+        desktop.form_action(key("Shift+" + arrow), key("Ctrl+Space"), key("Shift+Space"))
+        pause(.4)
+        frame = desktop.still("guard-" + label, lambda data: True)
+        if changed(previous, box, .5)(frame):
+            raise RuntimeError(f"Modified keys moved focus on {label}")
+        if (prefs.read_bytes(), prefs.stat().st_mtime_ns) != before:
+            raise RuntimeError(f"Modified keys saved a preference on {label}")
+
     with process([client, "--page=appearance"], env) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         pause(.6)
         desktop.still("custom", ready(original))
         for n, x in enumerate(centers):
             previous = save(n, click(x, 488), f"color-{n:02d}")
+        protected(previous, "accent", "Home", (518, 470, 1016, 506))
         for label, direction, target, confirm in (
                 ("home", "Home", 0, "Space"), ("end", "End", 11, "Enter"),
                 ("left", "Left", 10, "Space"), ("right", "Right", 11, "Enter")):
@@ -7756,6 +7767,7 @@ def accent_fixture(client, desktop, env, root, source, dark, pause, changed):
                  "Space", not dark, True, 290),
                 ("motion", click(600, 388), "End", "Enter", dark, False, 388)]:
             previous = choices(label, pointer, before_dark, before_reduced)
+            protected(previous, label, arrow, (510, y - 26, 1020, y + 26))
             before = prefs.read_bytes()
             desktop.form_action(key(arrow))
             desktop.still(f"focus-{label}", changed(previous, (510, y - 26, 1020, y + 26), 1))

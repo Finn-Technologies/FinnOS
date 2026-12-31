@@ -21,16 +21,26 @@ pub const INCREASE_CONTRAST: usize = 34;
 pub const NORMAL_CONTRAST: usize = 35;
 
 pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
+    if i.shift || i.shortcut {
+        return false;
+    }
     let (first, last) = match i.focus {
         Action::Control(LIGHT | DARK) => (LIGHT, DARK),
         Action::Control(FULL | REDUCED) => (FULL, REDUCED),
-        _ => return accents::navigate(key, i),
+        _ => {
+            if !accents::navigate(key, i) {
+                return false;
+            }
+            i.pressed = Action::None;
+            return true;
+        }
     };
     i.focus = Action::Control(match key {
         NamedKey::ArrowLeft | NamedKey::Home => first,
         NamedKey::ArrowRight | NamedKey::End => last,
         _ => return false,
     });
+    i.pressed = Action::None;
     true
 }
 
