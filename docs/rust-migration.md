@@ -6624,7 +6624,7 @@ private devices and did not test playback.
   also accepted `42` supplied by an unrelated owner. To reproduce this
   in a separate copy of the test, replace the final copy shortcut with
   `printf 42 | wl-copy`. Repeat with the other owner taking over just
-  before the first read or just before `qt_read 42`.
+  before the first read or just before `peer_read 42`.
 
   The revised check waits for keyboard focus and the offer instead of
   delaying input for a fixed interval. It requires a new transfer from
@@ -6649,6 +6649,28 @@ private devices and did not test playback.
     pass. The original suite still needs a compatible binding or a
     change to the test. It exercises the QML page with a test model.
 - [x] Support Ctrl+F in Settings, Ctrl+H and Ctrl+S in Calculator and Page Up / Page Down to reach all 50 history entries. Focus follows live targets. Modifier combinations no longer append text by accident.
+- [x] Use `FINN_TEST_GTK4=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
+  on the same private Sway seat. This optional peer needs Python with
+  PyGObject and the GTK 4 introspection data. Set `FINN_GTK4_PYTHON`
+  to the interpreter path when those modules use a different Python.
+  The default test and the native clients do not load GTK. Set
+  `FINN_TEST_QT=1` as well to run both fields in order.
+
+  The GTK entry and the Qt field offer the same text and separate
+  primary selection. Each widget pastes the two edited Settings
+  values and Calculator's result. Check both the pasted bytes and
+  the native source's send event for each read. The trace prefixes
+  are `gtk4-` and `qt-`. A clipboard manager can keep the bytes
+  identical even after a client has lost ownership.
+
+  In a separate copy of the test, let `wl-copy` take over the same
+  text immediately before one widget read. Wait for the old source
+  to receive `cancelled`. These substitutions were rejected for
+  all three reads with x86_64 GTK 4.18.6 and Qt 6.8.2 peers and
+  both x86_64 and emulated ARM64 clients. This exercises the private
+  Wayland seat. Keep the installed compositor and physical input
+  checks open.
+
 - [x] Exchange text between Settings and an x86_64 SDL 2.32.4 client
   on Wayland and through Xwayland. Each isolated Sway 1.10.1 seat
   used software rendering. The peer read back the regular clipboard

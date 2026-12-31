@@ -14,13 +14,13 @@ mkdir -p "$dest"
 for tool in sway swaymsg wtype wl-paste grim timeout; do command -v "$tool" >/dev/null; done
 runtime=$(mktemp -d)
 primary_owner=
-qt_field=
+peer_field=
 export XDG_RUNTIME_DIR="$runtime" HOME="$runtime" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export XDG_CONFIG_HOME="$runtime/.config" XDG_CACHE_HOME="$runtime/.cache"
-unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
+unset SWAYSOCK WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
 cleanup() {
     if [[ -n ${client:-} ]]; then kill "$client" 2>/dev/null || true; fi
-    if [[ -n $qt_field ]]; then kill "$qt_field" 2>/dev/null || true; fi
+    if [[ -n $peer_field ]]; then kill "$peer_field" 2>/dev/null || true; fi
     if [[ -n ${primary_owner:-} ]]; then kill "$primary_owner" 2>/dev/null || true; fi
     if [[ -n ${pointer:-} ]]; then kill "$pointer" 2>/dev/null || true; fi
     if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || true; fi
@@ -79,6 +79,10 @@ fi
 if [[ ${FINN_TEST_PRIMARY:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Primary selection test needs Settings' >&2; exit 1; }
     command -v wl-copy >/dev/null
+fi
+if [[ ${FINN_TEST_GTK4:-0} == 1 ]]; then
+    [[ -n $settings ]] || { echo 'GTK 4 clipboard test needs Settings' >&2; exit 1; }
+    "${FINN_GTK4_PYTHON:-python3}" -B -c 'import gi; gi.require_version("Gtk", "4.0")'
 fi
 if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
     [[ -n $settings ]] || { echo 'Qt clipboard test needs Settings' >&2; exit 1; }
@@ -481,6 +485,141 @@ if [[ -n $settings ]]; then
     # producer's pipe and silently skip this block under pipefail.
     pages=$("$settings" --list-native-pages)
     if grep -qx mouse <<<"$pages"; then
+        # F1 offers the samples and F2 requests a paste on the private seat.
+        # Each read must come from the new native offer, even when a
+        # clipboard manager could have retained the same bytes.
+        check_clipboard_field() {
+            local toolkit=$1 prefix=$2 peer_log=$3 seed
+            peer_field=$4
+            client=$peer_field
+            wait_for_size 1280
+            wtype -s 250 -k F1
+            seed='İzmir é مرحبا 🪿'
+            expect_offer "$seed"
+            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
+
+            peer_read() {
+                local wanted read_start
+                read_start=$(( $(wc -c <"$copy_log") + 1 ))
+                wanted=$(python3 -c 'import sys; print(sys.argv[1].encode().hex())' "$1")
+                swaymsg -q "[pid=$peer_field] focus"
+                (client=$peer_field; wait_for_size 1280)
+                wtype -s 200 -k F2
+                for _ in {1..100}; do
+                    if grep -qxF "PASTE $wanted" "$peer_log"; then
+                        require_read "$read_start" "$copy_source" "$toolkit"
+                        return
+                    fi
+                    kill -0 "$peer_field" 2>/dev/null || break
+                    sleep .1
+                done
+                echo "$toolkit did not paste the expected text" >&2
+                exit 1
+            }
+            # Confirm that Settings actually requested the intended offer.
+            peer_receive() {
+                wait_for_event "$dest/$prefix-settings.log" "$1[#@][0-9]+\.receive\(" "Settings did not request $1"
+            }
+
+            copy_log="$dest/$prefix-settings.log"
+            WAYLAND_DEBUG=client "$settings" --page=appearance >"$copy_log" 2>&1 &
+            client=$!
+            wait_for_size 800 500
+            wtype -s 350 -M ctrl -k f -m ctrl -s 200 -M ctrl -k v -m ctrl
+            peer_receive wl_data_offer
+            # A new suffix distinguishes the copy from the original offer.
+            wtype -s 400 '!' -s 180 -M ctrl -k a -m ctrl
+            expect_copy "$seed!"
+            peer_read "$seed!"
+
+            swaymsg -q "[pid=$client] focus"
+            wait_for_size 800 500
+            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
+            wtype -s 200 -M ctrl -k f -m ctrl -k BackSpace -s 250
+            swaymsg -q 'seat seat0 cursor set 304 245; seat seat0 cursor press button2;
+                        seat seat0 cursor release button2; seat seat0 cursor set 1 1'
+            peer_receive zwp_primary_selection_offer_v1
+            expect_offer "$seed!"
+            wtype -s 380 -M ctrl -k a -m ctrl
+            expect_copy 'Göl'
+            peer_read 'Göl'
+            kill "$client"
+            wait "$client" || true
+
+            # The previous owner could be offering the expected value.
+            # Check the source and both transfers on this private seat.
+            copy_log="$dest/$prefix-calculator.log"
+            WAYLAND_DEBUG=client "$bin" >"$copy_log" 2>&1 &
+            client=$!
+            wait_for_size 380 540
+            wait_for_keyboard "$copy_log"
+            wtype '6*7' -k Return
+            expect_copy 42
+            peer_read 42
+            kill "$client" "$peer_field"
+            wait "$client" || true
+            wait "$peer_field" || true
+            client=
+            peer_field=
+            echo "Verified $toolkit and Settings UTF-8, primary middle click and Calculator to $toolkit"
+        }
+        if [[ ${FINN_TEST_GTK4:-0} == 1 ]]; then
+            # PyGObject is required only for this separate GTK 4 peer.
+            cat >"$runtime/gtk-field.py" <<'PY'
+import os
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+Gtk.init()
+display = Gdk.Display.get_default()
+if not display or display.get_name() != os.environ["WAYLAND_DISPLAY"]:
+    raise SystemExit("GTK 4 needs the private Wayland display")
+
+window = Gtk.Window()
+field = Gtk.Entry()
+window.set_child(field)
+clipboard = display.get_clipboard()
+primary = display.get_primary_clipboard()
+
+
+def handle_key(_controller, keyval, _code, _state):
+    if keyval == Gdk.KEY_F1:
+        clipboard.set("İzmir é مرحبا 🪿")
+        primary.set("Göl")
+    elif keyval == Gdk.KEY_F2:
+        if clipboard.is_local():
+            print("Still owns the clipboard", flush=True)
+        else:
+            field.set_text("")
+            field.get_delegate().emit("paste-clipboard")
+    else:
+        return False
+    return True
+
+
+def pasted(entry):
+    if entry.get_text():
+        print("PASTE", entry.get_text().encode().hex(), flush=True)
+
+
+keys = Gtk.EventControllerKey()
+keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+keys.connect("key-pressed", handle_key)
+window.add_controller(keys)
+field.connect("changed", pasted)
+window.present()
+field.grab_focus()
+print(f"GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()} wayland", flush=True)
+GLib.MainLoop().run()
+PY
+            GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+                DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/absent" \
+                "${FINN_GTK4_PYTHON:-python3}" -B "$runtime/gtk-field.py" >"$dest/gtk4-field.log" 2>&1 &
+            check_clipboard_field "GTK 4" gtk4 "$dest/gtk4-field.log" "$!"
+        fi
         if [[ ${FINN_TEST_QT:-0} == 1 ]]; then
             # Use an independent Qt widget only on this isolated seat.
             # The review clients and default checks need no Qt libraries.
@@ -565,76 +704,7 @@ CPP
             "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -fPIC "$runtime/field.cpp" $qt_flags -o "$runtime/field"
             QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1 \
                 "$runtime/field" >"$qt_log" 2>&1 &
-            qt_field=$!
-            client=$qt_field
-            wait_for_size 1280
-            wtype -s 250 -k F1
-            seed='İzmir é مرحبا 🪿'
-            expect_offer "$seed"
-            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
-
-            qt_read() {
-                local wanted
-                wanted=$(python3 -c 'import sys; print(sys.argv[1].encode().hex())' "$1")
-                swaymsg -q "[pid=$qt_field] focus"
-                (client=$qt_field; wait_for_size 1280)
-                wtype -s 200 -k F2
-                for _ in {1..100}; do
-                    if grep -qxF "PASTE $wanted" "$qt_log"; then return; fi
-                    kill -0 "$qt_field" 2>/dev/null || break
-                    sleep .1
-                done
-                echo "Qt did not paste the expected text" >&2
-                exit 1
-            }
-            # Confirm that Settings actually requested the intended offer.
-            qt_receive() {
-                wait_for_event "$dest/qt-settings.log" "$1[#@][0-9]+\.receive\(" "Settings did not request $1"
-            }
-
-            copy_log="$dest/qt-settings.log"
-            WAYLAND_DEBUG=client "$settings" --page=appearance >"$copy_log" 2>&1 &
-            client=$!
-            wait_for_size 800 500
-            wtype -s 350 -M ctrl -k f -m ctrl -s 200 -M ctrl -k v -m ctrl
-            qt_receive wl_data_offer
-            # A new suffix distinguishes the copy from the original Qt offer.
-            wtype -s 400 '!' -s 180 -M ctrl -k a -m ctrl
-            expect_copy "$seed!"
-            qt_read "$seed!"
-
-            swaymsg -q "[pid=$client] focus"
-            wait_for_size 800 500
-            [[ $(timeout 4 wl-paste -np) == 'Göl' ]]
-            wtype -s 200 -M ctrl -k f -m ctrl -k BackSpace -s 250
-            swaymsg -q 'seat seat0 cursor set 304 245; seat seat0 cursor press button2;
-                        seat seat0 cursor release button2; seat seat0 cursor set 1 1'
-            qt_receive zwp_primary_selection_offer_v1
-            expect_offer "$seed!"
-            wtype -s 380 -M ctrl -k a -m ctrl
-            expect_copy 'Göl'
-            qt_read 'Göl'
-            kill "$client"
-            wait "$client" || true
-
-            # The previous owner could be offering the expected value.
-            # Check the source and both transfers on this private seat.
-            copy_log="$dest/qt-calculator.log"
-            WAYLAND_DEBUG=client "$bin" >"$copy_log" 2>&1 &
-            client=$!
-            wait_for_size 380 540
-            wait_for_keyboard "$copy_log"
-            wtype '6*7' -k Return
-            expect_copy 42
-            qt_start=$(( $(wc -c <"$copy_log") + 1 ))
-            qt_read 42
-            require_read "$qt_start" "$copy_source" Qt
-            kill "$client" "$qt_field"
-            wait "$client" || true
-            wait "$qt_field" || true
-            client=
-            qt_field=
-            echo 'Verified Qt and Settings UTF-8, primary middle click and Calculator to Qt'
+            check_clipboard_field Qt qt "$qt_log" "$!"
         fi
         # The private Pictures folder is independent of installed wallpapers.
         # Use native BMP previews so no external decoder is needed.
@@ -2408,8 +2478,9 @@ PY
         capture_calculation fitted-calculator
         echo 'Verified Settings and Calculator hit targets in a 400×350 tiled window'
     elif [[ ${FINN_TEST_NOTO:-0} == 1 || ${FINN_TEST_IME:-0} == 1 ||
-            ${FINN_TEST_PRIMARY:-0} == 1 || ${FINN_TEST_QT:-0} == 1 ]]; then
-        echo 'The font, input, primary and Qt checks require the integrated Settings review build' >&2
+            ${FINN_TEST_PRIMARY:-0} == 1 || ${FINN_TEST_QT:-0} == 1 ||
+            ${FINN_TEST_GTK4:-0} == 1 ]]; then
+        echo 'The font, input, primary and clipboard checks require the integrated Settings review build' >&2
         exit 1
     fi
 fi
