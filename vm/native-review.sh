@@ -278,6 +278,12 @@ one wheel or touchpad step at twice the speed with two steps at
 normal speed. Both sessions check the same keyboard page distance
 and confirm that scrolling sends no input to the foreground reader.
 
+With Pillow and `stty`, add `FINN_TEST_VTE_STATUS=1` to the same
+`--terminal-primary` command. Two private windows compare the PTY
+dimensions with all fields hidden and with only the shell timer
+enabled. Check the captures in `status-on/` for advancing seconds
+and a stable `Exit 7` after the shell exits.
+
 Run the GTK tab rail and line spacing checks on the same kind of
 private Sway seat. Supply the matching GTK preview built separately.
 The test configures a temporary profile, then verifies the live grid

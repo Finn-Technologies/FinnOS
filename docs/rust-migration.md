@@ -1200,6 +1200,45 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   26 rows in both cases. A separate check sent 120 wheel steps per
   architecture at five intervals. The 15 pairs of captures matched.
   Repeat with a physical wheel and touchpad on installed FinnOS.
+- [x] To show the status bar in the GTK Terminal preview, save
+  `showStatusBar=true` in the same profile and open a new window.
+  Leave the key out or turn it off to keep the original grid.
+  The seven switches below default to on when the bar is enabled.
+  Turning all seven off gives the space back to the terminal.
+
+  | Switch | Reading |
+  | --- | --- |
+  | `statusCpu` | Busy time between two Linux CPU readings, with a meter |
+  | `statusRam` | Used and total memory in GiB, or the used percentage when space is tight |
+  | `statusDisk` | Used percentage of the root filesystem |
+  | `statusGpu` | GPU busy percentage from card0 or, if unavailable, card1 |
+  | `statusCmd` | Active shell lifetime, followed by the actual exit code or signal |
+  | `statusLoad` | One-minute load average |
+  | `statusClock` | Local time in hours and minutes |
+
+  The window requests only the enabled readings, about once a second
+  while mapped. The file and driver reads run outside the GTK thread.
+  A missing reading shows `n/a`. Hover over a shortened group to see
+  the full values. The timer follows the active tab or split. A
+  command returning to an interactive prompt leaves that shell
+  running. The bar makes no inference about individual commands
+  from the text in the terminal.
+
+  With Pillow and `stty`, set `FINN_TEST_VTE_STATUS=1` on the
+  `--terminal-primary` command. Compare the two private sessions in
+  `status-off/` and `status-on/`. The timer should advance and then
+  stay at `Exit 7`. In an 800×500 window, the grid went from 19 to
+  18 rows and kept 95 columns on x86_64 and emulated AArch64. With
+  no profile switch, an explicit off switch or all fields disabled,
+  the 1000×620 captures matched the previous preview. Separate checks
+  covered 360 to 1000 logical pixels, tooltips, a vertical tab rail
+  at 2× and independent shells. The review host had no supported GPU
+  reading. Check a reporting driver and physical displays on FinnOS.
+
+  The Close All test now waits for the shaded frame after one click.
+  In one x86_64 run, the old half-second delay captured the original
+  grid. The same build passed on retry. The test still checks the
+  36% shade against the background after cancellation.
 - [x] Switching Terminal tabs clears the focus outline beside Zoom out.
   GTK can briefly focus that button while mapping the next page. Its
   outline extended beyond the toolbar overlay. The overlay now includes

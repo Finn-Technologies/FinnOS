@@ -1697,8 +1697,55 @@ mod preferences {
         }
     }
 
+    fn status_bar(text: &str) -> Option<super::status_bar::Fields> {
+        // Keep the existing GTK window geometry unless the saved
+        // Terminal profile explicitly enables the bar.
+        if !flag(text, "showStatusBar", false) {
+            return None;
+        }
+        let enabled = |key| flag(text, key, true);
+        let fields = super::status_bar::Fields {
+            cpu: enabled("statusCpu"),
+            ram: enabled("statusRam"),
+            disk: enabled("statusDisk"),
+            gpu: enabled("statusGpu"),
+            clock: enabled("statusClock"),
+            load: enabled("statusLoad"),
+            cmd: enabled("statusCmd"),
+        };
+        (fields != Default::default()).then_some(fields)
+    }
+
+    #[test]
+    fn status_bar_requires_an_explicit_profile_and_a_visible_field() {
+        use super::status_bar::Fields;
+        for disabled in [
+            "",
+            "statusCpu=true",
+            "showStatusBar=off",
+            "showStatusBar=2",
+            "showStatusBar=1\nshowStatusBar=no",
+        ] {
+            assert_eq!(status_bar(disabled), None);
+        }
+        let fields = status_bar("[Status bar]\r\nshowStatusBar='yes' ; visible").unwrap();
+        assert!(fields.cpu && fields.ram && fields.disk && fields.gpu);
+        assert!(fields.cmd && fields.clock && fields.load);
+        let only_time = "showStatusBar=1\nstatusCpu=0\nstatusRam=false\nstatusDisk=no\n\
+                         statusGpu=off\nstatusLoad=0\nstatusCmd=0\nstatusClock=on";
+        assert_eq!(
+            status_bar(only_time),
+            Some(Fields {
+                clock: true,
+                ..Fields::default()
+            })
+        );
+        assert_eq!(status_bar(&format!("{only_time}\nstatusClock=0")), None);
+    }
+
     pub(super) struct Window {
         pub zoom: super::Zoom,
+        pub status_bar: Option<super::status_bar::Fields>,
         pub font: super::Font,
         pub vertical_tabs: bool,
         pub tab_icon: Option<super::TabIcon>,
@@ -1709,6 +1756,7 @@ mod preferences {
         let text = load();
         Window {
             zoom: text_size(&text),
+            status_bar: status_bar(&text),
             font: super::Font {
                 family: family(&text, context),
                 line_height: line_height(&text),
@@ -2796,6 +2844,8 @@ struct Session {
 #[derive(Default)]
 struct Child {
     exited: Cell<bool>,
+    since: Cell<Option<std::time::Instant>>,
+    outcome: Cell<Option<std::process::ExitStatus>>,
     process: RefCell<Option<File>>,
 }
 
@@ -2804,6 +2854,7 @@ impl Child {
         // Retain a handle to this VTE child only. Looking up its numeric
         // PID again later could resolve to an unrelated process after exit.
         if pid > 0 && !self.exited.get() {
+            self.since.set(Some(std::time::Instant::now()));
             self.process
                 .replace(File::open(format!("/proc/{pid}")).ok());
         }
@@ -3078,8 +3129,13 @@ fn start(
             use std::os::unix::process::ExitStatusExt;
             child.ended();
             paste.set_sensitive(false);
-            let text = match args.get(1).and_then(|v| v.get::<i32>().ok()) {
-                Some(raw) => format!("Shell ended ({})", std::process::ExitStatus::from_raw(raw)),
+            let outcome = args
+                .get(1)
+                .and_then(|v| v.get::<i32>().ok())
+                .map(std::process::ExitStatus::from_raw);
+            child.outcome.set(outcome);
+            let text = match outcome {
+                Some(status) => format!("Shell ended ({status})"),
                 None => "Shell ended".to_string(),
             };
             label.set_text(&text);
@@ -4719,11 +4775,15 @@ impl Tabs {
             .clone()
     }
 
-    fn active_directory(&self) -> Option<CString> {
+    fn active_child(&self) -> Option<Rc<Child>> {
         if self.side.is_visible() && self.side_active.get() {
-            return self.side_terminal.borrow().as_ref()?.child.directory();
+            return Some(self.side_terminal.borrow().as_ref()?.child.clone());
         }
-        self.current_session()?.child.directory()
+        Some(self.current_session()?.child)
+    }
+
+    fn active_directory(&self) -> Option<CString> {
+        self.active_child()?.directory()
     }
 
     fn shell(self: &Rc<Self>, side: bool) -> (Panel, Panel, Option<Session>) {
@@ -5683,6 +5743,512 @@ mod hints {
     }
 }
 
+// Window-wide status. Only the active shell contributes its lifetime
+// and exit status. Never interpret arbitrary PTY output as system data.
+mod status_bar {
+    use super::*;
+    use gtk::{gio, pango};
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(super) struct Fields {
+        pub cpu: bool,
+        pub ram: bool,
+        pub disk: bool,
+        pub gpu: bool,
+        pub clock: bool,
+        pub load: bool,
+        pub cmd: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Cpu {
+        total: u64,
+        idle: u64,
+    }
+
+    impl Cpu {
+        fn parse(text: &str) -> Option<Self> {
+            let mut fields = text.lines().next()?.split_whitespace();
+            if fields.next()? != "cpu" {
+                return None;
+            }
+            // Guest ticks already count toward user and nice.
+            let mut total = 0u64;
+            let mut idle = None;
+            for (i, field) in fields.take(8).enumerate() {
+                let ticks = field.parse().ok()?;
+                total = total.checked_add(ticks)?;
+                match i {
+                    3 => idle = Some(ticks),
+                    4 => idle = Some(idle?.checked_add(ticks)?),
+                    _ => {}
+                }
+            }
+            Some(Self { total, idle: idle? })
+        }
+
+        fn usage(self, previous: Self) -> Option<f64> {
+            percent_used(
+                self.total.checked_sub(previous.total)?,
+                self.idle.checked_sub(previous.idle)?,
+            )
+        }
+    }
+
+    fn percent_used(total: u64, free: u64) -> Option<f64> {
+        if total == 0 {
+            return None;
+        }
+        let used = total.checked_sub(free)?;
+        Some(used as f64 * 100. / total as f64)
+    }
+
+    fn memory(text: &str) -> Option<(u64, u64)> {
+        let kib = |key: &str| {
+            let mut fields = text
+                .lines()
+                .find_map(|s| s.strip_prefix(key))?
+                .split_whitespace();
+            let value = fields.next()?.parse::<u64>().ok()?;
+            (fields.next()? == "kB").then_some(value)
+        };
+        let total = kib("MemTotal:")?;
+        let used = total.checked_sub(kib("MemAvailable:")?)?;
+        (total != 0).then_some((used, total))
+    }
+
+    fn disk() -> Option<f64> {
+        let root = gio::File::for_path("/");
+        let info = root
+            .query_filesystem_info("filesystem::size,filesystem::free", gio::Cancellable::NONE)
+            .ok()?;
+        let bytes = |name| {
+            info.has_attribute(name)
+                .then(|| info.attribute_uint64(name))
+        };
+        percent_used(bytes("filesystem::size")?, bytes("filesystem::free")?)
+    }
+
+    fn gpu_busy(text: &str) -> Option<f64> {
+        text.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| (0.0..=100.).contains(v))
+    }
+
+    fn one_minute(text: &str) -> Option<f64> {
+        text.split_whitespace()
+            .next()?
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.)
+    }
+
+    #[derive(Default)]
+    struct Sample {
+        cpu: Option<Cpu>,
+        ram: Option<(u64, u64)>,
+        disk: Option<f64>,
+        gpu: Option<f64>,
+        load: Option<f64>,
+    }
+
+    impl Fields {
+        fn sample(self) -> Sample {
+            use std::io::Read;
+            fn read(path: &str) -> Option<String> {
+                let mut text = String::new();
+                File::open(path)
+                    .ok()?
+                    .take(4096)
+                    .read_to_string(&mut text)
+                    .ok()?;
+                Some(text)
+            }
+            let mut s = Sample::default();
+            if self.cpu {
+                s.cpu = read("/proc/stat").as_deref().and_then(Cpu::parse);
+            }
+            if self.ram {
+                s.ram = read("/proc/meminfo").as_deref().and_then(memory);
+            }
+            if self.disk {
+                s.disk = disk();
+            }
+            if self.gpu {
+                s.gpu = (0..=1).find_map(|card| {
+                    let path = format!("/sys/class/drm/card{card}/device/gpu_busy_percent");
+                    gpu_busy(&read(&path)?)
+                });
+            }
+            if self.load {
+                s.load = read("/proc/loadavg").as_deref().and_then(one_minute);
+            }
+            s
+        }
+    }
+
+    #[test]
+    fn status_bar_cpu_requires_two_valid_samples() {
+        let a = Cpu::parse("cpu 20 0 0 80 0 0 0 0 5 0\ncpu0 4 1 3 0").unwrap();
+        let b = Cpu::parse("cpu 30 0 2 83 1 0 0 0 11 0").unwrap();
+        assert_eq!(
+            a,
+            Cpu {
+                total: 100,
+                idle: 80
+            }
+        );
+        assert_eq!(b.usage(a), Some(75.));
+        assert_eq!(a.usage(b), None);
+        assert_eq!(a.usage(a), None);
+        for bad in [
+            "cpu0 1 2 3 4",
+            "cpu 1 2 3",
+            "cpu 4 3 2 ?",
+            "cpu 0 0 1 18446744073709551615",
+        ] {
+            assert!(Cpu::parse(bad).is_none());
+        }
+    }
+
+    #[test]
+    fn status_bar_memory_and_disk_use_available_capacity() {
+        assert_eq!(
+            memory("MemTotal: 1024 kB\nMemFree: 1 kB\nMemAvailable: 256 kB"),
+            Some((768, 1024))
+        );
+        for bad in [
+            "",
+            "MemTotal: 8 kB",
+            "MemTotal: 8 kB\nMemAvailable: 10 kB",
+            "MemTotal: 0 kB\nMemAvailable: 0 kB",
+            "MemTotal: 2 MB\nMemAvailable: 1 kB",
+        ] {
+            assert_eq!(memory(bad), None);
+        }
+        assert_eq!(percent_used(1024, 256), Some(75.));
+        assert_eq!(percent_used(100, 0), Some(100.));
+        assert_eq!(percent_used(0, 0), None);
+        assert_eq!(percent_used(49, 50), None);
+    }
+
+    #[test]
+    fn status_bar_rejects_malformed_gpu_and_load_samples() {
+        assert_eq!(one_minute("1.25 1.50 2.00 1/30 203"), Some(1.25));
+        assert_eq!(one_minute("121 99 80"), Some(121.));
+        assert_eq!(gpu_busy("100\n"), Some(100.));
+        assert_eq!(gpu_busy("0"), Some(0.));
+        assert_eq!(gpu_busy("101"), None);
+        for invalid in ["", "NaN", "inf", "-1", "97%", "missing"] {
+            assert!(one_minute(invalid).is_none() && gpu_busy(invalid).is_none());
+        }
+    }
+
+    fn pct(v: Option<f64>) -> String {
+        v.map_or_else(|| "n/a".into(), |n| format!("{n:.0}%"))
+    }
+
+    impl Fields {
+        fn resources(self, sample: &Sample) -> String {
+            let mut parts = Vec::new();
+            if self.ram {
+                const GIB: f64 = 1024. * 1024.;
+                let value = sample.ram.map_or_else(
+                    || "n/a".into(),
+                    |(used, total)| {
+                        format!("{:.1}/{:.1} GiB", used as f64 / GIB, total as f64 / GIB)
+                    },
+                );
+                parts.push(format!("RAM {value}"));
+            }
+            if self.disk {
+                parts.push(format!("DISK {}", pct(sample.disk)));
+            }
+            if self.gpu {
+                parts.push(format!("GPU {}", pct(sample.gpu)));
+            }
+            parts.join("  ")
+        }
+    }
+
+    fn shell(child: &Child, now: Instant) -> String {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(status) = child.outcome.get() {
+            if let Some(code) = status.code() {
+                return format!("Exit {code}");
+            }
+            if let Some(signal) = status.signal() {
+                return format!("Signal {signal}");
+            }
+        }
+        match child.since.get() {
+            Some(start) if !child.exited.get() => {
+                format!("Shell {} s", now.saturating_duration_since(start).as_secs())
+            }
+            _ => "Shell n/a".into(),
+        }
+    }
+
+    #[test]
+    fn status_bar_respects_individual_metrics_and_unavailable_data() {
+        let mut fields = Fields {
+            ram: true,
+            gpu: true,
+            ..Fields::default()
+        };
+        let mut s = Sample::default();
+        assert_eq!(fields.resources(&s), "RAM n/a  GPU n/a");
+        s.ram = Some((3 << 19, 4 << 20));
+        s.disk = Some(85.4);
+        s.gpu = Some(0.);
+        assert_eq!(fields.resources(&s), "RAM 1.5/4.0 GiB  GPU 0%");
+        fields.gpu = false;
+        fields.disk = true;
+        assert_eq!(fields.resources(&s), "RAM 1.5/4.0 GiB  DISK 85%");
+        assert!(Fields::default().resources(&s).is_empty());
+    }
+
+    #[test]
+    fn status_bar_reports_the_shell_without_assuming_a_successful_command() {
+        use std::os::unix::process::ExitStatusExt;
+        let start = Instant::now();
+        let child = Child::default();
+        assert_eq!(shell(&child, start), "Shell n/a");
+        child.since.set(Some(start));
+        assert_eq!(
+            shell(&child, start + Duration::from_millis(2100)),
+            "Shell 2 s"
+        );
+        child.ended();
+        assert_eq!(shell(&child, start), "Shell n/a");
+        for (raw, expected) in [(0, "Exit 0"), (7 << 8, "Exit 7"), (15, "Signal 15")] {
+            child
+                .outcome
+                .set(Some(std::process::ExitStatus::from_raw(raw)));
+            assert_eq!(shell(&child, start), expected);
+        }
+    }
+
+    // Keep units and numbers together. Drop trailing fields before
+    // abbreviating the first one. The full reading stays on the label.
+    fn fit(text: &str, short: &str, room: i32, width: impl Fn(&str) -> i32) -> String {
+        if width(text) <= room {
+            return text.to_owned();
+        }
+        let mut prefix = text;
+        while let Some((head, _)) = prefix.rsplit_once("  ") {
+            let candidate = format!("{head}…");
+            if width(&candidate) <= room {
+                return candidate;
+            }
+            prefix = head;
+        }
+        if !short.is_empty() && width(short) <= room {
+            short.to_owned()
+        } else {
+            "…".to_owned()
+        }
+    }
+
+    #[test]
+    fn status_bar_narrow_readings_keep_complete_numbers() {
+        let width = |s: &str| s.chars().count() as i32;
+        let full = "RAM 1.5/4.0 GiB  DISK 90%  GPU n/a";
+        let compact = "RAM 38%…";
+        assert_eq!(fit(full, compact, width(full), width), full);
+        assert_eq!(fit(full, compact, 28, width), "RAM 1.5/4.0 GiB  DISK 90%…");
+        assert_eq!(fit(full, compact, 17, width), "RAM 1.5/4.0 GiB…");
+        assert_eq!(fit(full, compact, 9, width), compact);
+        assert_eq!(fit(full, compact, 4, width), "…");
+        assert_eq!(fit("Exit 17  Load 2.75", "", 8, width), "Exit 17…");
+        assert_eq!(fit("Shell 3 s", "", 9, width), "Shell 3 s");
+    }
+
+    pub(super) struct Bar {
+        fields: Fields,
+        cpu: Label,
+        meter: gtk::ProgressBar,
+        resources: Label,
+        activity: Label,
+        clock: Label,
+    }
+
+    impl Bar {
+        pub(super) fn attach(parent: &Panel, fields: Fields, family: &str) -> Self {
+            let row = Panel::new(Orientation::Horizontal, 14);
+            row.set_height_request(28);
+            row.set_margin_start(14);
+            row.set_margin_end(14);
+            row.connect_draw(|w, cr| {
+                let ink = w.style_context().color(gtk::StateFlags::NORMAL);
+                cr.set_source_rgba(ink.red(), ink.green(), ink.blue(), 0.14);
+                cr.rectangle(0., 0., f64::from(w.allocated_width()), 1.);
+                let _ = cr.fill();
+                glib::Propagation::Proceed
+            });
+            let label = |right: bool| {
+                let l = Label::new(None);
+                let mut font = pango::FontDescription::new();
+                font.set_family(family);
+                font.set_absolute_size(11. * f64::from(pango::SCALE));
+                let attrs = pango::AttrList::new();
+                attrs.insert(pango::AttrFontDesc::new(&font));
+                l.set_attributes(Some(&attrs));
+                l.set_single_line_mode(true);
+                l.set_xalign(if right { 1. } else { 0. });
+                l
+            };
+            let cpu = label(false);
+            let meter = gtk::ProgressBar::new();
+            if fields.cpu {
+                cpu.set_text("CPU n/a");
+                cpu.set_width_chars(8);
+                let group = Panel::new(Orientation::Horizontal, 5);
+                group.add(&cpu);
+                meter.set_valign(gtk::Align::Center);
+                if let Some(a) = meter.accessible() {
+                    a.set_name("CPU usage");
+                }
+                let css = gtk::CssProvider::new();
+                css.load_from_data(b"progressbar.horizontal trough { min-width:38px; min-height:4px; } progressbar.horizontal progress { min-height:4px; }").expect("CPU meter style");
+                meter
+                    .style_context()
+                    .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                group.add(&meter);
+                row.add(&group);
+            }
+            let resources = label(false);
+            resources.set_ellipsize(pango::EllipsizeMode::End);
+            if fields.ram || fields.disk || fields.gpu {
+                row.pack_start(&resources, true, true, 0);
+            }
+            let clock = label(true);
+            if fields.clock {
+                clock.set_text("--:--");
+                row.pack_end(&clock, false, false, 0);
+            }
+            let activity = label(true);
+            activity.set_ellipsize(pango::EllipsizeMode::End);
+            if fields.cmd || fields.load {
+                row.pack_end(&activity, true, true, 0);
+            }
+            parent.pack_end(&row, false, false, 0);
+            Self {
+                fields,
+                cpu,
+                meter,
+                resources,
+                activity,
+                clock,
+            }
+        }
+
+        fn update(&self, tabs: &Tabs, s: Sample, previous: Option<Cpu>) {
+            let fields = self.fields;
+            if fields.cpu {
+                let busy = previous.and_then(|old| s.cpu?.usage(old));
+                self.cpu.set_text(&format!("CPU {}", pct(busy)));
+                self.meter.set_fraction(busy.unwrap_or(0.) / 100.);
+            }
+            let mut activity = Vec::new();
+            if fields.cmd {
+                let value = tabs.active_child().map(|c| shell(&c, Instant::now()));
+                activity.push(value.unwrap_or_else(|| "Shell n/a".into()));
+            }
+            if fields.load {
+                let load = s.load.map_or_else(|| "n/a".into(), |v| format!("{v:.2}"));
+                activity.push(format!("Load {load}"));
+            }
+            let resources = fields.resources(&s);
+            let activity = activity.join("  ");
+            self.readings(&resources, &activity, s.ram);
+            if fields.clock {
+                let time = glib::DateTime::now_local().and_then(|t| t.format("%H:%M"));
+                self.clock.set_text(time.as_deref().unwrap_or("--:--"));
+            }
+        }
+
+        fn readings(&self, left: &str, right: &str, ram: Option<(u64, u64)>) {
+            if left.is_empty() && right.is_empty() {
+                return;
+            }
+            let layout = pango::Layout::new(&self.activity.pango_context());
+            layout.set_attributes(self.activity.attributes().as_ref());
+            let width = |s: &str| {
+                layout.set_text(s);
+                layout.pixel_size().0
+            };
+            let room: i32 = [&self.resources, &self.activity]
+                .iter()
+                .filter(|l| l.is_visible())
+                .map(|l| l.allocated_width())
+                .sum();
+            let mut right_room = room - width(left).min(room / 2);
+            if !right.is_empty() && width(right) > right_room {
+                let first = right
+                    .split_once("  ")
+                    .map_or_else(|| right.to_owned(), |(s, _)| format!("{s}…"));
+                right_room = right_room.max(width(&first).min(room - width("…")));
+            }
+            let status = fit(right, "", right_room, width);
+            let short = ram
+                .map(|(used, total)| format!("RAM {:.0}%…", used as f64 * 100. / total as f64))
+                .unwrap_or_default();
+            let values = fit(left, &short, room - width(&status), width);
+            for (label, text, full) in [
+                (&self.resources, values, left),
+                (&self.activity, status, right),
+            ] {
+                if label.text() != text {
+                    label.set_text(&text);
+                }
+                if !full.is_empty() && label.tooltip_text().as_deref() != Some(full) {
+                    label.set_tooltip_text(Some(full));
+                    if let Some(a) = label.accessible() {
+                        a.set_description(full);
+                    }
+                }
+            }
+        }
+
+        pub(super) fn watch(self, tabs: &Rc<Tabs>) {
+            let owner = Rc::downgrade(tabs);
+            let fields = self.fields;
+            // At most one sample in flight. Never hold a tab or the
+            // window across a wait, or block GTK on driver reads.
+            glib::MainContext::default().spawn_local(async move {
+                let mut previous = None;
+                while let Some(visible) = owner.upgrade().map(|t| t.book.is_mapped()) {
+                    if visible {
+                        let sample =
+                            if fields.cpu || fields.ram || fields.disk || fields.gpu || fields.load
+                            {
+                                gio::spawn_blocking(move || fields.sample())
+                                    .await
+                                    .unwrap_or_default()
+                            } else {
+                                Sample::default()
+                            };
+                        let cpu = sample.cpu;
+                        let Some(tabs) = owner.upgrade() else {
+                            break;
+                        };
+                        if tabs.book.is_mapped() {
+                            self.update(&tabs, sample, previous);
+                        }
+                        previous = cpu;
+                    } else {
+                        previous = None;
+                    }
+                    glib::timeout_future(Duration::from_secs(1)).await;
+                }
+            });
+        }
+    }
+}
+
 fn sessions() -> (Panel, Rc<Tabs>) {
     let root = Panel::new(Orientation::Vertical, 0);
     let overlay = gtk::Overlay::new();
@@ -5724,7 +6290,24 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     let pair = gtk::Paned::new(Orientation::Horizontal);
     pair.pack1(&book, true, false);
     pair.pack2(&side, true, true);
-    overlay.add(&pair);
+    let preferences::Window {
+        zoom,
+        status_bar,
+        font,
+        vertical_tabs,
+        tab_icon,
+        padding,
+    } = preferences::window(&book.pango_context());
+    let bar = if let Some(fields) = status_bar {
+        let content = Panel::new(Orientation::Vertical, 0);
+        content.pack_start(&pair, true, true, 0);
+        let bar = status_bar::Bar::attach(&content, fields, &font.family);
+        overlay.add(&content);
+        Some(bar)
+    } else {
+        overlay.add(&pair);
+        None
+    };
     let find = FindBar::new(&overlay);
     let menu = gtk::EventBox::new();
     menu.set_visible_window(false);
@@ -5822,13 +6405,6 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
-    let preferences::Window {
-        zoom,
-        font,
-        vertical_tabs,
-        tab_icon,
-        padding,
-    } = preferences::window(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         padding: padding.map(|widths| grid_padding(&side, widths)),
@@ -6073,6 +6649,9 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         });
     });
     tabs.add();
+    if let Some(bar) = bar {
+        bar.watch(&tabs);
+    }
     (root, tabs)
 }
 

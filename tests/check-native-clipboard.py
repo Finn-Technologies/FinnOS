@@ -927,7 +927,39 @@ def terminal_scroll_samples(output, check, seat, run, x, y, speed):
     return samples + [page]
 
 
-def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical, speed=None):
+def terminal_status(root, output, run, rect, settle, enabled):
+    """Check the PTY size and the live shell indicator without relying on host statistics."""
+    from PIL import Image
+
+    run("wtype", "cd && stty size > status-size", "-k", "Return")
+    size = root / "status-size"
+    wait_until(lambda: size.exists() and len(size.read_text().split()) == 2,
+               "The status check did not receive a PTY size")
+    (output / "grid.txt").write_bytes(size.read_bytes())
+    width, height = rect["width"], rect["height"]
+
+    def capture(name):
+        time.sleep(max(settle, 1.65))
+        path = output / f"{name}.png"
+        run("grim", "-g", f'{rect["x"]},{rect["y"]} {width}x{height}', path)
+        with Image.open(path) as image:
+            # Inside the window margins, clear of the cursor and the toolbar.
+            return image.convert("RGB").crop(
+                (width - 170, height - 40, width - 24, height - 20)).tobytes()
+
+    first = capture("running")
+    later = capture("later")
+    if (first != later) != enabled:
+        raise RuntimeError("Unexpected shell time change with statusCmd=" + str(enabled))
+    run("wtype", "exit 7", "-k", "Return")
+    ended = capture("ended")
+    if ended != capture("stable") or (enabled and ended == later):
+        raise RuntimeError("Terminal did not retain a stable shell result")
+    return tuple(map(int, size.read_text().split()))
+
+
+def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical,
+                         speed=None, status=None):
     """Run the requested Terminal checks on a private seat with PRIMARY support."""
     import json
 
@@ -1041,7 +1073,7 @@ with open("received", "wb", buffering=0) as out:
         scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
         if scrollbar not in (None, "default", "0", "1"):
             raise ValueError("FINN_TEST_VTE_SCROLLBAR accepts default, 0 or 1")
-        if speed or tabs or selection or cursor or scrollbar or vertical:
+        if speed or tabs or selection or cursor or scrollbar or vertical or status is not None:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
@@ -1074,6 +1106,10 @@ with open("received", "wb", buffering=0) as out:
                 settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
             if icons:
                 settings += "tabShowIcons=true\ntabIcon=rocket\n"
+            if status is not None:
+                settings += ("[Status bar]\nshowStatusBar=1\nstatusCpu=0\nstatusRam=0\n"
+                             "statusGpu=0\nstatusDisk=0\nstatusLoad=0\nstatusClock=0\n"
+                             f"statusCmd={int(status)}\n")
             profile.write_text(settings)
             if dark_2x or icons:
                 profile.with_name("settings").write_text(
@@ -1111,6 +1147,11 @@ with open("received", "wb", buffering=0) as out:
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return
+        if status is not None:
+            grid = terminal_status(root, output, run, rect, settle, status)
+            if profile.read_text() != settings:
+                raise RuntimeError("Terminal changed the status bar profile")
+            return grid
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
         if speed:
             # The foreground reader prints one background color per row.
@@ -1750,7 +1791,17 @@ touch prompts-done
         desktop.act(click(x + window["width"] - 30, y + 27),
                     dict(action="pointer", x=x + 100, y=y + 190))
         pause(0.5)
-        capture(name)
+
+        # Input can be acknowledged while the previous frame is still
+        # visible. Wait for the 36% shade on the unused light grid, then
+        # compare against the actual background after dismissal below.
+        def shaded(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                value = frame.convert("L").getpixel(paper_sample)
+            return 0.64 * 225 - 8 <= value <= 0.64 * 255 + 8
+
+        data = desktop.capture(name, shaded)
+        (output / f"{name}.jpg").write_bytes(data)
 
     def directory(name, expected, before=""):
         # Test the physical directory of the live shell, not OSC output or
@@ -1794,6 +1845,7 @@ touch prompts-done
     shortcut("Ctrl+Shift+Tab")
     if shell("tab-backward") != second:
         raise RuntimeError("Ctrl+Shift+Tab failed to return to the last shell")
+    paper_sample = (x + window["width"] - 65, y + window["height"] - 55)
     close_sheet("confirm-close")
     # Closing a tab must be blocked until the user dismisses the sheet.
     shortcut("Ctrl+Shift+W")
@@ -1833,7 +1885,7 @@ touch prompts-done
     # the same unused light background as the live appearance checks.
     def paper(name):
         with Image.open(output / f"{name}.jpg") as frame:
-            return frame.convert("L").getpixel((right - 65, y + window["height"] - 55))
+            return frame.convert("L").getpixel(paper_sample)
 
     background = paper("close-dismissed")
     if background < 225 or abs(paper("confirm-close") - 0.64 * background) > 8:
@@ -3011,12 +3063,12 @@ def main(argv=None):
         terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
         if not terminal.is_file():
             raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
-        def review(output, speed=None):
+        def review(output, speed=None, status=None):
             with tempfile.TemporaryDirectory() as runtime:
                 return verify_terminal_sway(Path(runtime), output, terminal,
                                             resolve_compiler(args.cc), args.settle,
                                             args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
-                                            args.terminal_vertical is not None, speed)
+                                            args.terminal_vertical is not None, speed, status)
 
         output = args.sway_output.resolve()
         review(output)
@@ -3026,6 +3078,12 @@ def main(argv=None):
             if normal != fast:
                 raise RuntimeError("One 2x gesture did not match two 1x gestures or page movement changed")
             print("Verified Terminal wheel and touchpad speed, page keys and raw PTY input")
+        if args.terminal_primary and os.getenv("FINN_TEST_VTE_STATUS") == "1":
+            rows, columns = review(output / "status-off", status=False)
+            fewer, same = review(output / "status-on", status=True)
+            if not 0 < fewer < rows or same != columns:
+                raise RuntimeError("Unexpected Terminal grid after enabling the status bar")
+            print("Verified Terminal status bar, shell timer, exit and PTY dimensions")
         return
     calc_bin = (
         args.calculator_bin.resolve()
