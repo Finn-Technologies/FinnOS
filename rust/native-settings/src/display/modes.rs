@@ -121,16 +121,13 @@ impl Panel {
             .navigate(key, i, self.count(), |n| rate != Some(n))
     }
 
-    pub fn key(&self, key: NamedKey, i: &Input) -> Option<usize> {
+    pub fn key(&self, key: NamedKey, i: &mut Input) -> Option<usize> {
         match key {
             NamedKey::PageDown => Some(NEXT),
             NamedKey::PageUp => Some(PREV),
             NamedKey::Escape => Some(navigation::BACK),
             NamedKey::F5 => Some(REFRESH),
-            NamedKey::Space => match i.focus {
-                Action::Control(id) if (CLOSE..=FIRST + PAGE).contains(&id) => Some(id),
-                _ => None,
-            },
+            NamedKey::Space => i.choice_key(key, CLOSE..FIRST + PAGE + 1),
             _ => None,
         }
     }
@@ -548,7 +545,7 @@ mod tests {
         assert_eq!(i.hit(120., 288.), Action::None);
         i.focus = Action::Control(edge - 1);
         i.traverse(false);
-        assert_eq!(panel.key(NamedKey::Space, &i), Some(edge));
+        assert_eq!(panel.key(NamedKey::Space, &mut i), Some(edge));
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.rows.position(panel.count()), "2–5 / 6");
         assert_eq!(i.focus, Action::Control(edge - 1));
@@ -564,6 +561,32 @@ mod tests {
         draw(&mut panel, &mut i, &mut r, true);
         assert_eq!(i.hit(120., 152.), Action::None);
         assert!(!panel.scroll_by(point, 24., &i));
+    }
+
+    #[test]
+    fn display_modifier_keeps_sizes_unselected_and_plain_space_cancels_a_press() {
+        use finn_native::window::{Client, Key};
+        let mut s = crate::Settings::new();
+        s.page = crate::DISPLAY;
+        s.modes = sample();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        draw(&mut s.modes, &mut i, &mut r, false);
+        i.focus = Action::Control(FIRST);
+        let space = Key::Named(NamedKey::Space);
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        assert!(s.modes.resolution.is_none());
+        i.shortcut = false;
+        i.shift = true;
+        s.key(&space, &mut i);
+        assert!(s.modes.resolution.is_none());
+        i.shift = false;
+        i.pressed = Action::Control(NEXT);
+        s.key(&space, &mut i);
+        assert_eq!(s.modes.resolution, Some(0));
+        assert_eq!(i.pressed, Action::None);
+        assert!(s.pending.is_none());
     }
 
     #[test]

@@ -4020,6 +4020,19 @@ Displayed percentages use the reported levels and maximum. Done returns
 to the list. In compact German windows the refresh button reads “Neu laden”.
 Check the actual device for minimum visible brightness.
 
+With either backlight slider focused, press Shift+Right and Ctrl+Home.
+Both shortcuts should leave the current level alone. Check the visible
+level and the command log. In the earlier build Shift+Right issued
+a request on both the display and keyboard fixtures. An unmodified
+Right on the display slider still raises 600 to 660 out of 1200.
+An unmodified Home on the keyboard slider still turns the light off.
+
+In the display mode list, Home focuses the first size. Ctrl+Space
+and Shift+Space should leave that list in place. Space alone opens
+the rates for an available size. The unit test also holds a pointer
+press on a different button. Opening the rates with the keyboard
+must release that press before the new controls appear.
+
 Settings checks the name, value and maximum immediately before a write
 and reads the result back. A stale value, removal, failed command or
 unconfirmed level requires Refresh or F5. The helper operations are

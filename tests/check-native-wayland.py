@@ -6852,6 +6852,12 @@ def display_modes(client, desktop, env, root, dark, pause, changed):
         verify()
         step("key-home", press("Home"),
              ready=lambda d: not previous_page(d) and ink(d, (660, 383, 880, 405)))
+        # Stay on the same size. A modified shortcut must not open
+        # the rate picker or operate a newly available button.
+        moved = changed(last, (502, 251, 1028, 535), 0.5)
+        desktop.form_action(press("Ctrl+Space"), press("Shift+Space"))
+        last = desktop.still("modes-key-modified", lambda data: not moved(data))
+        verify()
         desktop.form_action(press("Down"), press("Down"))
         # A concrete rate is available on the second page of 1920×1080.
         was_size = changed(last, (503, 261, 650, 281), 15)
@@ -7055,6 +7061,8 @@ else:
             step("keys", click(630, 493), 3)
             external_updates(3)
             step("half", click(765, 330), 3, ("kbd_backlight", 2))
+            step("shifted", key("Shift+Right"), 3, reads=0)
+            step("shortcut", key("Ctrl+Home"), 3, reads=0)
             step("off", key("Home"), 3, ("kbd_backlight", 0))
             step("low", key("Right"), 3, ("kbd_backlight", 1))
             step("full", key("End"), 3, ("kbd_backlight", 3))
@@ -7090,6 +7098,8 @@ else:
         step("initial", click(965, 586), 4)
         external_updates(4)
         step("half", click(765, 330), 4, ("panel-1", 600))
+        step("shifted", key("Shift+Right"), 4, reads=0)
+        step("shortcut", key("Ctrl+Home"), 4, reads=0)
         step("more", key("Right"), 4, ("panel-1", 660))
         step("minimum", key("Home"), 4, ("panel-1", 12))
         step("maximum", key("End"), 4, ("panel-1", 1200))

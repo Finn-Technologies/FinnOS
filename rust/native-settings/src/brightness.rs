@@ -440,6 +440,9 @@ impl Panel {
                 self.activate(id, i);
             }
             _ => {
+                if i.shift || i.shortcut {
+                    return false;
+                }
                 let Action::Control(id) = i.focus else {
                     return false;
                 };
@@ -780,6 +783,38 @@ mod tests {
         let mut f = r.frame(450, 600, 1.25, Theme::default()).unwrap();
         input.chrome(&mut f, 360.);
         panel.paint(&mut f, input, 0., 360., busy, Language::German);
+    }
+
+    #[test]
+    fn display_modifier_leaves_both_kinds_of_backlight_alone() {
+        use NamedKey::{ArrowLeft, ArrowRight, End, Home};
+        let mut r = Renderer::new().unwrap();
+        for kind in [Kind::Display, Kind::Keyboard] {
+            let mut panel = sample(kind);
+            let mut i = Input::default();
+            for key in [End, ArrowRight, Home, ArrowLeft] {
+                // Test at the matching endpoint. An accidental adjustment
+                // here must never issue a real brightness request.
+                let light = &mut panel.lights[0];
+                light.value = if matches!(key, End | ArrowRight) {
+                    light.max
+                } else {
+                    light.level(0.)
+                };
+                draw(&mut panel, &mut i, &mut r, false);
+                i.focus = Action::Control(FIRST);
+                for (shift, shortcut) in [(true, false), (false, true), (true, true)] {
+                    i.shift = shift;
+                    i.shortcut = shortcut;
+                    assert!(!panel.key(key, &mut i));
+                }
+                i.shift = false;
+                i.shortcut = false;
+                assert!(panel.key(key, &mut i));
+                assert_eq!(i.focus, Action::Control(FIRST));
+                assert!(!panel.pending());
+            }
+        }
     }
 
     #[test]
