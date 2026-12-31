@@ -529,6 +529,11 @@ impl Settings {
         }
     }
 
+    #[cfg(not(feature = "sdk-preferences"))]
+    fn detail_editor_open(&self) -> bool {
+        self.subpage_open()
+    }
+
     #[cfg(feature = "sdk-preferences")]
     fn detail_editor_open(&self) -> bool {
         self.subpage_open()
@@ -1169,10 +1174,7 @@ impl Client for Settings {
             #[cfg(feature = "sdk-preferences")]
             let heading = self.network.as_ref().map_or(heading, |panel| panel.title);
             let busy = self.pending.is_some();
-            #[cfg(feature = "sdk-preferences")]
             let editing = self.detail_editor_open();
-            #[cfg(not(feature = "sdk-preferences"))]
-            let editing = self.subpage_open();
             let title = self.labels.text(heading);
             #[cfg(feature = "sdk-preferences")]
             let replaced = self.page == APPEARANCE
@@ -1527,6 +1529,7 @@ impl Client for Settings {
                 return;
             }
             if id == security::OPEN {
+                self.menu = false;
                 self.error = None;
                 self.security = Some(security::Editor::open());
                 i.focus = Action::None;
@@ -2031,9 +2034,13 @@ impl Client for Settings {
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
         if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
-            if id <= SEARCH && !i.shortcut && self.pending.is_none() && self.sidebar_key(*k, id, i)
-            {
-                return;
+            if !i.shortcut && self.pending.is_none() {
+                if id <= SEARCH && self.sidebar_key(*k, id, i) {
+                    return;
+                }
+                if *k == NamedKey::Space && self.page_space(id, i) {
+                    return;
+                }
             }
         }
         self.handle_key(key, i);
@@ -2041,6 +2048,39 @@ impl Client for Settings {
 }
 
 impl Settings {
+    fn page_space(&mut self, id: usize, i: &mut Input) -> bool {
+        // Consume stale navigation keys too. A form could otherwise
+        // interpret a previous frame's Back button as Cancel.
+        let split = self.layout == Layout::Split;
+        let overview = (split || !self.menu) && !self.detail_editor_open();
+        let visible = match id {
+            MENU => !split && !self.menu,
+            search::CLEAR => (split || self.menu) && !self.search.text().is_empty(),
+            navigation::BACK | navigation::FORWARD => overview,
+            #[cfg(feature = "sdk-preferences")]
+            hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
+            _ if id == general::MORE || general::target(id).is_some() => {
+                self.page == GENERAL && overview
+            }
+            _ => return false,
+        };
+        if !visible || i.shift {
+            return true;
+        }
+        // Also require an enabled target in the presented frame on SDKs
+        // with keyboard choice support. Cancel any held pointer press.
+        #[cfg(feature = "sdk-preferences")]
+        if i.choice_key(NamedKey::Space, id..id + 1).is_none() {
+            return true;
+        }
+        #[cfg(not(feature = "sdk-preferences"))]
+        {
+            i.pressed = Action::None;
+        }
+        self.activate(id, i);
+        true
+    }
+
     // Handle a focused row before an open detail editor can consume
     // its keys. Search itself keeps Space, Home and End for editing.
     fn sidebar_key(&mut self, key: NamedKey, id: usize, i: &mut Input) -> bool {
@@ -2856,6 +2896,105 @@ mod tests {
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
     }
+    #[test]
+    fn page_space_opens_the_compact_menu_and_clears_only_a_focused_button() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(MENU));
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert!(s.menu);
+        assert_eq!(i.focus, Action::Control(SEARCH));
+        s.key(&Key::Character("ge".into()), &mut i);
+        s.key(&space, &mut i);
+        assert_eq!(s.search.text(), "ge ");
+        let mut sidebar = Input::default();
+        sidebar.focus = i.focus;
+        s.paint(&mut frame, &mut sidebar, 360., 480.);
+        sidebar.traverse(false);
+        assert_eq!(sidebar.focus, Action::Control(search::CLEAR));
+        s.key(&space, &mut sidebar);
+        assert_eq!(sidebar.focus, Action::Control(SEARCH));
+        assert!(s.search.text().is_empty() && s.menu);
+        assert_eq!(s.page, ABOUT);
+    }
+
+    #[test]
+    fn page_space_follows_a_general_link_and_both_history_buttons() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut s = Settings::new();
+        s.open(GENERAL);
+        for (x, y, expected) in [(62., 299., POWER), (210., 20., GENERAL), (242., 20., POWER)] {
+            let mut i = Input::default();
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, 360., 480.);
+            i.focus = i.hit(x, y);
+            assert!(matches!(i.focus, Action::Control(_)));
+            i.pressed = Action::Control(MENU);
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            assert_eq!(s.page, expected);
+            assert_eq!(i.focus, Action::None);
+            assert_eq!(i.pressed, Action::None);
+            assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn page_space_ignores_modifiers_pending_work_and_a_hidden_page() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.open(GENERAL);
+        s.paint(&mut frame, &mut i, 360., 480.);
+        let link = i.hit(62., 299.);
+        assert!(matches!(link, Action::Control(_)));
+        let space = Key::Named(NamedKey::Space);
+        i.focus = link;
+        i.shift = true;
+        s.key(&space, &mut i);
+        i.shift = false;
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        i.shortcut = false;
+        let (_tx, rx) = mpsc::channel();
+        s.pending = Some(rx);
+        s.key(&space, &mut i);
+        s.pending = None;
+        s.activate(MENU, &mut i);
+        i.focus = link;
+        s.key(&space, &mut i);
+        assert!(s.menu && s.page == GENERAL);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn page_space_opens_general_editors_and_protects_their_drafts() {
+        let mut renderer = Renderer::new().unwrap();
+        for button in [hostname::OPEN, security::OPEN] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            s.visit(GENERAL, &mut i);
+            let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+            s.focus_search(&mut i);
+            s.paint(&mut frame, &mut i, 800., 500.);
+            i.focus = Action::Control(button);
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            assert!(s.editing_draft(button) && !s.menu);
+            // These controls were registered on the previous frame.
+            for stale in [navigation::BACK, general::MORE] {
+                i.focus = Action::Control(stale);
+                s.key(&Key::Named(NamedKey::Space), &mut i);
+                assert!(s.editing_draft(button));
+                assert!(s.pending.is_none());
+            }
+        }
+    }
+
     #[test]
     fn sidebar_focus_survives_collapsing_before_activation() {
         let mut s = Settings::new();

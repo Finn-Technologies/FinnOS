@@ -5552,6 +5552,26 @@ private devices and did not test playback.
   only for the resize. An explicit search stays open. Repainting at
   the same width while saved networks load must leave the page alone.
 
+- [x] Use Space on the compact Settings button, Clear in the search
+  field, the General links and the Back and Forward buttons. The
+  integrated client also accepts Space on Details and Security.
+  Plain Space in a text field still inserts a space. A history button
+  from an earlier frame cannot cancel a newly opened form with Space.
+
+  Open `--page=general` in a fresh 360×480 window. Press Tab and
+  Space to show the sidebar. Type `ge`, then press Tab and Space to
+  clear the query and return focus to Search. Escape returns to
+  General. In the integrated client, three Tab presses now reach
+  Language & Keyboard. Press Space to open it. Tab twice to Back,
+  press Space and repeat to go Forward. When the window already has
+  history, follow the focus ring as more buttons may be enabled.
+
+  Private Wayland tests compared all seven controls with Return in
+  English at 1× and Turkish in dark mode at 2×. The resulting windows
+  matched on x86_64 and emulated ARM64. On x86_64 the standalone
+  client matched Return on five controls, with Power as the General
+  link. Physical keyboard testing on an installed desktop remains open.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the

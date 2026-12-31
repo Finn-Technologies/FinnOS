@@ -1377,7 +1377,9 @@ PY
         grim -g "$region" "$dest/scrollbar-start.png"
         swaymsg -q 'seat seat0 cursor set 485 400; seat seat0 cursor press button1'
         drag_by 220
-        wait_region scrollbar-bottom scrollbar-start different
+        # Grabbing the thumb can paint a hover before the drag arrives.
+        # Wait for the full 241 px of row movement in this fixture.
+        wait_region scrollbar-bottom scrollbar-start shifted sidebar 241
         drag_by -28
         wait_region scrollbar-beyond scrollbar-bottom same
         drag_by -111
@@ -1462,6 +1464,37 @@ PY
         wait_region resize-compact resize-wide same
         wtype -k space
         wait_region resize-open resize-compact different
+
+        # Compare the compact headings independently of the device name,
+        # asynchronous status and focus ring. Search has a separate Clear
+        # button only while there is text in the field.
+        heading="$((origin_x + 12)),$((origin_y + 39)) 220x20"
+        region=$heading
+        grim -g "$region" "$dest/page-general.png"
+        wtype -k Tab -k space
+        wait_region page-sidebar page-general different
+        region="$((origin_x + 315)),$((origin_y + 67)) 28x24"
+        grim -g "$region" "$dest/page-empty.png"
+        wtype ge
+        wait_region page-clear page-empty different
+        wtype -k Tab -k space
+        wait_region page-cleared page-empty same
+        region=$heading
+        wtype -k Escape
+        wait_region page-restored page-general same
+
+        # This General visit has Back but no Forward. After going back
+        # from Language & Keyboard, both history buttons are enabled.
+        wtype -k Tab -k Tab -k Tab -k Tab -k space
+        wait_region page-language page-general different
+        wtype -k Tab -k Tab -k space
+        wait_region page-back page-general same
+        wtype -k Tab -k Tab -k Tab -k space
+        wait_region page-forward page-language same
+        wtype -k Tab -k Tab -k Return
+        wait_region page-return page-general same
+        echo 'Verified Space on Settings, Clear, a General link, Back and Forward'
+
         swaymsg -q 'resize set width 800 px height 500 px, move position center'
         wait_for_size 800 500
         region="502,196 230x26"
@@ -1827,6 +1860,8 @@ PY
             exit 1
         }
         capture_change search-all
+        # Save the empty results behind the area the edit menu will cover.
+        grim -g '333,321 108x55' "$dest/edit-filtered.png"
         click_text() {
             swaymsg -q seat seat0 cursor press button1
             swaymsg -q seat seat0 cursor release button1
@@ -1988,7 +2023,11 @@ PY
         # reach the output before clicking. Avoid the blinking field caret.
         edit_popup() {
             region='333,321 108x55'
-            grim -g "$region" "$dest/$1-base.png"
+            if [[ $2 == select-and-open ]]; then
+                wait_region "$1-base" edit-filtered same
+            else
+                grim -g "$region" "$dest/$1-base.png"
+            fi
             if [[ $2 == pointer ]]; then
                 swaymsg -q seat seat0 cursor set 310 245
                 swaymsg -q seat seat0 cursor press button3
@@ -2007,7 +2046,12 @@ PY
             click_text
             swaymsg -q seat seat0 cursor set 1 1
         }
-        wtype -M ctrl -k a -m ctrl -s 250 'café 86' -s 700
+        # A slow client can still show matches for the first letter after
+        # wtype finishes. Wait for the edited field and its results before
+        # taking the menu dismissal baseline.
+        wtype -M ctrl -k a -m ctrl -s 250 'café 86'
+        region="252,230 226x30"
+        capture_change edit-text '' typed-left
         edit_popup edit-copy select-and-open
         # Space invokes Copy. Repeats after dismissal must leave the
         # selected text intact for the edit and independent Cut below.
