@@ -530,8 +530,8 @@ def verify_terminal_cursor(root, output, rect, check, style):
     print(f"Verified cursorStyle={style}, foreground changes and reset")
 
 
-def verify_terminal_colors(output):
-    """Check the two profile tints independently against this window's background."""
+def verify_terminal_colors(output, custom, tints):
+    """Check profile colors against blank cells in this live window."""
     from PIL import Image
 
     def grid(name):
@@ -547,12 +547,22 @@ def verify_terminal_colors(output):
         colors = image.getcolors(image.width * image.height)
         return sum(n for n, rgb in colors if all(abs(a - b) <= 1 for a, b in zip(rgb, target)))
 
-    if count(block, (202, 20, 100), .8) < 40:
-        raise RuntimeError("Terminal did not apply the saved cursor color and opacity")
+    if custom:
+        if paper != (255, 242, 218) or count(block, (34, 59, 85), 1) < 10:
+            raise RuntimeError("Terminal did not apply the custom paper and ink")
+        print("Verified custom Terminal paper and ink")
+    accent = (86, 58, 199)
+    cursor = ((202, 20, 100), .8) if tints else (accent, 1)
+    selection = ((0, 166, 111), .5) if tints else (accent, 100 / 255)
+    if count(block, *cursor) < 40:
+        raise RuntimeError("Terminal did not apply the expected cursor color and opacity")
     selected = grid("select-all")
-    if count(selected, (0, 166, 111), .5) < selected.width * selected.height // 2:
-        raise RuntimeError("Terminal did not apply the saved selection color and opacity")
-    print("Verified saved cursor and selection colors with independent opacity")
+    if count(selected, *selection) < selected.width * selected.height // 2:
+        raise RuntimeError("Terminal did not apply the expected selection color and opacity")
+    if tints:
+        print("Verified saved cursor and selection colors with independent opacity")
+    else:
+        print("Verified custom accent on the cursor and selection")
 
 
 def verify_terminal_scrollbar(output, enabled):
@@ -944,7 +954,8 @@ with open("received", "wb", buffering=0) as out:
         if cursor not in (None, "block", "bar", "beam", "underline"):
             raise ValueError("FINN_TEST_VTE_CURSOR accepts block, bar, beam or underline")
         colors = os.getenv("FINN_TEST_VTE_COLORS") == "1"
-        if colors:
+        custom = os.getenv("FINN_TEST_VTE_THEME") == "1"
+        if colors or custom:
             cursor = cursor or "block"
             selection = selection or "default"
         scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
@@ -964,6 +975,9 @@ with open("received", "wb", buffering=0) as out:
             if colors:
                 settings += ("cursorColor=#ca1464\ncursorOpacity=0.8\n"
                              "selectionColor=00a66f\nselectionOpacity=0.5\n")
+            if custom:
+                settings += ("customTheme=true\ncustomBg=#FFF2DA\n"
+                             "customInk=#223B55\ncustomAccent=#563AC7\n")
             if spacing:
                 settings += "lineHeight=2.0\n"
             if padding:
@@ -1096,8 +1110,8 @@ with open("received", "wb", buffering=0) as out:
             print("Verified draft and summary review, cancellation, shell input and both selections")
         if selection:
             verify_terminal_drag(run, seat, rect, check, offer, sample, selection == "1")
-            if colors:
-                verify_terminal_colors(output)
+            if colors or custom:
+                verify_terminal_colors(output, custom, colors)
         offer(b"primary\nsecond\n", "-p")
         if links:
             verify_terminal_links(root, output, run, rect, settle, check)

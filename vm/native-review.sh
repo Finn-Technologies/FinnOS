@@ -262,6 +262,11 @@ cycles with Ctrl+Tab and Ctrl+Shift+Tab and checks the three readers
 after closing the last tab in the reordered strip. It then double-clicks
 an inactive tab, saves a name and restores the latest shell title.
 
+Set `FINN_TEST_VTE_THEME=1` with Pillow installed to check a custom
+Terminal background, text, cursor and selection in the private profile.
+Add `FINN_TEST_VTE_COLORS=1` to check that explicit cursor and selection
+colors and opacity still take precedence over the custom accent.
+
 Run the GTK tab rail and line spacing checks on the same kind of
 private Sway seat. Supply the matching GTK preview built separately.
 The test configures a temporary profile, then verifies the live grid

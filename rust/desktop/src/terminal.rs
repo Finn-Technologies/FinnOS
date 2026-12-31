@@ -95,11 +95,27 @@ impl Tint {
 
 #[derive(Clone, Copy, Default)]
 struct PaneColors {
+    ink: Option<RGBA>,
+    paper: Option<RGBA>,
+    accent: Option<RGBA>,
     cursor: Option<Tint>,
     selection: Option<Tint>,
 }
 
 impl PaneColors {
+    fn grid(self, ink: RGBA, paper: RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA) {
+        // A partial profile can lose contrast when the desktop switches
+        // themes. In that case keep the live pair together.
+        let foreground = self.ink.unwrap_or(ink);
+        let background = self.paper.unwrap_or(paper);
+        let accent = self.accent.unwrap_or(accent);
+        if contrast(&foreground, &background) >= 4.5 {
+            (foreground, background, accent)
+        } else {
+            (ink, paper, accent)
+        }
+    }
+
     fn highlights(self, ink: &RGBA, paper: &RGBA, accent: RGBA) -> (RGBA, RGBA, RGBA, RGBA) {
         let visible = |color: &RGBA| contrast(color, paper) >= 3.;
         let fallback = if visible(&accent) { accent } else { *ink };
@@ -108,11 +124,23 @@ impl PaneColors {
             .map(|t| t.over(paper, accent))
             .filter(visible)
             .unwrap_or(fallback);
+        let custom = self.ink.is_some() || self.paper.is_some() || self.accent.is_some();
         let readable = |bg: &RGBA| {
-            if contrast(bg, ink) > contrast(bg, paper) {
+            let preferred = if contrast(bg, ink) > contrast(bg, paper) {
                 *ink
             } else {
                 *paper
+            };
+            // Two readable grid colors can both be hard to read on
+            // the user's accent. Only change custom highlights here.
+            if !custom || contrast(bg, &preferred) >= 4.5 {
+                return preferred;
+            }
+            let black = RGBA::new(0., 0., 0., 1.);
+            if contrast(bg, &black) >= 4.5 {
+                black
+            } else {
+                RGBA::new(1., 1., 1., 1.)
             }
         };
 
@@ -132,7 +160,7 @@ impl PaneColors {
         if contrast(&selection, &cursor) < 1.1 {
             selection = standard.over(paper, cursor);
         }
-        let text = if self.selection.is_some() {
+        let text = if self.selection.is_some() || custom {
             readable(&selection)
         } else {
             *ink
@@ -191,8 +219,8 @@ impl Colors {
             return;
         }
         let (r, g, b, a) = finn_ui::preferences::accent_rgba();
-        let (cursor, character, selection, text) =
-            profile.highlights(&ink, &paper, RGBA::new(r, g, b, a));
+        let (ink, paper, accent) = profile.grid(ink, paper, RGBA::new(r, g, b, a));
+        let (cursor, character, selection, text) = profile.highlights(&ink, &paper, accent);
         // Preserve explicitly colored output and programs' indexed palettes.
         for (set, color) in [
             (self.paper, paper),
@@ -1331,7 +1359,18 @@ mod preferences {
                 opacity: alpha.unwrap_or(default),
             })
         };
+        let custom = flag(text, "customTheme", false);
+        let channel = |key| {
+            if custom {
+                value(text, key).and_then(color)
+            } else {
+                None
+            }
+        };
         super::PaneColors {
+            ink: channel("customInk"),
+            paper: channel("customBg"),
+            accent: channel("customAccent"),
             cursor: tint("cursorColor", "cursorOpacity", 0.1, 0.95),
             selection: tint("selectionColor", "selectionOpacity", 0.05, 0.24),
         }
@@ -1606,6 +1645,82 @@ mod preferences {
         assert_eq!(c.cursor.unwrap().opacity, 0.1);
         assert_eq!(c.selection.unwrap().opacity, 0.05);
         assert_eq!(colors("selectionOpacity=2").selection.unwrap().opacity, 1.);
+    }
+
+    #[test]
+    fn custom_grid_requires_an_explicit_switch_and_valid_channels() {
+        let ink = color("121212").unwrap();
+        let paper = color("ffffff").unwrap();
+        let accent = color("0044cc").unwrap();
+        let live = (ink, paper, accent);
+        let text = "customInk=fafafa\ncustomBg=#101010\ncustomAccent=ccbbaa";
+        for setting in ["", "off", "invalid", "0", "yes\ncustomTheme=false"] {
+            let pane = colors(&format!("{text}\ncustomTheme={setting}"));
+            assert_eq!(pane.grid(ink, paper, accent), live);
+        }
+        let pane =
+            colors("customTheme=true\ncustomInk=##000000\ncustomBg=88ff\ncustomAccent=not-a-color");
+        assert_eq!(pane.grid(ink, paper, accent), live);
+    }
+
+    #[test]
+    fn custom_grid_survives_theme_switches_and_preserves_cursor_overrides() {
+        let text = "customTheme=YES\ncustomBg=#18263B # navy\ncustomInk='f5e2C0'\n\
+                    customAccent=ffbe33\ncursorColor=ffffff\ncursorOpacity=1";
+        let pane = colors(text);
+        let black = color("000000").unwrap();
+        let white = color("ffffff").unwrap();
+        let amber = color("ffbe33").unwrap();
+        for (fg, bg) in [(black, white), (white, black)] {
+            let (ink, paper, accent) = pane.grid(fg, bg, fg);
+            assert_eq!(ink, color("f5e2c0").unwrap());
+            assert_eq!(paper, color("18263b").unwrap());
+            assert_eq!(accent, amber);
+            let (cursor, _, selection, _) = pane.highlights(&ink, &paper, accent);
+            assert_eq!(cursor, white);
+            let standard = colors("").highlights(&ink, &paper, amber);
+            assert_eq!(standard.0, amber);
+            assert_eq!(selection, standard.2);
+        }
+    }
+
+    #[test]
+    fn custom_grid_rechecks_partial_and_low_contrast_colors() {
+        let black = color("000000").unwrap();
+        let white = color("ffffff").unwrap();
+        let blue = color("0044cc").unwrap();
+        let pane = colors("customTheme=1\ncustomBg=123456\ncustomInk=\ncustomAccent=invalid");
+        let navy = color("123456").unwrap();
+        assert_eq!(pane.grid(white, black, blue), (white, navy, blue));
+        assert_eq!(pane.grid(black, white, blue), (black, white, blue));
+        let pane = colors("customTheme=on\ncustomInk=777777\ncustomBg=ffffff");
+        assert_eq!(pane.grid(white, black, blue), (white, black, blue));
+        let pane = colors("customTheme=on\ncustomInk=767676\ncustomBg=ffffff");
+        assert_eq!(
+            pane.grid(white, black, blue),
+            (color("767676").unwrap(), white, blue)
+        );
+    }
+
+    #[test]
+    fn custom_grid_accent_uses_the_existing_visibility_and_opacity_rules() {
+        let white = color("ffffff").unwrap();
+        let black = color("000000").unwrap();
+        let pane = colors(
+            "customTheme=true\ncustomAccent=ffffff\ncustomAccent=cc2200\nselectionOpacity=.5",
+        );
+        let (ink, paper, accent) = pane.grid(black, white, white);
+        let (cursor, _, selection, _) = pane.highlights(&ink, &paper, accent);
+        assert_eq!(cursor, color("cc2200").unwrap());
+        assert_eq!(selection.green(), (cursor.green() + 1.) / 2.);
+        let pane = colors("customTheme=1\ncustomInk=767676\ncustomAccent=555555");
+        let (ink, paper, accent) = pane.grid(black, white, black);
+        let (cursor, glyph, selection, text) = pane.highlights(&ink, &paper, accent);
+        assert!(super::contrast(&cursor, &glyph) >= 4.5);
+        assert!(super::contrast(&selection, &text) >= 4.5);
+        let pane = colors("customTheme=on\ncustomAccent=fefefe");
+        let (ink, paper, accent) = pane.grid(black, white, black);
+        assert_eq!(pane.highlights(&ink, &paper, accent).0, black);
     }
 
     #[test]

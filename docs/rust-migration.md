@@ -1433,6 +1433,26 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   The two builds matched in 143 window pairs with the updated code.
   These checks cover the preview's flat background. A foreground
   program drawing its own cell backgrounds can look different.
+- [x] With `customTheme=true`, each new GTK Terminal pane reads
+  `customBg`, `customInk` and `customAccent` from `finn/finn-terminal.conf`.
+  Use six hexadecimal digits with an optional leading `#`. Missing or
+  invalid colors follow FinnUI. If the resulting text and background
+  have less than 4.5:1 contrast, both use the live FinnUI colors.
+  Switching the desktop theme checks that contrast again.
+
+  The accent supplies the cursor and selection tint unless the pane
+  has separate overrides. On a custom highlight, use black or white
+  for a glyph if neither grid color reaches 4.5:1. These preferences
+  apply to terminal cells. The title bar and controls keep the SDK
+  style. A running shell keeps its profile when another tab opens.
+
+  Set `FINN_TEST_VTE_THEME=1` with `--terminal-primary`. Repeat with
+  `FINN_TEST_VTE_COLORS=1` as well to check tint precedence. On x86_64
+  and emulated ARM64, three live shells retained two different profiles
+  across a theme switch, horizontal and vertical splits, hiding and
+  restoring the split. All eight pairs of windows matched. A true-color
+  strip, palette index 172 and the two ANSI reds retained their colors.
+  These checks used private Wayland sessions.
 - [x] Set `copyOnSelect=true` in `finn/finn-terminal.conf` under the
   XDG configuration directory to copy a left-button drag on release.
   Each new GTK Terminal pane reads this preference once. The preview
