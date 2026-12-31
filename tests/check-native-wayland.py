@@ -1212,6 +1212,144 @@ def has_power_badge(image, box):
     return sum(n for n, (r, g, b) in colors if g - max(r, b) > 36) >= 180
 
 
+def device_list_ready(data, shift=0):
+    from PIL import Image
+
+    # A pending device read hides Refresh. Check both actions so a
+    # heading or a loading message cannot satisfy the condition.
+    with Image.open(io.BytesIO(data)) as image:
+        frame = image.convert("L")
+    for rect in ((899, 483 + shift, 980, 504 + shift),
+                 (680, 528 + shift, 850, 550 + shift)):
+        low, high = frame.crop(rect).getextrema()
+        if high - low < 85:
+            return False
+    return True
+
+
+def calculation_ready(data):
+    from PIL import Image
+
+    # A restored window must match the completed calculation.
+    # The first frame can still show RAD and a zero. The small
+    # expression reaches further left, and only the final two
+    # digits of the readout should be occupied at both scales.
+    with Image.open(io.BytesIO(data)) as frame:
+        def ink(box):
+            low, high = frame.crop(box).convert("L").getextrema()
+            return high - low > 85
+
+        return (ink((758, 237, 778, 252)) and ink((772, 263, 784, 297))
+                and ink((786, 263, 808, 297)) and not ink((693, 263, 770, 297)))
+
+
+def launch_clients(broker, bin_dir, desktop, env, root, pause):
+    """Match private broker launches to direct launches of the reviewed clients."""
+    from PIL import Image
+
+    registry = root / "registry"
+    marker = root / "installed"
+    registry.write_text(
+        "settings|Settings|settings-app.svg|./finn-settings-native|Settings\n"
+        "calculator|Calculator|calculator.svg|./finn-calculator-native|Calculator\n"
+    )
+    prefs = root / ".config/finn/settings"
+    before = prefs.read_bytes()
+    endpoint = env["FINN_SESSION_SOCK"]
+    # Only MCP should use the test catalogue. Some pages delegate back
+    # to full Settings. Never send that request to another native preview.
+    clients = dict(env, FINN_SESSION_SOCK=str(root / "unused.sock"))
+
+    def catalogue(installed):
+        marker.write_text("".join(app + "\n" for app in installed))
+        expected = [dict(id=app, name=app.title()) for app in installed]
+        if json.loads(desktop.call("list_apps")[0]["text"]) != expected:
+            raise RuntimeError(f"Private catalogue mismatch for {installed}")
+
+    def absent(app):
+        try:
+            desktop.call("launch_app", id=app)
+        except RuntimeError as e:
+            if f"app is not installed: {app}" not in str(e):
+                raise
+        else:
+            raise RuntimeError(f"Broker launched {app} without its marker")
+        if desktop.windows():
+            raise RuntimeError(f"Unexpected window after refusing {app}")
+
+    def launch(app):
+        if desktop.call("launch_app", id=app)[0]["text"] != "Launch accepted":
+            raise RuntimeError(f"MCP could not launch {app}")
+
+    def capture(name, ready, *, calculator=False):
+        if calculator:
+            desktop.expect(app="finn-calculator-native", focused=True, x=450, y=146,
+                           width=380, height=540, minimized=False, maximized=False)
+        else:
+            desktop.expect(app="finn-settings-native", focused=True, x=240, y=166,
+                           width=800, height=500, minimized=False, maximized=False)
+        desktop.act(dict(action="pointer", x=168, y=130))
+        if calculator:
+            pause(0.8)
+            desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
+        frame = desktop.still(name, ready)
+        desktop.act(click(810, 166) if calculator else click(1020, 186))
+        wait_until(lambda: not desktop.windows(), f"Surface leaked on {name}")
+        return frame
+
+    def direct(app, name, ready, *args):
+        with process([bin_dir / ("finn-" + app + "-native"), *args], clients) as child:
+            result = capture("direct-" + name, ready, calculator=app == "calculator")
+            if child.wait(timeout=30):
+                raise RuntimeError(f"Direct launch of {app} failed")
+        return result
+
+    def identity(data):
+        # Match the sidebar, page heading and OS card. The other cards
+        # contain live CPU, GPU, memory and disk readings.
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("RGB")
+        return (frame.crop((240, 166, 760, 384)).tobytes(),
+                frame.crop((240, 384, 490, 666)).tobytes())
+
+    def about_ready(data):
+        with Image.open(io.BytesIO(data)) as image:
+            low, high = image.crop((508, 288, 756, 321)).convert("L").getextrema()
+        return high - low > 85
+
+    with process([broker, "--socket", endpoint, "--registry", registry, "--installed", marker],
+                 clients, cwd=bin_dir):
+        wait_until(lambda: Path(endpoint).is_socket(), "No private launch broker")
+        catalogue([])
+        absent("settings")
+        catalogue(["settings", "calculator"])
+        about = identity(direct("settings", "about", about_ready, "--page=about"))
+        launch("settings")
+        capture("launch-settings", lambda data: identity(data) == about)
+
+        # MCP launches by ID only. Replay the shell's positional argument
+        # and the single-option form through the same broker socket.
+        displays = direct("settings", "displays", device_list_ready, "--page=displays")
+        for name, arg in (("search", "display"), ("alias", "--page=display")):
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.settimeout(10)
+                conn.connect(endpoint)
+                conn.sendall(f"APP.LAUNCH settings\t{arg}\n".encode())
+                with conn.makefile("rb") as reply:
+                    if reply.readline(4096) != b"OK launched\n":
+                        raise RuntimeError(f"Broker refused Settings shortcut {arg}")
+            capture("launch-" + name, lambda data: data == displays)
+
+        result = direct("calculator", "calculator", calculation_ready)
+        launch("calculator")
+        capture("launch-calculator", lambda data: data == result, calculator=True)
+        catalogue(["settings"])
+        absent("calculator")
+    if prefs.read_bytes() != before:
+        raise RuntimeError("Launch checks changed preferences")
+    print("Verified app IDs, both Display shortcuts, Calculator input and missing installed markers")
+
+
 def settings_routes(broker, client, desktop, env, root, pause, changed):
     """Exercise the real user broker, dispatching only to a private argv recorder."""
     from PIL import Image
@@ -1256,7 +1394,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
 
         def ready(data):
             if page == "displays":
-                return list_controls(data)
+                return device_list_ready(data)
             # Wait for the full Settings button and Refresh or Security.
             with Image.open(io.BytesIO(data)) as image:
                 frame = image.convert("L")
@@ -1401,18 +1539,6 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
         desktop.form_action(key("Escape"))
         desktop.still("pointer-size-closed", lambda frame: loaded(frame) and not pending(frame))
         desktop.act(click(755, 590))
-
-    def list_controls(data, shift=0):
-        # A pending device read hides Refresh. Check both actions so a
-        # heading or a loading message cannot satisfy the condition.
-        with Image.open(io.BytesIO(data)) as image:
-            frame = image.convert("L")
-        for rect in ((899, 483 + shift, 980, 504 + shift),
-                     (680, 528 + shift, 850, 550 + shift)):
-            low, high = frame.crop(rect).getextrema()
-            if high - low < 85:
-                return False
-        return True
 
     def device_page(rows, previous=False, following=False):
         # Distinguish pending probes and adjacent pages even if the title
@@ -1563,7 +1689,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 data = desktop.screenshot()
                 if not left_general(data) or (hovered is not None and not hovered(data)):
                     return False
-                return list_controls(data, shift)
+                return device_list_ready(data, shift)
 
             for page, y in (("language", 313), ("mouse", 351), ("users", 389),
                             ("deepsystem", 427), ("compat", 503), ("updates", 541),
@@ -1656,13 +1782,13 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
             with process([client, "--page=" + page], env) as settings:
                 desktop.expect(x=240, y=166, width=800, height=500, focused=True)
                 if page == "displays":
-                    before = desktop.still("route-displays", list_controls)
+                    before = desktop.still("route-displays", device_list_ready)
                     desktop.form_action(click(950, 493))
                     # Focus returns to Refresh when the snapshot is ready.
                     # Reject both the old frame and the pending read.
                     refreshed = changed(before, (850, 471, 1032, 515), 2)
                     desktop.still("route-displays-refresh",
-                                  lambda data: list_controls(data) and refreshed(data))
+                                  lambda data: device_list_ready(data) and refreshed(data))
                 else:
                     pause(1.3)
                     desktop.capture("route-" + page)
@@ -6995,7 +7121,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            security=False, bitmaps=False, proxy=None, network=None, accents=None, modes=False,
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
-           forget=False, interfaces=False, sign_in=None, wired=False, small_png=False, restore=False):
+           forget=False, interfaces=False, sign_in=None, wired=False, small_png=False,
+           restore=False, launch_broker=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -7094,6 +7221,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
                                    root, dark, pause, changed)
         if audio:
             return sound_fixture(bin_dir / "finn-settings-native", desktop, env, root, pause)
+        if launch_broker:
+            return launch_clients(launch_broker, bin_dir, desktop, env, root, pause)
         if broker:
             return settings_routes(broker, bin_dir / "finn-settings-native", desktop, env,
                                    root, pause, changed)
@@ -7253,20 +7382,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         desktop.act(dict(action="type", text="2+3*4"), dict(action="key", chord="Enter"))
         pause(0.8)
 
-        def calculated(data):
-            # A restored window must match the completed calculation.
-            # The first frame can still show RAD and a zero. The small
-            # expression reaches further left, and only the final two
-            # digits of the readout should be occupied at both scales.
-            with Image.open(io.BytesIO(data)) as frame:
-                def ink(box):
-                    low, high = frame.crop(box).convert("L").getextrema()
-                    return high - low > 85
-
-                return (ink((758, 237, 778, 252)) and ink((772, 263, 784, 297))
-                        and ink((786, 263, 808, 297)) and not ink((693, 263, 770, 297)))
-
-        result = desktop.capture("calculator", calculated)
+        result = desktop.capture("calculator", calculation_ready)
         title_round_trip(calc, "calculator", keypad, result, (462, 224, 818, 308))
         calc_id = desktop.windows()[0]["id"]
         other = stack.enter_context(process([bin_dir / "finn-settings-native"], env))
@@ -7303,6 +7419,8 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
     parser.add_argument("--qt-compositor", type=Path,
                         help="run a separate offscreen disconnect test with a built Qt finn-comp")
+    parser.add_argument("--launch-broker", type=Path,
+                        help="launch both native clients from a private finn-session-rs catalogue")
     parser.add_argument("--session-broker", type=Path,
                         help="check Settings routes with a private finn-session-rs and test registry")
     parser.add_argument("--sound-fixture", action="store_true",
@@ -7396,7 +7514,8 @@ if __name__ == "__main__":
         parser.error("--live-scale requires --qt-compositor")
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
-                     args.session_broker, args.radio_fixture, args.wired_only, args.brightness_fixture,
+                     args.session_broker, args.launch_broker, args.radio_fixture, args.wired_only,
+                     args.brightness_fixture,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats, args.small_png,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
@@ -7425,4 +7544,5 @@ if __name__ == "__main__":
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
                    args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
-                   small_png=args.small_png, restore=args.restore_photo)
+                   small_png=args.small_png, restore=args.restore_photo,
+                   launch_broker=args.launch_broker.resolve() if args.launch_broker else None)

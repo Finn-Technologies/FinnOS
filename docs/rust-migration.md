@@ -74,7 +74,7 @@ writer also uses stable file locking. Keep Cargo.lock unchanged.
 
 Build with `bash vm/native-review.sh build/native-review release` in
 a clean Linux checkout. For an independent check, give `CARGO_TARGET_DIR`
-a fresh directory. The script now builds the compositor and MCP first,
+a fresh directory. The script builds the compositor, MCP and user broker first,
 then Settings and Calculator together. Cargo otherwise enables the
 tools' extra SVG text and embedded image features in the two clients.
 Keep the SDK preferences feature on when comparing clients. Check the
@@ -2231,17 +2231,40 @@ As in the installed app, the Storage card shows filesystem capacity and
 free space, separate from the RAM card. German and Turkish use decimal
 commas for both cards. Processor, graphics and OS names remain literal.
 
-Build the review executables and `finn-session-rs` from the same checkout.
-Run the private broker test as a regular user.
+#### Check launches in both directions
+
+Use the broker from the same build as the clients. Run these commands
+as a regular user from the extracted native review package.
 
 ```sh
-cargo build --locked --manifest-path rust/Cargo.toml -p finn-session-client --bin finn-session-rs
-python3 tests/check-native-wayland.py rust/target/release build/routes \
-    --session-broker rust/target/debug/finn-session-rs
+sha256sum -c SHA256SUMS
+python3 check-native-wayland.py bin launches --launch-broker bin/finn-session-rs
+python3 check-native-wayland.py bin launches-dark --launch-broker bin/finn-session-rs --dark --scale 2
+python3 check-native-wayland.py bin routes --session-broker bin/finn-session-rs
 ```
 
-The Rust compositor and MCP drive the sidebar, search and full-settings
-buttons. A temporary registry points to an argument recorder. It checks
+For a source build, run the same scripts under `tests/` with your
+binary directory in place of `bin`. Build the broker with
+`cargo build --release --locked --manifest-path rust/Cargo.toml -p finn-session-client --bin finn-session-rs`.
+
+For incoming launches, MCP lists and opens the two clients by ID in
+a private catalogue. MCP must omit uninstalled entries and refuse to
+launch them. Settings must open About with the native Wayland app ID,
+focus, sidebar, heading and OS card. Live hardware readings can vary.
+The shell argument `display` and the alias `--page=display`
+travel through the broker as single arguments. Each settled frame
+must match a direct `--page=displays` launch. Calculator must accept
+`2+3*4` and Enter and match the direct calculation. Both clients
+must close from their title bars without changing preferences.
+
+Only the MCP process and the test driver send launches to this broker.
+The native clients have a separate, unserved session socket so a
+full Settings request cannot start another preview. The installed
+dock, Search and the production catalogue still need a separate test.
+
+For outgoing requests, the Rust compositor and MCP drive the sidebar,
+search and full-settings buttons. A temporary registry points to an
+argument recorder. It checks
 the missing-app error, keyboard navigation, retry, General links,
 full-settings buttons, the positional Display shortcut, two page
 aliases and invalid arguments.

@@ -32,12 +32,13 @@ check_wallpaper_path() {
 # Cargo unifies dependency features within one build. Keep the
 # tools' SVG text and embedded image features out of the native clients.
 cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
-    -p finn-comp-rs -p finn-tools-rs --bin finn-comp-rs --bin finn-mcp
+    -p finn-comp-rs -p finn-tools-rs -p finn-session-client \
+    --bin finn-comp-rs --bin finn-mcp --bin finn-session-rs
 cargo build --manifest-path rust/Cargo.toml --target-dir "$target" --locked "${options[@]}" \
     --features finn-settings-native/sdk-preferences \
     -p finn-settings-native -p finn-calculator-native \
     --bin finn-settings-native --bin finn-calculator-native
-for bin in finn-comp-rs finn-mcp finn-settings-native finn-calculator-native; do
+for bin in finn-comp-rs finn-mcp finn-session-rs finn-settings-native finn-calculator-native; do
     install -m755 "$target/$profile/$bin" "$stage/bin/"
     if [[ "$profile" == debug ]]; then strip --strip-debug "$stage/bin/$bin"; fi
     # Inspect the resolved chain too, since an SDK dependency can bring in a toolkit.
@@ -55,7 +56,9 @@ cat >"$stage/README.md" <<'GUIDE'
 # Native Wayland review
 
 This Linux test bundle runs a private software compositor under a non-root
-account. It includes no operating system, installer, broker or bootloader.
+account. The session broker in `bin` is for the private tests below.
+Leave the installed broker and application registry in place. This
+bundle contains no operating system, installer or bootloader.
 The host needs Python 3, xkbcli, libwayland-client, libxkbcommon and a
 compatible C library. Install Pillow for the Wayland capture and region checks. Run from the
 extracted directory.
@@ -291,7 +294,7 @@ also checks the keyboard focus outlines on Save and Cancel. For the
 interactive review, Change opens the wallpaper chooser on Lock Screen.
 The private compositor cannot verify installed session locking or resume.
 
-Run `python3 check-native-wayland.py bin sign-in --network-sign-in /path/to/finn-session-rs`
+Run `python3 check-native-wayland.py bin sign-in --network-sign-in bin/finn-session-rs`
 to check the Network sign-in row with a private registry and browser
 argument recorder. This test does not visit a website. In interactive
 Settings, the visible overview and Refresh read cached connectivity.
@@ -365,7 +368,7 @@ Both fixtures change the simulated level, remove the adjustable lights
 and restore them without sending input. Settings should follow these
 changes without a write. Passive checks add list queries to the log.
 
-To check page routing, supply a matching build of the Rust session broker.
+Use the bundled session broker for the page routing check.
 This mode uses a temporary registry and records launch arguments without
 opening installed apps. Wi-Fi and Bluetooth use sample data from temporary
 helpers. Captures named `fixture-*` are not measurements of real devices.
@@ -408,8 +411,18 @@ shortcuts to existing pages. The private broker check compares all three
 shortcuts with their canonical pages and checks each full Settings request.
 
 ```sh
-python3 check-native-wayland.py bin routes --session-broker /path/to/finn-session-rs
+python3 check-native-wayland.py bin launches --launch-broker bin/finn-session-rs
+python3 check-native-wayland.py bin routes --session-broker bin/finn-session-rs
 ```
+
+The first command checks entry through a private app catalogue. MCP
+launches Settings and Calculator by ID. The test compares About, two
+Display shortcuts and a calculation with direct runs. It also checks
+that the broker refuses an app without an installed marker. Repeat
+with a fresh capture directory and `--scale 2 --dark` for dark mode at 2×.
+The second command checks requests going out of Settings. Both modes
+use temporary sockets, registries and installed lists. Neither checks
+which app the installed desktop opens.
 
 Exercise Wi-Fi and Bluetooth power and paired Bluetooth connections with
 `python3 check-native-wayland.py bin radios --radio-fixture`.
