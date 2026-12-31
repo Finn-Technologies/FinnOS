@@ -1980,10 +1980,57 @@ impl Client for Settings {
                 .sidebar
                 .scroll(at, page == NamedKey::PageDown, &mut i.focus)
         {
-            self.key(&Key::Named(page), i);
+            // The pointer is over the detail pane. A keyboard focus
+            // ring in the sidebar must not redirect this wheel step.
+            self.handle_key(&Key::Named(page), i);
         }
     }
     fn key(&mut self, key: &Key, i: &mut Input) {
+        if let (Key::Named(k), Action::Control(id)) = (key, i.focus) {
+            if id <= SEARCH && !i.shortcut && self.pending.is_none() && self.sidebar_key(*k, id, i)
+            {
+                return;
+            }
+        }
+        self.handle_key(key, i);
+    }
+}
+
+impl Settings {
+    // Handle a focused row before an open detail editor can consume
+    // its keys. Search itself keeps Space, Home and End for editing.
+    fn sidebar_key(&mut self, key: NamedKey, id: usize, i: &mut Input) -> bool {
+        use NamedKey::{ArrowDown, ArrowUp, End, Enter, Home, PageDown, PageUp, Space};
+        let next = match key {
+            Enter | Space if id < SEARCH => {
+                self.activate(id, i);
+                return true;
+            }
+            ArrowDown | ArrowUp => {
+                // A filter can change before the new targets are painted.
+                let pages = self.results().pages;
+                let row = pages.iter().position(|&page| page == id);
+                match (row, key) {
+                    (None, ArrowUp) => pages.last(),
+                    (None, _) => pages.first(),
+                    (Some(n), ArrowUp) => pages[..n].last(),
+                    (Some(n), _) => pages.get(n + 1),
+                }
+                .copied()
+            }
+            Home if id < SEARCH => self.results().pages.first().copied(),
+            End if id < SEARCH => self.results().pages.last().copied(),
+            PageDown | PageUp if id < SEARCH => {
+                self.sidebar
+                    .page(&self.results().pages, id, key == PageDown)
+            }
+            _ => return false,
+        };
+        i.focus = Action::Control(next.unwrap_or(SEARCH));
+        true
+    }
+
+    fn handle_key(&mut self, key: &Key, i: &mut Input) {
         if let Some(action) = navigation::shortcut(key, i) {
             self.activate(action, i);
             return;
@@ -2292,37 +2339,8 @@ impl Client for Settings {
                 self.error = None;
                 i.focus = Action::None;
             }
-            Key::Named(k @ (NamedKey::Home | NamedKey::End))
-                if self.pending.is_none()
-                    && matches!(i.focus, Action::Control(id) if id < SEARCH) =>
-            {
-                let mut matches = self.results().pages.into_iter();
-                let next = if *k == NamedKey::Home {
-                    matches.next()
-                } else {
-                    matches.next_back()
-                };
-                i.focus = Action::Control(next.unwrap_or(SEARCH));
-            }
             Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
-                let up = *key == Key::Named(NamedKey::ArrowUp);
-                if let Action::Control(id) = i.focus {
-                    if id <= SEARCH && self.pending.is_none() {
-                        // Keyboard events can arrive before the filtered targets
-                        // are repainted. Traverse only current search results.
-                        let pages = self.results().pages;
-                        let row = pages.iter().position(|&page| page == id);
-                        let next = match (row, up) {
-                            (None, true) => pages.last(),
-                            (None, false) => pages.first(),
-                            (Some(n), true) => pages[..n].last(),
-                            (Some(n), false) => pages.get(n + 1),
-                        };
-                        i.focus = Action::Control(next.copied().unwrap_or(SEARCH));
-                        return;
-                    }
-                }
-                i.traverse(up)
+                i.traverse(*key == Key::Named(NamedKey::ArrowUp))
             }
             Key::Named(NamedKey::Enter) => {
                 if let Action::Control(id) = i.focus {
@@ -2796,6 +2814,60 @@ mod tests {
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
     }
+    #[test]
+    fn sidebar_page_keys_reveal_whole_rows_without_opening_them() {
+        use NamedKey::{ArrowDown, PageDown, PageUp};
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        let mut r = Renderer::new().unwrap();
+        s.activate(MENU, &mut i);
+        let last = if cfg!(feature = "sdk-preferences") {
+            COMPAT
+        } else {
+            ABOUT
+        };
+        for (key, row) in [
+            (ArrowDown, WIFI),
+            (PageDown, ABOUT),
+            (PageDown, last),
+            (PageDown, last),
+            (PageUp, if last == ABOUT { WIFI } else { SOUND }),
+            (PageUp, WIFI),
+            (PageUp, WIFI),
+        ] {
+            s.key(&Key::Named(key), &mut i);
+            assert_eq!(i.focus, Action::Control(row));
+            let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, 360., 480.);
+            assert!(s.sidebar.visible(row));
+            assert_eq!(s.page, ABOUT);
+            assert!(s.menu);
+        }
+    }
+
+    #[test]
+    fn sidebar_space_uses_current_results_and_keeps_search_editable() {
+        use NamedKey::{ArrowDown, Space};
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        s.key(&Key::Character("General".into()), &mut i);
+        s.key(&Key::Named(Space), &mut i);
+        assert_eq!(s.search.text(), "General ");
+        s.key(&Key::Named(ArrowDown), &mut i);
+        assert_eq!(i.focus, Action::Control(GENERAL));
+        i.shortcut = true;
+        s.key(&Key::Named(Space), &mut i);
+        assert_eq!(s.page, ABOUT);
+        i.shortcut = false;
+        s.key(&Key::Named(Space), &mut i);
+        assert_eq!(s.page, GENERAL);
+        assert_eq!(i.focus, Action::None);
+        assert!(s.search.text().is_empty() && !s.menu);
+        s.key(&Key::Named(Space), &mut i);
+        s.key(&Key::Named(NamedKey::BrowserBack), &mut i);
+        assert_eq!(s.page, ABOUT);
+    }
+
     #[test]
     fn single_character_search_includes_visible_labels_and_skips_hidden_routes() {
         use i18n::Language::{English, German, Turkish};

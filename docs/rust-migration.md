@@ -5478,6 +5478,30 @@ private devices and did not test playback.
 
 ### Keyboard and history
 
+- [x] Open Settings search with Ctrl+F and press Down to focus the first
+  result. Space and Return open the focused row, as in the Qt
+  `FinnNavItem`. In the search field itself, Space still inserts a space.
+  Home and End move the caret there and move to the first and last
+  results when a row has focus.
+
+  On a row, Page Down and Page Up move focus without changing the
+  open page. Focus moves to the farthest whole row that fits on one
+  screen with the starting row. Section gaps and wrapped captions
+  count toward that distance. If the results change before repaint,
+  the next key moves one row in the new order. Paging stops at the
+  first and last rows. In the integrated build a wheel step still
+  goes to the pane under the pointer.
+
+  At 800×500 with the default text size, start at Wi-Fi. Page Down
+  reaches About. A second press reaches Compatibility in the integrated
+  build. Page Up twice returns to Wi-Fi. The native Calculator and
+  Settings test compares the heading opened by Page Down and Space
+  with the one opened by eight Down presses from search and Return.
+  On x86_64 and emulated ARM64, the same sequences agreed in short
+  windows. A German search preserved the order of translated results.
+  A Turkish 360×480 window at 2× reached the same destinations. Check
+  installed fonts and physical keyboards separately.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the

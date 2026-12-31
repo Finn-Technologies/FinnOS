@@ -1423,6 +1423,31 @@ PY
         wait_region sidebar-restore sidebar-home same
         echo 'Verified independent sidebar wheel, 24-pixel touchpad motion and keyboard navigation'
 
+        # Two page steps reach the End rows without selecting them.
+        # Page Up must use the new focus even before the next redraw.
+        wtype -k Page_Down
+        wait_region sidebar-page sidebar-home different
+        wtype -k Page_Down
+        wait_region sidebar-page-last sidebar-end same
+        wtype -k Page_Up -k Page_Up
+        wait_region sidebar-page-first sidebar-home same
+        region="502,230 526x236"
+        wait_region sidebar-page-detail sidebar-detail same
+
+        # At this size the first eight rows fit, through About. Match
+        # Page Down and Space against eight Down keys and Return.
+        # Sample headings because the About storage value can change.
+        region="502,196 230x26"
+        grim -g "$region" "$dest/sidebar-wifi-title.png"
+        wtype -k Page_Down -k space
+        wait_region sidebar-about-title sidebar-wifi-title different
+        wtype -M ctrl -k f -m ctrl -k Down -k Down -k Down -k Down -k Return
+        wait_region sidebar-general-title sidebar-about-title different
+        wtype -M ctrl -k f -m ctrl -k Down -k Down -k Down -k Down \
+            -k Down -k Down -k Down -k Down -k Return
+        wait_region sidebar-return-title sidebar-about-title same
+        echo 'Verified sidebar page keys and matching destinations with Space and Return'
+
         # Network fits two rows under a pair of summary cards. Wait for
         # both counts and both addresses, not just a change of page.
         network_open=$(python3 -c 'import time; print(time.monotonic())')

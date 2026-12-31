@@ -297,6 +297,37 @@ impl Sidebar {
         })
     }
 
+    // Keep the starting row and the destination in one viewport.
+    // Count the actual heights of wrapped captions and section gaps.
+    pub fn page(&self, pages: &[usize], id: usize, down: bool) -> Option<usize> {
+        let index = pages.iter().position(|&page| page == id)?;
+        let adjacent = if down {
+            pages.get(index + 1)
+        } else {
+            pages[..index].last()
+        };
+        let Some(&next) = adjacent else {
+            return Some(id);
+        };
+        // A new search can arrive in the same batch as the key. Take
+        // one step through the new results until they have been measured.
+        if self.rows != pages || self.bounds.is_none() {
+            return Some(next);
+        }
+        let height = self.bottom() - TOP;
+        let (_, top) = self.positions().nth(index)?;
+        let target = if down {
+            self.positions()
+                .skip(index + 1)
+                .take_while(|&(row, y)| y + self.text[row].height() <= top + height)
+                .last()
+        } else {
+            let first = top + self.text[id].height() - height;
+            self.positions().take(index).find(|&(_, y)| y >= first)
+        };
+        Some(target.map_or(next, |(row, _)| row))
+    }
+
     pub fn layout(
         &mut self,
         rows: Vec<usize>,
@@ -857,6 +888,31 @@ mod tests {
                 .contains(&NETWORK),
             cfg!(feature = "sdk-preferences")
         );
+    }
+
+    #[test]
+    fn paging_uses_current_order_gaps_and_caption_heights() {
+        let mut view = Sidebar::default();
+        let ids: Vec<_> = (0..14).collect();
+        let layout = |view: &mut Sidebar, height| {
+            view.layout(ids.clone(), true, 250., height, ABOUT, Action::None);
+        };
+        layout(&mut view, 480.);
+        assert_eq!(view.page(&ids, 0, true), Some(ABOUT));
+        assert_eq!(view.page(&ids, ABOUT, false), Some(0));
+        view.text[1].title.text = ["Bluetooth", "", ""];
+        view.text[1].caption.text = ["First", "Second", "Third"];
+        assert_eq!(view.page(&ids, 0, true), Some(6));
+        assert_eq!(view.page(&ids, ABOUT, false), Some(1));
+        layout(&mut view, 800.);
+        assert_eq!(view.page(&ids, 0, true), Some(13));
+        assert_eq!(view.page(&ids, 13, false), Some(0));
+        // A reordered filter was just typed. None of the old rows
+        // between those two IDs may take focus before the next frame.
+        assert_eq!(view.page(&[7, 4, 1], 7, true), Some(4));
+        assert_eq!(view.page(&[7, 4, 1], 1, false), Some(4));
+        assert_eq!(view.page(&[7, 4, 1], 3, true), None);
+        assert_eq!(view.page(&[], 0, true), None);
     }
 
     #[test]
