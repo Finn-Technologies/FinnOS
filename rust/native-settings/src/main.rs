@@ -273,6 +273,14 @@ enum Operation {
     OpenAssistant,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Split,
+    Compact,
+    // The sidebar is open only to keep a control visible on resize.
+    CompactForFocus,
+}
+
 struct Settings {
     labels: i18n::Language,
     #[cfg(feature = "sdk-preferences")]
@@ -320,6 +328,7 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     saved_appearance: Option<appearance::Saved>,
     menu: bool,
+    layout: Layout,
     operation: Operation,
     pending: Option<Receiver<Result<(), String>>>,
     error: Option<String>,
@@ -373,6 +382,7 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             saved_appearance: None,
             menu: false,
+            layout: Layout::Split,
             operation: Operation::OpenSettings,
             pending: None,
             error: None,
@@ -601,6 +611,40 @@ impl Settings {
             let _ = tx.send(change().map_err(|e| format!("Cannot save appearance — {e}")));
         });
     }
+    fn focus_search(&mut self, i: &mut Input) {
+        // An explicit request survives a return to the split layout.
+        if self.layout == Layout::CompactForFocus {
+            self.layout = Layout::Compact;
+        }
+        self.menu = true;
+        i.focus = Action::Control(SEARCH);
+    }
+
+    fn reflow(&mut self, compact: bool, i: &mut Input) {
+        // Tab moves focus without activating a row. Keep its pane
+        // visible when the other pane has to go. An ordinary repaint
+        // must never reopen the sidebar over an active detail page.
+        if compact && self.layout == Layout::Split {
+            self.layout = Layout::Compact;
+            if let Action::Control(id) = i.focus {
+                let sidebar = id <= SEARCH || id == search::CLEAR;
+                if sidebar && !self.menu {
+                    self.layout = Layout::CompactForFocus;
+                }
+                self.menu = sidebar;
+            }
+        } else if !compact && self.layout != Layout::Split {
+            if self.layout == Layout::CompactForFocus {
+                self.menu = false;
+            }
+            self.layout = Layout::Split;
+            if i.focus == Action::Control(MENU) {
+                // The compact Settings button leads to Search.
+                i.focus = Action::Control(SEARCH);
+            }
+        }
+    }
+
     fn sidebar(&mut self, f: &mut Frame, i: &mut Input, sidebar: f32, height: f32, compact: bool) {
         let width = sidebar - 2. * SP_3;
         self.search.paint(f, i, width, self.labels);
@@ -1010,6 +1054,8 @@ impl Client for Settings {
         self.paste_into(control, |field| field.paste(text));
     }
     fn paint(&mut self, f: &mut Frame, i: &mut Input, w: f32, h: f32) {
+        let compact = w < 620.;
+        self.reflow(compact, i);
         #[cfg(feature = "sdk-preferences")]
         self.update_report_feedback(i);
         #[cfg(feature = "sdk-preferences")]
@@ -1055,7 +1101,6 @@ impl Client for Settings {
                 }
             }
         }
-        let compact = w < 620.;
         // The SDK clears focus when a pending save removes its targets.
         // Restore the control on completion unless focus has moved away.
         if self.pending.is_none() {
@@ -1650,8 +1695,7 @@ impl Client for Settings {
             return;
         }
         if id == MENU {
-            self.menu = true;
-            i.focus = Action::Control(SEARCH);
+            self.focus_search(i);
             return;
         }
         #[cfg(feature = "sdk-preferences")]
@@ -2115,8 +2159,7 @@ impl Settings {
         }
         if i.shortcut {
             if matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")) {
-                self.menu = true;
-                i.focus = Action::Control(SEARCH);
+                self.focus_search(i);
                 self.search.select_all();
             } else if i.focus == Action::Control(SEARCH) {
                 self.search.edit(key, i);
@@ -2354,8 +2397,7 @@ impl Settings {
                 }
             }
             Key::Character(s) if !s.is_empty() && !s.chars().any(char::is_control) => {
-                self.menu = true;
-                i.focus = Action::Control(SEARCH);
+                self.focus_search(i);
                 self.search.edit(key, i);
             }
             _ if i.focus == Action::Control(SEARCH) => self.search.edit(key, i),
@@ -2814,6 +2856,105 @@ mod tests {
         s.activate(6, &mut i);
         assert!(s.pending.is_none());
     }
+    #[test]
+    fn sidebar_focus_survives_collapsing_before_activation() {
+        let mut s = Settings::new();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let mut frame = r.frame(620, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 620., 480.);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(SEARCH));
+        for _ in 0..4 {
+            s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+        }
+        assert_eq!(i.focus, Action::Control(GENERAL));
+        let mut compact = Input::default();
+        compact.focus = i.focus;
+        let mut frame = r.frame(619, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut compact, 619., 480.);
+        assert_eq!(compact.hit(80., 270.), compact.focus);
+        assert_eq!(s.page, ABOUT);
+        assert!(s.menu && s.sidebar.visible(GENERAL));
+        s.key(&Key::Named(NamedKey::Space), &mut compact);
+        assert_eq!(s.page, GENERAL);
+        assert!(!s.menu);
+    }
+
+    #[test]
+    fn sidebar_search_yields_to_a_focused_detail_when_narrowed() {
+        let mut s = Settings::new();
+        s.page = GENERAL;
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        s.activate(MENU, &mut i);
+        let mut frame = r.frame(800, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 800., 480.);
+        i.traverse(true);
+        #[cfg(feature = "sdk-preferences")]
+        assert_eq!(i.focus, Action::Control(security::OPEN));
+        #[cfg(not(feature = "sdk-preferences"))]
+        assert_eq!(i.focus, Action::Control(general::MORE));
+        let mut compact = Input::default();
+        compact.focus = i.focus;
+        let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut compact, 360., 480.);
+        assert_eq!(compact.hit(300., 425.), i.focus);
+        assert_eq!(compact.focus, i.focus);
+        assert_eq!(s.page, GENERAL);
+        assert!(!s.menu);
+    }
+
+    #[test]
+    fn sidebar_resize_restores_the_split_view_unless_search_was_requested() {
+        let mut r = Renderer::new().unwrap();
+        for explicit in [false, true] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            let mut paint = |s: &mut Settings, i: &mut Input, width: u32| {
+                let mut frame = r.frame(width, 480, 1., Theme::default()).unwrap();
+                s.paint(&mut frame, i, width as f32, 480.);
+            };
+            paint(&mut s, &mut i, 800);
+            i.traverse(false);
+            s.key(&Key::Named(NamedKey::ArrowDown), &mut i);
+            paint(&mut s, &mut i, 360);
+            assert!(s.menu && s.sidebar.visible(WIFI));
+            if explicit {
+                i.shortcut = true;
+                s.key(&Key::Character("f".into()), &mut i);
+                i.shortcut = false;
+            }
+            paint(&mut s, &mut i, 420);
+            paint(&mut s, &mut i, 800);
+            assert_eq!(s.menu, explicit);
+            assert_eq!(
+                i.focus,
+                Action::Control(if explicit { SEARCH } else { WIFI })
+            );
+            assert_eq!(s.page, ABOUT);
+        }
+    }
+
+    #[test]
+    fn sidebar_menu_button_gives_focus_to_search_on_expansion() {
+        let mut s = Settings::new();
+        let mut r = Renderer::new().unwrap();
+        let mut i = Input::default();
+        let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        i.traverse(false);
+        assert_eq!(i.focus, Action::Control(MENU));
+        let mut wide = Input::default();
+        wide.focus = i.focus;
+        let mut frame = r.frame(620, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut wide, 620., 480.);
+        assert_eq!(wide.focus, Action::Control(SEARCH));
+        assert_eq!(wide.hit(60., 78.), wide.focus);
+        assert_eq!(s.page, ABOUT);
+        assert!(!s.menu);
+    }
+
     #[test]
     fn sidebar_page_keys_reveal_whole_rows_without_opening_them() {
         use NamedKey::{ArrowDown, PageDown, PageUp};

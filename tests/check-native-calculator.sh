@@ -1448,6 +1448,26 @@ PY
         wait_region sidebar-return-title sidebar-about-title same
         echo 'Verified sidebar page keys and matching destinations with Space and Return'
 
+        # Unlike Ctrl+F, Tab reaches Search without opening the compact
+        # menu. Keep the focused General row when only one pane fits.
+        # Its left edge, badge and label stay in window coordinates.
+        swaymsg -q seat seat0 cursor set 10 10
+        region="252,418 180x36"
+        grim -g "$region" "$dest/resize-idle.png"
+        wtype -k Tab -k Down -k Down -k Down -k Down
+        wait_region resize-wide resize-idle different
+        swaymsg -q 'resize set width 360 px height 480 px, move position center'
+        wait_for_size 360 480
+        region="$((origin_x + 12)),$((origin_y + 252)) 180x36"
+        wait_region resize-compact resize-wide same
+        wtype -k space
+        wait_region resize-open resize-compact different
+        swaymsg -q 'resize set width 800 px height 500 px, move position center'
+        wait_for_size 800 500
+        region="502,196 230x26"
+        wait_region resize-title sidebar-general-title same
+        echo 'Verified focused Settings row across a resize and activation in compact mode'
+
         # Network fits two rows under a pair of summary cards. Wait for
         # both counts and both addresses, not just a change of page.
         network_open=$(python3 -c 'import time; print(time.monotonic())')

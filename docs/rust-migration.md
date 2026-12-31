@@ -5502,6 +5502,24 @@ private devices and did not test playback.
   A Turkish 360×480 window at 2× reached the same destinations. Check
   installed fonts and physical keyboards separately.
 
+- [x] Keep keyboard focus when Settings changes between two panes and
+  one. Below 620 logical pixels, show the pane containing the focused
+  control. Widen the window again with the compact Settings button
+  focused to put focus in Search. Resizing alone leaves the open page
+  and history intact.
+
+  On About, press Tab and Down four times to focus General. Narrow the
+  window from 800×500 to 360×480. The focused row stays visible and
+  Space opens General. The Wayland input test compares the row before
+  and after resizing and checks the title after reopening the split view.
+
+  For the reverse case, start on General in the integrated client.
+  Press Ctrl+F and Shift+Tab to reach the last detail button. Narrowing
+  keeps that button in view. On About, check that Copy details returns
+  on widening when a clipboard is available and the sidebar appeared
+  only for the resize. An explicit search stays open. Repainting at
+  the same width while saved networks load must leave the page alone.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the
