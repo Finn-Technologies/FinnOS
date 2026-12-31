@@ -3492,7 +3492,7 @@ The client can read local settings when the service is offline. An
 On value describes the saved preference. It cannot confirm that the
 service is running or that anyone can see the device. A failed read
 or an unexpected reply leaves the values unavailable until a
-successful refresh. This panel does not change sharing preferences.
+successful refresh.
 
 Run `python3 tests/check-native-wayland.py BIN_DIR build/nearby --nearby-sharing`.
 Repeat with a fresh output folder and `--dark --scale 2`. A private
@@ -3518,6 +3518,35 @@ an isolated search path. It compares all four requests, modified
 Space and Return, an immediate refusal, retry and removal. Check
 the window on a real installation, including when it is already
 running. A successful start alone cannot establish an active session.
+
+Selecting Nearby sharing, Quick Share, AirDrop or LocalSend now
+opens a review. Check the device name and the new value. Cancel has
+the initial focus. Space there returns to the switches. F5 discards
+the draft and reads the saved values again. Back or Escape closes
+the panel. None of those actions requests a change. Ctrl or Shift
+with F5 keeps the review open. Ctrl or Shift with Return on Apply
+leaves the saved value alone.
+
+When enabling sharing, read the receive rule before choosing Apply.
+An automatic policy can allow all files or files from paired devices
+without prompting. If the summary leaves that rule unclear, check
+it in Handshake. A separate note warns about lock screen visibility.
+
+Apply reads the summary again before changing one option with
+`finnshare settings`. The name, directory, lock screen visibility,
+receive rules and four switch values must still match. The client checks the
+command reply and a separate read against the expected values.
+The command has no atomic compare and set. Another client can still
+write between requests. A failed confirmation leaves the result
+unknown. Refresh to check what was saved. Settings never retries
+the change automatically.
+
+The private test uses a temporary command and four flags in its own
+home directory. It checks cancellation, all four switches, a change
+in lock screen visibility or the receive rules, refusal, a missing
+write and an incomplete reply after a successful write.
+Test real service behavior separately with a disposable profile.
+Settings leaves the device’s receive rules unchanged.
 
 #### Network Details
 

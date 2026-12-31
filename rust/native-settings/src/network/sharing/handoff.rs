@@ -24,9 +24,13 @@ pub const MISSING: &str = "Share app unavailable";
 pub const FAILED: &str = "Could not open Handshake";
 
 pub fn installed(paths: &OsStr) -> Option<PathBuf> {
+    executable(paths, "finn-share-ui")
+}
+
+pub(super) fn executable(paths: &OsStr, program: &str) -> Option<PathBuf> {
     env::split_paths(paths)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("finn-share-ui"))
+        .map(|dir| dir.join(program))
         .find(|path| path.is_file() && access(path, Access::EXEC_OK).is_ok())
 }
 

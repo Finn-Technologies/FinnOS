@@ -6046,7 +6046,7 @@ esac
 
 
 def nearby_sharing(client, desktop, env, root, changed):
-    """Read saved options from a private Handshake CLI fixture."""
+    """Read and review changes to a private Handshake CLI fixture."""
     from PIL import Image
 
     folder = root / "share-bin"
@@ -6065,20 +6065,56 @@ def nearby_sharing(client, desktop, env, root, changed):
 set -eu
 IFS= read -r mode < "$HOME/share-mode"
 printf '%s %s\n' "$mode" "$*" >> "$HOME/share-requests"
-test "$#" = 1 && test "$1" = settings || exit 1
+test "$1" = settings || exit 1
+lock=off
+accept=ask
+paired=off
+local=on
+quick=off
+air=on
 case "$mode" in
     first) alias='İzmir: Lab'; enabled=on ;;
     second) alias='Studio'; enabled=off ;;
     unavailable) exit 1 ;;
     invalid) echo 'Unreadable summary'; exit 0 ;;
+    normal|locked|refuse|ignore|incomplete|paired|all|missing)
+        alias='İzmir: Lab'
+        read -r enabled quick air local < "$HOME/share-flags"
+        case "$mode" in
+            locked) lock=on ;;
+            paired) lock=on; paired=on ;;
+            all) accept=all ;;
+        esac
+        if test "$#" = 3; then
+            test "$mode" != refuse || exit 1
+            case "$3" in on|off) ;; *) exit 1 ;; esac
+            case "$2" in
+                --enabled) enabled=$3 ;;
+                --quickshare) quick=$3 ;;
+                --airdrop) air=$3 ;;
+                --localsend) local=$3 ;;
+                *) exit 1 ;;
+            esac
+            if test "$mode" != ignore; then
+                echo "$enabled $quick $air $local" > "$HOME/share-flags"
+            fi
+            if test "$mode" = incomplete; then echo 'Truncated'; exit 0; fi
+            set -- settings
+        fi
+        ;;
     *) exit 2 ;;
 esac
+test "$#" = 1
 echo 'finnshare 0.1.0'
-echo "enabled:      $enabled, visible at lock screen=off"
+echo "enabled:      $enabled, visible at lock screen=$lock"
 echo "alias:        $alias"
 echo 'download dir: /home/user/My Downloads'
 echo 'prefer:       quickshare > localsend'
-echo 'protocols:    localsend=on quickshare=off airdrop=on'
+echo "protocols:    localsend=$local quickshare=$quick airdrop=$air"
+if test "$mode" != missing; then
+    echo "accept:       $accept, notifications=on, history=on"
+    echo "internet-p2p: off, relay=never, auto_accept_paired=$paired"
+fi
 """)
     cli.chmod(0o700)
     private = dict(env, PATH=str(folder), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
@@ -6097,7 +6133,7 @@ echo 'protocols:    localsend=on quickshare=off airdrop=on'
         return high - low > 70
 
     def ready(data):
-        return not overview(data) and ink(data, (509, 530, 679, 556))
+        return not overview(data) and ink(data, (525, 531, 590, 548))
 
     def check():
         if log.read_text().splitlines() != expected:
@@ -6128,7 +6164,10 @@ echo 'protocols:    localsend=on quickshare=off airdrop=on'
              shown=lambda d: ready(d) and not alias(d) and not status(d))
 
         def problem(data):
-            return not ready(data) and ink(data, (650, 298, 678, 322))
+            # The review card also has a title here until the reply
+            # is painted. Wait for its detail text to disappear.
+            return (not ready(data) and ink(data, (650, 298, 678, 322)) and
+                    not ink(data, (514, 367, 799, 393)))
 
         bad = read("invalid", "invalid", key("F5"), shown=problem)
         other = changed(bad, (510, 296, 905, 322), .5)
@@ -6210,14 +6249,105 @@ test "$#" = 1 && test ! -e "$HOME/refuse-share"
         read("gone", "first", key("F5"), shown=lambda d: ready(d) and not enabled(d))
         desktop.act(key("Escape"))
         desktop.still("share-finish", overview)
+
+        flags = root / "share-flags"
+        flags.write_text("on off on on\n")
+        read("preferences", "normal", click(970, 214))
+        centers = dict(enabled=329, quickshare=467, airdrop=505, localsend=543)
+
+        def review(tag, field, action=None):
+            desktop.form_action(action or click(989, centers[field]))
+            frame = desktop.still("share-review-" + tag, lambda d:
+                                  ink(d, (514, 284, 785, 311)) and
+                                  ink(d, (514, 367, 799, 393)) and
+                                  focus_ring(d, (535, 509, 735, 520)) and
+                                  not ready(d))
+            check()
+            return frame
+
+        def submit(tag, state, field, value, after, shown=ready, action=None):
+            mode.write_text(state + "\n")
+            expected.append(state + " settings")
+            if value:
+                expected.extend([f"{state} settings --{field} {value}", state + " settings"])
+            desktop.form_action(action or click(890, 530))
+            wait_until(lambda: len(log.read_text().splitlines()) >= len(expected),
+                       "No Handshake response for " + tag)
+            frame = desktop.still("share-" + tag, shown)
+            check()
+            if flags.read_text().strip() != after:
+                raise RuntimeError("Unexpected sharing options after " + tag)
+            return frame
+
+        first_review = review("cancel", "enabled")
+        desktop.form_action(key("Ctrl+Space"), key("Shift+Space"))
+        desktop.still("share-protected", lambda d: d == first_review)
+        check()
+        desktop.form_action(key("Shift+F5"), key("Ctrl+F5"))
+        desktop.still("share-review-modified", lambda d: d == first_review)
+        check()
+        desktop.form_action(key("Space"))
+        desktop.still("share-cancelled", ready)
+        check()
+        review("reload", "enabled", key("Space"))
+        read("reloaded", "normal", key("F5"))
+        review("off", "enabled")
+        submit("off", "normal", "enabled", "off", "off off on on")
+        review("quick", "quickshare")
+        desktop.form_action(key("Tab"))
+        apply_focus = desktop.still("share-apply-focus", lambda d: not ready(d) and
+                                    not focus_ring(d, (535, 509, 735, 520)) and ink(d, (514, 367, 799, 393)))
+        check()
+        desktop.form_action(key("Shift+Enter"), key("Ctrl+Enter"))
+        desktop.still("share-apply-modified", lambda d: d == apply_focus)
+        check()
+        submit("quick", "normal", "quickshare", "on", "off on on on",
+               action=key("Space"))
+        review("air", "airdrop")
+        submit("air", "normal", "airdrop", "off", "off on off on")
+        review("local", "localsend")
+        submit("local", "normal", "localsend", "off", "off on off off")
+        review("stale", "enabled")
+        stale = submit("stale", "locked", "enabled", None, "off on off off", shown=problem)
+        desktop.form_action(click(989, 329), click(890, 530))
+        desktop.still("share-still-stale", lambda d: d == stale)
+        check()
+        read("locked", "locked", key("F5"))
+        review("locked", "enabled")
+        submit("rules-changed", "paired", "enabled", None, "off on off off",
+               shown=lambda d: d == stale)
+        read("paired", "paired", key("F5"))
+        review("paired", "enabled")
+        submit("on", "paired", "enabled", "on", "on on off off")
+        read("unlocked", "normal", key("F5"))
+        review("refusal", "quickshare")
+        refused = submit("refusal", "refuse", "quickshare", "off", "on on off off", shown=problem)
+        read("retrying", "normal", key("F5"))
+        review("ignored", "quickshare")
+        submit("ignored", "ignore", "quickshare", "off", "on on off off",
+               shown=lambda d: d == refused)
+        read("returned", "normal", key("F5"))
+        review("partial", "quickshare")
+        submit("partial", "incomplete", "quickshare", "off", "on off off off",
+               shown=lambda d: d == refused)
+        read("confirmed", "normal", key("F5"))
+        for policy in ("all", "missing"):
+            read(policy, policy, key("F5"))
+            review(policy, "airdrop")
+            desktop.form_action(key("Space"))
+            desktop.still("share-cancelled-" + policy, ready)
+            check()
+        desktop.act(key("Escape"))
+        desktop.still("share-done", overview)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings did not close after Handshake review")
         wait_until(lambda: not desktop.windows(), "Handshake panel leaked")
         check()
     (desktop.destination / "share-requests.txt").write_text(log.read_text())
-    print("Verified the read-only Handshake panel, recovery and five search terms")
+    print("Verified the Handshake panel, recovery and five search terms")
     print("Verified four Handshake actions, early refusal, retry and removal")
+    print("Verified Handshake review, four switches, stale state and unconfirmed writes")
 
 
 def system_info(client, desktop, env, root, changed):

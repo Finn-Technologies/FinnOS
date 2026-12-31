@@ -1518,7 +1518,9 @@ impl Client for Settings {
             } else if let Some(editor) = &mut self.form {
                 if let Some(result) = editor.activate(id, i) {
                     if editor.opener() == network::sharing::OPEN {
-                        self.defer_focus(id, i);
+                        if let Action::Control(target) = i.focus {
+                            self.defer_focus(target, i);
+                        }
                     }
                     self.operation = Operation::SaveForm;
                     self.pending = Some(result);

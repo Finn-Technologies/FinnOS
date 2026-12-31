@@ -1,5 +1,6 @@
 //! Handshake preferences reported by the local Share client.
 //! A saved setting alone cannot tell us whether the service is running.
+mod change;
 mod handoff;
 use crate::{
     form::{Form, CANCEL, REFRESH},
@@ -17,11 +18,13 @@ pub const OPEN: usize = 450;
 const INVALID: &str = "Invalid device response";
 const UNAVAILABLE: &str = "Handshake settings are unavailable.";
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Preferences {
     name: String,
     folder: String,
     enabled: bool,
+    lock: bool,
+    receive: change::Receive,
     quick_share: bool,
     airdrop: bool,
     local_send: bool,
@@ -57,7 +60,7 @@ fn parse(output: &str) -> Option<Preferences> {
     let flags = value(lines.next()?, "enabled:")?;
     let (state, lock) = flags.split_once(", visible at lock screen=")?;
     let enabled = setting(state)?;
-    setting(lock)?;
+    let lock = setting(lock)?;
     let name = value(lines.next()?, "alias:")?;
     let folder = value(lines.next()?, "download dir:")?;
     lines.next()?.strip_prefix("prefer:")?;
@@ -66,6 +69,7 @@ fn parse(output: &str) -> Option<Preferences> {
     let local_send = setting(fields.next()?.strip_prefix("localsend=")?)?;
     let quick_share = setting(fields.next()?.strip_prefix("quickshare=")?)?;
     let airdrop = setting(fields.next()?.strip_prefix("airdrop=")?)?;
+    let receive = change::Receive::read(lines.clone())?;
     if fields.next().is_some()
         || lines.any(|line| {
             ["enabled:", "alias:", "download dir:", "protocols:"]
@@ -79,6 +83,8 @@ fn parse(output: &str) -> Option<Preferences> {
         name: name.into(),
         folder: folder.into(),
         enabled,
+        lock,
+        receive,
         quick_share,
         airdrop,
         local_send,
@@ -93,14 +99,14 @@ pub struct Sharing {
     query: Option<Receiver<Reply>>,
     reading: Option<Reading>,
     app: handoff::App,
+    draft: Option<change::Change>,
 }
 
 impl Sharing {
     pub fn open() -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = crate::probe::run("finnshare", &["settings"], UNAVAILABLE)
-                .and_then(|s| parse(&s).ok_or(INVALID));
+            let result = change::read();
             let app = std::env::var_os("PATH")
                 .as_deref()
                 .and_then(handoff::installed);
@@ -110,6 +116,7 @@ impl Sharing {
             query: Some(rx),
             reading: None,
             app: handoff::App::default(),
+            draft: None,
         }
     }
 }
@@ -143,7 +150,20 @@ impl Form for Sharing {
     }
     fn edited(&mut self) {}
     fn finished(&mut self, error: Option<String>) {
-        self.app.failed = error.is_some();
+        let Some(field) = self.draft.take() else {
+            self.app.failed = error.is_some();
+            return;
+        };
+        if let Some(message) = error {
+            self.reading = Some(Err(if message == change::STALE {
+                change::STALE
+            } else {
+                change::UNCERTAIN
+            }));
+        } else if let Some(Ok(p)) = self.reading.as_mut() {
+            // The helper confirmed this exact new snapshot twice.
+            field.toggle(p);
+        }
     }
 
     fn activate(&mut self, id: usize, i: &mut Input) -> Option<Receiver<Result<(), String>>> {
@@ -152,6 +172,23 @@ impl Form for Sharing {
             *self = Self::open();
         } else if !self.pending() && matches!(self.reading, Some(Ok(_))) {
             i.pressed = Action::None;
+            if let Some(field) = self.draft {
+                if id == change::DISCARD {
+                    self.draft = None;
+                    i.focus = Action::Control(field as usize);
+                } else if id == change::APPLY {
+                    let before = self.reading.as_ref()?.as_ref().ok()?;
+                    i.focus = Action::Control(field as usize);
+                    return Some(field.save(before.clone()));
+                }
+                return None;
+            }
+            if let Some(field) = change::Change::for_button(id, self.app.actions) {
+                self.draft = Some(field);
+                self.app.failed = false;
+                i.focus = Action::Control(change::DISCARD);
+                return None;
+            }
             return self.app.activate(id);
         }
         None
@@ -197,11 +234,26 @@ impl Form for Sharing {
                     .copied()
                     .unwrap_or("Reading settings…");
                 f.card(Area(x, 106., w, 74.), false);
-                f.label(labels.text(message), start, 143., BODY, inner, WINDOW_INK);
+                let (first, second) = crate::i18n::lines(f, labels.text(message), BODY, inner);
+                f.label(
+                    first,
+                    start,
+                    if second.is_some() { 132. } else { 143. },
+                    BODY,
+                    inner,
+                    WINDOW_INK,
+                );
+                if let Some(last) = second {
+                    f.label(last, start, 154., BODY, inner, WINDOW_INK);
+                }
                 return;
             }
         };
 
+        if let Some(change) = self.draft {
+            change.review(f, i, p, labels, Area(x, 106., w, 290.), busy);
+            return;
+        }
         f.card(Area(x, 106., w, 74.), false);
         let installed = self.app.binary.is_some();
         let active = installed && !busy;
@@ -214,20 +266,14 @@ impl Form for Sharing {
             active,
             active,
         );
-        f.label(
-            labels.text("Nearby sharing"),
-            start,
-            157.,
-            BODY,
-            inner - 60.,
-            WINDOW_CAPTION,
+        i.switch(
+            f,
+            Area(x, 146., w, 34.),
+            change::Change::Nearby as usize,
+            labels.text(change::NAME),
+            p.enabled,
+            !busy,
         );
-        let state = |f: &mut Frame, on: bool, y: f32| {
-            let text = labels.text(if on { "On" } else { "Off" });
-            let width = f.measure(text, BODY).ceil();
-            f.label(text, start + inner - width, y, BODY, width, WINDOW_INK);
-        };
-        state(f, p.enabled, 157.);
 
         f.card(Area(x, 190., w, 55.), false);
         f.label(
@@ -275,17 +321,15 @@ impl Form for Sharing {
             return;
         }
         f.card(Area(x, 282., w, 114.), false);
-        for (n, (label, on)) in [
-            ("Quick Share", p.quick_share),
-            ("AirDrop", p.airdrop),
-            ("LocalSend", p.local_send),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = 301. + 38. * n as f32;
-            f.label(label, start, y, BODY, inner - 60., WINDOW_INK);
-            state(f, on, y);
+        for (n, field) in change::METHODS.into_iter().enumerate() {
+            i.switch(
+                f,
+                Area(x, 282. + 38. * n as f32, w, 38.),
+                field as usize,
+                field.label(),
+                field.current(p),
+                !busy,
+            );
         }
     }
 }
@@ -295,7 +339,34 @@ mod tests {
     use super::*;
     use finn_native::{Renderer, Theme};
 
-    const SAMPLE: &str="finnshare 0.1.0\nenabled:      on, visible at lock screen=off\nalias:        İzmir: Lab\ndownload dir: /home/user/My Downloads\nprefer:       quickshare > localsend\nprotocols:    localsend=on quickshare=off airdrop=on\naccept:       ask\n";
+    pub(super) const SAMPLE: &str="finnshare 0.1.0\nenabled:      on, visible at lock screen=off\nalias:        İzmir: Lab\ndownload dir: /home/user/My Downloads\nprefer:       quickshare > localsend\nprotocols:    localsend=on quickshare=off airdrop=on\naccept:       ask\n";
+
+    #[test]
+    fn share_preference_confirmation_is_localized() {
+        let mut renderer = Renderer::new().unwrap();
+        let f = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        for lang in [Language::German, Language::Turkish] {
+            for text in [
+                "Review sharing change",
+                "Your receive rules will still apply.",
+                "Visibility on the lock screen is enabled.",
+                "Nearby sharing is off.",
+                "Sharing settings changed. Refresh to check.",
+                "Ask before receiving files.",
+                "Paired devices can send without asking.",
+                "All files can be accepted automatically.",
+                "Check receive rules in Handshake.",
+                "Sharing change unconfirmed. Refresh to check.",
+            ] {
+                let caption = lang.text(text);
+                assert_ne!(caption, text);
+                assert!(
+                    crate::i18n::try_lines(&f, caption, BODY, 312.).is_some(),
+                    "{caption}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn share_handoff_controls_use_the_selected_language() {
@@ -367,6 +438,7 @@ mod tests {
                 query: None,
                 reading: Some(Ok(parse(SAMPLE).unwrap())),
                 app: handoff::App::default(),
+                draft: None,
             };
             let end = width as f32;
             for (installed, busy, actions) in [
@@ -394,6 +466,8 @@ mod tests {
                         i.hit(end - 80., 299. + 40. * n as f32),
                         if actions {
                             expected(handoff::FIRST + n)
+                        } else if !busy {
+                            Action::Control(change::METHODS[n] as usize)
                         } else {
                             Action::None
                         }
@@ -408,6 +482,7 @@ mod tests {
         let mut panel = Sharing {
             query: None,
             reading: Some(Err(INVALID)),
+            draft: None,
             app: handoff::App {
                 binary: Some("unused".into()),
                 ..Default::default()
@@ -438,6 +513,7 @@ mod tests {
             settings.form = Some(Box::new(Sharing {
                 query: None,
                 reading: Some(Ok(parse(SAMPLE).unwrap())),
+                draft: None,
                 app: handoff::App {
                     binary: Some("/dev/null/finn-share-ui".into()),
                     ..Default::default()
@@ -467,11 +543,67 @@ mod tests {
     }
 
     #[test]
+    fn share_preference_discards_a_confirmation_without_contacting_the_helper() {
+        let mut panel = Sharing {
+            query: None,
+            reading: Some(Ok(parse(SAMPLE).unwrap())),
+            app: handoff::App::default(),
+            draft: None,
+        };
+        let mut i = Input::default();
+        assert!(panel.activate(change::APPLY, &mut i).is_none());
+        for field in [
+            change::Change::Nearby,
+            change::Change::QuickShare,
+            change::Change::AirDrop,
+            change::Change::LocalSend,
+        ] {
+            i.pressed = Action::Control(handoff::SHARE);
+            assert!(panel.activate(field as usize, &mut i).is_none());
+            assert_eq!(panel.draft, Some(field));
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.focus, Action::Control(change::DISCARD));
+            assert!(panel.activate(handoff::SHARE, &mut i).is_none());
+            assert!(panel.activate(change::DISCARD, &mut i).is_none());
+            assert_eq!(i.focus, Action::Control(field as usize));
+            assert_eq!(panel.draft, None);
+            assert_eq!(panel.reading, Some(Ok(parse(SAMPLE).unwrap())));
+        }
+        panel.app.actions = true;
+        panel.activate(change::Change::QuickShare as usize, &mut i);
+        assert!(panel.draft.is_none());
+    }
+
+    #[test]
+    fn share_preference_only_displays_confirmed_changes() {
+        let mut panel = Sharing {
+            query: None,
+            reading: Some(Ok(parse(SAMPLE).unwrap())),
+            app: handoff::App::default(),
+            draft: Some(change::Change::QuickShare),
+        };
+        panel.finished(None);
+        let mut expected = parse(SAMPLE).unwrap();
+        expected.quick_share = true;
+        assert_eq!(panel.reading, Some(Ok(expected)));
+        assert!(panel.draft.is_none());
+        panel.draft = Some(change::Change::Nearby);
+        panel.finished(Some("private response".into()));
+        assert_eq!(panel.reading, Some(Err(change::UNCERTAIN)));
+        assert!(panel.draft.is_none());
+        assert!(panel
+            .activate(change::Change::Nearby as usize, &mut Input::default())
+            .is_none());
+        assert!(panel.draft.is_none());
+    }
+
+    #[test]
     fn nearby_sharing_refresh_waits_for_one_reply_and_shows_disconnection() {
         let (tx, rx) = mpsc::channel();
         let mut panel = Sharing {
             query: Some(rx),
             reading: None,
+            draft: None,
             app: handoff::App::default(),
         };
         let mut input = Input::default();
@@ -490,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn nearby_sharing_only_offers_refresh_and_back_on_a_read_only_panel() {
+    fn nearby_sharing_only_offers_refresh_and_back_while_values_are_missing() {
         let mut renderer = Renderer::new().unwrap();
         for (width, left, labels) in [
             (360, 0., Language::German),
@@ -503,6 +635,7 @@ mod tests {
                 let panel = Sharing {
                     query: loading.then_some(rx),
                     reading: (!loading).then(|| Ok(parse(SAMPLE).unwrap())),
+                    draft: None,
                     app: handoff::App::default(),
                 };
                 let mut i = Input::default();
@@ -517,8 +650,18 @@ mod tests {
                     }
                 );
                 assert_eq!(i.hit(end - 70., 426.), Action::Control(CANCEL));
-                for y in [127., 157., 228., 301., 339., 377.] {
+                for y in [127., 228.] {
                     assert_eq!(i.hit(end - 40., y), Action::None);
+                }
+                for (n, y) in [163., 301., 339., 377.].into_iter().enumerate() {
+                    assert_eq!(
+                        i.hit(end - 40., y),
+                        if loading {
+                            Action::None
+                        } else {
+                            Action::Control(change::Change::Nearby as usize + n)
+                        }
+                    );
                 }
             }
         }
