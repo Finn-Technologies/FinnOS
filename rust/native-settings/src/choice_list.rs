@@ -6,7 +6,45 @@ use finn_native::{
     Area, Frame,
 };
 
+#[cfg(feature = "sdk-preferences")]
+use finn_native::tokens::{R_PILL, SP_3, TRACK};
+
 pub const PAGE: usize = 4;
+
+#[cfg(feature = "sdk-preferences")]
+pub(super) fn thumb_track(Area(x, y, width, height): Area) -> Area {
+    // One pixel clear of the card outline. The window resize border
+    // has priority over the outer part of this gutter.
+    Area(x + width - SP_3 + 1., y, SP_3 - 2., height)
+}
+
+#[cfg(feature = "sdk-preferences")]
+pub(super) fn paint_thumb(
+    f: &mut Frame,
+    i: &mut Input,
+    area: Area,
+    offset: f32,
+    limit: f32,
+    same_list: bool,
+) {
+    let track = thumb_track(area);
+    let height = track.3;
+    let length = (height * height / (height + limit)).max(24.);
+    // Page Down can reveal a short last page. Include that position
+    // for the whole grab so the pointer stays anchored to the thumb.
+    let end = i
+        .scroll_thumb_drag(track)
+        .filter(|_| same_list)
+        .map_or(limit.max(offset), |(_, held)| held);
+    let top = track.1 + offset / end * (height - length);
+    i.drag_scroll_thumb(track, length, offset, end);
+    f.rect(
+        Area(track.0 + 1., top, 3., length),
+        R_PILL,
+        TRACK.scale_alpha(0.44),
+        None,
+    );
+}
 
 /// Contiguous card rows have an inset hit area and a shared divider.
 /// Spaced SDK buttons own their whole rectangle but never the gap.
@@ -18,6 +56,8 @@ pub struct ChoiceList<const FIRST: usize, const ROW: usize, const GAP: usize = 0
     next_focus: Option<usize>,
     #[cfg(feature = "sdk-preferences")]
     bounds: Option<Area>,
+    #[cfg(feature = "sdk-preferences")]
+    thumb_count: Option<usize>,
 }
 
 impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, ROW, GAP> {
@@ -45,6 +85,12 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     }
 
     pub fn reset(&mut self) {
+        // Leave the bounds available to a touchpad event arriving with
+        // a filter change. A thumb grab needs the new list to be painted.
+        #[cfg(feature = "sdk-preferences")]
+        {
+            self.thumb_count = None;
+        }
         self.offset = 0;
         self.next_focus = None;
         self.shift = 0.;
@@ -89,18 +135,33 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, count: usize) -> bool {
-        if count <= PAGE
-            || !distance.is_finite()
-            || !self.bounds.is_some_and(|a| a.contains(at.0, at.1))
-        {
+    fn pane(Area(x, y, width, height): Area) -> Area {
+        Area(x - SP_3, y, width + SP_3 * 2., height)
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, count: usize, i: &Input) -> bool {
+        let Some(area) = self.bounds else {
+            return false;
+        };
+        if count <= PAGE || !distance.is_finite() {
             return false;
         }
         let stride = Self::STRIDE;
         let current = self.offset as f32 * stride + self.shift;
-        // Explicit paging can show a short last page beyond the gesture limit.
-        let limit = (count - PAGE) as f32 * stride;
-        let next = (current + distance).clamp(0., limit.max(current));
+        let next = if let Some((position, _)) = i.scroll_thumb_drag(thumb_track(Self::pane(area))) {
+            if self.thumb_count != Some(count) {
+                return false;
+            }
+            position
+        } else {
+            if !area.contains(at.0, at.1) {
+                return false;
+            }
+            // Explicit paging can show a short last page beyond the gesture limit.
+            let limit = (count - PAGE) as f32 * stride;
+            (current + distance).clamp(0., limit.max(current))
+        };
         if next != current {
             self.offset = (next / stride).floor() as usize;
             self.shift = next % stride;
@@ -191,6 +252,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
 
     #[cfg(feature = "sdk-preferences")]
     pub fn invalidate(&mut self) {
+        self.thumb_count = None;
         self.next_focus = None;
         self.drawn = false;
     }
@@ -258,9 +320,10 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         self.prepare(i);
         self.drawn = false;
         #[cfg(feature = "sdk-preferences")]
-        {
+        let previous = {
             self.bounds = None;
-        }
+            self.thumb_count.take()
+        };
         let stride = Self::STRIDE;
         let height = (count.saturating_sub(self.offset) as f32 * stride - GAP as f32 - self.shift)
             .min(Self::HEIGHT);
@@ -301,7 +364,88 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
             let area = self.set_bounds(x, y, width);
             if count > PAGE {
                 i.drag_scroll_area(area);
+                let offset = self.offset as f32 * stride + self.shift;
+                let limit = (count - PAGE) as f32 * stride;
+                paint_thumb(
+                    f,
+                    i,
+                    Self::pane(area),
+                    offset,
+                    limit,
+                    previous == Some(count),
+                );
+                self.thumb_count = Some(count);
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "sdk-preferences"))]
+mod tests {
+    use super::*;
+    use finn_native::{Renderer, Theme};
+
+    fn check_thumb<const ROW: usize, const GAP: usize>(renderer: &mut Renderer, scale: f32) {
+        let mut list = ChoiceList::<20, ROW, GAP>::default();
+        let height = ChoiceList::<20, ROW, GAP>::HEIGHT;
+        let y = 122.;
+        let draw = |list: &mut ChoiceList<20, ROW, GAP>, renderer: &mut Renderer, count, busy| {
+            let mut frame = renderer
+                .frame(
+                    (360. * scale) as u32,
+                    (480. * scale) as u32,
+                    scale,
+                    Theme::default(),
+                )
+                .unwrap();
+            list.paint(
+                &mut frame,
+                &mut Input::default(),
+                (12., y, 336.),
+                count,
+                busy,
+                |_, _, _, _, _| {},
+            );
+            let cols = frame.pixels.width() as usize;
+            let pixels = frame.pixels.pixels();
+            let start = (y * scale) as usize;
+            let end = ((y + height) * scale) as usize;
+            let column = (351.5 * scale) as usize;
+            let background = pixels[(start - 2) * cols + column];
+            (start..end)
+                .filter(|n| pixels[n * cols + column] != background)
+                .map(|n| n - start)
+                .collect::<Vec<_>>()
+        };
+        assert!(draw(&mut list, renderer, PAGE, false).is_empty());
+        assert_eq!(list.thumb_count, None);
+        let first = draw(&mut list, renderer, 9, false);
+        assert_eq!(list.thumb_count, Some(9));
+        assert!(!first.is_empty() && first[0] < 2);
+        let i = Input::default();
+        // A wheel event in the gutter does not count as a thumb drag.
+        assert!(!list.scroll_by((351., y + 10.), 60., 9, &i));
+        assert!(list.scroll_by((170., y + 10.), 4096., 9, &i));
+        let bottom = draw(&mut list, renderer, 9, false);
+        assert_eq!(list.position(9), "6–9 / 9");
+        assert!(bottom[0] > *first.last().unwrap());
+        assert!(bottom.last().copied().unwrap() + 2 >= (height * scale) as usize);
+        list.return_to(8);
+        assert_eq!(list.thumb_count, None);
+        assert_eq!(draw(&mut list, renderer, 9, false), bottom);
+        assert_eq!(list.position(9), "3 / 3");
+        assert!(draw(&mut list, renderer, 9, true).is_empty());
+        assert!(list.thumb_count.is_none() && list.bounds.is_none());
+    }
+
+    #[test]
+    fn choice_thumbs_follow_full_and_short_pages_for_every_row_style() {
+        let mut renderer = Renderer::new().unwrap();
+        for scale in [1., 1.25, 2.] {
+            check_thumb::<40, 0>(&mut renderer, scale);
+            check_thumb::<44, 0>(&mut renderer, scale);
+            check_thumb::<36, 6>(&mut renderer, scale);
+            check_thumb::<60, 5>(&mut renderer, scale);
         }
     }
 }

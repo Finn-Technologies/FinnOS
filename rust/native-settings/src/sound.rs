@@ -231,10 +231,10 @@ impl Sound {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
         self.choosing
             && self.pending.is_none()
-            && self.picker.scroll_by(at, distance, self.devices.len())
+            && self.picker.scroll_by(at, distance, self.devices.len(), i)
     }
 
     pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {

@@ -2403,6 +2403,31 @@ Wi-Fi and saved networks in English at 1× and dark Turkish at 2×.
 These checks use synthetic device data. Installed sessions, physical
 input and live radios still need testing.
 
+#### Choosing from a long list
+
+The four-row pickers use the same handle. Try keyboard layouts, language,
+sound outputs, display modes, refresh rates or backlights. Open a list
+with at least five choices and drag its scrollbar. Scrolling leaves the
+active device and saved preferences alone. On the brightness page, drag
+the handle beside the sliders to scroll. Dragging a slider still adjusts
+its level.
+
+In Keyboard layout, start moving the handle and type `azerty` into the
+focused filter. The single French layout should appear without a
+scrollbar. Finish the drag. The filtered result should stay put.
+Clear the filter to restore the full list at the top. Choosing a
+different layout still requires a separate Save.
+
+The Wayland test gives Settings nine available locales on a private
+seat. It waits for the old pane to disappear before comparing the four
+visible rows. That wait matters on a slow client because the previous
+pane can also have text in all four sample areas. The old build left
+the first rows in place on x86_64 and emulated ARM64. The new build
+showed the final four entries and could return from the ninth entry
+alone. The render tests also cover both button layouts and both card
+heights at 1×, 1.25× and 2×. Real device changes, installed display
+modes and physical input still need verification.
+
 ### FinnIntelligence
 
 With the integrated SDK, open `--page=deepsystem` or search for

@@ -109,8 +109,10 @@ impl Panel {
         self.rate.filter(|&n| self.rows.fully_visible(n))
     }
 
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
-        self.visible && self.snapshot.is_some() && self.rows.scroll_by(at, distance, self.count())
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
+        self.visible
+            && self.snapshot.is_some()
+            && self.rows.scroll_by(at, distance, self.count(), i)
     }
 
     pub fn navigate(&mut self, key: NamedKey, i: &mut Input) -> bool {
@@ -501,17 +503,17 @@ mod tests {
         let mut r = Renderer::new().unwrap();
         let mut i = Input::default();
         let point = (100., 175.);
-        assert!(!panel.scroll_by(point, 24.));
+        assert!(!panel.scroll_by(point, 24., &i));
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.rows.position(panel.count()), "1 / 2");
-        assert!(!panel.scroll_by((100., 124.), 24.));
-        assert!(!panel.scroll_by((100., 289.), 24.));
-        assert!(panel.scroll_by(point, 6.));
+        assert!(!panel.scroll_by((100., 124.), 24., &i));
+        assert!(!panel.scroll_by((100., 289.), 24., &i));
+        assert!(panel.scroll_by(point, 6., &i));
         draw(&mut panel, &mut i, &mut r, false);
         let edge = FIRST + PAGE;
         assert_eq!(panel.rows.index(edge), None);
         assert_eq!(i.hit(120., 287.), Action::None);
-        assert!(panel.scroll_by(point, 18.));
+        assert!(panel.scroll_by(point, 18., &i));
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.rows.position(panel.count()), "1–5 / 6");
         assert_eq!(i.hit(120., 125.), Action::None);
@@ -529,15 +531,15 @@ mod tests {
         panel.activate(edge - 1, &mut i);
         assert_eq!(panel.resolution, Some(4));
         draw(&mut panel, &mut i, &mut r, false);
-        assert!(!panel.scroll_by(point, 24.));
+        assert!(!panel.scroll_by(point, 24., &i));
         panel.activate(BACK, &mut i);
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.rows.offset(), 4);
         assert_eq!(panel.rows.position(panel.count()), "2 / 2");
-        assert!(panel.scroll_by(point, -36.));
+        assert!(panel.scroll_by(point, -36., &i));
         draw(&mut panel, &mut i, &mut r, true);
         assert_eq!(i.hit(120., 152.), Action::None);
-        assert!(!panel.scroll_by(point, 24.));
+        assert!(!panel.scroll_by(point, 24., &i));
     }
 
     #[test]
@@ -644,7 +646,7 @@ mod tests {
         draw(&mut panel, &mut i, &mut r, false);
         panel.activate(FIRST, &mut i);
         draw(&mut panel, &mut i, &mut r, false);
-        assert!(panel.scroll_by(point, 24.));
+        assert!(panel.scroll_by(point, 24., &i));
         draw(&mut panel, &mut i, &mut r, false);
         let edge = FIRST + PAGE;
         assert_eq!(i.hit(120., 280.), Action::Control(edge));
@@ -653,11 +655,11 @@ mod tests {
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.selected(), Some(4));
         assert_eq!(i.hit(180., 420.), Action::Control(SAVE));
-        assert!(panel.scroll_by(point, -1.));
+        assert!(panel.scroll_by(point, -1., &i));
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.selected(), None);
         assert_eq!(i.hit(180., 420.), Action::None);
-        assert!(panel.scroll_by(point, 1.));
+        assert!(panel.scroll_by(point, 1., &i));
         draw(&mut panel, &mut i, &mut r, false);
         assert_eq!(panel.selected(), Some(4));
         assert!(panel.request.is_none());

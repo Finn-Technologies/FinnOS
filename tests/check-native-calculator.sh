@@ -1052,6 +1052,100 @@ PY
         wait "$client" || true
         echo 'Verified live output refresh without a window resize'
     fi
+    # Absolute cursor warps may stop at the compositor during a grab.
+    drag_by() {
+        local moved
+        printf 'move 0 %d\n' "$1" >&"${POINTER[1]}"
+        read -r -t 5 -u "${POINTER[0]}" moved
+        [[ $moved == MOVED ]]
+    }
+    if grep -qx language <<<"$pages"; then
+        # Use a fixed number of entries independent of the host's locales.
+        # Keep the test inside the picker. Never save a language change.
+        mkdir "$runtime/languages"
+        cat >"$runtime/languages/locale" <<'SH'
+#!/bin/sh
+[ "$*" = -a ] || exit 1
+printf '%s.utf8\n' en_US en_GB es_ES fr_FR de_DE it_IT pt_BR pt_PT nl_NL
+SH
+        chmod +x "$runtime/languages/locale"
+        swaymsg -q seat seat0 cursor set 1 1
+        PATH="$runtime/languages:$PATH" "$settings" --page=language >"$dest/languages.log" 2>&1 &
+        client=$!
+        wait_for_size 800 500
+        # Wait for row labels on the language pane and in all four slots
+        # after opening the picker. Exclude the pointer and filter caret.
+        wait_language_rows() {
+            python3 -B - "$dest/$1.png" "$region" "$2" <<'PY'
+from pathlib import Path
+import io
+import subprocess
+import sys
+import time
+from PIL import Image
+
+target, region, stride = sys.argv[1:]
+until = time.monotonic() + 12
+while time.monotonic() < until:
+    data = subprocess.check_output(["grim", "-g", region, "-"], timeout=5)
+    with Image.open(io.BytesIO(data)) as im:
+        gray = im.convert("L")
+        if all(gray.crop((10, y + 5, 140, y + 30)).getextrema()[0] < 155
+               for y in range(0, gray.height, int(stride))):
+            Path(target).write_bytes(data)
+            break
+    time.sleep(.1)
+else:
+    raise SystemExit(f"No complete language rows for {target}")
+PY
+        }
+        region="502,230 190x174"
+        wait_language_rows languages-pane 60
+        region="502,298 240x160"
+        grim -g "$region" "$dest/languages-closed.png"
+        swaymsg -q 'seat seat0 cursor set 700 257; seat seat0 cursor press button1; seat seat0 cursor release button1; seat seat0 cursor set 700 472'
+        # On a slower seat the controls behind the picker can also fill
+        # all four samples. First require a change from that initial frame.
+        wait_region languages-open languages-closed different
+        wait_language_rows languages-first 40
+        swaymsg -q 'seat seat0 cursor set 1031 320; seat seat0 cursor press button1'
+        drag_by 140
+        wait_region languages-end languages-first different
+        drag_by -140
+        wait_region languages-home languages-first same
+        swaymsg -q 'seat seat0 cursor release button1; seat seat0 cursor set 700 472'
+        wtype -k Page_Down
+        wait_region languages-second languages-first different
+        wtype -k Page_Down
+        wait_region languages-last languages-second different
+        swaymsg -q 'seat seat0 cursor set 1031 440; seat seat0 cursor press button1'
+        drag_by -28
+        wait_region languages-partway languages-last different
+        drag_by 28
+        wait_region languages-return languages-last same
+        drag_by -145
+        wait_region languages-top languages-first same
+        swaymsg -q seat seat0 cursor release button1
+        python3 -B - "$dest" <<'PY'
+from pathlib import Path
+import sys
+from PIL import Image
+
+def row(name, slot):
+    with Image.open(Path(sys.argv[1]) / f"languages-{name}.png") as frame:
+        top = slot * 40
+        return frame.crop((10, top + 4, 230, top + 36)).convert("RGB").tobytes()
+
+for slot in range(4):
+    expected = row("second", slot + 1) if slot < 3 else row("last", 0)
+    if row("end", slot) != expected:
+        raise SystemExit(f"Unexpected language in slot {slot + 1}")
+PY
+        kill "$client"
+        wait "$client" || true
+        [[ ! -e "$runtime/.config/finn/locale.conf" ]]
+        echo 'Verified language scrollbar reaches four full rows and returns from the ninth choice'
+    fi
     copy_log="$dest/settings.log"
     WAYLAND_DEBUG=client python3 -B - "$fixtures" "$settings" >"$copy_log" 2>&1 <<'PY' &
 import os, runpy, sys
@@ -1121,13 +1215,6 @@ PY
         wait_region "$pane-finger" "$pane-first" shifted "$pane" 24
         echo finger-up >&"${POINTER[1]}"
         wait_region "$pane-finger-back" "$pane-first" same
-    }
-    # Absolute cursor warps may stop at the compositor during a grab.
-    drag_by() {
-        local moved
-        printf 'move 0 %d\n' "$1" >&"${POINTER[1]}"
-        read -r -t 5 -u "${POINTER[0]}" moved
-        [[ $moved == MOVED ]]
     }
     check_mouse_step() {
         local pane=$1 sample=$2 press=$3 rest=$4 full=$region

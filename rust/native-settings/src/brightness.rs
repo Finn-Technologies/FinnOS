@@ -357,8 +357,8 @@ impl Panel {
         }
     }
 
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
-        self.visible && !self.pending() && self.rows.scroll_by(at, distance, self.lights.len())
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
+        self.visible && !self.pending() && self.rows.scroll_by(at, distance, self.lights.len(), i)
     }
 
     fn slider(&self, id: usize) -> Option<&Light> {
@@ -748,7 +748,7 @@ mod tests {
             let mut panel = sample(kind);
             let mut i = Input::default();
             draw(&mut panel, &mut i, &mut r, false);
-            assert!(panel.scroll_by((180., 205.), 24.));
+            assert!(panel.scroll_by((180., 205.), 24., &i));
             draw(&mut panel, &mut i, &mut r, false);
             let id = FIRST + 1;
             let held = Action::Control(id);
@@ -837,14 +837,14 @@ mod tests {
             let mut panel = sample(kind);
             let mut i = Input::default();
             let point = (95., 205.);
-            assert!(!panel.scroll_by(point, 24.));
+            assert!(!panel.scroll_by(point, 24., &i));
             draw(&mut panel, &mut i, &mut r, false);
             i.focus = i.hit(180., 164.);
             assert_eq!(i.focus, Action::Control(FIRST));
-            assert!(!panel.scroll_by((50., 120.), 24.));
-            assert!(!panel.scroll_by((50., 378.), 24.));
-            assert!(!panel.scroll_by(point, f32::NAN));
-            assert!(panel.scroll_by(point, 24.));
+            assert!(!panel.scroll_by((50., 120.), 24., &i));
+            assert!(!panel.scroll_by((50., 378.), 24., &i));
+            assert!(!panel.scroll_by(point, f32::NAN, &i));
+            assert!(panel.scroll_by(point, 24., &i));
             assert!(panel.slider(FIRST).is_none());
             assert!(panel.slider(FIRST + 1).is_none());
             draw(&mut panel, &mut i, &mut r, false);
@@ -853,11 +853,11 @@ mod tests {
             assert!(panel.slider(FIRST).is_none());
             assert_eq!(i.hit(180., 205.), Action::Control(FIRST + 1));
             assert_eq!(panel.slider(FIRST + 1).unwrap().name, "Device 1");
-            assert!(panel.scroll_by(point, 24.));
+            assert!(panel.scroll_by(point, 24., &i));
             draw(&mut panel, &mut i, &mut r, false);
             assert_eq!(i.hit(180., 371.), Action::None);
             assert!(panel.slider(FIRST + PAGE).is_none());
-            assert!(panel.scroll_by(point, 24.));
+            assert!(panel.scroll_by(point, 24., &i));
             draw(&mut panel, &mut i, &mut r, false);
             assert_eq!(i.hit(180., 352.), Action::Control(FIRST + 3));
             assert_eq!(panel.slider(FIRST + 3).unwrap().name, "Device 4");
@@ -870,7 +870,7 @@ mod tests {
             draw(&mut panel, &mut i, &mut r, true);
             assert_eq!(i.hit(180., 164.), Action::None);
             assert!(panel.slider(FIRST).is_none());
-            assert!(!panel.scroll_by(point, -24.));
+            assert!(!panel.scroll_by(point, -24., &i));
             assert!(!panel.pending());
         }
     }
@@ -881,7 +881,7 @@ mod tests {
         let mut panel = sample(Kind::Display);
         let mut i = Input::default();
         draw(&mut panel, &mut i, &mut r, false);
-        assert!(panel.scroll_by((180., 205.), 24.));
+        assert!(panel.scroll_by((180., 205.), 24., &i));
         draw(&mut panel, &mut i, &mut r, false);
         for position in [1, 2, 5] {
             let mut lights = panel.lights.clone();

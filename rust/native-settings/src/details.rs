@@ -1,6 +1,8 @@
 //! Paginated lists. Each page owns its worker and snapshot.
 mod cell;
 mod live_radio;
+#[cfg(feature = "sdk-preferences")]
+use crate::choice_list::{paint_thumb, thumb_track};
 use crate::i18n::Language;
 use crate::radio::{Kind, Power, Reading, Request};
 pub use cell::Cell;
@@ -265,34 +267,6 @@ pub struct Source {
     pub loading: &'static str,
     pub empty: &'static str,
     pub more: &'static str,
-}
-
-#[cfg(feature = "sdk-preferences")]
-fn thumb_track(Area(x, y, width, height): Area) -> Area {
-    // One pixel clear of the card outline. The window resize border
-    // has priority over the outer part of this gutter.
-    Area(x + width - SP_3 + 1., y, SP_3 - 2., height)
-}
-
-#[cfg(feature = "sdk-preferences")]
-fn paint_thumb(f: &mut Frame, i: &mut Input, area: Area, offset: f32, limit: f32, same_list: bool) {
-    let track = thumb_track(area);
-    let height = track.3;
-    let length = (height * height / (height + limit)).max(24.);
-    // Page Down can reveal a short last page. Include that position
-    // for the whole grab so the pointer stays anchored to the thumb.
-    let end = i
-        .scroll_thumb_drag(track)
-        .filter(|_| same_list)
-        .map_or(limit.max(offset), |(_, held)| held);
-    let top = track.1 + offset / end * (height - length);
-    i.drag_scroll_thumb(track, length, offset, end);
-    f.rect(
-        Area(track.0 + 1., top, 3., length),
-        R_PILL,
-        TRACK.scale_alpha(0.44),
-        None,
-    );
 }
 
 pub struct List {

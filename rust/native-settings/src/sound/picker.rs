@@ -227,7 +227,7 @@ mod tests {
         let mut i = Input::default();
         paint(&mut s, &mut i, &mut r, false);
         s.activate(crate::sound::SELECT);
-        assert!(s.scroll_by((100., 170.), 96.));
+        assert!(s.scroll_by((100., 170.), 96., &i));
         assert!(!s.enabled(FIRST_OUTPUT));
         paint(&mut s, &mut i, &mut r, false);
         assert_eq!(s.picker.output(FIRST_OUTPUT, &s.devices).unwrap().id, 13);
@@ -244,17 +244,17 @@ mod tests {
         let mut r = Renderer::new().unwrap();
         let mut i = Input::default();
         let point = (125., 222.);
-        assert!(!s.scroll_by(point, 24.));
+        assert!(!s.scroll_by(point, 24., &i));
         paint(&mut s, &mut i, &mut r, false);
-        assert!(!s.scroll_by((120., 98.), 24.));
-        assert!(!s.scroll_by((120., 277.), 24.));
-        assert!(!s.scroll_by(point, f32::NAN));
-        assert!(s.scroll_by(point, 1.));
+        assert!(!s.scroll_by((120., 98.), 24., &i));
+        assert!(!s.scroll_by((120., 277.), 24., &i));
+        assert!(!s.scroll_by(point, f32::NAN, &i));
+        assert!(s.scroll_by(point, 1., &i));
         assert!(!s.enabled(FIRST_OUTPUT + 1));
         paint(&mut s, &mut i, &mut r, false);
         let edge = FIRST_OUTPUT + PAGE;
         assert!(!s.enabled(edge));
-        assert!(s.scroll_by(point, 23.));
+        assert!(s.scroll_by(point, 23., &i));
         paint(&mut s, &mut i, &mut r, false);
         assert_eq!(i.hit(140., 270.), Action::Control(edge));
         assert_eq!(i.hit(140., 276.), Action::None);
@@ -266,16 +266,16 @@ mod tests {
         assert_eq!(i.focus, Action::Control(edge - 1));
         assert_eq!(i.hit(140., 234.), i.focus);
         assert_eq!(s.picker.output(edge - 1, &s.devices).unwrap().id, 15);
-        assert!(s.scroll_by(point, 1000.));
+        assert!(s.scroll_by(point, 1000., &i));
         paint(&mut s, &mut i, &mut r, false);
         assert_eq!(i.focus, Action::None);
         assert_eq!(s.picker.output(edge - 1, &s.devices).unwrap().id, 19);
         assert!(!s.enabled(NEXT));
-        assert!(s.scroll_by(point, -1.));
+        assert!(s.scroll_by(point, -1., &i));
         paint(&mut s, &mut i, &mut r, false);
         assert!(!s.enabled(FIRST_OUTPUT));
         assert_eq!(i.hit(120., 100.), Action::None);
-        assert!(s.scroll_by(point, -1000.));
+        assert!(s.scroll_by(point, -1000., &i));
         paint(&mut s, &mut i, &mut r, false);
         assert!(!s.enabled(PREVIOUS));
         assert!(!s.enabled(FIRST_OUTPUT));
@@ -284,6 +284,6 @@ mod tests {
             12
         );
         s.devices.truncate(PAGE);
-        assert!(!s.scroll_by(point, 24.));
+        assert!(!s.scroll_by(point, 24., &i));
     }
 }

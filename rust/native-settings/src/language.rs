@@ -375,18 +375,18 @@ impl Page {
         true
     }
 
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
         if self.pending() {
             return false;
         }
         if self.keyboard.visible {
-            return self.keyboard.scroll_by(at, distance);
+            return self.keyboard.scroll_by(at, distance, i);
         }
         let (Some(picker), Some(data)) = (&mut self.picker, &self.current) else {
             return false;
         };
         let count = picker.options(data).len();
-        if !picker.rows.scroll_by(at, distance, count) {
+        if !picker.rows.scroll_by(at, distance, count, i) {
             return false;
         }
         if picker.choice(data).is_none() {
@@ -1105,7 +1105,7 @@ mod tests {
             input.focus = Action::Control(FIRST + PAGE - 1);
             assert!(page.key(&Key::Named(NamedKey::ArrowDown), &mut input));
             if scroll {
-                assert!(page.scroll_by((125., LIST_TOP + 5.), 16.));
+                assert!(page.scroll_by((125., LIST_TOP + 5.), 16., &input));
             } else {
                 page.paste(FILTER, "azerty");
             }
@@ -1545,19 +1545,19 @@ mod tests {
         let edge = FIRST + PAGE;
         let selected = |page: &Page| page.picker.as_ref().unwrap().selected.map(|c| c.code);
         page.activate(OPEN + 1, &mut i);
-        assert!(!page.scroll_by(at, 24.));
+        assert!(!page.scroll_by(at, 24., &i));
         repaint(&mut page, &mut i, false);
-        assert!(!page.scroll_by((100., 105.), 24.));
-        assert!(!page.scroll_by((100., 293.), 24.));
-        assert!(!page.scroll_by(at, f32::INFINITY));
-        assert!(page.scroll_by(at, 1.));
+        assert!(!page.scroll_by((100., 105.), 24., &i));
+        assert!(!page.scroll_by((100., 293.), 24., &i));
+        assert!(!page.scroll_by(at, f32::INFINITY, &i));
+        assert!(page.scroll_by(at, 1., &i));
         page.activate(FIRST + 1, &mut i);
         assert_eq!(selected(&page), None);
         repaint(&mut page, &mut i, false);
         page.activate(edge, &mut i);
         assert_eq!(selected(&page), None);
         i.pressed = Action::Control(FIRST + 1);
-        assert!(page.scroll_by(at, 23.));
+        assert!(page.scroll_by(at, 23., &i));
         repaint(&mut page, &mut i, false);
         assert_eq!(i.pressed, Action::None);
         assert_eq!(i.hit(100., 131.), Action::None);
@@ -1571,20 +1571,20 @@ mod tests {
         assert_eq!(i.focus, Action::Control(edge - 1));
         assert!(page.key(&Key::Named(NamedKey::Space), &mut i));
         assert_eq!(selected(&page), Some("es"));
-        assert!(page.scroll_by(at, 48.));
+        assert!(page.scroll_by(at, 48., &i));
         repaint(&mut page, &mut i, false);
         assert_eq!(i.hit(240., 372.), Action::Control(SAVE));
         assert_eq!(selected(&page), Some("es"));
         i.pressed = Action::Control(SAVE);
-        assert!(page.scroll_by(at, 144.));
+        assert!(page.scroll_by(at, 144., &i));
         page.activate(SAVE, &mut i);
         assert!(!page.pending());
         assert_eq!(selected(&page), None);
-        assert!(page.scroll_by(at, -192.));
+        assert!(page.scroll_by(at, -192., &i));
         repaint(&mut page, &mut i, false);
         assert_eq!(i.pressed, Action::None);
         assert_eq!(i.hit(240., 372.), Action::None);
-        assert!(page.scroll_by(at, 24.));
+        assert!(page.scroll_by(at, 24., &i));
         repaint(&mut page, &mut i, false);
         let Action::Control(id) = i.hit(100., 280.) else {
             panic!("missing edge")
@@ -1596,10 +1596,10 @@ mod tests {
         assert_eq!(i.hit(100., 260.), Action::Control(edge - 1));
         assert_eq!(i.hit(100., 280.), Action::Control(edge - 1));
         repaint(&mut page, &mut i, true);
-        assert!(!page.scroll_by(at, 24.));
+        assert!(!page.scroll_by(at, 24., &i));
         assert_eq!(i.hit(100., 192.), Action::None);
         page.activate(CANCEL, &mut i);
-        assert!(!page.scroll_by(at, 24.));
+        assert!(!page.scroll_by(at, 24., &i));
     }
 
     #[test]
@@ -1615,9 +1615,9 @@ mod tests {
             if n == 1 {
                 p.paste(FILTER, "QWERTY");
             }
-            assert!(!p.scroll_by((110., 105.), 24.));
+            assert!(!p.scroll_by((110., 105.), 24., &i));
             for _ in 0..4 {
-                assert!(p.scroll_by(at, 24.));
+                assert!(p.scroll_by(at, 24., &i));
             }
             p.activate(FIRST, &mut i);
             assert!(p.picker.as_ref().unwrap().selected.is_none());
@@ -1639,19 +1639,19 @@ mod tests {
         page.activate(OPEN + 1, &mut i);
         page.paste(FILTER, "qwerty");
         paint(&mut page, 360, false);
-        assert!(page.scroll_by(at, 39.));
+        assert!(page.scroll_by(at, 39., &i));
         // The top item's inset target is completely outside the viewport.
         page.activate(FILTER, &mut i);
         assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "gb");
-        assert!(page.scroll_by(at, 1000.));
+        assert!(page.scroll_by(at, 1000., &i));
         page.activate(CLEAR_FILTER, &mut i);
         page.paste(FILTER, "qwertz");
-        assert!(!page.scroll_by(at, 24.));
+        assert!(!page.scroll_by(at, 24., &i));
         let input = paint(&mut page, 360, false);
         assert_eq!(input.hit(100., 150.), Action::Control(FIRST));
         assert_eq!(input.hit(100., 190.), Action::Control(FIRST + 1));
         assert_eq!(input.hit(100., 230.), Action::None);
-        assert!(!page.scroll_by(at, 24.));
+        assert!(!page.scroll_by(at, 24., &i));
         page.activate(FIRST + 1, &mut i);
         assert_eq!(page.picker.as_ref().unwrap().selected.unwrap().code, "ch");
         assert!(!page.pending());
