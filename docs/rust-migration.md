@@ -5456,6 +5456,24 @@ Run `tests/check-native-wayland.py` with `--sound-fixture` in an
 isolated session to test the disabled rows, F5 reload and live output
 controls with a simulated audio service.
 
+Use Tab to reach Mute. Press Space twice, waiting for the reported
+state after each press. The first press should mute the selected
+output and the second should unmute it. The minus and plus buttons
+also accept Space. A button keeps focus after the reply if it is still
+enabled on the same output and you have not moved focus elsewhere.
+At 100%, reverse Tab from Mute skips plus. At 0%, minus is unavailable.
+If a different speaker reuses the same ID, check that a second Space
+does not send the previous speaker's command to the new one.
+
+In the integrated client, Shift+Right on a 65% slider should leave
+the level at 65%. Right alone should show 70% and Left should restore
+65%. Shift+Space should leave Change closed. Space opens the picker.
+Space on Refresh reloads the saved sound preferences and keeps the
+button focused for another read. The sound fixture alternates between
+two profiles and checks that neither reload writes to the file.
+The session broker test uses Space on Open full sound settings at 1×
+and a click at 2×.
+
 In the integrated build, searching for Output device opens the picker
 when there is another output. Output volume focuses the enabled slider
 without moving it. Both wait for the output inventory and level, never

@@ -88,6 +88,11 @@ enum Request {
 
 type Reply = (Reading, Interface);
 
+enum Restore {
+    Refresh,
+    Output(usize, Sink),
+}
+
 #[derive(Default)]
 pub struct Sound {
     interface: Interface,
@@ -100,8 +105,7 @@ pub struct Sound {
     message: Option<&'static str>,
     choosing: bool,
     picker: picker::Picker,
-    #[cfg(feature = "sdk-preferences")]
-    restore: Option<Sink>,
+    restore: Option<Restore>,
 }
 impl Sound {
     // Use the same rounded percentage as the caption. A failed or
@@ -202,7 +206,7 @@ impl Sound {
             return;
         }
         if let Some(sink) = self.devices.iter().find(|sink| sink.selected).cloned() {
-            self.restore = Some(sink.clone());
+            self.restore = Some(Restore::Output(LEVEL, sink.clone()));
             self.start(Request::Change, move || {
                 Change::Level(percent).apply(Some(sink), previous)
             });
@@ -238,6 +242,9 @@ impl Sound {
     }
 
     pub fn key(&mut self, key: NamedKey, input: &mut Input) -> bool {
+        if input.shortcut || (input.shift && key != NamedKey::Escape) {
+            return false;
+        }
         if self.choosing
             && self.enabled(BACK)
             && self.picker.navigate(key, input, self.devices.len(), |n| {
@@ -256,8 +263,21 @@ impl Sound {
         }
         let action = match key {
             NamedKey::F5 => REFRESH,
-            NamedKey::Space if !input.shortcut => match input.focus {
-                Action::Control(id) if (id == SELECT || self.choosing) && self.enabled(id) => id,
+            NamedKey::Space => match input.focus {
+                Action::Control(id)
+                    if (matches!(id, LOWER | RAISE | MUTE | REFRESH | SELECT) || self.choosing)
+                        && self.enabled(id) =>
+                {
+                    #[cfg(feature = "sdk-preferences")]
+                    if input.choice_key(key, id..id + 1).is_none() {
+                        return false;
+                    }
+                    #[cfg(not(feature = "sdk-preferences"))]
+                    {
+                        input.pressed = Action::None;
+                    }
+                    id
+                }
                 _ => return false,
             },
             NamedKey::Escape if self.choosing => BACK,
@@ -277,10 +297,23 @@ impl Sound {
             }
             return;
         }
-        let returning = id == BACK && self.enabled(BACK);
+        if !self.enabled(id) {
+            return;
+        }
         self.activate(id);
-        if returning && self.enabled(SELECT) {
+        if id == BACK && self.enabled(SELECT) {
             input.focus = Action::Control(SELECT);
+        } else if input.focus == Action::Control(id) {
+            self.restore = match id {
+                REFRESH => Some(Restore::Refresh),
+                LOWER | RAISE | MUTE => self
+                    .devices
+                    .iter()
+                    .find(|s| s.selected)
+                    .cloned()
+                    .map(|sink| Restore::Output(id, sink)),
+                _ => None,
+            };
         }
     }
 
@@ -288,10 +321,7 @@ impl Sound {
         if !self.enabled(id) {
             return;
         }
-        #[cfg(feature = "sdk-preferences")]
-        {
-            self.restore = None;
-        }
+        self.restore = None;
         match id {
             SELECT | BACK => {
                 // Keep the picker stable. Selection checks the original
@@ -399,8 +429,7 @@ impl Sound {
                 input.focus = focus;
             }
         }
-        #[cfg(feature = "sdk-preferences")]
-        if !same_device {
+        if !same_device && matches!(self.restore, Some(Restore::Output(..))) {
             self.restore = None;
         }
     }
@@ -530,9 +559,6 @@ impl Sound {
             let title = labels.text("Output volume");
             let muted = labels.text("Muted");
             let enabled = !_busy && self.enabled(LEVEL);
-            if enabled && self.restore.take().as_ref() == Some(device) && _i.focus == Action::None {
-                _i.focus = Action::Control(LEVEL);
-            }
             let position = _i.slider(
                 f,
                 Area(x, 260., w, 26.),
@@ -578,6 +604,27 @@ impl Sound {
         }
     }
 
+    // Controls disappear during a foreground request. Reconcile the
+    // focus even when a quick reply skipped the pending frame.
+    fn restore_focus(&mut self, i: &mut Input) {
+        let id = match self.restore.take() {
+            None => return,
+            Some(Restore::Refresh) => REFRESH,
+            Some(Restore::Output(id, sink)) => {
+                if !self.enabled(id) || !self.devices.contains(&sink) {
+                    if i.focus == Action::Control(id) {
+                        i.focus = Action::None;
+                    }
+                    return;
+                }
+                id
+            }
+        };
+        if i.focus == Action::None {
+            i.focus = Action::Control(id);
+        }
+    }
+
     pub fn paint(
         &mut self,
         f: &mut Frame,
@@ -589,6 +636,9 @@ impl Sound {
     ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
+        if !broker_busy && self.pending.is_none() {
+            self.restore_focus(i);
+        }
         self.speakers.paint(
             f,
             x,
@@ -1012,6 +1062,124 @@ mod tests {
     }
 
     #[test]
+    fn output_buttons_restore_only_on_the_same_device_and_within_limits() {
+        let mut s = Sound {
+            devices: vec![device("Display")],
+            output: Some(Ok((65., false))),
+            ..Default::default()
+        };
+        let mut i = Input::default();
+        for id in [LOWER, RAISE, MUTE] {
+            for focus in [Action::Control(id), Action::None, Action::Control(MORE)] {
+                let control = Action::Control(id);
+                i.focus = focus;
+                s.restore = Some(Restore::Output(id, device("Display")));
+                s.restore_focus(&mut i);
+                let expected = if focus == Action::None {
+                    control
+                } else {
+                    focus
+                };
+                assert_eq!(i.focus, expected);
+                assert!(s.restore.is_none());
+
+                i.focus = focus;
+                s.restore = Some(Restore::Output(id, device("Previous")));
+                s.restore_focus(&mut i);
+                let expected = if focus == control {
+                    Action::None
+                } else {
+                    focus
+                };
+                assert_eq!(i.focus, expected);
+                assert!(s.restore.is_none());
+            }
+        }
+        for (id, percent) in [(LOWER, 0.), (RAISE, 100.)] {
+            s.output = Some(Ok((percent, false)));
+            s.restore = Some(Restore::Output(id, device("Display")));
+            i.focus = Action::Control(id);
+            s.restore_focus(&mut i);
+            assert_eq!(i.focus, Action::None);
+        }
+    }
+
+    #[test]
+    fn refresh_waits_for_the_reply_and_respects_new_focus() {
+        let mut renderer = Renderer::new().unwrap();
+        for picker in [false, true] {
+            let mut s = Sound {
+                choosing: picker,
+                ..Default::default()
+            };
+            let (tx, rx) = mpsc::channel();
+            s.pending = Some((Request::Refresh, rx));
+            s.restore = Some(Restore::Refresh);
+            let mut i = Input::default();
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            let mut paint = |s: &mut Sound, i: &mut Input| {
+                s.paint(&mut frame, i, (0., 360.), false, false, Language::English);
+            };
+            paint(&mut s, &mut i);
+            assert_eq!(i.focus, Action::None);
+            tx.send((sample("Display", 65., false), Interface::default()))
+                .unwrap();
+            assert!(s.poll(false));
+            paint(&mut s, &mut i);
+            assert_eq!(i.focus, Action::Control(REFRESH));
+            assert!(s.restore.is_none());
+            s.restore = Some(Restore::Refresh);
+            i.focus = Action::Control(crate::SEARCH);
+            paint(&mut s, &mut i);
+            assert_eq!(i.focus, Action::Control(crate::SEARCH));
+            assert!(s.restore.is_none());
+        }
+    }
+
+    #[test]
+    fn change_output_ignores_modified_space() {
+        let mut s = Sound {
+            devices: vec![Sink {
+                id: 22,
+                label: "Display".into(),
+                selected: false,
+            }],
+            ..Default::default()
+        };
+        let mut i = Input::default();
+        i.register(Area(0., 0., 10., 10.), Action::Control(SELECT));
+        i.focus = Action::Control(SELECT);
+        i.shift = true;
+        assert!(!s.key(NamedKey::Space, &mut i));
+        i.shift = false;
+        i.shortcut = true;
+        assert!(!s.key(NamedKey::Space, &mut i));
+        assert!(!s.choosing && s.pending.is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "sdk-preferences")]
+    fn space_requires_the_change_button_in_the_presented_frame() {
+        let mut s = Sound {
+            devices: vec![Sink {
+                id: 22,
+                label: "Display".into(),
+                selected: false,
+            }],
+            ..Default::default()
+        };
+        let mut i = Input::default();
+        i.focus = Action::Control(SELECT);
+        assert!(!s.key(NamedKey::Space, &mut i));
+        assert!(!s.choosing);
+        i.register(Area(0., 0., 10., 10.), Action::Control(SELECT));
+        i.pressed = Action::Control(MUTE);
+        assert!(s.key(NamedKey::Space, &mut i));
+        assert!(s.choosing && s.pending.is_none());
+        assert_eq!(i.pressed, Action::None);
+    }
+
+    #[test]
     fn space_follows_picker_focus_and_respects_unavailable_controls() {
         let mut s = Sound {
             devices: (1..=5)
@@ -1024,6 +1192,9 @@ mod tests {
             ..Default::default()
         };
         let mut i = Input::default();
+        for id in [SELECT, NEXT, BACK] {
+            i.register(Area(0., 0., 10., 10.), Action::Control(id));
+        }
         i.focus = Action::Control(SELECT);
         i.shortcut = true;
         assert!(!s.key(NamedKey::Space, &mut i));

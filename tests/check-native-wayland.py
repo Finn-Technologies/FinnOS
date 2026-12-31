@@ -1828,7 +1828,12 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 else:
                     pause(1.3)
                     desktop.capture("route-" + page)
-                desktop.act(click(720, y))
+                if page == "sound" and desktop.scale == 1:
+                    desktop.form_action(key("Shift+Tab"))
+                    desktop.still("sound-handoff", lambda d: focus_ring(d, (532, 518, 1004, 525)))
+                    desktop.act(key("Space"))
+                else:
+                    desktop.act(click(720, y))
                 received(page)
                 desktop.act(click(1020, 186))
                 if settings.wait(timeout=30):
@@ -2092,6 +2097,21 @@ if mode == "denied" and args[0].startswith("set-"):
         saved_sounds("alternate", (False, True, False), True)
         if prefs.read_bytes() != alternate:
             raise RuntimeError("Sound refresh wrote preferences")
+        # Only a manual refresh reloads these preferences. Move back
+        # by two Tab stops and repeat without moving focus.
+        desktop.form_action(*(dict(action="key", chord="Shift+Tab") for _ in range(2)))
+        desktop.still("fixture-refresh-focus", lambda d: focus_ring(d, (910, 452, 989, 458)))
+        for content, name, switches, low in [
+            (initial, "initial-again", (True, True, True), False),
+            (alternate, "alternate-again", (False, True, False), True),
+        ]:
+            tmp.write_bytes(content)
+            tmp.replace(prefs)
+            stamp = prefs.stat().st_mtime_ns
+            desktop.form_action(dict(action="key", chord="Space"))
+            saved_sounds(name, switches, low)
+            if prefs.read_bytes() != content or prefs.stat().st_mtime_ns != stamp:
+                raise RuntimeError("Sound refresh wrote preferences")
         print("Verified disabled interface sound controls and manual preference reload")
         return alternate
 
@@ -2188,6 +2208,20 @@ if mode == "denied" and args[0].startswith("set-"):
                       value, False, gain + f"{value / 100:.2f}")
             level("remute", click(832, 473), 100, True, "set-mute 22 1")
             saved_sounds("remute", (False, True, False), True)
+
+            def key(chord):
+                return dict(action="key", chord=chord)
+
+            # Keep focus across both replies. At 100% the disabled
+            # plus button must drop out of the reverse Tab order.
+            level("key-modified", key("Shift+Space"), 100, True)
+            level("key-unmute", key("Space"), 100, False, "set-mute 22 0")
+            level("key-mute", key("Space"), 100, True, "set-mute 22 1")
+            desktop.form_action(key("Shift+Tab"))
+            level("key-lower", key("Space"), 95, True, "set-volume 22 5%-")
+            desktop.form_action(key("Tab"))
+            level("key-raise", key("Space"), 100, True, "set-volume --limit 1.0 22 5%+")
+            print("Verified keyboard mute, unmute, lower and raise with a simulated device")
             data = json.loads(state.read_text())
         choose("new-default")
         # Simulate unplug and id reuse after the picker was drawn.
