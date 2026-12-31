@@ -832,6 +832,77 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
     }
 
     #[test]
+    fn account_space_clears_the_visible_filter_and_returns_focus() {
+        use finn_native::window::{Client, Key, NamedKey::Space};
+        let mut renderer = Renderer::new().unwrap();
+        for (width, height) in [(360, 480), (800, 500)] {
+            let mut s = crate::Settings::new();
+            s.page = crate::USERS;
+            s.lists[crate::USERS] = Some(loaded(true));
+            let mut i = Input::default();
+            let mut frame = renderer.frame(width, height, 1., Theme::default()).unwrap();
+            let (w, h) = (width as f32, height as f32);
+            s.paint(&mut frame, &mut i, w, h);
+            i.focus = Action::Control(FILTER);
+            s.key(&Key::Character("river".into()), &mut i);
+            assert!(s.edit_accounts(|field| assert_eq!(field.text(), "river")));
+            s.paint(&mut frame, &mut i, w, h);
+            i.traverse(false);
+            assert_eq!(i.focus, Action::Control(CLEAR));
+            i.pressed = Action::Control(FIRST);
+            let space = Key::Named(Space);
+            for (shift, shortcut) in [(false, true), (true, false)] {
+                i.shift = shift;
+                i.shortcut = shortcut;
+                s.key(&space, &mut i);
+                assert!(s.edit_accounts(|field| assert_eq!(field.text(), "river")));
+                assert_eq!(i.focus, Action::Control(CLEAR));
+                assert_eq!(i.pressed, Action::Control(FIRST));
+            }
+            i.shift = false;
+            i.shortcut = false;
+            s.key(&space, &mut i);
+            assert!(s.edit_accounts(|field| assert!(field.text().is_empty())));
+            assert_eq!(i.focus, Action::Control(FILTER));
+            assert_eq!(i.pressed, Action::None);
+            s.paint(&mut frame, &mut i, w, h);
+            s.key(&Key::Character("fen".into()), &mut i);
+            i.focus = Action::Control(CLEAR);
+            s.key(&space, &mut i);
+            assert!(s.edit_accounts(|field| assert_eq!(field.text(), "fen")));
+            assert!(!s.list().unwrap().account_detail());
+        }
+    }
+
+    #[test]
+    fn account_space_waits_for_the_detail_before_a_second_activation() {
+        use finn_native::window::{Client, Key, NamedKey::*};
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
+        for signed in [true, false] {
+            let mut s = crate::Settings::new();
+            s.page = crate::USERS;
+            s.lists[crate::USERS] = Some(loaded(signed));
+            let mut i = Input::default();
+            s.paint(&mut frame, &mut i, 800., 500.);
+            i.focus = Action::Control(FIRST);
+            i.pressed = Action::Control(FIRST + 1);
+            let space = Key::Named(Space);
+            s.key(&space, &mut i);
+            assert_eq!(i.focus, Action::Control(CLOSE));
+            assert_eq!(i.pressed, Action::None);
+            s.key(&space, &mut i);
+            assert!(s.list().unwrap().account_detail());
+            s.paint(&mut frame, &mut i, 800., 500.);
+            i.pressed = Action::Control(CLOSE);
+            s.key(&space, &mut i);
+            assert_eq!(i.focus, Action::Control(FIRST));
+            assert_eq!(i.pressed, Action::None);
+            assert!(!s.list().unwrap().account_detail());
+        }
+    }
+
+    #[test]
     fn account_keys_follow_other_users_across_pages_and_back() {
         use finn_native::window::{Client, Key, NamedKey::*};
         let mut renderer = Renderer::new().unwrap();

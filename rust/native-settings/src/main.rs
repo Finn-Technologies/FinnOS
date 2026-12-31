@@ -2424,9 +2424,16 @@ impl Settings {
                     return;
                 }
                 if *k == NamedKey::Space
-                    && (users::avatar::choice(id).is_some() || users::directory::handles(id))
+                    && (users::avatar::choice(id).is_some()
+                        || users::directory::handles(id)
+                        || id == users::directory::CLEAR)
                 {
-                    return self.activate(id, i);
+                    // The detail takes the row's focus before its Close
+                    // button appears. Require the new target on screen.
+                    if i.choice_key(*k, id..id + 1).is_some() {
+                        self.activate(id, i);
+                    }
+                    return;
                 }
             }
         }

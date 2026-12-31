@@ -25,7 +25,7 @@ pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
     let Action::Control(id) = i.focus else {
         return false;
     };
-    if choice(id).is_none() {
+    if choice(id).is_none() || i.shift || i.shortcut {
         return false;
     }
     let last = FIRST + COUNT - 1;
@@ -36,6 +36,7 @@ pub fn navigate(key: NamedKey, i: &mut Input) -> bool {
         NamedKey::End => last,
         _ => return false,
     });
+    i.pressed = Action::None;
     true
 }
 
@@ -103,6 +104,33 @@ pub fn paint(f: &mut Frame, i: &mut Input, Area(x, y, w, h): Area, busy: bool, l
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_space_modified_navigation_does_not_change_the_preview() {
+        let mut i = Input::default();
+        let current = Action::Control(FIRST + 2);
+        i.focus = current;
+        i.pressed = current;
+        for (shift, shortcut) in [(true, false), (false, true), (true, true)] {
+            i.shift = shift;
+            i.shortcut = shortcut;
+            for key in [
+                NamedKey::ArrowRight,
+                NamedKey::ArrowLeft,
+                NamedKey::Home,
+                NamedKey::End,
+            ] {
+                assert!(!navigate(key, &mut i));
+                assert_eq!(i.focus, current);
+                assert_eq!(i.pressed, current);
+            }
+        }
+        i.shift = false;
+        i.shortcut = false;
+        assert!(navigate(NamedKey::Home, &mut i));
+        assert_eq!(i.focus, Action::Control(FIRST));
+        assert_eq!(i.pressed, Action::None);
+    }
 
     #[test]
     fn focus_stays_inside_the_palette_without_consuming_page_navigation() {

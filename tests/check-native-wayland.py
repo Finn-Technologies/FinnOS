@@ -7619,6 +7619,17 @@ def avatar_fixture(client, desktop, env, root, source, dark, pause, changed):
         for n, x in enumerate(centers):
             previous = save(n, click(x, 314), f"click-{n}")
         active = len(centers) - 1
+        before = prefs.read_bytes(), prefs.stat().st_mtime_ns
+        moved = changed(previous, (centers[active] - 15, 299, centers[active] + 15, 329), 2)
+        desktop.form_action(key("Shift+Home"))
+        pause(.4)
+        observe(active, "shift-home", lambda d: not moved(d))
+        desktop.form_action(key("Ctrl+Space"), key("Shift+Space"))
+        pause(.4)
+        observe(active, "modified-space", lambda d: not moved(d))
+        if (prefs.read_bytes(), prefs.stat().st_mtime_ns) != before:
+            raise RuntimeError("Modified keys changed an avatar preference")
+
         for move, n, confirm in [("Home", 0, "Space"), ("End", 7, "Enter"),
                                  ("Left", 6, "Space"), ("Right", 7, "Enter")]:
             before = prefs.read_bytes()

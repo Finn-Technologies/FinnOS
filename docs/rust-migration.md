@@ -5304,6 +5304,17 @@ field to reset it. Page Up and Page Down navigate the results. F5 applies
 the query to the new list. If the field disappears the query clears too.
 The pinned SDK retains the original paged list.
 
+With a query in **Filter accounts**, Tab to Clear and press Space.
+The full list returns and typing resumes in the empty filter. Try
+Ctrl+Space and Shift+Space first. Both must leave the draft intact.
+On a focused result, Space opens that account. Wait until Close is
+visible before pressing Space again to return to the same row.
+
+On the avatar palette, Home and End move the preview to the first
+and last colors. Shift+Home leaves focus in place. Ctrl+Space and
+Shift+Space must leave both the preview and the saved color alone.
+Use the avatar fixture to exercise saves in a private home.
+
 In sidebar search, choose “Filter accounts”, “Konten filtern” or
 “Hesapları filtrele”. Once the list loads, typing continues in the
 account filter. Selecting the result again keeps the current query.
