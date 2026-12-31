@@ -262,6 +262,19 @@ cycles with Ctrl+Tab and Ctrl+Shift+Tab and checks the three readers
 after closing the last tab in the reordered strip. It then double-clicks
 an inactive tab, saves a name and restores the latest shell title.
 
+Run the GTK tab rail and line spacing checks on the same kind of
+private Sway seat. Supply the matching GTK preview built separately.
+The test configures a temporary profile, then verifies the live grid
+in each tab and split across zoom, reset and window resizing.
+
+```sh
+FINN_TEST_VTE_SPACING=1 python3 check-native-clipboard.py bin --terminal-bin /path/to/finn-desktop-rs --terminal-vertical NEW_DIR
+```
+
+Add `FINN_TEST_VTE_DARK_2X=1` and use another new directory for a
+dark 2× output. This run also checks the toolbar on the wide window
+with Pillow. Both runs need VTE 0.52 or later for cell spacing.
+
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,
 forces client repaints, disconnects pairs of clients and checks that a fresh

@@ -7,7 +7,7 @@ use gtk::{
 use libloading::Library;
 use std::{
     cell::{Cell, RefCell},
-    ffi::{c_char, c_int, c_void, CStr, CString},
+    ffi::{c_char, c_int, c_long, c_void, CStr, CString},
     fs::{self, File},
     os::{
         fd::AsRawFd,
@@ -1097,13 +1097,37 @@ mod preferences {
         }
     }
 
-    pub(super) fn window(context: &gtk::pango::Context) -> (super::Zoom, String, bool) {
+    // Keep VTE's natural spacing for a missing or malformed preference.
+    fn line_height(text: &str) -> Option<f64> {
+        value(text, "lineHeight")?
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|n| n.clamp(1., 2.4))
+    }
+
+    #[test]
+    fn terminal_line_height_requires_a_finite_profile_value() {
+        for profile in [
+            "",
+            "lineHeight=NaN",
+            "lineHeight=-inf",
+            "lineHeight=1.4\nlineHeight=oops",
+        ] {
+            assert_eq!(line_height(profile), None, "{profile}");
+        }
+        assert_eq!(line_height("lineHeight = '1.54' # note"), Some(1.54));
+        assert_eq!(line_height("lineHeight=-0.5"), Some(1.));
+        assert_eq!(line_height("lineHeight=1\nlineHeight=9"), Some(2.4));
+    }
+
+    pub(super) fn window(context: &gtk::pango::Context) -> (super::Zoom, super::Font, bool) {
         let text = load();
-        (
-            text_size(&text),
-            family(&text, context),
-            vertical_tabs(&text),
-        )
+        let font = super::Font {
+            family: family(&text, context),
+            line_height: line_height(&text),
+        };
+        (text_size(&text), font, vertical_tabs(&text))
     }
 
     #[cfg(test)]
@@ -1366,6 +1390,7 @@ struct Api {
     paste: unsafe extern "C" fn(Terminal),
     paste_text: Option<PasteText>,
     set_font: unsafe extern "C" fn(Terminal, *const gtk::pango::ffi::PangoFontDescription),
+    char_height: Option<unsafe extern "C" fn(Terminal) -> c_long>,
     set_cursor_shape: unsafe extern "C" fn(Terminal, c_int),
     set_cursor_blink_mode: unsafe extern "C" fn(Terminal, c_int),
     feed: unsafe extern "C" fn(Terminal, *const c_char, isize),
@@ -1400,6 +1425,7 @@ impl Api {
                 paste: *lib.get(b"vte_terminal_paste_clipboard\0")?,
                 paste_text: lib.get(b"vte_terminal_paste_text\0").ok().map(|f| *f),
                 set_font: *lib.get(b"vte_terminal_set_font\0")?,
+                char_height: lib.get(b"vte_terminal_get_char_height\0").ok().map(|f| *f),
                 set_cursor_shape: *lib.get(b"vte_terminal_set_cursor_shape\0")?,
                 set_cursor_blink_mode: *lib.get(b"vte_terminal_set_cursor_blink_mode\0")?,
                 feed: *lib.get(b"vte_terminal_feed\0")?,
@@ -2183,9 +2209,45 @@ impl ViewAction {
     }
 }
 
+#[derive(Clone)]
+struct Font {
+    family: String,
+    line_height: Option<f64>,
+}
+
+// The Rust Terminal profile specifies a multiple of the requested font
+// size. VTE 0.52+ scales the actual cell height and truncates to pixels.
+// Never crowd the font or exceed VTE's range of 1 to 2.
+fn row_scale(px: i32, ratio: f64, natural: c_long) -> f64 {
+    let height = (f64::from(px) * ratio).round().max(14.);
+    if natural <= 0 || height <= natural as f64 {
+        return 1.;
+    }
+    // Avoid losing a pixel to floating point division, e.g. 29 / 25.
+    (height / natural as f64).next_up().min(2.)
+}
+
+#[test]
+fn terminal_row_scale_accounts_for_font_metrics_and_zoom() {
+    for (px, ratio, natural, height) in [
+        (13, 1.54, 17, 20),
+        (13, 1., 17, 17),
+        (10, 1., 12, 14),
+        (14, 2., 17, 28),
+        (20, 1.45, 25, 29),
+        (28, 2.4, 32, 64),
+    ] {
+        let scale = row_scale(px, ratio, natural);
+        assert!((1.0..=2.0).contains(&scale));
+        assert_eq!((scale * natural as f64) as i32, height);
+    }
+    assert_eq!(row_scale(13, 2., 0), 1.);
+    assert_eq!(row_scale(13, 2., -1), 1.);
+}
+
 struct View {
     zoom: Zoom,
-    family: String,
+    font: Font,
     smaller: Button,
     larger: Button,
     reset: Button,
@@ -2204,10 +2266,25 @@ impl View {
 
     fn resize(&self, api: &Api, terminal: &Widget, px: i32) {
         let mut font = gtk::pango::FontDescription::new();
-        font.set_family(&self.family);
+        font.set_family(&self.font.family);
         font.set_absolute_size(f64::from(px * gtk::pango::SCALE));
+        // The height getter includes the current scale. Measure each font
+        // at 1× so repeated zoom and reset cannot compound the spacing.
+        const SCALE: &str = "cell-height-scale";
+        let spacing = self
+            .font
+            .line_height
+            .zip(api.char_height)
+            .filter(|_| terminal.find_property(SCALE).is_some());
+        if spacing.is_some() && terminal.property::<f64>(SCALE) != 1. {
+            terminal.set_property(SCALE, 1.0);
+        }
         // VTE copies the description and updates the PTY grid on allocation.
         unsafe { (api.set_font)(terminal.as_ptr(), font.to_glib_none().0) };
+        if let Some((ratio, measure)) = spacing {
+            let natural = unsafe { measure(terminal.as_ptr()) };
+            terminal.set_property(SCALE, row_scale(px, ratio, natural));
+        }
         self.smaller.set_sensitive(px > MIN_PX);
         self.larger.set_sensitive(px < self.zoom.max);
         self.reset.set_label(&format!("{px} px"));
@@ -2226,7 +2303,7 @@ impl View {
         let size = &tabs.size;
         let view = Rc::new(Self {
             zoom: tabs.zoom,
-            family: tabs.family.clone(),
+            font: tabs.font.clone(),
             smaller: Button::with_label("−"),
             larger: Button::with_label("+"),
             reset: Button::new(),
@@ -3385,7 +3462,7 @@ struct Tabs {
     hide: Button,
     next_id: Cell<u64>,
     zoom: Zoom,
-    family: String,
+    font: Font,
     size: gtk::Adjustment,
     menu: gtk::EventBox,
     menu_scroll: gtk::ScrolledWindow,
@@ -4727,7 +4804,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
-    let (zoom, family, vertical_tabs) = preferences::window(&book.pango_context());
+    let (zoom, font, vertical_tabs) = preferences::window(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         vertical_tabs,
@@ -4745,7 +4822,7 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         hide: hide.clone(),
         next_id: Cell::new(1),
         zoom,
-        family,
+        font,
         size: gtk::Adjustment::new(
             zoom.initial.into(),
             MIN_PX.into(),

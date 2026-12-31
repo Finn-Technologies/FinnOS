@@ -222,10 +222,10 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
 
     def edit(expected, name):
         run(*cursor, "set", str(x + 53), str(y + 80))
-        for _ in range(2):
-            run(*cursor, "press", "button1")
-            run(*cursor, "release", "button1")
-            time.sleep(.05)
+        # Keep process startup and IPC delays out of GTK's double-click
+        # interval. These are still two complete clicks on the tab.
+        click = "seat seat0 cursor press button1; seat seat0 cursor release button1"
+        run("swaymsg", "-q", f"{click}; {click}")
         run(*cursor, "set", "1", "1")
         time.sleep(max(settle, .5))
         capture(name)
@@ -583,7 +583,7 @@ def verify_terminal_scrollbar(output, enabled):
     print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
 
 
-def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x):
+def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x, spacing):
     """Track three live readers while the tab strip changes sides."""
     (root / "grid.py").write_text(r"""
 import os, sys, tty
@@ -631,8 +631,6 @@ with (Path.home() / name).open("x", buffering=1) as log:
     def probe(name, step):
         time.sleep(pause)
         rect = window()
-        run("grim", "-g", f'{rect["x"]},{rect["y"]} {rect["width"]}x{rect["height"]}',
-            output / f"{step}.png")
         key = chr(ord("a") + sum(map(len, signals.values())))
         run("wtype", key)
         code = key.encode().hex()
@@ -651,6 +649,10 @@ with (Path.home() / name).open("x", buffering=1) as log:
         if dark_2x and step in ("wide", "reordered", "moved-down", "moved-up",
                                 "before-close", "cancelled", "unaffected", "kept"):
             check_zoom(rect, step)
+        # A switch can still be showing the previous pane. Capture only
+        # after the selected foreground reader has received its marker.
+        run("grim", "-g", f'{rect["x"]},{rect["y"]} {rect["width"]}x{rect["height"]}',
+            output / f"{step}.png")
         print(step, name, size)
         return size
 
@@ -687,6 +689,24 @@ with (Path.home() / name).open("x", buffering=1) as log:
 
     start("first")
     normal = probe("first", "initial")
+    if spacing:
+        # The toolbar and tab strip cancel out of the height difference.
+        # At 13 px with lineHeight=2, adding 260 px must add ten rows.
+        resize(800, 760)
+        tall = probe("first", "spaced")
+        if tall != (normal[0] + 10, normal[1]):
+            raise RuntimeError(f"Expected ten extra rows at 13 px, got {normal} to {tall}")
+        run("wtype", "-M", "ctrl", "-k", "equal", "-m", "ctrl")
+        larger = probe("first", "spaced-larger")
+        resize(800, 480)
+        short = probe("first", "spaced-short")
+        if larger != (short[0] + 10, short[1]) or larger[0] >= tall[0]:
+            raise RuntimeError(f"Expected ten fewer rows at 14 px, got {larger} to {short}")
+        run("wtype", "-M", "ctrl", "-k", "0", "-m", "ctrl")
+        resize(800, 500)
+        if probe("first", "spaced-reset") != normal:
+            raise RuntimeError("Reset did not restore the saved line spacing")
+        print("Verified Terminal line spacing at 13 px, 14 px and reset on a live PTY")
     shortcut("t")
     start("second")
     if probe("second", "new-tab") != normal:
@@ -784,6 +804,7 @@ def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, 
     for key in ("DISPLAY", "SWAYSOCK", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "NOTIFY_SOCKET"):
         env.pop(key, None)
     dark_2x = vertical and os.getenv("FINN_TEST_VTE_DARK_2X") == "1"
+    spacing = vertical and os.getenv("FINN_TEST_VTE_SPACING") == "1"
     resolution = "2560x1664 scale 2" if dark_2x else "1280x832"
     config = root / "sway.conf"
     config.write_text(
@@ -878,6 +899,8 @@ with open("received", "wb", buffering=0) as out:
             if colors:
                 settings += ("cursorColor=#ca1464\ncursorOpacity=0.8\n"
                              "selectionColor=00a66f\nselectionOpacity=0.5\n")
+            if spacing:
+                settings += "lineHeight=2.0\n"
             if vertical:
                 settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
             profile.write_text(settings)
@@ -912,7 +935,7 @@ with open("received", "wb", buffering=0) as out:
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
         if vertical:
-            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x)
+            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x, spacing)
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return
@@ -1146,7 +1169,9 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
             desktop.act(dict(action="key", chord="Ctrl+U"))
         # The key event can be processed before GTK allocates the new grid.
         # Query the foreground PTY again on a mismatch, never repeat a key.
-        deadline = time.monotonic() + 5
+        # A slow shell can spend the whole resize timeout returning the
+        # first, stale size. Start the retry window on that response.
+        deadline = None
         attempt = 0
         while True:
             path = root / (name if not attempt else f"{name}-{attempt}")
@@ -1155,7 +1180,11 @@ def verify_terminal_controls(desktop, window, root, output, wait_checked, pause,
                          "The terminal did not return its dimensions")
             body = path.read_text()
             grid = tuple(map(int, body.split()))
-            if expected is None or expected(grid) or time.monotonic() >= deadline:
+            if expected is None or expected(grid):
+                break
+            if deadline is None:
+                deadline = time.monotonic() + 5
+            elif time.monotonic() >= deadline:
                 break
             print(name, "waiting for resize", grid, flush=True)
             attempt += 1

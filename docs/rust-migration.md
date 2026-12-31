@@ -820,8 +820,10 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   another tab leaves the first PTY's dimensions unchanged.
 
   When a zoom command has not reached the foreground PTY yet, the
-  check repeats only `stty size` for up to five more seconds. The
-  shortcut is sent once per requested step. The first tab must have
+  check repeats only `stty size`. It allows five seconds for retries
+  from the first mismatched reply. A slow shell could otherwise use
+  the entire retry window on the first measurement. The shortcut is
+  sent once per requested step. The first tab must have
   fewer rows and columns for larger text and more for smaller text.
   Reset must restore the starting grid. The second tab must reach the
   same enlarged grid as the first.
@@ -947,7 +949,9 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
 
   The tab drag test now double-clicks an inactive tab, reads its
   selected name on the private seat, saves a new one and changes the
-  shell title with OSC 2. It checks that clearing the name restores
+  shell title with OSC 2. Both clicks go through a single Sway
+  request so starting four processes cannot consume the double-click
+  interval. It checks that clearing the name restores
   the new title and editing sends no input to the job. In an earlier
   emulated AArch64 run, deferred focus after switching pages moved to
   Cancel and Enter lost the name. The sheet now keeps focus. Separate
@@ -1211,7 +1215,10 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   Run `python3 tests/check-native-clipboard.py rust/target/debug --terminal-vertical build/vertical`
   with a fresh output directory. This private Sway check starts two
   tabs and one split, sends a different key at each step and checks
-  the reader and grid that received it. Try dragging the second tab
+  the reader and grid that received it. The test captures the window
+  after the key reaches the intended reader. An earlier capture on
+  emulated ARM64 still showed the previous tab during a switch.
+  Try dragging the second tab
   above the first. Click both titles in their new positions. Try
   shrinking to 380×480 both directly and after hiding a bottom split.
   An early version stopped at 557 pixels. Another left the strip at
@@ -1222,6 +1229,33 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   two shells 54 and 36 columns. Both compact checks returned 43
   columns and 18 rows. All 17 windows matched between targets and
   with the x86_64 review scripts. Build the GTK executable separately.
+- [x] The GTK Terminal preview reads an explicit `lineHeight` in
+  `finn/finn-terminal.conf` when the window opens. It uses the same
+  font size and row spacing in all tabs and split panes. The Rust
+  Terminal profile clamps the multiplier to 1.0–2.4 and requests the
+  nearest whole pixel with a 14 px minimum. VTE 0.52 or newer allows
+  a row between one and two times the font's natural cell height.
+  The preview respects both limits. Missing, non-finite or invalid
+  values and runtimes without cell scaling retain VTE's usual spacing.
+  Zoom remeasures the font. Ctrl+0 restores the initial size and spacing.
+  These actions leave the profile unchanged.
+
+  Set `FINN_TEST_VTE_SPACING=1` for the `--terminal-vertical` check
+  above with the default 13 px monospace font. The test writes a
+  private `lineHeight=2.0` profile and reads the live PTY dimensions.
+  At 13 px, increasing window height by 260 logical pixels must add
+  ten rows. At 14 px, removing 280 pixels must remove ten rows. In
+  each case the column count stays fixed. Reset must restore the
+  original grid before the tab and split tests. Repeat with
+  `FINN_TEST_VTE_DARK_2X=1` for a 2× output.
+
+  At 1000×620 with horizontal tabs and DejaVu Sans Mono, the previous
+  x86_64 and emulated ARM64 previews both kept 26 rows of 120 columns
+  even with `lineHeight=2.0`. At 13 px, the updated builds kept the
+  120 columns and showed 17 rows at 2.0 or 22 rows at 1.54. Spacing
+  between numbered lines measured 26 and 20 pixels respectively.
+  With invalid values the original grid and pixels stayed unchanged.
+  The same result needs checking with installed fonts.
 - [x] New GTK Terminal panes read `showScrollbar` from the same profile.
   The default is on. An indicator three logical pixels wide appears
   at the right edge when VTE has history. It brightens when you scroll
