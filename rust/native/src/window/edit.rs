@@ -95,7 +95,18 @@ impl Input {
             self.middle = Some(field);
             return None;
         }
-        (pressed == Some(field)).then_some((field.id, at))
+        if pressed != Some(field) {
+            return None;
+        }
+        // Backspace and the click can arrive before the next paint.
+        // Keep the painted hit test for decorations, but an empty
+        // editor has only one valid insertion boundary.
+        let at = if field.state == EditState::Empty {
+            0
+        } else {
+            at
+        };
+        Some((field.id, at))
     }
 
     // Both the editor and its menu treat Ctrl or Super as a command.
@@ -974,6 +985,47 @@ mod tests {
         i.inactive = false;
         i.focus = Action::Control(70);
         assert_eq!(i.alternate(&delete, shift), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn middle_clear_before_repaint_uses_the_only_live_byte_boundary() {
+        struct Field(EditState);
+        impl Client for Field {
+            fn paint(&mut self, _: &mut Frame, _: &mut Input, _: f32, _: f32) {}
+            fn activate(&mut self, _: usize, _: &mut Input) {}
+            fn key(&mut self, _: &Key, _: &mut Input) {}
+            fn edit_state(&mut self, _: usize, _: EditState) -> Option<EditState> {
+                Some(self.0)
+            }
+        }
+        let mut renderer = Renderer::new().unwrap();
+        let editor = field(true, true);
+        for scale in [1., 1.25, 2.] {
+            let f = renderer.frame(360, 480, scale, Theme::default()).unwrap();
+            let mut i = Input::default();
+            i.edit_labels(editor.labels);
+            let mut client = Field(EditState::Selected);
+            let text = "İzmir e\u{301} مرحبا 🪿!";
+            let line = TextLine::new(&f, 45., LABEL, text, 0..text.len());
+            i.register_editor(Area(12., 63., 226., 32.), editor.id, line, true);
+            let point = (64., 79.);
+            let old = i.fields.insertion(editor.id, point.0).unwrap();
+            assert!(old > 0);
+            let mut click = |client: &mut Field, point| {
+                assert_eq!(i.middle_click(client, Pressed, point), None);
+                i.middle_click(client, Released, point)
+            };
+            assert_eq!(click(&mut client, point), Some((editor.id, old)));
+            client.0 = EditState::Empty;
+            assert_eq!(click(&mut client, (18., 79.)), None);
+            for pos in [point, (162., 79.), (45., 79.)] {
+                assert_eq!(click(&mut client, pos), Some((editor.id, 0)));
+            }
+            i.middle_click(&mut client, Pressed, point);
+            client.0 = EditState::Filled;
+            assert_eq!(i.middle_click(&mut client, Released, point), None);
+        }
     }
 
     #[test]

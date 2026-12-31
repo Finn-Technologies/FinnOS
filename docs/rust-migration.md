@@ -6408,6 +6408,14 @@ private devices and did not test playback.
   field limit before inserting anything. The leading search icon and
   Clear button never request primary text.
 
+  To check fast input, select all of a mixed-script search and press
+  Backspace. Immediately middle-click over the former text. If both
+  actions arrive before the next paint, the previous layout still
+  identifies the text area. The empty field has just one insertion
+  point, byte zero. Copy the result to the Qt field and check that
+  the primary word arrived once. Repeat over the search icon and
+  check that the field stays empty.
+
   Run `FINN_TEST_PRIMARY=1 bash tests/check-native-calculator.sh BIN/finn-calculator-native OUT BIN/finn-settings-native`
   with Sway, wl-copy and wl-paste. This uses synthetic offers on the
   private seat. A compositor without primary selection can still run
