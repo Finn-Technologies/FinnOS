@@ -1750,7 +1750,12 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         wait_until(lambda: list_actions(shift, hovered), f"{page} did not refresh")
                         if page == "deepsystem":
                             desktop.capture("route-assistant", left_general)
-                        desktop.act(click(720, button_y))
+                        if page == "language" and desktop.scale == 1:
+                            desktop.form_action(key("Shift+Tab"))
+                            desktop.still("language-handoff", lambda d: focus_ring(d, (532, 518, 1004, 525)))
+                            desktop.act(key("Space"))
+                        else:
+                            desktop.act(click(720, button_y))
                 received(page)
                 pause(1.3)
                 if page in ("mouse", "users", "language", "compat", "deepsystem") and page in native:
@@ -2811,7 +2816,9 @@ def language_editor(client, desktop, env, root, dark, changed):
         return high - low > 85
 
     def overview(data):
-        return (ink(data, (906, 482, 976, 506)) and ink(data, (710, 528, 820, 550))
+        # Read the full Settings link inside the label. The edges of
+        # Cancel and Save can otherwise pass for this text in a draft.
+        return (ink(data, (906, 482, 976, 506)) and ink(data, (721, 534, 747, 546))
                 and ink(data, (513, 238, 672, 256)))
 
     def picker(name):
@@ -2861,7 +2868,7 @@ def language_editor(client, desktop, env, root, dark, changed):
         return sum(excess.histogram()[45:]) >= 8
 
     def submit(name, path, expected):
-        desktop.act(key("Enter"))
+        desktop.act(key("Space" if name in ("language", "layout-sample") else "Enter"))
         wait_until(lambda: path.read_text() == expected, f"{name} save did not match")
         # The short confirmation can arrive before the locale watcher
         # updates the window title. Check the text and the green success
@@ -2883,11 +2890,53 @@ def language_editor(client, desktop, env, root, dark, changed):
                 and ink(data, (931, 303, 990, 325))
                 and ink(data, (812, 303, 892, 325)) == long)
 
-    with process([client, "--page=general"], env) as settings:
+    # The keyboard watcher also notices layout changes. Require a
+    # fresh locale query for each explicit Refresh, then let the real
+    # tool report the installed languages.
+    import shutil
+
+    locale_tool = shutil.which("locale", path=env.get("PATH"))
+    if not locale_tool:
+        raise RuntimeError("Missing locale helper")
+    helpers = root / "language-tools"
+    helpers.mkdir()
+    reads = helpers / "locale.log"
+    reads.touch()
+    probe = helpers / "locale"
+    probe.write_text('#!/bin/sh\nif [ "$#" = 1 ] && [ "$1" = -a ]; then\n'
+                     '    echo read >> "$0.log"\nfi\nexec "$REAL_LOCALE" "$@"\n')
+    probe.chmod(0o700)
+    private = dict(env, REAL_LOCALE=os.path.abspath(locale_tool),
+                   PATH=str(helpers) + os.pathsep + env.get("PATH", os.defpath))
+    with process([client, "--page=general"], private) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
         desktop.still("keyboard-general", lambda data: general(data, long=True))
         desktop.form_action(click(955, 313))
         desktop.still("language", overview)
+        # Read a different layout and then restore the original one,
+        # without tabbing back to Refresh or editing either file.
+        desktop.form_action(key("Shift+Tab"), key("Shift+Tab"))
+
+        def refresh_focused(frame):
+            return overview(frame) and focus_ring(frame, (874, 473, 998, 481))
+
+        initial = desktop.still("language-refresh", refresh_focused)
+        other_layout = changed(initial, (514, 310, 721, 338), 2)
+        for name, text, different in (("alternate", keep + "kb_layout=fr\nkb_variant=\n", True),
+                                      ("original", base, False)):
+            prefs.write_text(text)
+            stamp = prefs.stat().st_mtime_ns, locale.stat().st_mtime_ns
+            before = reads.read_bytes()
+            desktop.act(key("Space"))
+            wait_until(lambda: reads.read_bytes() != before, f"Missing {name} locale refresh")
+            desktop.still("language-refresh-" + name, lambda d:
+                          refresh_focused(d) and other_layout(d) == different)
+            if reads.read_bytes() != before + b"read\n":
+                raise RuntimeError("Unexpected number of locale reads during Refresh")
+            if (prefs.read_text() != text or locale.read_text() != original or
+                    stamp != (prefs.stat().st_mtime_ns, locale.stat().st_mtime_ns)):
+                raise RuntimeError("Refresh rewrote a language preference")
+
         # Reach the next layout without tabbing through paging controls.
         # The first page starts with US, UK, German and French.
         desktop.form_action(click(668, 317))
@@ -2909,7 +2958,9 @@ def language_editor(client, desktop, env, root, dark, changed):
         desktop.still("layout-key-back", lambda d: not ink(d, previous) and fourth(d))
         desktop.act(key("Space"))
         desktop.still("layout-key-draft", changed(at_edge, (799, 530, 1000, 549), 35))
-        desktop.act(key("Escape"))
+        desktop.form_action(key("Shift+Tab"))
+        desktop.still("layout-cancel-focus", lambda d: focus_ring(d, (528, 518, 734, 525)))
+        desktop.act(key("Space"))
         desktop.still("layout-key-cancelled", overview)
         if prefs.read_text() != base or locale.read_text() != original:
             raise RuntimeError("Keyboard navigation or cancellation changed the layout")
@@ -2950,6 +3001,32 @@ def language_editor(client, desktop, env, root, dark, changed):
         prefs.write_text(base)
         desktop.still("keyboard-returned", lambda frame: overview(frame) and
                       has_sample(frame) and not layout(frame) and not variant(frame))
+
+        # The sample and filter clear buttons must return focus to their
+        # own field. Neither may dismiss the page or submit the draft.
+        before = locale.read_bytes(), prefs.read_bytes()
+        desktop.form_action(key("Tab"), key("Space"))
+        desktop.still("language-clear-test", lambda d: overview(d) and not has_sample(d)
+                      and ink(d, (594, 429, 691, 445)))
+        desktop.form_action(click(668, 317))
+        picker("layout-pages")
+        desktop.act(dict(action="type", text="uk"))
+        desktop.still("language-filter-typed", lambda d: ink(d, (999, 265, 1026, 280)))
+        desktop.form_action(key("Tab"), key("Space"))
+        desktop.still("language-clear-filter", lambda d: not ink(d, previous)
+                      and ink(d, following) and not ink(d, (999, 265, 1026, 280)))
+        desktop.form_action(*(key("Down") for _ in range(4)), key("Tab"))
+        desktop.still("layout-page-next", lambda d: focus_ring(d, (790, 477, 996, 484)))
+        desktop.act(key("Space"))
+        desktop.still("layout-page-middle", lambda d: ink(d, previous) and ink(d, following))
+        desktop.form_action(key("Shift+Tab"))
+        desktop.still("layout-page-previous", lambda d: focus_ring(d, (528, 477, 734, 484)))
+        desktop.act(key("Space"))
+        desktop.still("layout-page-first", lambda d: not ink(d, previous) and ink(d, following))
+        desktop.act(key("Escape"))
+        desktop.still("language-pages-cancelled", overview)
+        if (locale.read_bytes(), prefs.read_bytes()) != before:
+            raise RuntimeError("Clearing fields or paging rewrote a language preference")
 
         # Wait for a watcher tick during an edit. A fresh title must
         # not authorize the old picker to overwrite the new locale.

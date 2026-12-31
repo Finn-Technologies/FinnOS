@@ -2110,6 +2110,8 @@ impl Settings {
             _ if self.page == MOUSE && self.mouse.space_button(id) => !self.menu,
             sound::MORE => self.page == SOUND && !self.menu && !self.audio.choosing(),
             #[cfg(feature = "sdk-preferences")]
+            language::MORE => self.page == LANGUAGE && overview && !self.language.pending(),
+            #[cfg(feature = "sdk-preferences")]
             hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
             #[cfg(feature = "sdk-preferences")]
             schedules::OPEN | wallpaper::OPEN => self.page == APPEARANCE && overview,

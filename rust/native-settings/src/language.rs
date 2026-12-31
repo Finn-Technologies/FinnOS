@@ -132,6 +132,7 @@ pub struct Page {
     current: Option<Snapshot>,
     picker: Option<Picker>,
     saved: Option<Field>,
+    restore_refresh: bool,
     pane: Option<(f32, f32)>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
     variants: Option<Receiver<(Keyboard, Vec<Choice>)>>,
@@ -147,6 +148,7 @@ impl Default for Page {
             current: None,
             picker: None,
             saved: None,
+            restore_refresh: false,
             pane: None,
             pending: None,
             variants: None,
@@ -293,6 +295,11 @@ impl Page {
     }
 
     pub fn leave(&mut self) {
+        self.restore_refresh = false;
+        self.clear_editor();
+    }
+
+    fn clear_editor(&mut self) {
         self.saved = None;
         self.variants = None;
         self.sample.clear();
@@ -367,10 +374,11 @@ impl Page {
                 let saved = self.picker.as_ref().filter(|_| visible).map(|p| p.field);
                 self.current = Some(data);
                 self.finish_picker(true);
-                self.leave();
+                self.clear_editor();
                 self.saved = saved;
             }
         }
+        self.restore_refresh &= visible;
         self.pending = None;
         true
     }
@@ -404,7 +412,9 @@ impl Page {
             return;
         }
         if id == REFRESH {
-            return self.refresh();
+            self.refresh();
+            self.restore_refresh = input.focus == Action::Control(REFRESH);
+            return;
         }
         if id == brightness::OPEN && self.picker.is_none() && self.keyboard_available() {
             self.sample.clear();
@@ -540,7 +550,10 @@ impl Page {
             return false;
         }
         if *key == Key::Named(NamedKey::F5) {
-            self.refresh();
+            if input.shortcut || input.shift {
+                return false;
+            }
+            self.activate(REFRESH, input);
             return true;
         }
         if self.editing() {
@@ -559,14 +572,13 @@ impl Page {
                     };
                     return picker.navigate(*k, input, data);
                 }
-                Key::Named(NamedKey::Space) if !input.shortcut => {
-                    if let Action::Control(id) = input.focus {
-                        if (FIRST..=FIRST + PAGE).contains(&id) {
-                            self.activate(id, input);
-                            return true;
-                        }
-                    }
-                    return false;
+                Key::Named(NamedKey::Space) => {
+                    let Some(id) =
+                        input.choice_key(NamedKey::Space, CLEAR_FILTER..FIRST + PAGE + 1)
+                    else {
+                        return false;
+                    };
+                    self.activate(id, input);
                 }
                 _ => return false,
             }
@@ -575,8 +587,10 @@ impl Page {
         if *key == Key::Named(NamedKey::Space) {
             let ids = if input.focus == Action::Control(brightness::OPEN) {
                 brightness::OPEN..brightness::OPEN + 1
+            } else if input.focus == Action::Control(CLEAR_TEST) {
+                CLEAR_TEST..CLEAR_TEST + 1
             } else {
-                OPEN..OPEN + FIELDS.len()
+                OPEN..REFRESH + 1
             };
             if let Some(id) = input.choice_key(NamedKey::Space, ids) {
                 self.activate(id, input);
@@ -682,6 +696,9 @@ impl Page {
             }
         }
         if !self.editing() && !blocked {
+            if std::mem::take(&mut self.restore_refresh) && input.focus == Action::None {
+                input.focus = Action::Control(REFRESH);
+            }
             if self.keyboard_available() {
                 input.button(
                     f,
@@ -1902,6 +1919,104 @@ mod tests {
         for field in FIELDS {
             assert_eq!(Page::default().confirmation(field, &empty), None);
         }
+    }
+
+    #[test]
+    fn language_buttons_restore_refresh_only_for_the_visible_request() {
+        for (success, visible) in [(true, true), (false, true), (true, false)] {
+            let mut page = Page::default();
+            let (tx, rx) = mpsc::channel();
+            page.pending = Some(rx);
+            page.restore_refresh = true;
+            assert_eq!(paint(&mut page, 360, false).focus, Action::None);
+            tx.send(if success {
+                Ok(catalog::fixture(true))
+            } else {
+                Err("Read error".to_owned())
+            })
+            .unwrap();
+            assert!(page.poll(visible));
+            let expected = if visible {
+                Action::Control(REFRESH)
+            } else {
+                Action::None
+            };
+            assert_eq!(paint(&mut page, 360, false).focus, expected);
+            assert_eq!(paint(&mut page, 360, false).focus, Action::None);
+            page.restore_refresh = true;
+            page.leave();
+            assert!(!page.restore_refresh);
+        }
+    }
+
+    #[test]
+    fn language_buttons_clear_local_fields_without_selecting_a_result() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        let mut i = Input::default();
+        let space = Key::Named(NamedKey::Space);
+        for (field, clear) in [(TEST, CLEAR_TEST), (FILTER, CLEAR_FILTER)] {
+            if field == FILTER {
+                page.activate(OPEN + 1, &mut i);
+            }
+            i.focus = Action::Control(field);
+            assert!(page.key(&Key::Character("fr".into()), &mut i));
+            i = paint(&mut page, 360, false);
+            i.focus = Action::Control(clear);
+            i.shift = true;
+            assert!(!page.key(&space, &mut i));
+            i.shift = false;
+            i.shortcut = true;
+            assert!(!page.key(&space, &mut i));
+            i.shortcut = false;
+            i.pressed = Action::Control(OPEN);
+            assert!(page.key(&space, &mut i));
+            assert_eq!(i.focus, Action::Control(field));
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(page.sample.text(), "");
+            if let Some(picker) = &page.picker {
+                assert_eq!(picker.query.text(), "");
+                assert!(picker.selected.is_none());
+            }
+            i = paint(&mut page, 360, false);
+            i.focus = Action::Control(clear);
+            assert!(!page.key(&space, &mut i));
+            assert!(!page.pending());
+        }
+    }
+
+    #[test]
+    fn language_buttons_page_and_cancel_without_saving() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            ..Page::default()
+        };
+        page.activate(OPEN + 1, &mut Input::default());
+        let space = Key::Named(NamedKey::Space);
+        for (id, offset) in [(NEXT, PAGE), (PREVIOUS, 0)] {
+            let mut i = paint(&mut page, 360, false);
+            i.focus = Action::Control(id);
+            i.shift = true;
+            assert!(!page.key(&space, &mut i));
+            i.shift = false;
+            assert!(page.key(&space, &mut i));
+            let picker = page.picker.as_ref().unwrap();
+            assert_eq!(picker.rows.offset(), offset);
+            assert!(picker.selected.is_none());
+        }
+        let mut i = paint(&mut page, 360, false);
+        i.focus = Action::Control(FIRST + 2);
+        assert!(page.key(&space, &mut i));
+        assert_eq!(i.focus, Action::Control(SAVE));
+        assert_eq!(i.hit(289., 372.), Action::None);
+        assert!(!page.pending());
+        let mut i = paint(&mut page, 360, false);
+        i.focus = Action::Control(CANCEL);
+        assert!(page.key(&space, &mut i));
+        assert_eq!(i.focus, Action::Control(OPEN + 1));
+        assert!(!page.editing() && !page.pending());
     }
 
     #[test]

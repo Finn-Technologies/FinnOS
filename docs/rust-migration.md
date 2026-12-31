@@ -4557,6 +4557,31 @@ descriptor counts when the test stopped sampling.
 
 ### Language & Keyboard
 
+In the integrated client, Tab from the keyboard sample or layout
+filter to its Clear button and press Space. Type again without a
+click. Only the focused field should clear. In the picker, use Space
+on Next and Previous to review the choices. Select a layout and use
+Space on Cancel to return without writing. Reopen the picker, make
+a selection and try Space on Save. Check the saved preference and
+the focus ring back on the row.
+
+With a private home, move to Refresh and change the layout file
+outside the app. Space should reread the file and keep focus on
+Refresh. Restore the earlier file and press Space again. The
+`--language-editor` check verifies both readings and checks the
+contents and modification times of the two files. A background
+keyboard watcher can also pick up both changes. The test therefore
+records a fresh call to the real `locale -a` for each press, so the
+watcher alone cannot pass this check. The same test exercises
+the Clear, paging, Cancel and Save buttons. The session broker check
+uses Space on the full Settings link at 1× and a click at 2×.
+
+At 360 × 480, the older clients left Clear, Next and Cancel
+inactive on Space. In the revised clients all 40 pairs
+of private x86_64 and emulated ARM64 captures matched, including
+the German light view at 1× and the Turkish dark view at 2×.
+The compact checks left both files and their timestamps intact.
+
 With the integrated SDK, press Ctrl+F and enter “Preferred language”,
 “System language”, “Keyboard layout” or “Variant”. Select the result
 to open the corresponding picker with the filter focused and no
