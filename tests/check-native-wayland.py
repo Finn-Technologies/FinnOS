@@ -5774,7 +5774,18 @@ esac
                                           ("VPN", "vpn", "profiles ids")]:
                 desktop.act(key("Ctrl+F"), dict(action="type", text=title))
                 step(label + "-search", key("Enter"), queries, pages="n", rows=4)
-                step(label + "-search-back", key("Escape"), overview=True)
+                returned = step(label + "-search-back", key("Escape"), overview=True)
+                # Search returns focus to the same footer button. Use it
+                # without first clicking the destination.
+                desktop.form_action(key("Ctrl+Space"), key("Shift+Space"))
+                desktop.still(label + "-guarded", lambda data: data == returned)
+                step(label + "-space", key("Space"), queries, pages="n", rows=4)
+                if label == "vpn":
+                    desktop.form_action(key("Shift+Tab"))
+                    desktop.still("vpn-back-focus", lambda data: focus_ring(data, (528, 563, 997, 570)))
+                    step("vpn-space-back", key("Space"), overview=True)
+                else:
+                    step("details-space-back", key("Escape"), overview=True)
         first = step("details", click(577, 584), reads, pages="n", rows=4)
         if interfaces:
             return manage_interfaces()
@@ -5904,7 +5915,12 @@ esac
         expected.extend(["adapters", "power"])
         pause(.6)
         previous = desktop.still("wifi-off", presented(rows=2))
-        step("saved", click(757, 584), "saved", pages="n", rows=4)
+        if desktop.scale == 1:
+            desktop.form_action(key("Shift+Tab"))
+            desktop.still("saved-focus", lambda data: focus_ring(data, (528, 563, 997, 570)))
+            step("saved", key("Space"), "saved", pages="n", rows=4)
+        else:
+            step("saved", click(757, 584), "saved", pages="n", rows=4)
         first = step("profile", click(974, 256), "first", pages="n", rows=4)
         step("profile-joining", key("F5"), "first", "joining", pages="n", rows=4)
         live = step("profile-live", key("F5"), "first", "live", pages="n", rows=4)
@@ -6338,7 +6354,7 @@ exec "$FINN_TEST_PROXY" "$@"
         check(None, [])
         if log.read_text().splitlines() != ["get"]:
             raise RuntimeError("Opening Proxy from search should only read the current mode once")
-        desktop.form_action(click(755, 584))
+        desktop.form_action(key("Space"))
         desktop.still("proxy-off", page(False, False))
         desktop.form_action(click(969, 298))
         desktop.still("proxy-empty", page(True, False))

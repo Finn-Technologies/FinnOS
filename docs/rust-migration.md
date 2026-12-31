@@ -3768,6 +3768,19 @@ keyboard focus when the list refresh finishes after leaving the form.
 Check actual authorization, key storage, auto-connection and routing
 in an installed test session with disposable profiles.
 
+In Network, focus Details, Proxy or VPN. In Wi-Fi, focus Saved
+networks. Press Space to open the panel, then Escape to return to
+the same button. Back in Details, VPN and Saved networks also
+accepts Space. In a compact window, a hidden button should stay
+inactive. Shift+Space and Ctrl+Space should not reopen a panel.
+
+The private `--network-panels tools/finn-vpn` test compares the
+Details and VPN screens reached from search, Space and a click.
+At 1× it opens the saved networks with Space while the simulated
+radio is off. At 2× it uses the pointer. The `--proxy-editor
+tools/finn-proxy` test also reopens the editor with Space after
+a search. Navigation should not submit a draft or modify any profile.
+
 Run `python3 tests/check-native-wayland.py BIN_DIR build/profiles --network-panels tools/finn-vpn`.
 The review uses the real list helper with a private `nmcli` fixture and
 checks its arguments, output, empty states, missing tools, a changed

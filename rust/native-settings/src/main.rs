@@ -2112,6 +2112,21 @@ impl Settings {
             }
             appearance::MORE => self.page == APPEARANCE && overview,
             #[cfg(feature = "sdk-preferences")]
+            network::DETAILS | proxy::OPEN | network::VPN => self.page == NETWORK && overview,
+            #[cfg(feature = "sdk-preferences")]
+            network::SAVED => {
+                self.page == WIFI
+                    && overview
+                    && self.list().is_some_and(|list| list.footer_available())
+            }
+            #[cfg(feature = "sdk-preferences")]
+            network::BACK => {
+                matches!(self.page, WIFI | NETWORK)
+                    && !self.menu
+                    && self.form.is_none()
+                    && self.network.as_ref().is_some_and(|panel| !panel.editing())
+            }
+            #[cfg(feature = "sdk-preferences")]
             _ if self.assistant.space_button(id) => self.page == INTELLIGENCE && overview,
             #[cfg(feature = "sdk-preferences")]
             _ if self.page == MOUSE && self.mouse.space_button(id) => !self.menu,

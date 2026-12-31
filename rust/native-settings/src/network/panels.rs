@@ -542,6 +542,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn network_space_returns_to_the_opener_without_using_a_live_connection() {
+        use crate::{Settings, NETWORK, WIFI};
+        use finn_native::window::{Client, Key};
+        for entry in [DETAILS, VPN, SAVED] {
+            let mut s = Settings::new();
+            s.page = if entry == SAVED { WIFI } else { NETWORK };
+            s.network = Some(Panel {
+                entry,
+                title: "Test",
+                list: List::new(super::super::SOURCE),
+                previous: None,
+                editor: None,
+                restore_options: None,
+                pending_connection: None,
+                refresh_back: None,
+            });
+            let mut i = Input::default();
+            i.focus = Action::Control(BACK);
+            i.register(Area(12., 400., 200., 36.), i.focus);
+            let key = Key::Named(NamedKey::Space);
+            i.shortcut = true;
+            s.key(&key, &mut i);
+            i.shortcut = false;
+            i.shift = true;
+            s.key(&key, &mut i);
+            assert!(s.network.is_some());
+            i.shift = false;
+            i.pressed = Action::Control(BACK);
+            s.key(&key, &mut i);
+            assert!(s.network.is_none());
+            assert_eq!(i.focus, Action::Control(entry));
+            assert_eq!(i.pressed, Action::None);
+            assert!(s.pending.is_none() && s.form.is_none());
+        }
+    }
+
+    #[test]
+    fn network_space_does_not_open_stale_or_unpainted_links() {
+        use crate::{Settings, ABOUT, NETWORK, WIFI};
+        for id in [DETAILS, VPN, proxy::OPEN, SAVED] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            i.focus = Action::Control(id);
+            s.page = if id == SAVED { WIFI } else { NETWORK };
+            assert!(s.page_space(id, &mut i));
+            assert!(s.network.is_none() && s.form.is_none());
+            i.register(Area(12., 400., 200., 36.), i.focus);
+            i.pressed = Action::Control(BACK);
+            s.page = ABOUT;
+            assert!(s.page_space(id, &mut i));
+            assert_eq!(i.pressed, Action::Control(BACK));
+            assert!(s.network.is_none() && s.form.is_none() && s.pending.is_none());
+        }
+    }
+
+    #[test]
     fn compact_and_full_network_controls_are_distinct() {
         use finn_native::{window::Action, Renderer, Theme};
         let mut renderer = Renderer::new().unwrap();
