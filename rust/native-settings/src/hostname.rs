@@ -445,6 +445,78 @@ mod tests {
     }
 
     #[test]
+    fn form_space_ignores_shortcuts_and_requires_a_visible_button() {
+        use finn_native::window::{Key, NamedKey};
+
+        let mut editor = Editor {
+            original: Some("review-10".into()),
+            ..Editor::default()
+        };
+        editor.paste(NAME, "review-11");
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let space = Key::Named(NamedKey::Space);
+        for busy in [false, true] {
+            let mut i = Input::default();
+            editor.paint(&mut frame, &mut i, 0., 360., busy, Language::English);
+            for id in [REFRESH, CLEAR, CANCEL, APPLY] {
+                i.focus = Action::Control(id);
+                i.pressed = Action::Control(CLEAR);
+                for (shift, shortcut) in [(false, true), (true, false), (true, true)] {
+                    i.shift = shift;
+                    i.shortcut = shortcut;
+                    assert_eq!(editor.key(&space, &mut i), None);
+                    assert_eq!(i.pressed, Action::Control(CLEAR));
+                }
+                i.shift = false;
+                i.shortcut = false;
+                assert_eq!(editor.key(&space, &mut i), (!busy).then_some(id));
+                assert_eq!(
+                    i.pressed,
+                    if busy {
+                        Action::Control(CLEAR)
+                    } else {
+                        Action::None
+                    }
+                );
+                assert_eq!(editor.name.text(), "review-11");
+            }
+        }
+    }
+
+    #[test]
+    fn form_space_shortcut_does_not_discard_a_name_in_progress() {
+        use finn_native::window::{Client, Key, NamedKey};
+
+        let mut settings = crate::Settings::new();
+        settings.page = crate::GENERAL;
+        let mut editor = Editor {
+            original: Some("review-10".into()),
+            ..Editor::default()
+        };
+        editor.paste(NAME, "review-11");
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        editor.paint(&mut frame, &mut i, 0., 360., false, Language::English);
+        settings.form = Some(Box::new(editor));
+        let space = Key::Named(NamedKey::Space);
+        for id in [CLEAR, CANCEL] {
+            i.focus = Action::Control(id);
+            i.shortcut = true;
+            settings.key(&space, &mut i);
+            assert_eq!(i.focus, Action::Control(id));
+            let form = settings.form.as_mut().unwrap();
+            assert_eq!(form.field(NAME).unwrap().text(), "review-11");
+            assert!(settings.pending.is_none());
+        }
+        i.shortcut = false;
+        settings.key(&space, &mut i);
+        assert!(settings.form.is_none());
+        assert_eq!(i.focus, Action::Control(OPEN));
+    }
+
+    #[test]
     fn compact_editor_disables_hidden_or_busy_controls() {
         let mut renderer = Renderer::new().unwrap();
         for (scale, labels) in [

@@ -6131,6 +6131,21 @@ fi
         step("valid", *replace("review-11"), enabled=True)
         step("undo-valid", key("Ctrl+Z"), error=True)
         step("redo-valid", key("Ctrl+Shift+Z"), enabled=True)
+        # Follow the actual focus order. Even with Apply enabled,
+        # modified Space must not clear, discard or send the draft.
+        step("name-clear-shortcut", key("Tab"), key("Ctrl+Space"), enabled=True)
+        desktop.form_action(key("Tab"))
+        desktop.still("name-back-focus", lambda d: focus_ring(d, (530, 556, 731, 561)))
+        step("name-back-shortcut", key("Ctrl+Space"), enabled=True)
+        desktop.form_action(key("Tab"))
+        desktop.still("name-apply-focus", lambda d: focus_ring(d, (794, 556, 993, 561)))
+        step("name-apply-shortcut", key("Ctrl+Space"), enabled=True)
+        step("name-apply-shift", key("Shift+Space"), enabled=True)
+        if saved.read_text().strip() != "review-10":
+            raise RuntimeError("A modified shortcut changed the saved name")
+        step("name-key-back", key("Shift+Tab"), key("Space"), general=True)
+        step("name-key-reopen", key("Enter"), calls="read")
+        step("name-key-ready", *replace("review-11"), enabled=True)
         cancelled = step("cancel", key("Escape"), general=True)
         step("reopen", key("Enter"), calls="read")
         # A new editor starts from the stored value. Recalling the
@@ -6153,7 +6168,12 @@ fi
             saved.write_text("review-10\n" if case != "ok" else "\n")
             step(case + "-open", key("F5"), calls="read", field=case != "ok")
             step(case + "-ready", *replace("review-11"), enabled=True)
-            step(case, apply, calls="read set read", field=case == "ok", error=case != "ok")
+            if case == "ok":
+                desktop.form_action(key("Tab"), key("Tab"), key("Tab"))
+                desktop.still("name-ok-focus", lambda d: focus_ring(d, (794, 556, 993, 561)))
+                step(case, key("Space"), calls="read set read")
+            else:
+                step(case, apply, calls="read set read", field=False, error=True)
             value = "review-11" if case in ("ok", "partial") else "review-10"
             if saved.read_text().strip() != value:
                 raise RuntimeError(f"Wrong fixture state after {case}")
@@ -6282,7 +6302,18 @@ exec "$FINN_TEST_PROXY" "$@"
         desktop.still("proxy-reopen", page(False, False))
         desktop.form_action(click(969, 298), enter(http))
         desktop.still("proxy-http", page(True, True))
-        desktop.form_action(click(897, 594))
+        # Tab from the empty bypass list through Back to Apply.
+        # Modified Space must leave the manual settings in draft.
+        desktop.form_action(click(800, 458), key("Tab"), key("Tab"))
+
+        def applying(data):
+            return page(True, True)(data) and focus_ring(data, (794, 571, 993, 576))
+
+        before = desktop.still("proxy-apply-focus", applying)
+        desktop.act(key("Ctrl+Space"), key("Shift+Space"))
+        desktop.still("proxy-apply-modified", lambda d: d == before)
+        check(None, [])
+        desktop.act(key("Space"))
         wait_until(lambda: config.is_file(), "Missing manual proxy")
         desktop.still("proxy-fallback", page(True, False))
         check(saved(http), ["set"])

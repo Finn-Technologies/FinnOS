@@ -69,7 +69,12 @@ pub trait Form {
                     return None;
                 }
             }
-            if matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space)) {
+            // Form editors receive text and shortcuts before the page.
+            // A modified Space must not clear, dismiss or submit a draft.
+            if matches!(key, Key::Named(NamedKey::Space)) {
+                return i.choice_key(NamedKey::Space, id..id.checked_add(1)?);
+            }
+            if matches!(key, Key::Named(NamedKey::Enter)) {
                 return Some(id);
             }
         }

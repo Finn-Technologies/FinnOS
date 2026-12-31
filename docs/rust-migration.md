@@ -3862,7 +3862,12 @@ temporary user and proxy directories, a synthetic interface, reserved
 example addresses and the real helper. It checks private permissions,
 draft cancellation, invalid input, HTTP fallback, bypass rules, stale
 edits, an unchanged file after a reported success, clearing and a
-custom file. Check the login environment and actual proxy connectivity
+custom file. In the manual draft, focus the empty bypass field and
+Tab twice to Apply. Ctrl+Space and Shift+Space must leave the focus
+ring visible and the private directory empty. Only plain Space should
+send the first request to save the draft.
+
+Check the login environment and actual proxy connectivity
 separately in a disposable installed session.
 In German at 1× and Turkish at 2×, the x86_64 and emulated AArch64
 reviews matched all 44 proxy captures. A separate 360×480 Sway review
@@ -4439,6 +4444,19 @@ The compact host checks use
 the real `busctl` against a simulated service on a private bus. They
 cannot establish installed authorization policy or effects on a running
 network. In a live session, Apply can rename the machine.
+
+In that private fixture, enter a valid new name. Tab to Clear,
+Back and Apply in sequence, pressing Ctrl+Space on each. The draft
+should stay open and keep the new name. Shift+Space on Apply should
+also leave it alone. Before this fix, Ctrl+Space on Clear discarded
+the draft text. The hostname, proxy and VPN forms use the same
+Space handler. It now checks that the focused button was enabled
+and visible in the last frame and clears a held pointer press.
+
+Use Shift+Tab and Space to go back without saving. Reopen with
+Enter and check the original value. In the final successful case,
+Tab to Apply and use Space. The private command log should contain
+20 reads and four requests to set the test name across all cases.
 
 With the integrated SDK, open General → Security. Auto-lock after
 inactivity offers Never, 2, 5 and 15 minutes. Settings displays other
