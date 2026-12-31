@@ -2103,9 +2103,12 @@ impl Settings {
             MENU => !split && !self.menu,
             search::CLEAR => (split || self.menu) && !self.search.text().is_empty(),
             navigation::BACK | navigation::FORWARD => overview,
-            details::PREVIOUS | details::NEXT | details::REFRESH => {
+            details::PREVIOUS | details::NEXT | details::REFRESH | details::MORE => {
                 (split || !self.menu) && self.list_button_enabled(id)
             }
+            appearance::MORE => self.page == APPEARANCE && overview,
+            #[cfg(feature = "sdk-preferences")]
+            _ if self.assistant.space_button(id) => self.page == INTELLIGENCE && overview,
             #[cfg(feature = "sdk-preferences")]
             _ if self.page == MOUSE && self.mouse.space_button(id) => !self.menu,
             sound::MORE => self.page == SOUND && !self.menu && !self.audio.choosing(),
@@ -3002,6 +3005,23 @@ mod tests {
             assert_eq!(s.page, expected);
             assert_eq!(i.focus, Action::None);
             assert_eq!(i.pressed, Action::None);
+            assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn full_link_space_consumes_stale_controls_without_opening_another_page() {
+        let mut s = Settings::new();
+        let mut i = Input::default();
+        let ids = [
+            appearance::MORE,
+            details::MORE,
+            #[cfg(feature = "sdk-preferences")]
+            assistant::MORE,
+        ];
+        for id in ids {
+            i.focus = Action::Control(id);
+            assert!(s.page_space(id, &mut i));
             assert!(s.pending.is_none());
         }
     }

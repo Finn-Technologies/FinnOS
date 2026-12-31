@@ -2549,6 +2549,19 @@ The separate session broker test also waits for both Refresh and the
 full Settings link on Network. The link alone was already available
 while the client was still reading interfaces.
 
+At 1×, follow the focus ring to **Open full settings** on Network,
+Appearance, Sound and Display. The exact label depends on the page.
+Press Space to request that page. Repeat on Language & Keyboard,
+Mouse & Touchpad, FinnIntelligence and Compatibility. At 2× the
+same test clicks the links. Neither a pending Save nor a hidden link
+should turn a key press into a launch. A list can still offer the link
+while it reads or reports an error.
+
+On FinnIntelligence, focus Refresh and press Space to check the
+installed app again. The individual Open buttons work only if the app
+is available. The unit check uses a temporary receiver to verify the
+panel names without opening a personal chat.
+
 The resulting `launches.json` and screenshots cover dispatch only. They
 cannot verify which page a running copy of the installed app displays.
 All 17 arguments matched in order on x86_64 and emulated AArch64 at

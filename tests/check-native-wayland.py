@@ -1750,9 +1750,9 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                         wait_until(lambda: list_actions(shift, hovered), f"{page} did not refresh")
                         if page == "deepsystem":
                             desktop.capture("route-assistant", left_general)
-                        if page == "language" and desktop.scale == 1:
+                        if page in ("language", "deepsystem", "compat") and desktop.scale == 1:
                             desktop.form_action(key("Shift+Tab"))
-                            desktop.still("language-handoff", lambda d: focus_ring(d, (532, 518, 1004, 525)))
+                            desktop.still(page + "-handoff", lambda d: focus_ring(d, (532, 518, 1004, 525)))
                             desktop.act(key("Space"))
                         else:
                             desktop.act(click(720, button_y))
@@ -1837,9 +1837,16 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                 else:
                     pause(1.3)
                     desktop.capture("route-" + page)
-                if page == "sound" and desktop.scale == 1:
-                    desktop.form_action(key("Shift+Tab"))
-                    desktop.still("sound-handoff", lambda d: focus_ring(d, (532, 518, 1004, 525)))
+                if desktop.scale == 1 and (page == "sound" or "compat" in native):
+                    # Display already has Refresh focused. Other pages
+                    # start with focus outside the detail controls.
+                    if page == "displays":
+                        desktop.form_action(key("Tab"))
+                    else:
+                        back = {"sound": 1, "network": 4, "appearance": 3}[page]
+                        desktop.form_action(*(key("Shift+Tab") for _ in range(back)))
+                    edge = (532, y - 21, 844, y - 14)
+                    desktop.still(page + "-handoff", lambda d: focus_ring(d, edge))
                     desktop.act(key("Space"))
                 else:
                     desktop.act(click(720, y))

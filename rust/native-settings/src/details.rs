@@ -558,6 +558,9 @@ impl List {
             PREVIOUS => (self.offset > 0 || self.shift > 0.) && !self.account_detail(),
             NEXT => self.has_next() && !self.account_detail(),
             REFRESH => !self.pending(),
+            // The full Settings link also works during a read or after
+            // an error. Unlike a row, it does not depend on a snapshot.
+            MORE => true,
             _ => false,
         }
     }
@@ -1787,6 +1790,25 @@ mod tests {
             })
             .collect()));
         list
+    }
+
+    #[test]
+    fn full_link_space_allows_loading_but_requires_the_current_page() {
+        use crate::{Settings, ABOUT, POWER};
+        let mut s = Settings::new();
+        let mut list = sample_list(Source {
+            read: Reader::Summary(|| (None, Ok(Vec::new()))),
+            ..crate::power::SOURCE
+        });
+        assert!(list.page_button_enabled(MORE));
+        list.refresh();
+        assert!(!list.page_button_enabled(REFRESH));
+        assert!(list.page_button_enabled(MORE));
+        s.lists[POWER] = Some(list);
+        s.page = POWER;
+        assert!(s.list_button_enabled(MORE));
+        s.page = ABOUT;
+        assert!(!s.list_button_enabled(MORE));
     }
 
     #[test]

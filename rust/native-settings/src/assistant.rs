@@ -40,6 +40,10 @@ impl Page {
             && access(&self.binary, Access::EXEC_OK).is_ok();
     }
 
+    pub fn space_button(&self, id: usize) -> bool {
+        matches!(id, REFRESH | MORE) || (self.available && (FIRST..REFRESH).contains(&id))
+    }
+
     pub fn activate(&mut self, id: usize) -> Option<Receiver<Result<(), String>>> {
         if id == REFRESH {
             self.refresh();
@@ -354,6 +358,39 @@ mod tests {
     }
 
     #[test]
+    fn full_link_space_requires_a_visible_assistant_button() {
+        let dir = fixture("assistant-space");
+        let binary = dir.join("test assistant");
+        let mut s = Settings::new();
+        s.assistant.binary = binary.clone();
+        s.open(INTELLIGENCE);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        assert!(!s.assistant.available);
+        fs::write(&binary, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let space = Key::Named(NamedKey::Space);
+        i.focus = Action::Control(REFRESH);
+        i.shift = true;
+        s.key(&space, &mut i);
+        i.shift = false;
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        i.shortcut = false;
+        assert!(!s.assistant.available);
+        i.pressed = Action::Control(MORE);
+        s.key(&space, &mut i);
+        assert!(s.assistant.available);
+        assert_eq!(i.pressed, Action::None);
+        i.focus = Action::Control(FIRST);
+        s.key(&space, &mut i);
+        assert!(s.pending.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn only_deliberate_opens_dispatch_two_fixed_arguments() {
         let dir = fixture("assistant-links");
         let binary = dir.join("test assistant");
@@ -391,7 +428,12 @@ printf '%s\n' "$#" "$@" >> "$0.out"
             let Action::Control(id) = input.hit(301., 109. + 42. * n as f32) else {
                 panic!("Missing Open")
             };
-            s.activate(id, &mut input);
+            input.focus = Action::Control(id);
+            if n == 1 {
+                s.activate(id, &mut input);
+            } else {
+                s.key(&Key::Named(NamedKey::Space), &mut input);
+            }
             assert!(s.pending.is_some());
             s.activate(id, &mut input);
             expected.push_str(&format!("2\n--open\n{panel}\n"));
