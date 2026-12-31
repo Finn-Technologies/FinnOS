@@ -324,7 +324,7 @@ struct Settings {
     general: general::Overview,
     search: search::Search,
     sidebar: sidebar::Sidebar,
-    appearance_focus: Option<usize>,
+    save_focus: Option<usize>,
     #[cfg(feature = "sdk-preferences")]
     saved_appearance: Option<appearance::Saved>,
     menu: bool,
@@ -378,7 +378,7 @@ impl Settings {
             general: general::Overview::default(),
             search: search::Search::default(),
             sidebar: sidebar::Sidebar::default(),
-            appearance_focus: None,
+            save_focus: None,
             #[cfg(feature = "sdk-preferences")]
             saved_appearance: None,
             menu: false,
@@ -555,7 +555,7 @@ impl Settings {
         i.focus = Action::None;
     }
     fn open(&mut self, page: usize) {
-        self.appearance_focus = None;
+        self.save_focus = None;
         self.about_report = None;
         #[cfg(feature = "sdk-preferences")]
         {
@@ -595,6 +595,14 @@ impl Settings {
             _ => {}
         }
     }
+    fn defer_save_focus(&mut self, id: usize, input: &mut Input) {
+        // Save disappears while the worker runs. A fast reply can arrive
+        // before that frame, so clear the same target in both cases.
+        self.save_focus = (input.focus == Action::Control(id)).then_some(id);
+        if self.save_focus.is_some() {
+            input.focus = Action::None;
+        }
+    }
     fn save_appearance(
         &mut self,
         id: usize,
@@ -602,12 +610,7 @@ impl Settings {
         notice: Option<appearance::Saved>,
         change: impl FnOnce() -> std::io::Result<()> + Send + 'static,
     ) {
-        // Save disappears while the worker runs. A fast reply can arrive
-        // before that frame, so clear the same target in both cases.
-        self.appearance_focus = (input.focus == Action::Control(id)).then_some(id);
-        if self.appearance_focus.is_some() {
-            input.focus = Action::None;
-        }
+        self.defer_save_focus(id, input);
         let (tx, rx) = mpsc::channel();
         self.error = None;
         self.operation = Operation::SaveAppearance(notice);
@@ -1109,8 +1112,10 @@ impl Client for Settings {
         // The SDK clears focus when a pending save removes its targets.
         // Restore the control on completion unless focus has moved away.
         if self.pending.is_none() {
-            if let Some(id) = self.appearance_focus.take() {
-                if matches!(self.page, APPEARANCE | USERS) && !self.menu && i.focus == Action::None
+            if let Some(id) = self.save_focus.take() {
+                if matches!(self.page, APPEARANCE | USERS | GENERAL)
+                    && !self.menu
+                    && i.focus == Action::None
                 {
                     i.focus = Action::Control(id);
                 }
@@ -1523,7 +1528,7 @@ impl Client for Settings {
                         self.error = None;
                         self.pending = Some(rx);
                         self.operation = Operation::SaveSecurity;
-                        i.focus = Action::None;
+                        self.defer_save_focus(id, i);
                     }
                 }
                 return;
@@ -1931,7 +1936,7 @@ impl Client for Settings {
                 self.saved_appearance = notice;
                 // Successful editor saves return to the parent. On failure
                 // the draft stays open, so the original Save is still valid.
-                self.appearance_focus = self.appearance_focus.map(|id| {
+                self.save_focus = self.save_focus.map(|id| {
                     if self.wallpaper.is_some() {
                         wallpaper::OPEN
                     } else if self.schedules.is_some() {
@@ -1954,11 +1959,16 @@ impl Client for Settings {
         }
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::SaveSecurity {
-            if let (Some(editor), Some(error)) = (&mut self.security, self.error.take()) {
-                editor.save_failed(error);
-            } else {
-                self.security = None;
-            }
+            let target =
+                if let (Some(editor), Some(error)) = (&mut self.security, self.error.take()) {
+                    editor.save_failed(error);
+                    // A conflicting interval must be reloaded before another save.
+                    security::REFRESH
+                } else {
+                    self.security = None;
+                    security::OPEN
+                };
+            self.save_focus = self.save_focus.map(|_| target);
         }
         #[cfg(feature = "sdk-preferences")]
         if self.operation == Operation::SaveMode {
@@ -2241,7 +2251,7 @@ impl Settings {
             let action = match key {
                 Key::Named(NamedKey::Escape) => Some(security::CANCEL),
                 Key::Named(NamedKey::F5) => Some(security::REFRESH),
-                Key::Named(k) => security::preset_key(*k, i),
+                Key::Named(k) => security::button_key(*k, i),
                 _ => None,
             };
             if let Some(action) = action {
@@ -2304,7 +2314,12 @@ impl Settings {
                         }
                         return;
                     }
-                    _ if editor.key(key, i) => return,
+                    Key::Named(NamedKey::Space) => {
+                        if let Some(id) = schedules::Editor::space_button(i) {
+                            self.activate(id, i);
+                        }
+                        return;
+                    }
                     _ => {}
                 }
             }
@@ -2442,7 +2457,7 @@ impl Settings {
                 }
             }
             Key::Named(NamedKey::Escape) => {
-                self.appearance_focus = None;
+                self.save_focus = None;
                 self.search.clear();
                 self.menu = false;
                 self.error = None;
@@ -3853,12 +3868,12 @@ mod tests {
             s.paint(&mut f, &mut i, width, 480.);
             assert_eq!(i.hit(width - 45., 84.), Action::None);
             assert_eq!(i.hit(width - 60., 120.), Action::None);
-            s.appearance_focus = Some(21);
+            s.save_focus = Some(21);
             i.focus = Action::None;
             s.pending = None;
             s.paint(&mut f, &mut i, width, 480.);
             assert_eq!(i.focus, Action::Control(21));
-            s.appearance_focus = Some(21);
+            s.save_focus = Some(21);
             i.focus = Action::Control(23);
             s.paint(&mut f, &mut i, width, 480.);
             assert_eq!(i.focus, Action::Control(23));

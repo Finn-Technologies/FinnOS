@@ -6,7 +6,7 @@ use crate::{
 use finn_native::{
     preferences::display::{Daily, Schedules},
     tokens::*,
-    window::{Action, Input, Key, NamedKey},
+    window::{Input, NamedKey},
     Area, Frame,
 };
 use std::{
@@ -143,16 +143,9 @@ impl Editor {
             .get_mut(id.checked_sub(FIRST_TIME)?)
     }
 
-    pub fn key(&mut self, key: &Key, i: &Input) -> bool {
-        let (Action::Control(id), Some(draft)) = (i.focus, &mut self.draft) else {
-            return false;
-        };
-        if matches!(key, Key::Named(NamedKey::Space)) && matches!(id, EYE | EYE_TIMER | DARK_TIMER)
-        {
-            draft.toggle(id);
-            return true;
-        }
-        false
+    pub fn space_button(input: &mut Input) -> Option<usize> {
+        // The four clock fields handle their own input.
+        input.choice_key(NamedKey::Space, CANCEL..FIRST_TIME)
     }
 
     pub fn paint(
@@ -275,7 +268,10 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use finn_native::{Renderer, Theme};
+    use finn_native::{
+        window::{Action, Key},
+        Renderer, Theme,
+    };
 
     #[test]
     fn busy_unchanged_and_invalid_forms_do_not_register_save() {
@@ -330,6 +326,85 @@ mod tests {
             assert_eq!(editor.activate(SAVE), None);
             assert!(!editor.poll());
         }
+    }
+
+    #[test]
+    fn draft_space_requires_an_enabled_switch_and_no_modifiers() {
+        use finn_native::window::Client;
+
+        let day = Daily {
+            manual: false,
+            enabled: false,
+            start: 1200,
+            end: 420,
+        };
+        let mut s = crate::Settings::new();
+        s.page = crate::APPEARANCE;
+        s.schedules = Some(Editor {
+            loading: None,
+            draft: Some(Draft::new(Schedules {
+                eye: day,
+                dark: day,
+            })),
+            error: None,
+            last_eye: None,
+        });
+        let space = Key::Named(NamedKey::Space);
+        let enabled = |s: &crate::Settings| {
+            s.schedules
+                .as_ref()
+                .unwrap()
+                .draft
+                .as_ref()
+                .unwrap()
+                .next
+                .eye
+                .enabled
+        };
+        let mut i = Input::default();
+        i.focus = Action::Control(EYE_TIMER);
+        s.key(&space, &mut i);
+        assert!(!enabled(&s));
+        i.register(Area(0., 0., 120., 30.), i.focus);
+        i.pressed = Action::Control(CANCEL);
+        i.shift = true;
+        s.key(&space, &mut i);
+        assert!(!enabled(&s));
+        i.shift = false;
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        assert!(!enabled(&s));
+        i.shortcut = false;
+        s.key(&space, &mut i);
+        assert!(enabled(&s));
+        assert_eq!(i.pressed, Action::None);
+        assert!(s.pending.is_none());
+    }
+
+    #[test]
+    fn draft_space_on_cancel_while_loading_restores_the_schedule_button() {
+        use finn_native::window::Client;
+
+        let (_tx, rx) = mpsc::channel();
+        let mut s = crate::Settings::new();
+        s.page = crate::APPEARANCE;
+        s.schedules = Some(Editor {
+            draft: None,
+            loading: Some(rx),
+            error: None,
+            last_eye: None,
+        });
+        let mut i = Input::default();
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut f, &mut i, 360., 480.);
+        i.focus = i.hit(60., 425.);
+        assert_eq!(i.focus, Action::Control(CANCEL));
+        i.pressed = Action::Control(REFRESH);
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert!(s.schedules.is_none());
+        assert_eq!((i.focus, i.pressed), (Action::Control(OPEN), Action::None));
+        assert!(s.pending.is_none());
     }
 
     #[test]

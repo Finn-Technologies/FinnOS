@@ -20,8 +20,14 @@ fn choice(id: usize) -> Option<u8> {
     Security::PRESETS.get(id.checked_sub(FIRST)?).copied()
 }
 
-pub fn preset_key(key: NamedKey, input: &mut Input) -> Option<usize> {
-    input.choice_key(key, FIRST..FIRST + Security::PRESETS.len())
+pub fn button_key(key: NamedKey, input: &mut Input) -> Option<usize> {
+    // Arrow, Home and End navigation stays inside the preset row.
+    let start = if key == NamedKey::Space {
+        CANCEL
+    } else {
+        FIRST
+    };
+    input.choice_key(key, start..FIRST + Security::PRESETS.len())
 }
 
 fn duration(minutes: u8, labels: Language) -> String {
@@ -317,6 +323,116 @@ mod tests {
         assert!(editor.poll());
         assert!(editor.error.is_some());
         assert!(settings.pending.is_none());
+    }
+
+    #[test]
+    fn draft_space_save_returns_to_security_or_the_recovery_button() {
+        use finn_native::window::Client;
+
+        let mut r = Renderer::new().unwrap();
+        for (result, target) in [(Ok(()), OPEN), (Err(Security::CHANGED.to_owned()), REFRESH)] {
+            for delayed in [false, true] {
+                let (tx, rx) = mpsc::channel();
+                let mut s = crate::Settings::new();
+                s.page = crate::GENERAL;
+                s.security = Some(Editor::default());
+                s.pending = Some(rx);
+                s.operation = crate::Operation::SaveSecurity;
+                let mut i = Input::default();
+                i.focus = Action::Control(SAVE);
+                s.defer_save_focus(SAVE, &mut i);
+                assert_eq!(i.focus, Action::None);
+                let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+                if delayed {
+                    s.paint(&mut f, &mut i, 360., 480.);
+                    assert_eq!(i.focus, Action::None);
+                }
+                tx.send(result.clone()).unwrap();
+                assert!(s.poll());
+                s.paint(&mut f, &mut i, 360., 480.);
+                assert_eq!(i.focus, Action::Control(target));
+                assert_eq!(s.security.is_some(), result.is_err());
+                assert!(s.pending.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn draft_space_save_does_not_reclaim_focus_from_the_sidebar() {
+        use finn_native::window::Client;
+
+        let (tx, rx) = mpsc::channel();
+        let mut s = crate::Settings::new();
+        s.page = crate::GENERAL;
+        s.security = Some(Editor::default());
+        s.pending = Some(rx);
+        s.operation = crate::Operation::SaveSecurity;
+        let mut i = Input::default();
+        i.focus = Action::Control(SAVE);
+        s.defer_save_focus(SAVE, &mut i);
+        assert_eq!(i.focus, Action::None);
+        i.focus = Action::Control(crate::SEARCH);
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(800, 500, 1., Theme::default()).unwrap();
+        tx.send(Ok(())).unwrap();
+        assert!(s.poll());
+        s.paint(&mut f, &mut i, 800., 500.);
+        assert_eq!(i.focus, Action::Control(crate::SEARCH));
+        i.focus = Action::None;
+        s.paint(&mut f, &mut i, 800., 500.);
+        assert_eq!(i.focus, Action::None);
+    }
+
+    #[test]
+    fn draft_space_refreshes_a_failed_auto_lock_read_without_writing() {
+        use finn_native::window::{Client, Key};
+
+        let mut s = crate::Settings::new();
+        s.page = crate::GENERAL;
+        s.security = Some(Editor {
+            error: Some("Cannot read auto-lock settings.".into()),
+            ..Editor::default()
+        });
+        let mut i = Input::default();
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut f, &mut i, 360., 480.);
+        i.focus = i.hit(276., 78.);
+        assert_eq!(i.focus, Action::Control(REFRESH));
+        let space = Key::Named(NamedKey::Space);
+        i.shift = true;
+        s.key(&space, &mut i);
+        assert!(!s.security.as_ref().unwrap().pending());
+        i.shift = false;
+        i.pressed = Action::Control(CANCEL);
+        s.key(&space, &mut i);
+        assert!(s.security.as_ref().unwrap().pending());
+        assert_eq!(i.pressed, Action::None);
+        assert!(s.pending.is_none());
+    }
+
+    #[test]
+    fn draft_space_never_cancels_auto_lock_from_a_hidden_or_missing_target() {
+        use finn_native::window::{Client, Key};
+
+        let mut s = crate::Settings::new();
+        s.page = crate::GENERAL;
+        s.security = Some(Editor::default());
+        let mut i = Input::default();
+        i.focus = Action::Control(CANCEL);
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert!(s.security.is_some());
+        i.register(Area(0., 0., 100., 32.), i.focus);
+        s.menu = true;
+        s.key(&space, &mut i);
+        assert!(s.security.is_some());
+        s.menu = false;
+        i.pressed = Action::Control(SAVE);
+        s.key(&space, &mut i);
+        assert!(s.security.is_none());
+        assert_eq!((i.focus, i.pressed), (Action::Control(OPEN), Action::None));
+        assert!(s.pending.is_none());
     }
 
     #[test]

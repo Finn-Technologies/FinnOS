@@ -5764,6 +5764,37 @@ private devices and did not test playback.
   the panels issued only read requests. Actual display modes and
   backlight devices still need testing on installed systems.
 
+- [x] Use Space on Cancel, Refresh and Save in Security and Schedules.
+  The button must be visible, enabled and focused. Shift+Space leaves
+  the draft alone, including the Eye Care and Dark Mode switches.
+  The four clock fields keep their own editing keys.
+
+  Start integrated Settings at 360×480 on `--page=general`. Press
+  Shift+Tab and Space to open Security. With no unsaved change, use
+  Shift+Tab and Space to cancel, then Space to reopen. Two reverse
+  steps from the newly opened editor reach Change. Space there opens
+  Wallpaper on the Lock Screen target.
+
+  Stage a new interval and press Space on Save. Unless you move
+  focus while waiting, a successful write returns it to Security.
+  Space alone reopens the saved interval. A conflicting write keeps
+  the editor open and focuses Refresh. If you move to Search
+  while saving, focus stays there.
+
+  On a fresh `--page=appearance` window, use Shift+Tab twice and
+  Space to open Schedules. With an unchanged draft, reverse once to
+  Refresh and twice to Cancel. Try both with Space, then enable a
+  schedule and use Space on Save.
+
+  Repeat `--security-editor` and `--schedule-editor` in separate
+  temporary homes at 1× and with `--dark --scale 2`. The private
+  Wayland checks also covered German at 1× and held Space in Turkish
+  at 2× on x86_64 and emulated ARM64. Both C++ readers agreed on the
+  15-minute lock interval and the 21:15 to 07:00 schedule. Testing
+  actual locking and tint still requires an installed session.
+  In the 800×500 runs, both clients read the same updated values,
+  but the focus outline after Refresh varied with read timing.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the

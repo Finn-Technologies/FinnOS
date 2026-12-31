@@ -2301,6 +2301,24 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         desktop.act(click(732, 596))
         initial = desktop.still("editor", fields)
         check_switch_descriptions(initial, 281)
+        # The unchanged form skips Save. Reverse traversal reaches
+        # Refresh, then Cancel. Reopen from the restored button.
+        desktop.act(key("Shift+Tab"), key("Shift+Tab"), key("Space"))
+        wait_until(lambda: not fields(desktop.screenshot()), "Space did not cancel schedules")
+        if prefs.read_text() != original:
+            raise RuntimeError("Cancelling schedules wrote preferences")
+        desktop.act(key("Space"))
+        desktop.still("editor-key-return", fields)
+        moved = changed(initial, (690, 396, 738, 416), 4)
+        later = original.replace("eye_start=1200", "eye_start=1275")
+        prefs.write_text(later)
+        desktop.act(key("Shift+Tab"), key("Space"))
+        desktop.still("editor-key-refresh", lambda frame: fields(frame) and moved(frame))
+        if prefs.read_text() != later:
+            raise RuntimeError("Refreshing schedules replaced the external edit")
+        prefs.write_text(original)
+        desktop.act(key("F5"))
+        desktop.still("editor-key-reset", lambda frame: fields(frame) and not moved(frame))
         desktop.act(click(980, 364), click(714, 406), type_time("2460"))
         warning = (505, 542, 812, 564)
         invalid = desktop.still("editor-invalid", changed(initial, warning, 1))
@@ -2324,7 +2342,8 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
                     click(980, 465), click(714, 507), type_time("2215"),
                     click(977, 507), type_time("0545"))
         desktop.still("editor-valid", changed(invalid, (876, 579, 1010, 605), 45))
-        desktop.act(click(945, 592))
+        # From the final clock, pass Cancel and Refresh to reach Save.
+        desktop.act(key("Tab"), key("Tab"), key("Tab"), key("Space"))
         saved(eye_care=0, eye_schedule=1, eye_start=1230, eye_end=436,
               dark_schedule=1, dark_start=1335, dark_end=345)
         wait_until(lambda: not fields(desktop.screenshot()), "Schedule editor did not close")
@@ -2396,6 +2415,7 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         if settings.wait(timeout=30):
             raise RuntimeError("Editor exited abnormally")
     print("Verified validation, save, cancel, conflicts, live hours and both manual overrides")
+    print("Verified Space on Cancel, Refresh and Save in Schedules")
 
 
 def has_network_overview(frame):
@@ -6124,6 +6144,11 @@ def security_editor(client, desktop, env, root, dark, pause):
         return keep + f"auto_lock_minutes={minutes}\n"
 
     prefs.write_text(content(7))
+    # Empty galleries disable target selection. Give the private user
+    # one image that the built-in decoder can read without extra tools.
+    gallery = root / ".local/share/finn/wallpapers"
+    gallery.mkdir(parents=True)
+    Image.new("RGB", (160, 80), (60, 135, 109)).save(gallery / "Sample.bmp")
     centers = {n: 574 + 127 * i for i, n in enumerate((0, 2, 5, 15))}
 
     def blue(rgb, x, y):
@@ -6184,6 +6209,11 @@ def security_editor(client, desktop, env, root, dark, pause):
         desktop.still("general", overview)
         start = prefs.stat().st_mtime_ns
         enter(7, "custom")
+        keys("Shift+Tab", "Space")
+        desktop.still("key-cancel", overview)
+        unchanged(7, start)
+        keys("Space")
+        desktop.still("key-return", selected(7))
         desktop.act(click(909, 594))  # disabled
         original = draft(0, "cancel-draft")
         desktop.act(dict(action="key", chord="Shift+Tab"))
@@ -6222,25 +6252,53 @@ def security_editor(client, desktop, env, root, dark, pause):
         keys("Shift+Tab", "Shift+Tab", "Shift+Tab", "Home", "Right", "Space")
         desktop.still("key-middle", selected(2))
         unchanged(2, newer)
+        draft(15, "key-unsaved")
+        # From Save and Cancel, move to the start of the preset row.
+        # One more reverse step reaches Refresh.
+        keys("Shift+Tab", "Shift+Tab", "Shift+Tab", "Home", "Shift+Tab", "Space")
+        desktop.still("key-refresh", selected(2))
+        unchanged(2, newer)
         previous = 2
         for minutes in (15, 0, 2, 5):
             before = prefs.stat().st_mtime_ns
             draft(minutes, f"draft-{minutes}")
             unchanged(previous, before)
-            desktop.act(click(909, 594))
+            if minutes == 15:
+                keys("Shift+Tab", "Space")
+            else:
+                desktop.act(click(909, 594))
             wait_until(lambda: prefs.read_text() == content(minutes), "Incorrect lock interval")
             desktop.still(f"general-{minutes}", overview)
             if prefs.stat().st_mode & 0o077:
                 raise RuntimeError("The saved user file is not private")
             (desktop.destination / f"saved-{minutes}.txt").write_text(prefs.read_text())
-            enter(minutes, f"readback-{minutes}")
+            if minutes == 15:
+                # The Save button disappears while writing. On success
+                # the button that opened Security takes focus again.
+                keys("Space")
+                desktop.still("readback-15", selected(15))
+            else:
+                enter(minutes, f"readback-{minutes}")
             previous = minutes
         desktop.act(dict(action="key", chord="Ctrl+["))
         desktop.still("back", overview)
+        before = prefs.stat().st_mtime_ns
+        enter(5, "key-unchanged")
+        # With no draft, Change opens Wallpaper on the Lock Screen target.
+        keys("Shift+Tab", "Shift+Tab", "Space")
+
+        def lock_target(data):
+            with Image.open(io.BytesIO(data)) as frame:
+                rgb = frame.convert("RGB")
+                return blue(rgb, 704, 287) and not blue(rgb, 525, 287)
+
+        desktop.still("key-wallpaper", lock_target)
+        unchanged(5, before)
         desktop.act(click(1020, 186))
         if settings.wait(timeout=30):
             raise RuntimeError("Settings exited abnormally after the auto-lock review")
     print("Verified four inactivity presets, cancellation, conflicts, readback and Back")
+    print("Verified Space on Cancel, Refresh, Save and Change in Security, including focus after Save")
 
 
 def scale_editor(client, desktop, env, root, dark, pause, changed):
