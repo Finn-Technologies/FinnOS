@@ -272,6 +272,12 @@ sixteen saved ANSI colors in the alternate screen. The temporary
 profile disables contrast correction for exact color comparisons.
 The check also covers indexed and true-color output.
 
+Set `FINN_TEST_VTE_SCHEME=1` on the same `--terminal-primary` command
+with Pillow to open a separate Solarized Light window. The test
+checks paper and ink in reverse video and all sixteen ANSI colors
+with contrast correction on. Inspect the images in `scheme/` to see
+the transition to the alternate screen and back.
+
 With Pillow installed, add `FINN_TEST_VTE_SPEED=1` to the
 `--terminal-primary` command. Two extra private sessions compare
 one wheel or touchpad step at twice the speed with two steps at

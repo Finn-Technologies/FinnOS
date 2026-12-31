@@ -1435,9 +1435,12 @@ mod preferences {
         if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let rgb = u32::from_str_radix(hex, 16).ok()?;
+        Some(rgb(u32::from_str_radix(hex, 16).ok()?))
+    }
+
+    fn rgb(rgb: u32) -> super::RGBA {
         let channel = |shift: u32| f64::from((rgb >> shift) & 255) / 255.;
-        Some(super::RGBA::new(channel(16), channel(8), channel(0), 1.))
+        super::RGBA::new(channel(16), channel(8), channel(0), 1.)
     }
 
     fn ansi_bank(text: &str) -> Option<[super::RGBA; 8]> {
@@ -1448,6 +1451,109 @@ mod preferences {
             *c = color(parts.next()?)?;
         }
         parts.next().is_none().then_some(bank)
+    }
+
+    // Stable profile order and grid colors from apps/terminal/src/theme.rs.
+    // The standalone GTK build does not include that crate or its renderer.
+    struct Scheme {
+        paper: u32,
+        ink: u32,
+        accent: u32,
+        normal: [u32; 8],
+        bright: [u32; 8],
+    }
+
+    const SCHEMES: [Scheme; 7] = [
+        // 0 · FinnOS
+        Scheme {
+            paper: 0x070b10,
+            ink: 0xe1e7f0,
+            accent: 0x7fa8d4,
+            normal: [
+                0x0f1724, 0xdd8c8c, 0x72bda0, 0xd6b274, 0x7fa8d4, 0xa39bc6, 0x7ab2c6, 0xe1e7f0,
+            ],
+            bright: [
+                0x3a4658, 0xf0a6a6, 0x8fd8bc, 0xe8c88f, 0xa3c4e8, 0xb9b2d8, 0x96cadb, 0xffffff,
+            ],
+        },
+        // 1 · Dracula
+        Scheme {
+            paper: 0x252731,
+            ink: 0xe8e9ee,
+            accent: 0x82b7c4,
+            normal: [
+                0x272a35, 0xd27c7c, 0x74c48f, 0xd2a272, 0x7e9cd8, 0x9e92c5, 0x82b7c4, 0xe8e9ee,
+            ],
+            bright: [
+                0x4a5064, 0xe89a9a, 0x95d8ac, 0xe4bc91, 0xa9bdeb, 0xb9afdb, 0xa5d1db, 0xffffff,
+            ],
+        },
+        // 2 · Nord
+        Scheme {
+            paper: 0x2e3440,
+            ink: 0xecefe4,
+            accent: 0x88c0d0,
+            normal: [
+                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+            ],
+            bright: [
+                0x4c566a, 0xd08770, 0xb9d0a0, 0xf2d79b, 0x8fbcbb, 0xc9a6c4, 0x9dd7e4, 0xf4f6f9,
+            ],
+        },
+        // 3 · Gruvbox Dark
+        Scheme {
+            paper: 0x282828,
+            ink: 0xebdbb2,
+            accent: 0x83a598,
+            normal: [
+                0x3c3836, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+            ],
+            bright: [
+                0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
+            ],
+        },
+        // 4 · Tokyo Night
+        Scheme {
+            paper: 0x1a1b26,
+            ink: 0xc0caf5,
+            accent: 0x7aa2f7,
+            normal: [
+                0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfdf, 0xa9b1d6,
+            ],
+            bright: [
+                0x414868, 0xff7a93, 0xb9f27c, 0xff9e64, 0x7da6ff, 0xbb9af7, 0x0db9bd, 0xc0caf5,
+            ],
+        },
+        // 5 · Solarized Light
+        Scheme {
+            paper: 0xf8f3e7,
+            ink: 0x42545a,
+            accent: 0x2f6b90,
+            normal: [
+                0x073642, 0xae4b44, 0x6a7b34, 0x8a6b24, 0x2f6b90, 0x984b71, 0x3d807b, 0xddd3bd,
+            ],
+            bright: [
+                0x42545a, 0xc46a62, 0x8a9a54, 0xa98d4a, 0x4a8cb0, 0xb16c92, 0x5fa39e, 0xfffdf5,
+            ],
+        },
+        // 6 · Hacker
+        Scheme {
+            paper: 0x061009,
+            ink: 0xb8ffd4,
+            accent: 0x39ff88,
+            normal: [
+                0x0a1a0f, 0x39ff88, 0x39ff88, 0x7dffb8, 0x39ff88, 0x57b985, 0x7dffb8, 0xb8ffd4,
+            ],
+            bright: [
+                0x1e5e3a, 0x7dffb8, 0x7dffb8, 0xb8ffd4, 0x7dffb8, 0xb8ffd4, 0xb8ffd4, 0xffffff,
+            ],
+        },
+    ];
+
+    fn selected_scheme(text: &str) -> Option<&'static Scheme> {
+        // Unconfigured GTK panes follow the desktop. A profile may
+        // refer to an additional local scheme absent in this preview.
+        SCHEMES.get(value(text, "colorScheme")?.parse::<usize>().ok()?)
     }
 
     fn colors(text: &str) -> super::PaneColors {
@@ -1464,8 +1570,13 @@ mod preferences {
         };
         let custom = flag(text, "customTheme", false);
         let saved = |key| if custom { value(text, key) } else { None };
-        let normal = saved("customNormal").and_then(ansi_bank);
-        let bright = saved("customBright").and_then(ansi_bank);
+        let scheme = selected_scheme(text);
+        let normal = saved("customNormal")
+            .and_then(ansi_bank)
+            .or_else(|| scheme.map(|s| s.normal.map(rgb)));
+        let bright = saved("customBright")
+            .and_then(ansi_bank)
+            .or_else(|| scheme.map(|s| s.bright.map(rgb)));
         super::PaneColors {
             ansi: (normal.is_some() || bright.is_some()).then(|| {
                 super::Rc::new(super::AnsiPalette {
@@ -1475,9 +1586,15 @@ mod preferences {
                     previous: super::Cell::new(None),
                 })
             }),
-            ink: saved("customInk").and_then(color),
-            paper: saved("customBg").and_then(color),
-            accent: saved("customAccent").and_then(color),
+            ink: saved("customInk")
+                .and_then(color)
+                .or_else(|| scheme.map(|s| rgb(s.ink))),
+            paper: saved("customBg")
+                .and_then(color)
+                .or_else(|| scheme.map(|s| rgb(s.paper))),
+            accent: saved("customAccent")
+                .and_then(color)
+                .or_else(|| scheme.map(|s| rgb(s.accent))),
             cursor: tint("cursorColor", "cursorOpacity", 0.1, 0.95),
             selection: tint("selectionColor", "selectionOpacity", 0.05, 0.24),
         }
@@ -1809,6 +1926,118 @@ mod preferences {
         assert_eq!(c.cursor.unwrap().opacity, 0.1);
         assert_eq!(c.selection.unwrap().opacity, 0.05);
         assert_eq!(colors("selectionOpacity=2").selection.unwrap().opacity, 1.);
+    }
+
+    #[test]
+    fn saved_schemes_require_a_known_index_and_preserve_desktop_defaults() {
+        for text in [
+            "",
+            "colorScheme=",
+            "colorScheme=Nord",
+            "colorScheme=-1",
+            "colorScheme=2.0",
+            "colorScheme=7",
+            "colorScheme=9999999999999999999999",
+            "colorScheme=1\ncolorScheme=bad",
+        ] {
+            let pane = colors(text);
+            assert!(
+                pane.ansi.is_none()
+                    && pane.paper.is_none()
+                    && pane.ink.is_none()
+                    && pane.accent.is_none()
+            );
+        }
+        let pane = colors("colorScheme=0\n[General]\r\ncolorScheme = '5' ; Solarized Light");
+        assert_eq!(pane.paper, color("#f8f3e7"));
+        assert_eq!(pane.ink, color("#42545a"));
+        assert_eq!(pane.accent, color("#2f6b90"));
+    }
+
+    #[test]
+    fn saved_schemes_cover_all_grid_colors_and_both_ansi_banks() {
+        let white = rgb(0xffffff);
+        let black = rgb(0);
+        for (i, scheme) in SCHEMES.iter().enumerate() {
+            let text = format!("colorScheme={i}\ncontrastGuard=false");
+            let pane = colors(&text);
+            let grid = (rgb(scheme.ink), rgb(scheme.paper), rgb(scheme.accent));
+            assert_eq!(pane.grid(black, white, black), grid);
+            assert_eq!(pane.grid(white, black, white), grid);
+            let palette = pane.ansi.unwrap();
+            for (n, expected) in scheme.normal.iter().chain(&scheme.bright).enumerate() {
+                assert_eq!(palette.entry(n, &grid.1), rgb(*expected));
+            }
+        }
+    }
+
+    #[test]
+    fn saved_schemes_apply_contrast_after_selection() {
+        // These are the entries raised by the Rust Terminal guard.
+        let corrections: &[(usize, usize, u32)] = &[
+            (0, 8, 0x757e8a),
+            (1, 8, 0x9296a2),
+            (2, 8, 0x9da2ad),
+            (3, 1, 0xd13a34),
+            (3, 8, 0x9d8f82),
+            (4, 8, 0x84889d),
+            (5, 7, 0x90897b),
+            (5, 10, 0x839250),
+            (5, 11, 0xa18646),
+            (5, 14, 0x56938e),
+            (5, 15, 0x8c8b87),
+            (6, 8, 0x56866b),
+        ];
+        for (i, scheme) in SCHEMES.iter().enumerate() {
+            let pane = colors(&format!("colorScheme={i}"));
+            let palette = pane.ansi.unwrap();
+            let bg = pane.paper.unwrap();
+            for (n, original) in scheme.normal.iter().chain(&scheme.bright).enumerate() {
+                let expected = corrections
+                    .iter()
+                    .find(|(s, c, _)| *s == i && *c == n)
+                    .map_or(*original, |x| x.2);
+                assert_eq!(
+                    palette.entry(n, &bg),
+                    rgb(expected),
+                    "scheme {i}, color {n}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn saved_schemes_keep_custom_and_cursor_precedence() {
+        let text = "colorScheme=2\ncustomBg=#1a2233\ncustomAccent=00ffee\ncustomInk=xyz\n\
+                  customNormal=101010,220000,003300,aa1111,7799ff,33ffaa,004488,cccccc\n\
+                  customBright=broken\ncursorColor=ffffff\ncursorOpacity=1\ncontrastGuard=no";
+        let base = colors(text);
+        assert_eq!(base.paper, color("2e3440"));
+        assert_eq!(base.accent, color("88c0d0"));
+        let pane = colors(&format!("{text}\ncustomTheme=on"));
+        let (ink, paper, accent) = pane.grid(rgb(0), rgb(0xffffff), rgb(0));
+        assert_eq!(
+            (ink, paper, accent),
+            (rgb(0xecefe4), rgb(0x1a2233), rgb(0x00ffee))
+        );
+        assert_eq!(pane.highlights(&ink, &paper, accent).0, rgb(0xffffff));
+        let palette = pane.ansi.unwrap();
+        assert_eq!(palette.entry(1, &paper), rgb(0x220000));
+        assert_eq!(palette.entry(9, &paper), rgb(0xd08770));
+        assert_eq!(base.ansi.unwrap().entry(1, &paper), rgb(0xbf616a));
+    }
+
+    #[test]
+    fn saved_schemes_keep_separate_palette_state_in_each_pane() {
+        let a = colors("colorScheme=4");
+        let b = colors("colorScheme=4");
+        let x = a.ansi.unwrap();
+        let y = b.ansi.unwrap();
+        let paper = rgb(0x1a1b26);
+        assert!(x.changed(&paper));
+        assert!(!x.changed(&paper));
+        assert!(y.changed(&paper));
+        assert!(!y.changed(&paper));
     }
 
     #[test]

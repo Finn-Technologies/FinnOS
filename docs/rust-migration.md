@@ -880,9 +880,12 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   or later on the shell path. At 800×500, the private Sway test uses
   relative pointer motion to move the third tab to the front. Three
   foreground readers check typing after release, both directions of
-  cycling, wrapping and closing the last visible tab. On x86_64 and
-  emulated AArch64 with VTE 0.80, all three readers returned the
-  expected bytes. The three tab captures differed between targets
+  cycling, wrapping and closing the last visible tab. The test waits
+  for its reader to record input before closing that tab and compares
+  all three byte streams after the close. With a 650 ms reader delay,
+  the earlier test hung up the PTY before it recorded the key.
+  On x86_64 and emulated AArch64 with VTE 0.80, all three readers
+  returned the expected bytes. The three tab captures differed between targets
   only in the 8×17 cursor cell. The software compositor test with
   `--terminal-controls` also compares shell identifiers after cycling.
 
@@ -1498,10 +1501,27 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   The two builds matched in 143 window pairs with the updated code.
   These checks cover the preview's flat background. A foreground
   program drawing its own cell backgrounds can look different.
+- [x] Set `colorScheme` in `finn/finn-terminal.conf` to choose a built-in
+  grid palette when a GTK Terminal pane opens. In profile order,
+  0 selects FinnOS, 1 Dracula, 2 Nord, 3 Gruvbox Dark, 4 Tokyo Night,
+  5 Solarized Light and 6 Hacker. The selection supplies the paper,
+  ink, accent and both ANSI banks. Title bars and controls still use
+  the desktop theme. An absent, malformed or unknown index keeps
+  the usual desktop colors and VTE palette. This preview currently
+  supports the seven built-ins. It does not load local theme files.
+
+  Set `FINN_TEST_VTE_SCHEME=1` with `--terminal-primary` and Pillow to
+  check Solarized Light in reverse video and on the alternate screen.
+  The earlier build ignored the index. Private x86_64 and emulated
+  ARM64 checks compared all seven palettes to the Rust Terminal with
+  contrast correction on and off at 1× and off at 2×. All 21 pairs of
+  windows matched. Three shells retained separate profiles across
+  a theme change, a tab switch and hiding and restoring a split.
 - [x] With `customTheme=true`, each new GTK Terminal pane reads
   `customBg`, `customInk` and `customAccent` from `finn/finn-terminal.conf`.
   Use six hexadecimal digits with an optional leading `#`. Missing or
-  invalid colors follow FinnUI. If the resulting text and background
+  invalid colors use the selected scheme, or FinnUI when no scheme
+  is available. If the resulting text and background
   have less than 4.5:1 contrast, both use the live FinnUI colors.
   Switching the desktop theme checks that contrast again.
 
@@ -1521,8 +1541,8 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
 - [x] With `customTheme=true`, set `customNormal` for ANSI indices 0–7
   and `customBright` for 8–15. Each accepts eight comma-separated
   six-digit colors with optional leading `#` characters. A missing or
-  malformed list leaves that half at the GTK 3 VTE defaults. Open a
-  new pane to read changes.
+  malformed list uses that half of the selected scheme, or the GTK 3
+  VTE defaults without a scheme. Open a new pane to read changes.
 
   By default, the GTK preview adjusts the saved colors against the
   pane background. It leaves normal black alone and targets 4.5:1

@@ -209,6 +209,9 @@ with (Path.home() / f'tab-{number}').open('xb', buffering=0) as out:
     run("wtype", "c")
     key("Page_Up")
     run("wtype", "d")
+    # Closing the tab hangs up its PTY. Let the reader record the key
+    # before that happens, then check the exact bytes after the close.
+    wait_until(lambda: (root / "tab-2").stat().st_size, "No input in tab 2 before close")
     key("w", True)
     run("wtype", "e")
     time.sleep(max(settle, .5))
@@ -958,8 +961,25 @@ def terminal_status(root, output, run, rect, settle, enabled):
     return tuple(map(int, size.read_text().split()))
 
 
+def verify_terminal_scheme(root, output, check):
+    """Compare Solarized Light against the guarded Rust Terminal palette."""
+    from PIL import Image
+
+    check("scheme", b"")
+    with Image.open(output / "scheme.png") as frame:
+        # Reverse video spaces expose the foreground without antialiasing.
+        grid = frame.crop((17, 145, frame.width - 24, 296)).convert("RGB")
+        colors = {rgb: n for n, rgb in grid.getcolors(grid.width * grid.height)}
+        if colors.get((248, 243, 231), 0) < 50000 or colors.get((66, 84, 90), 0) < 300:
+            raise RuntimeError("Unexpected Solarized Light paper or ink")
+    expected = ("073642 ae4b44 6a7b34 8a6b24 2f6b90 984b71 3d807b 90897b "
+                "42545a c46a62 839250 a18646 4a8cb0 b16c92 56938e 8c8b87").split()
+    verify_terminal_palette(root, output, check, expected)
+    print("Verified saved Terminal scheme with contrast correction")
+
+
 def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical,
-                         speed=None, status=None):
+                         speed=None, status=None, scheme=False):
     """Run the requested Terminal checks on a private seat with PRIMARY support."""
     import json
 
@@ -1073,7 +1093,7 @@ with open("received", "wb", buffering=0) as out:
         scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
         if scrollbar not in (None, "default", "0", "1"):
             raise ValueError("FINN_TEST_VTE_SCROLLBAR accepts default, 0 or 1")
-        if speed or tabs or selection or cursor or scrollbar or vertical or status is not None:
+        if speed or tabs or selection or cursor or scrollbar or vertical or status is not None or scheme:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
@@ -1110,6 +1130,8 @@ with open("received", "wb", buffering=0) as out:
                 settings += ("[Status bar]\nshowStatusBar=1\nstatusCpu=0\nstatusRam=0\n"
                              "statusGpu=0\nstatusDisk=0\nstatusLoad=0\nstatusClock=0\n"
                              f"statusCmd={int(status)}\n")
+            if scheme:
+                settings = "cursorBlink=false\n[General]\ncolorScheme=5\ncontrastGuard=true\n"
             profile.write_text(settings)
             if dark_2x or icons:
                 profile.with_name("settings").write_text(
@@ -1153,7 +1175,9 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError("Terminal changed the status bar profile")
             return grid
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
-        if speed:
+        if scheme:
+            (root / "draft-input").write_bytes(b"\x1b[7m        \x1b[0m Solarized Light")
+        elif speed:
             # The foreground reader prints one background color per row.
             sample = "".join(f"\x1b[48;2;{n};128;162m\x1b[K\x1b[0m\r\n" for n in range(160))
             (root / "draft-input").write_bytes(sample.encode())
@@ -1193,6 +1217,11 @@ with open("received", "wb", buffering=0) as out:
             if client.poll() is not None or data != expected:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
 
+        if scheme:
+            verify_terminal_scheme(root, output, check)
+            if profile.read_text() != settings:
+                raise RuntimeError("Terminal changed the saved color scheme")
+            return
         if speed:
             samples = terminal_scroll_samples(output, check, seat, run, x, y, speed)
             if profile.read_text() != settings:
@@ -3063,12 +3092,12 @@ def main(argv=None):
         terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
         if not terminal.is_file():
             raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
-        def review(output, speed=None, status=None):
+        def review(output, speed=None, status=None, scheme=False):
             with tempfile.TemporaryDirectory() as runtime:
                 return verify_terminal_sway(Path(runtime), output, terminal,
                                             resolve_compiler(args.cc), args.settle,
                                             args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
-                                            args.terminal_vertical is not None, speed, status)
+                                            args.terminal_vertical is not None, speed, status, scheme)
 
         output = args.sway_output.resolve()
         review(output)
@@ -3084,6 +3113,8 @@ def main(argv=None):
             if not 0 < fewer < rows or same != columns:
                 raise RuntimeError("Unexpected Terminal grid after enabling the status bar")
             print("Verified Terminal status bar, shell timer, exit and PTY dimensions")
+        if args.terminal_primary and os.getenv("FINN_TEST_VTE_SCHEME") == "1":
+            review(output / "scheme", scheme=True)
         return
     calc_bin = (
         args.calculator_bin.resolve()
