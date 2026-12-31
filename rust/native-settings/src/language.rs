@@ -573,7 +573,12 @@ impl Page {
             return true;
         }
         if *key == Key::Named(NamedKey::Space) {
-            if let Some(id) = input.choice_key(NamedKey::Space, OPEN..OPEN + FIELDS.len()) {
+            let ids = if input.focus == Action::Control(brightness::OPEN) {
+                brightness::OPEN..brightness::OPEN + 1
+            } else {
+                OPEN..OPEN + FIELDS.len()
+            };
+            if let Some(id) = input.choice_key(NamedKey::Space, ids) {
                 self.activate(id, input);
                 return true;
             }
@@ -1226,6 +1231,27 @@ mod tests {
         page.paste(TEST, "paste");
         assert!(!page.key(&Key::Character("a".into()), &mut input));
         assert!(page.sample.text().is_empty());
+    }
+
+    #[test]
+    fn editor_space_opens_keyboard_lighting_only_from_an_enabled_button() {
+        let mut page = Page {
+            current: Some(catalog::fixture(true)),
+            keyboard: brightness::Panel::lit_keyboard(),
+            ..Page::default()
+        };
+        let space = Key::Named(NamedKey::Space);
+        let mut i = paint(&mut page, 360, true);
+        i.focus = Action::Control(brightness::OPEN);
+        assert!(!page.key(&space, &mut i));
+        assert!(!page.editing());
+        let mut i = paint(&mut page, 360, false);
+        i.focus = i.hit(100., 324.);
+        assert_eq!(i.focus, Action::Control(brightness::OPEN));
+        assert!(page.key(&space, &mut i));
+        assert!(page.keyboard.visible && page.keyboard.pending());
+        assert!(!page.keyboard.saving());
+        assert_eq!(i.focus, Action::None);
     }
 
     #[test]

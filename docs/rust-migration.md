@@ -5741,6 +5741,29 @@ private devices and did not test playback.
   the pinned SDK's focus ring. These checks observed requests for
   the power supply directory. The host had no batteries to report.
 
+- [x] In integrated Settings, Space opens Wallpaper, Schedules, Size
+  of text and apps, Display mode, Brightness and Keyboard brightness
+  when the corresponding button is available and focused. An open
+  editor keeps its draft. Shift+Space leaves the button alone.
+
+  Start with a new 360×480 window on `--page=appearance`. Press
+  Shift+Tab and Space to open Wallpaper. Press Escape, then Shift+Tab
+  and Space to open Schedules. The input test checks the same four
+  time fields as a mouse click and compares the Wallpaper Cancel
+  button with the one shown after Return.
+
+  On Displays, Tab to Size of text and apps and press Space. Try
+  Space on Refresh and Done. Both brightness panels also support
+  Space on those buttons and on Next and Previous when more lights
+  are available. Space on a slider leaves its value alone.
+
+  Private Wayland checks matched Return on x86_64 and emulated
+  ARM64 at 1× and with Space held in Turkish dark mode at 2×.
+  Refresh picked up a change to 125% with screen zoom enabled and
+  read new levels from six simulated lights of each kind. Opening
+  the panels issued only read requests. Actual display modes and
+  backlight devices still need testing on installed systems.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the

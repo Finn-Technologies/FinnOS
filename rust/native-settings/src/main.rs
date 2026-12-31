@@ -2075,6 +2075,16 @@ impl Settings {
             }
             #[cfg(feature = "sdk-preferences")]
             hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
+            #[cfg(feature = "sdk-preferences")]
+            schedules::OPEN | wallpaper::OPEN => self.page == APPEARANCE && overview,
+            #[cfg(feature = "sdk-preferences")]
+            scale::OPEN => self.page == DISPLAY && overview && !self.scale.pending(),
+            #[cfg(feature = "sdk-preferences")]
+            modes::OPEN => self.page == DISPLAY && overview && self.modes.available(),
+            #[cfg(feature = "sdk-preferences")]
+            brightness::OPEN if self.page == DISPLAY => {
+                overview && !self.brightness.pending() && self.brightness.available()
+            }
             _ if id == general::MORE || general::target(id).is_some() => {
                 self.page == GENERAL && overview
             }
@@ -3009,6 +3019,62 @@ mod tests {
                 assert!(s.pending.is_none());
             }
         }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn editor_space_opens_both_appearance_panels_without_replacing_a_draft() {
+        let mut renderer = Renderer::new().unwrap();
+        for (button, other) in [
+            (schedules::OPEN, wallpaper::OPEN),
+            (wallpaper::OPEN, schedules::OPEN),
+        ] {
+            let mut s = Settings::new();
+            s.open(APPEARANCE);
+            let mut i = Input::default();
+            let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, 360., 480.);
+            i.focus = Action::Control(button);
+            i.pressed = Action::Control(other);
+            i.shift = true;
+            let space = Key::Named(NamedKey::Space);
+            s.key(&space, &mut i);
+            assert!(!s.detail_editor_open());
+            i.shift = false;
+            s.key(&space, &mut i);
+            assert!(s.editing_draft(button));
+            assert_eq!((i.focus, i.pressed), (Action::None, Action::None));
+            // Tab can still see the other opener until the next paint.
+            i.focus = Action::Control(other);
+            s.key(&space, &mut i);
+            assert!(s.editing_draft(button) && !s.editing_draft(other));
+            assert!(s.pending.is_none());
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn editor_space_requires_the_presented_display_button() {
+        let mut s = Settings::new();
+        s.page = DISPLAY;
+        let mut i = Input::default();
+        i.focus = Action::Control(scale::OPEN);
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert!(!s.scale.visible);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        i.focus = i.hit(90., 420.);
+        assert_eq!(i.focus, Action::Control(scale::OPEN));
+        i.pressed = Action::Control(MENU);
+        s.menu = true;
+        s.key(&space, &mut i);
+        assert!(!s.scale.visible);
+        s.menu = false;
+        s.key(&space, &mut i);
+        assert!(s.scale.visible && s.scale.pending());
+        assert_eq!((i.focus, i.pressed), (Action::None, Action::None));
     }
 
     #[test]

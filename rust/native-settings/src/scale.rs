@@ -195,10 +195,10 @@ impl Panel {
             NamedKey::F5 => self.activate(REFRESH, input),
             NamedKey::PageUp | NamedKey::PageDown => {}
             NamedKey::Space => {
-                let ids = if input.focus == Action::Control(ZOOM) {
-                    ZOOM..ZOOM + 1
-                } else {
-                    FIRST..FIRST + Scale::PRESETS.len()
+                let ids = match input.focus {
+                    Action::Control(CLOSE | REFRESH) => CLOSE..FIRST,
+                    Action::Control(ZOOM) => ZOOM..ZOOM + 1,
+                    _ => FIRST..FIRST + Scale::PRESETS.len(),
                 };
                 let Some(id) = input.choice_key(key, ids) else {
                     return false;
@@ -485,6 +485,28 @@ mod tests {
                 assert!(!panel.pending());
             }
             assert!(panel.current.unwrap().selected(100));
+        }
+    }
+
+    #[test]
+    fn editor_space_refreshes_and_closes_scale_without_saving() {
+        let mut panel = Panel {
+            visible: true,
+            current: Some(Scale::default()),
+            ..Panel::default()
+        };
+        let mut r = Renderer::new().unwrap();
+        let mut frame = r.frame(360, 480, 1., Theme::default()).unwrap();
+        for id in [REFRESH, CLOSE] {
+            let mut input = Input::default();
+            panel.paint(&mut frame, &mut input, 0., 360., false, Language::English);
+            input.focus = Action::Control(id);
+            input.pressed = Action::Control(FIRST);
+            assert!(panel.key(NamedKey::Space, &mut input));
+            assert_eq!(input.pressed, Action::None);
+            assert_eq!(panel.visible, id == REFRESH);
+            assert!(panel.pending() && panel.current.is_none());
+            assert!(panel.requested_scale.is_none() && !panel.saving_zoom);
         }
     }
 

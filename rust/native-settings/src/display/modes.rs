@@ -452,6 +452,30 @@ mod tests {
     }
 
     #[test]
+    fn editor_space_checks_the_mode_catalog_and_visible_panel() {
+        use crate::{Settings, DISPLAY};
+        use finn_native::window::{Client, Key};
+
+        let mut s = Settings::new();
+        s.page = DISPLAY;
+        let mut i = Input::default();
+        i.focus = Action::Control(OPEN);
+        i.register(Area(0., 0., 80., 36.), i.focus);
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert!(!s.modes.visible);
+        s.modes.snapshot = Some(service::example());
+        s.scale.visible = true;
+        s.key(&space, &mut i);
+        assert!(s.scale.visible && !s.modes.visible);
+        s.scale.visible = false;
+        s.key(&space, &mut i);
+        assert!(s.modes.visible && s.modes.pending());
+        assert!(s.modes.request.is_none() && s.pending.is_none());
+        assert_eq!(i.focus, Action::None);
+    }
+
+    #[test]
     fn held_size_rate_and_save_never_follow_the_buttons_to_another_page() {
         let mut panel = sample();
         let mut r = Renderer::new().unwrap();

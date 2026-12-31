@@ -956,6 +956,8 @@ PY
         client=$!
         wait_for_size 800 500
         wait_region time-idle time-empty different
+        header="502,226 160x34"
+        grim -g "$header" "$dest/appearance-header.png"
         swaymsg -q seat seat0 cursor set 732 596
         wait_region time-hover time-idle different
         swaymsg -q 'seat seat0 cursor press button1; seat seat0 cursor release button1;
@@ -972,6 +974,32 @@ checks["wait_until"](
     lambda: checks["schedule_fields_visible"](subprocess.check_output(["grim", "-"], timeout=5)),
     "Schedule fields did not appear")
 PY
+        # A click supplies the reference for Space on Schedules.
+        # Escape returns focus to the opener, just before Wallpaper.
+        times="680,390 332x132"
+        grim -g "$times" "$dest/schedule-click.png"
+        region=$header
+        wtype -k Escape
+        wait_region schedule-back appearance-header same
+        wtype -k Tab -k space
+        wait_region wallpaper-space appearance-header different
+        # The title can shift when photos arrive. Compare the fixed
+        # Cancel button and wait for the overview in between.
+        cancel="530,584 200x24"
+        grim -g "$cancel" "$dest/wallpaper-cancel.png"
+        wtype -k Escape
+        wait_region wallpaper-back appearance-header same
+        wtype -k Return
+        region=$cancel
+        wait_region wallpaper-return wallpaper-cancel same
+        region=$header
+        wtype -k Escape
+        wait_region wallpaper-restored appearance-header same
+        wtype -M shift -k Tab -m shift -k space
+        region=$times
+        wait_region schedule-space schedule-click same
+        cmp "$runtime/daily" "$clock_config/finn/settings"
+        echo 'Verified Space opens Wallpaper and Schedules like Return and a click'
         swaymsg -q 'seat seat0 cursor set 714 406; seat seat0 cursor press button1;
                     seat seat0 cursor release button1; seat seat0 cursor set 1 1'
         wait_for_input_method ACTIVE

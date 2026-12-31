@@ -213,6 +213,14 @@ impl Panel {
     }
 
     #[cfg(test)]
+    pub fn lit_keyboard() -> Self {
+        Self {
+            lights: parse(Kind::Keyboard, "kbd_backlight,leds,1,33%,3").unwrap(),
+            ..Self::keyboard()
+        }
+    }
+
+    #[cfg(test)]
     pub fn waiting_keyboard() -> Self {
         Self {
             pending: Some(mpsc::channel().1),
@@ -424,6 +432,13 @@ impl Panel {
             NamedKey::F5 => self.activate(REFRESH, i),
             NamedKey::PageUp => self.activate(PREV, i),
             NamedKey::PageDown => self.activate(NEXT, i),
+            NamedKey::Space => {
+                // Footer buttons only. Space must never move a slider.
+                let Some(id) = i.choice_key(key, CLOSE..FIRST) else {
+                    return false;
+                };
+                self.activate(id, i);
+            }
             _ => {
                 let Action::Control(id) = i.focus else {
                     return false;
@@ -569,6 +584,32 @@ mod tests {
     use super::*;
     use crate::choice_list::PAGE;
     use finn_native::{Renderer, Theme};
+
+    #[test]
+    fn editor_space_rechecks_the_backlight_after_paint() {
+        use crate::{Settings, DISPLAY};
+        use finn_native::window::{Client, Key};
+
+        let mut s = Settings::new();
+        s.page = DISPLAY;
+        s.brightness = sample(Kind::Display);
+        s.brightness.visible = false;
+        let mut i = Input::default();
+        let mut r = Renderer::new().unwrap();
+        let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+        s.paint(&mut f, &mut i, 360., 480.);
+        i.focus = i.hit(300., 422.);
+        assert_eq!(i.focus, Action::Control(OPEN));
+        let lights = std::mem::take(&mut s.brightness.lights);
+        let space = Key::Named(NamedKey::Space);
+        s.key(&space, &mut i);
+        assert!(!s.brightness.visible);
+        s.brightness.lights = lights;
+        s.key(&space, &mut i);
+        assert!(s.brightness.visible && s.brightness.pending());
+        assert!(!s.brightness.saving());
+        assert_eq!(i.focus, Action::None);
+    }
 
     #[test]
     fn display_search_cancels_a_late_backlight_and_ignores_pending_writes() {
@@ -739,6 +780,28 @@ mod tests {
         let mut f = r.frame(450, 600, 1.25, Theme::default()).unwrap();
         input.chrome(&mut f, 360.);
         panel.paint(&mut f, input, 0., 360., busy, Language::German);
+    }
+
+    #[test]
+    fn editor_space_pages_and_reloads_both_light_lists_without_setting_levels() {
+        let mut r = Renderer::new().unwrap();
+        for kind in [Kind::Display, Kind::Keyboard] {
+            let mut panel = sample(kind);
+            for id in [NEXT, PREV, REFRESH, CLOSE] {
+                let mut i = Input::default();
+                draw(&mut panel, &mut i, &mut r, false);
+                i.focus = Action::Control(FIRST);
+                assert!(!panel.key(NamedKey::Space, &mut i));
+                i.focus = Action::Control(id);
+                i.pressed = Action::Control(FIRST);
+                assert!(panel.key(NamedKey::Space, &mut i));
+                assert_eq!(i.pressed, Action::None);
+                assert_eq!(panel.rows.offset(), if id == NEXT { PAGE } else { 0 });
+                assert_eq!(panel.visible, id != CLOSE);
+                assert_eq!(panel.pending(), matches!(id, REFRESH | CLOSE));
+                assert!(!panel.saving());
+            }
+        }
     }
 
     #[test]
