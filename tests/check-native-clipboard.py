@@ -583,7 +583,30 @@ def verify_terminal_scrollbar(output, enabled):
     print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
 
 
-def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x, spacing, padding):
+def verify_tab_icons(output, scale):
+    """Check the saved symbol, separate from GTK's tab selection stripe."""
+    from PIL import Image
+
+    def accent(step, rect):
+        with Image.open(output / f"{step}.png") as image:
+            glyph = image.crop(tuple(n * scale for n in rect)).convert("RGB")
+        # The private profile uses blue in both themes. Exclude the
+        # inactive foreground, even where the tab caption starts here.
+        rgb = glyph.tobytes()
+        return sum(b - r > 80 for r, b in zip(rgb[::3], rgb[2::3])) >= 10 * scale**2
+
+    rows = [(26, 82, 46, 102), (26, 132, 46, 152)]
+    for step, selected in (("selected-first", 0), ("selected-second", 1)):
+        for index, rect in enumerate(rows):
+            if accent(step, rect) != (index == selected):
+                raise RuntimeError(f"Wrong active Terminal tab icon at {step}, row {index + 1}")
+    # Horizontal tabs can scroll. Look across the row above the underline.
+    if not accent("compact", (24, 73, 312, 94)):
+        raise RuntimeError("Missing active tab icon in the compact strip")
+    print("Verified saved Terminal tab icons follow clicks and compact layout")
+
+
+def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x, spacing, padding, icons):
     """Track three live readers while the tab strip changes sides."""
     (root / "grid.py").write_text(r"""
 import os, sys, tty
@@ -682,7 +705,8 @@ with (Path.home() / name).open("x", buffering=1) as log:
     def tab(y, drag=False, menu=False):
         rect = window()
         cursor = ("swaymsg", "-q", "seat", "seat0", "cursor")
-        run(*cursor, "set", str(rect["x"] + 65), str(rect["y"] + y))
+        # Click and drag on the icon itself when present.
+        run(*cursor, "set", str(rect["x"] + (36 if icons else 65)), str(rect["y"] + y))
         button = "button3" if menu else "button1"
         run(*cursor, "press", button)
         if drag:
@@ -729,6 +753,22 @@ with (Path.home() / name).open("x", buffering=1) as log:
     probe("first", "selected-first")
     tab(140)
     probe("second", "selected-second")
+    if icons:
+        verify_tab_icons(output, 2 if dark_2x else 1)
+        # The active icon opens the same rename field as the caption.
+        # Exercise both clicks in one IPC request, then read its
+        # selection on this private seat before dismissing the sheet.
+        rect = window()
+        run("swaymsg", "-q", "seat", "seat0", "cursor", "set",
+            str(rect["x"] + 36), str(rect["y"] + 140))
+        click = "seat seat0 cursor press button1; seat seat0 cursor release button1"
+        run("swaymsg", "-q", f"{click}; {click}; seat seat0 cursor set 1 1")
+        time.sleep(pause)
+        if run("wl-paste", "-n", "-p") != b"Pane second":
+            raise RuntimeError("Double-click on the icon did not select the current tab title")
+        run("wtype", "-k", "Escape")
+        time.sleep(pause)
+        print("Verified double-click rename on the selected tab icon")
     shortcut("d")
     start("side")
     middle = probe("side", "split")
@@ -829,6 +869,7 @@ def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, 
     dark_2x = vertical and os.getenv("FINN_TEST_VTE_DARK_2X") == "1"
     spacing = vertical and os.getenv("FINN_TEST_VTE_SPACING") == "1"
     padding = vertical and os.getenv("FINN_TEST_VTE_PADDING") == "1"
+    icons = vertical and os.getenv("FINN_TEST_VTE_ICONS") == "1"
     resolution = "2560x1664 scale 2" if dark_2x else "1280x832"
     config = root / "sway.conf"
     config.write_text(
@@ -929,9 +970,12 @@ with open("received", "wb", buffering=0) as out:
                 settings += "paddingX=40\n"
             if vertical:
                 settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
+            if icons:
+                settings += "tabShowIcons=true\ntabIcon=rocket\n"
             profile.write_text(settings)
-            if dark_2x:
-                profile.with_name("settings").write_text("dark=1\naccent=#0092DD\nreduced_motion=1\n")
+            if dark_2x or icons:
+                profile.with_name("settings").write_text(
+                    f"dark={int(dark_2x)}\naccent=#0092DD\nreduced_motion=1\n")
         links = os.getenv("FINN_TEST_VTE_LINKS") == "1"
         if links:
             # No desktop opener or network access for this test.
@@ -961,7 +1005,7 @@ with open("received", "wb", buffering=0) as out:
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
         if vertical:
-            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x, spacing, padding)
+            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x, spacing, padding, icons)
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return

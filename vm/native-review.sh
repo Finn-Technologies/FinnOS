@@ -278,6 +278,10 @@ Add `FINN_TEST_VTE_PADDING=1` for a profile with 40 px margins.
 The check compares column counts before and after splitting the
 window and checks the New Tab button at 360×480 immediately after
 hiding a bottom pane.
+Add `FINN_TEST_VTE_ICONS=1` to select the rocket symbol and a blue
+accent. With Pillow and wl-paste, the test checks selection, dragging,
+double-click rename and the menu on the icons. The selected icon
+keeps its accent when the strip moves above the grid.
 
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,

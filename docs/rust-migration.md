@@ -1229,6 +1229,38 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   two shells 54 and 36 columns. Both compact checks returned 43
   columns and 18 rows. All 17 windows matched between targets and
   with the x86_64 review scripts. Build the GTK executable separately.
+- [x] The GTK Terminal preview reads `tabIcon` and `tabShowIcons`
+  once per window from `finn/finn-terminal.conf`. Try the following
+  profile in a private configuration directory.
+
+  ```ini
+  [Tabs]
+  tabPosition=vertical
+  tabShowIcons=true
+  tabIcon=rocket
+  ```
+
+  A saved icon works on its own. Enabling icons without specifying
+  one selects the terminal symbol. A missing pair, disabled icons,
+  `none` or an unknown name keeps the original text-only tabs. Older
+  profiles can use the emoji aliases. No icon files are loaded from
+  the profile. The running preview does not edit the profile.
+
+  The active tab uses the SDK accent. The icon follows the title
+  when switching between the 15 px side and 14 px top layouts. On
+  narrow windows GTK may show one tab with scroll arrows. In a
+  separate Cairo check all 24 shapes matched the Rust Terminal's
+  renderer at both sizes, both opacity levels and 1× and 2× on
+  x86_64 and emulated ARM64. The compact windows differed between
+  the two GTK environments in the shapes of their scroll arrows.
+
+  Add `FINN_TEST_VTE_ICONS=1` to the vertical check with Pillow
+  and wl-paste. Click the symbol on either tab to select it.
+  Double-click to rename and press Escape to return to the shell.
+  Drag by the icon and open the inactive tab's menu on its icon.
+  An early implementation treated only the title text as a menu
+  target, sending the menu keys to the foreground reader instead.
+  Test other themes, scaling and physical input on an installed system.
 - [x] The GTK Terminal preview reads an explicit `lineHeight` in
   `finn/finn-terminal.conf` when the window opens. It uses the same
   font size and row spacing in all tabs and split panes. The Rust

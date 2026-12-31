@@ -901,6 +901,334 @@ impl FindBar {
     }
 }
 
+// The same choices and legacy aliases as the Rust Terminal's tab picker.
+// Keep profile strings out of GTK markup and icon theme lookups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabIcon {
+    Terminal,
+    Code,
+    Rocket,
+    Server,
+    Database,
+    Globe,
+    Folder,
+    Branch,
+    Package,
+    Settings,
+    Star,
+    Sparkles,
+    Shield,
+    Cloud,
+    Cpu,
+    Activity,
+    Wrench,
+    Play,
+    Layers,
+    Zap,
+    Bookmark,
+    Search,
+    Key,
+    File,
+}
+
+impl TabIcon {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "terminal" | "💻" => Self::Terminal,
+            "code" | "🐍" => Self::Code,
+            "rocket" | "🚀" => Self::Rocket,
+            "server" => Self::Server,
+            "database" => Self::Database,
+            "globe" | "🌐" => Self::Globe,
+            "folder" | "📁" => Self::Folder,
+            "git-branch" => Self::Branch,
+            "package" => Self::Package,
+            "settings" | "⚙" | "⚙️" => Self::Settings,
+            "star" => Self::Star,
+            "sparkles" | "✦" => Self::Sparkles,
+            "shield" => Self::Shield,
+            "cloud" => Self::Cloud,
+            "cpu" => Self::Cpu,
+            "activity" | "📊" => Self::Activity,
+            "wrench" | "🛠" | "🛠️" => Self::Wrench,
+            "play" => Self::Play,
+            "layers" => Self::Layers,
+            "zap" => Self::Zap,
+            "bookmark" => Self::Bookmark,
+            "search" => Self::Search,
+            "key-round" => Self::Key,
+            "file-text" => Self::File,
+            _ => return None,
+        })
+    }
+
+    fn widget(self, book: &gtk::Notebook, page: &Panel) -> Panel {
+        // A windowless child keeps pointer events on the notebook,
+        // including presses that begin a tab drag on the icon.
+        let icon = Panel::new(Orientation::Horizontal, 0);
+        icon.set_size_request(16, 16);
+        icon.set_valign(gtk::Align::Center);
+        let book = book.downgrade();
+        let page = page.downgrade();
+        icon.connect_draw(move |icon, cr| {
+            if let (Some(book), Some(page)) = (book.upgrade(), page.upgrade()) {
+                let vertical = book.tab_pos() == gtk::PositionType::Left;
+                if book
+                    .current_page()
+                    .is_some_and(|n| book.page_num(&page) == Some(n))
+                {
+                    let (r, g, b, a) = finn_ui::preferences::accent_rgba();
+                    cr.set_source_rgba(r, g, b, a * 0.95);
+                } else {
+                    let ink = icon.style_context().color(gtk::StateFlags::NORMAL);
+                    cr.set_source_rgba(ink.red(), ink.green(), ink.blue(), ink.alpha() * 0.85);
+                }
+                self.draw(cr, if vertical { 15. } else { 14. });
+            }
+            glib::Propagation::Proceed
+        });
+        icon
+    }
+
+    // Draw in a 100-unit square. The 16 px slot stays the same when
+    // switching from the 15 px rail symbols to the 14 px top strip.
+    fn draw(self, cr: &gtk::cairo::Context, size: f64) {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        cr.save().ok();
+        cr.new_path();
+        cr.translate((16. - size) / 2., (16. - size) / 2.);
+        cr.scale(size / 100., size / 100.);
+        cr.set_line_width(11.);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        let stroke = || {
+            let _ = cr.stroke();
+        };
+        let path = |points: &[(i32, i32)]| {
+            cr.new_sub_path();
+            for &(x, y) in points {
+                cr.line_to(f64::from(x), f64::from(y));
+            }
+        };
+        let line = |points: &[_]| {
+            path(points);
+            stroke();
+        };
+        let polygon = |points: &[_]| {
+            path(points);
+            cr.close_path();
+            stroke();
+        };
+        let rect = |x, y, w, h, r| {
+            finn_ui::glass::rounded_rect_path(cr, x, y, w, h, r);
+            stroke();
+        };
+        let ring = |x, y, r| {
+            cr.arc(x, y, r, 0., TAU);
+            stroke();
+        };
+        let dot = |x, y, r| {
+            cr.arc(x, y, r, 0., TAU);
+            let _ = cr.fill();
+        };
+        match self {
+            Self::Terminal => {
+                rect(14., 18., 72., 64., 10.);
+                line(&[(32, 38), (46, 50), (32, 62)]);
+                line(&[(54, 64), (70, 64)]);
+            }
+            Self::Code => {
+                line(&[(38, 28), (16, 50), (38, 72)]);
+                line(&[(62, 28), (84, 50), (62, 72)]);
+                line(&[(56, 14), (44, 86)]);
+            }
+            Self::Rocket => {
+                cr.move_to(50., 10.);
+                cr.curve_to(74., 30., 74., 56., 60., 72.);
+                cr.line_to(40., 72.);
+                cr.curve_to(26., 56., 26., 30., 50., 10.);
+                stroke();
+                line(&[(40, 72), (30, 86), (42, 82)]);
+                line(&[(60, 72), (70, 86), (58, 82)]);
+                ring(50., 42., 7.5);
+                line(&[(50, 82), (50, 95)]);
+            }
+            Self::Server => {
+                for y in [30, 70] {
+                    rect(16., f64::from(y - 14), 68., 28., 6.);
+                    dot(28., f64::from(y), 3.);
+                    line(&[(46, y), (72, y)]);
+                }
+            }
+            Self::Database => {
+                let ellipse = |y, end| {
+                    cr.save().ok();
+                    cr.translate(50., y);
+                    cr.scale(1., 0.38);
+                    cr.arc(0., 0., 32., 0., end);
+                    cr.restore().ok();
+                    stroke();
+                };
+                ellipse(28., TAU);
+                for x in [18, 82] {
+                    line(&[(x, 28), (x, 72)]);
+                }
+                ellipse(50., PI);
+                ellipse(74., PI);
+            }
+            Self::Globe => {
+                ring(50., 50., 36.);
+                cr.save().ok();
+                cr.translate(50., 50.);
+                cr.scale(0.45, 1.);
+                cr.arc(0., 0., 36., 0., TAU);
+                cr.restore().ok();
+                stroke();
+                line(&[(16, 50), (84, 50)]);
+            }
+            Self::Folder => polygon(&[(14, 30), (42, 30), (50, 40), (86, 40), (86, 78), (14, 78)]),
+            Self::Branch => {
+                ring(28., 24., 9.);
+                ring(28., 76., 9.);
+                ring(72., 42., 9.);
+                line(&[(28, 33), (28, 67)]);
+                cr.move_to(28., 50.);
+                cr.curve_to(28., 38., 72., 58., 72., 42.);
+                stroke();
+            }
+            Self::Package => {
+                polygon(&[(18, 30), (50, 16), (82, 30), (82, 70), (50, 84), (18, 70)]);
+                line(&[(18, 30), (50, 46), (82, 30)]);
+                line(&[(50, 46), (50, 84)]);
+            }
+            Self::Settings => {
+                for (x, y) in [(62, 28), (36, 50), (70, 72)] {
+                    line(&[(16, y), (84, y)]);
+                    dot(f64::from(x), f64::from(y), 6.5);
+                }
+            }
+            Self::Star => {
+                for i in 0..10 {
+                    let angle = -FRAC_PI_2 + f64::from(i) * PI / 5.;
+                    let radius = if i % 2 == 0 { 38. } else { 16. };
+                    cr.line_to(50. + radius * angle.cos(), 50. + radius * angle.sin());
+                }
+                cr.close_path();
+                stroke();
+            }
+            Self::Sparkles => {
+                for (x, y, r) in [(44., 52., 26.), (76., 26., 12.), (78., 74., 9.)] {
+                    let d = r * 0.18;
+                    cr.move_to(x, y - r);
+                    cr.curve_to(x + d, y - d, x + d, y - d, x + r, y);
+                    cr.curve_to(x + d, y + d, x + d, y + d, x, y + r);
+                    cr.curve_to(x - d, y + d, x - d, y + d, x - r, y);
+                    cr.curve_to(x - d, y - d, x - d, y - d, x, y - r);
+                    let _ = cr.fill();
+                }
+            }
+            Self::Shield => {
+                path(&[(50, 12), (80, 26), (76, 58)]);
+                cr.curve_to(72., 76., 58., 86., 50., 90.);
+                cr.curve_to(42., 86., 28., 76., 24., 58.);
+                cr.line_to(20., 26.);
+                cr.close_path();
+                stroke();
+            }
+            Self::Cloud => {
+                ring(34., 56., 18.);
+                ring(54., 44., 22.);
+                ring(72., 60., 14.);
+                line(&[(24, 72), (76, 72)]);
+            }
+            Self::Cpu => {
+                rect(28., 28., 44., 44., 6.);
+                rect(40., 40., 20., 20., 3.);
+                for n in [30, 50, 70] {
+                    path(&[(n, 16), (n, 28)]);
+                    path(&[(n, 72), (n, 84)]);
+                    path(&[(16, n), (28, n)]);
+                    path(&[(72, n), (84, n)]);
+                }
+                stroke();
+            }
+            Self::Activity => line(&[(12, 50), (32, 50), (42, 24), (56, 76), (66, 50), (88, 50)]),
+            Self::Wrench => {
+                line(&[(26, 74), (62, 38)]);
+                ring(70., 30., 14.);
+                line(&[(78, 38), (62, 22)]);
+            }
+            Self::Play => polygon(&[(30, 20), (82, 50), (30, 80)]),
+            Self::Layers => {
+                polygon(&[(50, 18), (84, 44), (50, 70), (16, 44)]);
+                line(&[(18, 62), (50, 84), (82, 62)]);
+            }
+            Self::Zap => polygon(&[(54, 12), (22, 56), (48, 56), (44, 88), (78, 42), (52, 42)]),
+            Self::Bookmark => polygon(&[(30, 16), (70, 16), (70, 84), (50, 68), (30, 84)]),
+            Self::Search => {
+                ring(42., 42., 25.);
+                line(&[(60, 60), (80, 80)]);
+            }
+            Self::Key => {
+                ring(32., 50., 16.);
+                line(&[(45, 50), (82, 50)]);
+                line(&[(70, 50), (70, 66)]);
+            }
+            Self::File => {
+                rect(22., 14., 56., 72., 6.);
+                for y in [38, 52, 66] {
+                    line(&[(34, y), (66, y)]);
+                }
+            }
+        }
+        cr.restore().ok();
+    }
+}
+
+#[test]
+fn terminal_tab_icons_are_distinct_in_both_layouts() {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    for size in [14., 15.] {
+        let mut shapes = std::collections::HashSet::new();
+        for name in [
+            "terminal",
+            "code",
+            "rocket",
+            "server",
+            "database",
+            "globe",
+            "folder",
+            "git-branch",
+            "package",
+            "settings",
+            "star",
+            "sparkles",
+            "shield",
+            "cloud",
+            "cpu",
+            "activity",
+            "wrench",
+            "play",
+            "layers",
+            "zap",
+            "bookmark",
+            "search",
+            "key-round",
+            "file-text",
+        ] {
+            let mut surface = ImageSurface::create(Format::A8, 16, 16).unwrap();
+            {
+                let cr = Context::new(&surface).unwrap();
+                TabIcon::parse(name).unwrap().draw(&cr, size);
+                cr.status().unwrap();
+            }
+            let mask = surface.data().unwrap();
+            assert!(mask.iter().filter(|&&v| v > 64).count() > 8, "{name}");
+            assert!(shapes.insert(mask.to_vec()), "{name}");
+        }
+    }
+}
+
 // Read the existing Rust Terminal profile for each window, pane or Find
 // session. Never resize a running shell's history on a preference change.
 mod preferences {
@@ -1097,6 +1425,67 @@ mod preferences {
         }
     }
 
+    // Older profiles need only tabIcon. Without either preference,
+    // leave the GTK preview's original label and dimensions intact.
+    fn tab_icon(text: &str) -> Option<super::TabIcon> {
+        let name = value(text, "tabIcon");
+        match value(text, "tabShowIcons")
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("true" | "yes" | "on" | "1") => super::TabIcon::parse(name.unwrap_or("terminal")),
+            None => super::TabIcon::parse(name?),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn tab_icons_require_a_recognized_preference() {
+        use super::TabIcon;
+        for s in ["1", "True", "On", "YES"] {
+            let profile = format!("[Tabs]\ntabShowIcons = '{s}' ; enabled");
+            assert_eq!(tab_icon(&profile), Some(TabIcon::Terminal));
+            assert_eq!(tab_icon(&format!("{profile}\ntabIcon=none")), None);
+        }
+        for s in ["false", "0", "OFF", "no", "invalid", ""] {
+            let profile = format!("tabIcon=star\ntabShowIcons=true\ntabShowIcons={s}");
+            assert_eq!(tab_icon(&profile), None);
+        }
+        for profile in [
+            "",
+            "tabIcon=none",
+            "tabIcon=../icon",
+            "tabShowIcons=1\ntabIcon=",
+            "tabIcon=code\ntabIcon=unknown",
+        ] {
+            assert_eq!(tab_icon(profile), None);
+        }
+        assert_eq!(
+            tab_icon("tabIcon=star\ntabIcon='git-branch' # selected"),
+            Some(TabIcon::Branch)
+        );
+    }
+
+    #[test]
+    fn legacy_tab_icons_select_the_corresponding_symbols() {
+        for (alias, name) in [
+            ("💻", "terminal"),
+            ("🐍", "code"),
+            ("🚀", "rocket"),
+            ("🌐", "globe"),
+            ("📁", "folder"),
+            ("⚙", "settings"),
+            ("⚙️", "settings"),
+            ("✦", "sparkles"),
+            ("📊", "activity"),
+            ("🛠", "wrench"),
+            ("🛠️", "wrench"),
+        ] {
+            let icon = tab_icon(&format!("tabIcon={alias}")).unwrap();
+            assert_eq!(Some(icon), tab_icon(&format!("tabIcon={name}")));
+        }
+    }
+
     // Keep VTE's natural spacing for a missing or malformed preference.
     fn line_height(text: &str) -> Option<f64> {
         value(text, "lineHeight")?
@@ -1157,6 +1546,7 @@ mod preferences {
         pub zoom: super::Zoom,
         pub font: super::Font,
         pub vertical_tabs: bool,
+        pub tab_icon: Option<super::TabIcon>,
         pub padding: Option<(i32, i32)>,
     }
 
@@ -1169,6 +1559,7 @@ mod preferences {
                 line_height: line_height(&text),
             },
             vertical_tabs: vertical_tabs(&text),
+            tab_icon: tab_icon(&text),
             padding: padding(&text),
         }
     }
@@ -3519,6 +3910,7 @@ struct Tabs {
     book: gtk::Notebook,
     padding: Option<gtk::CssProvider>,
     vertical_tabs: bool,
+    tab_icon: Option<TabIcon>,
     tabs: RefCell<Vec<Tab>>,
     pair: gtk::Paned,
     side: gtk::Notebook,
@@ -3579,6 +3971,7 @@ fn tab_title(title: Option<&str>, number: u64) -> String {
 // visible. Clearing the name should restore the latest shell title.
 struct TabTitle {
     label: Label,
+    caption: Widget,
     latest: RefCell<String>,
     custom: Cell<bool>,
 }
@@ -3586,7 +3979,7 @@ struct TabTitle {
 impl TabTitle {
     fn show(&self, text: &str) {
         self.label.set_text(text);
-        self.label.set_tooltip_text(Some(text));
+        self.caption.set_tooltip_text(Some(text));
     }
 
     fn update(&self, text: String) {
@@ -3607,7 +4000,7 @@ impl TabTitle {
     }
 
     fn contains(&self, at: (f64, f64)) -> bool {
-        contains_root(&self.label, at) == Some(true)
+        contains_root(&self.caption, at) == Some(true)
     }
 }
 
@@ -3680,8 +4073,8 @@ impl Tabs {
         };
         let point =
             title
-                .label
-                .translate_coordinates(&self.pair, 0, title.label.allocated_height());
+                .caption
+                .translate_coordinates(&self.pair, 0, title.caption.allocated_height());
         let rows = menu_rows();
         enum Action {
             Rename,
@@ -3811,10 +4204,21 @@ impl Tabs {
         title.set_width_chars(8);
         title.set_max_width_chars(16);
         title.set_xalign(0.);
-        if self.vertical_tabs && !side {
-            label.pack_start(&title, true, true, 0);
+        // Right-click and double-click include the icon and the gap
+        // before the text. Keep the close button outside that target.
+        let caption: Widget = if let Some(icon) = self.tab_icon {
+            let book = if side { &self.side } else { &self.book };
+            let row = Panel::new(Orientation::Horizontal, 6);
+            row.pack_start(&icon.widget(book, &pane), false, false, 0);
+            row.pack_start(&title, true, true, 0);
+            row.upcast()
         } else {
-            label.add(&title);
+            title.clone().upcast()
+        };
+        if self.vertical_tabs && !side {
+            label.pack_start(&caption, true, true, 0);
+        } else {
+            label.add(&caption);
         }
         let status = Label::new(Some("Starting shell…"));
         status.set_no_show_all(true);
@@ -3841,6 +4245,7 @@ impl Tabs {
         }
         let name = Rc::new(TabTitle {
             label: title.clone(),
+            caption,
             latest: RefCell::new(title.text().to_string()),
             custom: Cell::new(false),
         });
@@ -4887,12 +5292,14 @@ fn sessions() -> (Panel, Rc<Tabs>) {
         zoom,
         font,
         vertical_tabs,
+        tab_icon,
         padding,
     } = preferences::window(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
         padding: padding.map(|widths| grid_padding(&side, widths)),
         vertical_tabs,
+        tab_icon,
         tabs: RefCell::new(Vec::new()),
         pair: pair.clone(),
         menu: menu.clone(),
