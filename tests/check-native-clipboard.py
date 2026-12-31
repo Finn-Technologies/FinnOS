@@ -583,7 +583,7 @@ def verify_terminal_scrollbar(output, enabled):
     print(f"Verified Terminal scroll indicator with showScrollbar={enabled}")
 
 
-def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x, spacing):
+def verify_vertical_tabs(root, output, run, window, pointer, settle, dark_2x, spacing, padding):
     """Track three live readers while the tab strip changes sides."""
     (root / "grid.py").write_text(r"""
 import os, sys, tty
@@ -668,6 +668,13 @@ with (Path.home() / name).open("x", buffering=1) as log:
         if not ready():
             raise RuntimeError(f"Terminal changed size after reaching {width}x{height}")
 
+    def new_tab_button():
+        # Keep the crop inside the action widget. The labels and arrows
+        # to its left depend on tab order, font and icon theme.
+        rect = window()
+        at = f'{rect["x"] + rect["width"] - 58},{rect["y"] + 63} 42x40'
+        return run("grim", "-t", "ppm", "-g", at, "-")
+
     def shortcut(key):
         run("wtype", "-M", "ctrl", "-M", "shift", "-k", key)
         time.sleep(pause)
@@ -713,6 +720,8 @@ with (Path.home() / name).open("x", buffering=1) as log:
         raise RuntimeError("Adding a tab resized the vertical layout")
     resize(380, 480)
     compact = probe("second", "compact")
+    if padding:
+        add_button = new_tab_button()
     resize(800, 500)
     if probe("second", "restored") != normal:
         raise RuntimeError("The left strip did not return on resize")
@@ -728,6 +737,10 @@ with (Path.home() / name).open("x", buffering=1) as log:
         raise RuntimeError("Hiding the split failed to restore the selected tab")
     resize(1000, 620)
     wide = probe("second", "wide")
+    if padding:
+        # One grid has two 40 px margins. Two grids have four 32 px
+        # margins. Add the difference to compare usable columns below.
+        resize(1048, 620)
     shortcut("d")
     right = probe("side", "reused")
     tab(92)
@@ -737,6 +750,9 @@ with (Path.home() / name).open("x", buffering=1) as log:
             and abs(wide[1] - left[1] - right[1]) <= 2):
         raise RuntimeError("Expected the tab strip on the left only where both grids fit")
     shortcut("d")
+    if padding:
+        resize(1000, 620)
+        print("Verified Terminal padding with 40 px sides and 32 px in split panes")
     tab(140, drag=True)
     probe("second", "reordered")
     tab(140)
@@ -747,6 +763,13 @@ with (Path.home() / name).open("x", buffering=1) as log:
     shortcut("d")
     probe("side", "stacked")
     shortcut("d")
+    if padding:
+        # Show Split disappears at compact widths. Its previous label
+        # must not keep the first request at a wider minimum.
+        resize(360, 480)
+        if new_tab_button() != add_button:
+            raise RuntimeError("New Tab moved or clipped after hiding the bottom pane")
+        print("Verified the compact New Tab button after hiding a bottom pane")
     resize(800, 500)
     if probe("second", "after-stack") != normal:
         raise RuntimeError("The left strip did not return after a bottom split")
@@ -805,6 +828,7 @@ def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, 
         env.pop(key, None)
     dark_2x = vertical and os.getenv("FINN_TEST_VTE_DARK_2X") == "1"
     spacing = vertical and os.getenv("FINN_TEST_VTE_SPACING") == "1"
+    padding = vertical and os.getenv("FINN_TEST_VTE_PADDING") == "1"
     resolution = "2560x1664 scale 2" if dark_2x else "1280x832"
     config = root / "sway.conf"
     config.write_text(
@@ -901,6 +925,8 @@ with open("received", "wb", buffering=0) as out:
                              "selectionColor=00a66f\nselectionOpacity=0.5\n")
             if spacing:
                 settings += "lineHeight=2.0\n"
+            if padding:
+                settings += "paddingX=40\n"
             if vertical:
                 settings += "[Tabs]\ntabPosition=vertical\nsplitRatio=0.6\n"
             profile.write_text(settings)
@@ -935,7 +961,7 @@ with open("received", "wb", buffering=0) as out:
         x, y = rect["x"], rect["y"]
         time.sleep(max(settle, .8))
         if vertical:
-            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x, spacing)
+            verify_vertical_tabs(root, output, run, window, seat, settle, dark_2x, spacing, padding)
             if profile.read_text() != settings:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return

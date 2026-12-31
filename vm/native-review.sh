@@ -274,6 +274,10 @@ FINN_TEST_VTE_SPACING=1 python3 check-native-clipboard.py bin --terminal-bin /pa
 Add `FINN_TEST_VTE_DARK_2X=1` and use another new directory for a
 dark 2× output. This run also checks the toolbar on the wide window
 with Pillow. Both runs need VTE 0.52 or later for cell spacing.
+Add `FINN_TEST_VTE_PADDING=1` for a profile with 40 px margins.
+The check compares column counts before and after splitting the
+window and checks the New Tab button at 360×480 immediately after
+hiding a bottom pane.
 
 For the separate Qt disconnect regression, supply a locally built Qt
 `finn-comp` executable. The test starts it on a private offscreen socket,

@@ -1256,6 +1256,31 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   between numbered lines measured 26 and 20 pixels respectively.
   With invalid values the original grid and pixels stayed unchanged.
   The same result needs checking with installed fonts.
+- [x] The GTK Terminal preview reads `paddingX` once per window. The
+  value sets the horizontal space on each side of the grid, in logical
+  pixels. The profile accepts 0–80. Each pane of a visible split uses
+  80% of that value with a four-pixel minimum. Both widths round to
+  whole pixels. Hiding the split restores the full padding on every
+  tab. Missing, invalid or non-finite values keep the GTK theme's
+  spacing. VTE handles the inset, including mouse input and selection.
+
+  Add `FINN_TEST_VTE_PADDING=1` to the `--terminal-vertical` check.
+  It requests 40 px on each side, then widens the split window by
+  48 px to compensate for four 32 px margins in place of two 40 px
+  margins. The two grids together must match the original column
+  count within two cells for the divider and rounding. The test also
+  requests 360×480 immediately after hiding a bottom pane. Earlier
+  builds could stop at 366 px on the first request because GTK still
+  counted the width of the Show Split button. The window now reserves
+  space for the pane contents when that button can disappear. It also
+  measures the strip again so the New Tab button stays fully visible.
+  The check compares that button with the one in the earlier compact
+  window. This keeps icon theme differences between systems out of
+  the comparison.
+
+  Try combining this check with `FINN_TEST_VTE_SPACING=1` and
+  `FINN_TEST_VTE_DARK_2X=1`. Check other font metrics, hardware
+  scaling and physical pointer input on the installed system.
 - [x] New GTK Terminal panes read `showScrollbar` from the same profile.
   The default is on. An indicator three logical pixels wide appears
   at the right edge when VTE has history. It brightens when you scroll

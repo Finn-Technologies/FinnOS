@@ -1121,13 +1121,56 @@ mod preferences {
         assert_eq!(line_height("lineHeight=1\nlineHeight=9"), Some(2.4));
     }
 
-    pub(super) fn window(context: &gtk::pango::Context) -> (super::Zoom, super::Font, bool) {
+    // The Terminal profile uses logical pixels on each side. Split
+    // panes keep four pixels even when the full-width pane uses none.
+    fn padding(text: &str) -> Option<(i32, i32)> {
+        let px = value(text, "paddingX")?
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())?
+            .clamp(0., 80.);
+        Some((px.round() as i32, (px * 0.8).max(4.).round() as i32))
+    }
+
+    #[test]
+    fn horizontal_padding_respects_the_profile_and_split_minimum() {
+        assert_eq!(padding("paddingX = '30' # saved"), Some((30, 24)));
+        assert_eq!(padding("paddingX=40.7"), Some((41, 33)));
+        assert_eq!(padding("paddingX=-1"), Some((0, 4)));
+        assert_eq!(padding("paddingX=0"), Some((0, 4)));
+        assert_eq!(padding("paddingX=3\npaddingX=99"), Some((80, 64)));
+    }
+
+    #[test]
+    fn invalid_horizontal_padding_keeps_the_theme() {
+        for text in [
+            "",
+            "paddingX=NaN",
+            "paddingX=inf",
+            "paddingX=1\npaddingX=20px",
+        ] {
+            assert_eq!(padding(text), None);
+        }
+    }
+
+    pub(super) struct Window {
+        pub zoom: super::Zoom,
+        pub font: super::Font,
+        pub vertical_tabs: bool,
+        pub padding: Option<(i32, i32)>,
+    }
+
+    pub(super) fn window(context: &gtk::pango::Context) -> Window {
         let text = load();
-        let font = super::Font {
-            family: family(&text, context),
-            line_height: line_height(&text),
-        };
-        (text_size(&text), font, vertical_tabs(&text))
+        Window {
+            zoom: text_size(&text),
+            font: super::Font {
+                family: family(&text, context),
+                line_height: line_height(&text),
+            },
+            vertical_tabs: vertical_tabs(&text),
+            padding: padding(&text),
+        }
     }
 
     #[cfg(test)]
@@ -1991,6 +2034,11 @@ fn start(
         from_glib_none(raw)
     };
     let profile = preferences::pane();
+    if let Some(style) = &tabs.padding {
+        terminal
+            .style_context()
+            .add_provider(style, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
     terminal.set_property("scrollback-lines", profile.scrollback_rows);
     unsafe { (api.set_cursor_shape)(terminal.as_ptr(), profile.cursor_shape as c_int) };
     // Leave timing and the system-wide blink switch to GTK. VTE still
@@ -3449,8 +3497,27 @@ fn left_tabs_reserve_a_usable_grid_and_room_for_split_toolbars() {
     assert_eq!(tab_rail(true, true, 876), 236);
 }
 
+// Apply padding inside VTE so the background reaches both edges and
+// mouse coordinates, selection and the PTY use the same grid. Share one
+// provider across all tabs, including those hidden during a split.
+fn grid_padding(side: &gtk::Notebook, (full, split): (i32, i32)) -> gtk::CssProvider {
+    let style = gtk::CssProvider::new();
+    let provider = style.clone();
+    let update = move |pane: &gtk::Notebook| {
+        let px = if pane.is_visible() { split } else { full };
+        let css = format!("* {{ padding-left: {px}px; padding-right: {px}px; }}");
+        provider
+            .load_from_data(css.as_bytes())
+            .expect("integer padding");
+    };
+    update(side);
+    side.connect_visible_notify(update);
+    style
+}
+
 struct Tabs {
     book: gtk::Notebook,
+    padding: Option<gtk::CssProvider>,
     vertical_tabs: bool,
     tabs: RefCell<Vec<Tab>>,
     pair: gtk::Paned,
@@ -3854,11 +3921,9 @@ impl Tabs {
         // switches and hide/show. Only start it on explicit request.
         if self.side.is_visible() {
             self.side.hide();
-            if self.vertical_tabs {
-                // Paned applies shrink along its current axis. A hidden
-                // bottom split must not pin the width of the left tabs.
-                self.pair.set_orientation(Orientation::Horizontal);
-            }
+            // Paned applies shrink along its current axis. After a bottom
+            // split, let the notebook narrow again on the next resize.
+            self.pair.set_orientation(Orientation::Horizontal);
             self.pair.set_size_request(-1, -1);
             if self.side_ended.get() {
                 self.side_terminal.take();
@@ -3902,6 +3967,10 @@ impl Tabs {
             "Split"
         });
         self.update_split_button();
+        if !self.side.is_visible() {
+            // Update the width before GTK reports the new window minimum.
+            self.arrange(self.pair.allocation(), false);
+        }
     }
 
     fn update_split_button(&self) {
@@ -3915,10 +3984,14 @@ impl Tabs {
         // their foreground processes in the same notebook.
         let rail = tab_rail(self.vertical_tabs, self.side.is_visible(), rect.width());
         let changed = (rail > 0) != (self.book.tab_pos() == gtk::PositionType::Left);
+        // Both the rail and Show Split can disappear on the next
+        // allocation. Their width must not constrain that first resize.
+        let shrink = rail > 0 || (!self.side.is_visible() && self.split.is_visible());
+        let shrink_changed = self.pair.child_shrinks(&self.book) != shrink;
+        if shrink_changed {
+            self.pair.set_child_shrink(&self.book, shrink);
+        }
         if changed {
-            // The rail can disappear on the next allocation. Do not
-            // include it in the minimum width advertised to Wayland.
-            self.pair.set_child_shrink(&self.book, rail > 0);
             self.book.set_tab_pos(if rail > 0 {
                 gtk::PositionType::Left
             } else {
@@ -3927,8 +4000,11 @@ impl Tabs {
             if let Some(strip) = self.book.action_widget(gtk::PackType::End) {
                 strip.set_width_request(if rail > 0 { rail } else { -1 });
             }
+        }
+        if changed || shrink_changed {
             // GTK can coalesce a resize requested inside allocation.
-            // Apply the new orientation even if this is the last frame.
+            // Measure the tab strip again after moving it or hiding
+            // Show Split, even when this was the last resize.
             let book = self.book.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(book) = book.upgrade() {
@@ -3937,14 +4013,17 @@ impl Tabs {
             });
         }
         if !self.side.is_visible() {
-            if changed {
-                let min = if rail > 0 {
-                    self.book.preferred_width().0 - rail
-                } else {
-                    -1
-                };
-                self.pair.set_size_request(min, -1);
-            }
+            let width = if shrink {
+                self.book
+                    .children()
+                    .iter()
+                    .map(|pane| pane.preferred_width().0)
+                    .max()
+                    .unwrap_or(-1)
+            } else {
+                -1
+            };
+            self.pair.set_size_request(width, -1);
             return;
         }
         // Reserve the rail before dividing the space between PTYs.
@@ -4804,9 +4883,15 @@ fn sessions() -> (Panel, Rc<Tabs>) {
     confirm.set_no_show_all(true);
     confirm.hide();
     overlay.add_overlay(&confirm);
-    let (zoom, font, vertical_tabs) = preferences::window(&book.pango_context());
+    let preferences::Window {
+        zoom,
+        font,
+        vertical_tabs,
+        padding,
+    } = preferences::window(&book.pango_context());
     let tabs = Rc::new(Tabs {
         book: book.clone(),
+        padding: padding.map(|widths| grid_padding(&side, widths)),
         vertical_tabs,
         tabs: RefCell::new(Vec::new()),
         pair: pair.clone(),
