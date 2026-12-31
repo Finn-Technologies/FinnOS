@@ -1174,6 +1174,32 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
   across 50,000 retained rows. Wait for the selection offer before
   reading. One early read after a fixed delay missed the offer under
   emulation.
+- [x] Set `scrollSpeed=2` in the same profile and open a new GTK
+  Terminal pane. Use the wheel or slide two fingers over the history.
+  Each step now travels twice as far until it reaches an edge. The
+  setting accepts 0.2 to 4.0 and clamps values outside that range.
+  A missing, malformed or nonfinite value leaves VTE at its normal
+  speed. Hiding the indicator does not disable the preference.
+
+  VTE still handles the original event. The pane scales movement in
+  its own history before painting, including multiple steps in one
+  frame. A step that reaches an edge stays there at any speed. This
+  keeps the newest and oldest rows within reach. Keyboard paging,
+  modified wheel events, mouse reports and alternate screen arrow
+  keys keep their original behavior.
+
+  To check this with Pillow and the private Sway seat, set
+  `FINN_TEST_VTE_SPEED=1` on the `--terminal-primary` command. The
+  extra runs print a different color on each row, compare one step
+  at 2× with two at 1× for each input device, then check Shift+Page
+  Down and Shift+Page Up. No bytes should reach the foreground reader.
+
+  On Linux with VTE 0.80.1, two wheel steps in a 26-row pane previously
+  moved nine rows at either speed. They now move nine at 1× and
+  eighteen at 2× on x86_64 and emulated AArch64. Shift+Page Up moved
+  26 rows in both cases. A separate check sent 120 wheel steps per
+  architecture at five intervals. The 15 pairs of captures matched.
+  Repeat with a physical wheel and touchpad on installed FinnOS.
 - [x] Switching Terminal tabs clears the focus outline beside Zoom out.
   GTK can briefly focus that button while mapping the next page. Its
   outline extended beyond the toolbar overlay. The overlay now includes

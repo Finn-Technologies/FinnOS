@@ -272,6 +272,12 @@ sixteen saved ANSI colors in the alternate screen. The temporary
 profile disables contrast correction for exact color comparisons.
 The check also covers indexed and true-color output.
 
+With Pillow installed, add `FINN_TEST_VTE_SPEED=1` to the
+`--terminal-primary` command. Two extra private sessions compare
+one wheel or touchpad step at twice the speed with two steps at
+normal speed. Both sessions check the same keyboard page distance
+and confirm that scrolling sends no input to the foreground reader.
+
 Run the GTK tab rail and line spacing checks on the same kind of
 private Sway seat. Supply the matching GTK preview built separately.
 The test configures a temporary profile, then verifies the live grid

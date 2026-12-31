@@ -896,7 +896,38 @@ with (Path.home() / name).open("x", buffering=1) as log:
         print("Verified the dark zoom controls after switching tabs at 2x")
 
 
-def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical):
+def terminal_scroll_samples(output, check, seat, run, x, y, speed):
+    """Compare the painted rows without assuming a wheel distance or font height."""
+    from PIL import Image
+
+    def rows(name):
+        check(name, b"")
+        with Image.open(output / f"{name}.png") as frame:
+            return frame.convert("RGB").crop((110, 175, 111, 395)).tobytes()
+
+    run("swaymsg", "-q", "seat", "seat0", "cursor", "set", str(x + 210), str(y + 260))
+    tail = rows("tail")
+    samples = [tail]
+    for action in ("up", "finger-up"):
+        previous = tail
+        for index in range(2 if speed == 1 else 1):
+            print(action, file=seat.proc.stdin, flush=True)
+            current = rows(f"{action}-{index + 1}")
+            if current == previous:
+                raise RuntimeError(f"Terminal did not scroll with {action} at {speed}x")
+            previous = current
+        samples.append(previous)
+        run("wtype", "-M", "shift", "-k", "Page_Down", "-m", "shift")
+        if rows(f"{action}-reset") != tail:
+            raise RuntimeError("Page Down did not return to the original Terminal rows")
+    run("wtype", "-M", "shift", "-k", "Page_Up", "-m", "shift")
+    page = rows("page")
+    if page == tail:
+        raise RuntimeError("Terminal did not page through the sample history")
+    return samples + [page]
+
+
+def verify_terminal_sway(root, output, terminal, compiler, settle, vte_lib_dir, vertical, speed=None):
     """Run the requested Terminal checks on a private seat with PRIMARY support."""
     import json
 
@@ -1010,10 +1041,12 @@ with open("received", "wb", buffering=0) as out:
         scrollbar = os.getenv("FINN_TEST_VTE_SCROLLBAR")
         if scrollbar not in (None, "default", "0", "1"):
             raise ValueError("FINN_TEST_VTE_SCROLLBAR accepts default, 0 or 1")
-        if tabs or selection or cursor or scrollbar or vertical:
+        if speed or tabs or selection or cursor or scrollbar or vertical:
             profile = root / ".config/finn/finn-terminal.conf"
             profile.parent.mkdir(parents=True, exist_ok=True)
             settings = "cursorBlink=false\n"
+            if speed:
+                settings += f"scrollSpeed={speed}\n"
             if cursor:
                 (root / "test-cursor").touch()
                 settings += f"cursorStyle={cursor}\n"
@@ -1079,7 +1112,11 @@ with open("received", "wb", buffering=0) as out:
                 raise RuntimeError("Terminal modified its vertical tab settings")
             return
         review = os.getenv("FINN_TEST_VTE_DRAFT") == "1"
-        if review or selection:
+        if speed:
+            # The foreground reader prints one background color per row.
+            sample = "".join(f"\x1b[48;2;{n};128;162m\x1b[K\x1b[0m\r\n" for n in range(160))
+            (root / "draft-input").write_bytes(sample.encode())
+        elif review or selection:
             sample = ("Draft <sample> & Σ --action test" if review
                       else "Café Terminal selection and trailing text").encode()
             (root / "draft-input").write_bytes(sample)
@@ -1114,6 +1151,12 @@ with open("received", "wb", buffering=0) as out:
             run("grim", "-g", f'{x},{y} {rect["width"]}x{rect["height"]}', output / f"{name}.png")
             if client.poll() is not None or data != expected:
                 raise RuntimeError(f"{name} received {data!r}, expected {expected!r}")
+
+        if speed:
+            samples = terminal_scroll_samples(output, check, seat, run, x, y, speed)
+            if profile.read_text() != settings:
+                raise RuntimeError("Terminal changed the scroll speed profile")
+            return samples
 
         offer(b"ordinary clipboard")
         if cursor:
@@ -2968,11 +3011,21 @@ def main(argv=None):
         terminal = (args.terminal_bin or bin_dir / "finn-desktop-rs").resolve()
         if not terminal.is_file():
             raise SystemExit(f"Missing GTK VTE terminal binary: {terminal}")
-        with tempfile.TemporaryDirectory() as runtime:
-            verify_terminal_sway(Path(runtime), args.sway_output.resolve(), terminal,
-                                 resolve_compiler(args.cc), args.settle,
-                                 args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
-                                 args.terminal_vertical is not None)
+        def review(output, speed=None):
+            with tempfile.TemporaryDirectory() as runtime:
+                return verify_terminal_sway(Path(runtime), output, terminal,
+                                            resolve_compiler(args.cc), args.settle,
+                                            args.vte_lib_dir.resolve() if args.vte_lib_dir else None,
+                                            args.terminal_vertical is not None, speed)
+
+        output = args.sway_output.resolve()
+        review(output)
+        if args.terminal_primary and os.getenv("FINN_TEST_VTE_SPEED") == "1":
+            normal = review(output / "speed-1", 1)
+            fast = review(output / "speed-2", 2)
+            if normal != fast:
+                raise RuntimeError("One 2x gesture did not match two 1x gestures or page movement changed")
+            print("Verified Terminal wheel and touchpad speed, page keys and raw PTY input")
         return
     calc_bin = (
         args.calculator_bin.resolve()

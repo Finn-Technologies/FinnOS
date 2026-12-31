@@ -1492,10 +1492,18 @@ mod preferences {
             .map_or(0.5, |n| n.clamp(0.15, 0.85))
     }
 
+    fn scroll_speed(text: &str) -> f64 {
+        value(text, "scrollSpeed")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| n.is_finite())
+            .map_or(1., |n| n.clamp(0.2, 4.))
+    }
+
     pub(super) struct Pane {
         pub colors: super::PaneColors,
         pub split_ratio: f64,
         pub scrollback_rows: u32,
+        pub scroll_speed: f64,
         pub show_scrollbar: bool,
         pub cursor_shape: CursorShape,
         pub cursor_blink: bool,
@@ -1508,6 +1516,7 @@ mod preferences {
             colors: colors(&text),
             split_ratio: split_ratio(&text),
             scrollback_rows: rows(&text),
+            scroll_speed: scroll_speed(&text),
             show_scrollbar: flag(&text, "showScrollbar", true),
             cursor_shape: cursor_shape(&text),
             cursor_blink: flag(&text, "cursorBlink", true),
@@ -2087,6 +2096,27 @@ mod preferences {
     }
 
     #[test]
+    fn scroll_speed_follows_the_terminal_profile() {
+        assert_eq!(scroll_speed(""), 1.);
+        assert_eq!(
+            scroll_speed("[Behavior]\r\nscrollSpeed = '1.25' # fast"),
+            1.25
+        );
+        assert_eq!(
+            scroll_speed("scrollSpeed=.5\nscrollSpeed=\"2\" ; wheel"),
+            2.
+        );
+        assert_eq!(scroll_speed("scrollSpeed=-3"), 0.2);
+        assert_eq!(scroll_speed("scrollSpeed=8"), 4.);
+        for bad in ["inf", "-inf", "NaN", "1e500", "0.5x", "", "2#no"] {
+            assert_eq!(
+                scroll_speed(&format!("scrollSpeed=2\nscrollSpeed={bad}")),
+                1.
+            );
+        }
+    }
+
+    #[test]
     fn scrollback_limit_follows_finn_terminal_settings() {
         assert_eq!(rows(""), 5000);
         assert_eq!(rows("# scrollbackLimit=512\nother=500"), 5000);
@@ -2328,13 +2358,204 @@ fn history_thumb_tracks_the_page_and_stays_within_the_grid() {
     assert_eq!(scroll_thumb(0., 100., 20., 0.), None);
 }
 
-fn bind_scrollbar(terminal: &Widget, screen: &gtk::Overlay) {
+#[derive(Clone, Copy)]
+struct ScrollStep {
+    start: f64,
+    bounds: [f64; 3],
+    direction: f64,
+}
+
+impl ScrollStep {
+    fn batch(self, previous: Option<Self>) -> Self {
+        // VTE may already have updated its adjustment for the first
+        // event even though this frame has not been painted yet.
+        match previous {
+            Some(first) if first.bounds == self.bounds && first.direction * self.direction > 0. => {
+                first
+            }
+            _ => self,
+        }
+    }
+
+    fn target(self, value: f64, bounds: [f64; 3], speed: f64) -> Option<f64> {
+        let [lower, upper, page] = bounds;
+        let delta = value - self.start;
+        // Ignore output, reflow and unrelated movement. Keep a clipped
+        // native step at the edge so a slower wheel can still reach it.
+        if self.bounds != bounds
+            || delta * self.direction <= 0.
+            || value <= lower
+            || value >= upper - page
+        {
+            return None;
+        }
+        Some((self.start + delta * speed).clamp(lower, upper - page))
+    }
+}
+
+fn bind_scroll_speed(terminal: &Widget, range: &gtk::Adjustment, speed: f64) {
+    let pending = Rc::new(Cell::new(None::<ScrollStep>));
+    let bounds = |a: &gtk::Adjustment| [a.lower(), a.upper(), a.page_size()];
+    terminal.connect_event({
+        let pending = pending.clone();
+        move |_, e| {
+            use gtk::gdk::EventType::*;
+            if matches!(
+                e.event_type(),
+                ButtonPress | KeyPress | FocusChange | GrabBroken
+            ) {
+                pending.set(None);
+            }
+            glib::Propagation::Proceed
+        }
+    });
+    terminal.connect_scroll_event({
+        let pending = pending.clone();
+        let range = range.clone();
+        move |_, event| {
+            use gtk::gdk::ScrollDirection;
+            if event.is_stop() {
+                return glib::Propagation::Proceed;
+            }
+            let direction = match event.direction() {
+                ScrollDirection::Up => -1.,
+                ScrollDirection::Down => 1.,
+                ScrollDirection::Smooth => event.delta().1,
+                _ => 0.,
+            };
+            let modified = event.state() & gtk::accelerator_get_default_mod_mask();
+            let valid = modified.is_empty()
+                && direction.is_finite()
+                && direction != 0.
+                && range.upper() - range.lower() > range.page_size();
+            let previous = pending.take();
+            pending.set(valid.then(|| {
+                ScrollStep {
+                    start: range.value(),
+                    bounds: bounds(&range),
+                    direction,
+                }
+                .batch(previous)
+            }));
+            // Let VTE decide whether to forward the original event to a
+            // mouse-aware program, send arrow keys or scroll history.
+            glib::Propagation::Proceed
+        }
+    });
+    // VTE can combine several events and update the adjustment after
+    // dispatch. Consume the request on the next paint, even when a busy
+    // system delays it. No timer or extra scroll events are needed.
+    let range = range.clone();
+    terminal.connect_unmap({
+        let pending = pending.clone();
+        move |_| pending.set(None)
+    });
+    terminal.connect_draw(move |_, _| {
+        if let Some(step) = pending.take() {
+            if let Some(target) = step.target(range.value(), bounds(&range), speed) {
+                range.set_value(target);
+            }
+        }
+        glib::Propagation::Proceed
+    });
+}
+
+#[test]
+fn scroll_speed_scales_the_motion_vte_accepted() {
+    let bounds = [0., 195., 26.];
+    let up = ScrollStep {
+        start: 169.,
+        bounds,
+        direction: -1.,
+    };
+    assert_eq!(up.target(164.5, bounds, 2.), Some(160.));
+    assert_eq!(up.target(164.5, bounds, 0.5), Some(166.75));
+    // Several smooth events can land in a single frame.
+    assert_eq!(up.target(140., bounds, 1.5), Some(125.5));
+    let down = ScrollStep {
+        direction: 1.,
+        start: 130.,
+        ..up
+    };
+    assert_eq!(down.target(137.25, bounds, 2.), Some(144.5));
+}
+
+#[test]
+fn scroll_speed_keeps_the_edges_reachable() {
+    let bounds = [7., 112., 25.];
+    let up = ScrollStep {
+        start: 12.,
+        bounds,
+        direction: -1.,
+    };
+    let down = ScrollStep {
+        start: 82.,
+        direction: 1.,
+        ..up
+    };
+    assert_eq!(up.target(8., bounds, 2.), Some(7.));
+    assert_eq!(down.target(86., bounds, 2.), Some(87.));
+    assert_eq!(up.target(7., bounds, 0.2), None);
+    assert_eq!(down.target(87., bounds, 0.5), None);
+}
+
+#[test]
+fn scroll_speed_ignores_unrelated_movement() {
+    let bounds = [0., 100., 20.];
+    let up = ScrollStep {
+        start: 30.,
+        bounds,
+        direction: -1.,
+    };
+    assert_eq!(up.target(30., bounds, 4.), None);
+    assert_eq!(up.target(35., bounds, 4.), None);
+    for changed in [[1., 100., 20.], [0., 103., 20.], [0., 100., 18.]] {
+        assert_eq!(up.target(25., changed, 4.), None);
+    }
+}
+
+#[test]
+fn scroll_speed_batches_only_compatible_steps_before_paint() {
+    let bounds = [0., 100., 20.];
+    let first = ScrollStep {
+        start: 45.,
+        bounds,
+        direction: -1.,
+    };
+    let next = ScrollStep {
+        start: 42.,
+        ..first
+    };
+    assert_eq!(next.batch(Some(first)).target(39., bounds, 2.), Some(33.));
+    assert_eq!(next.batch(None).target(39., bounds, 2.), Some(36.));
+    let reverse = ScrollStep {
+        direction: 1.,
+        ..next
+    };
+    assert_eq!(
+        reverse.batch(Some(first)).target(45., bounds, 2.),
+        Some(48.)
+    );
+    let resized = ScrollStep {
+        bounds: [0., 100., 10.],
+        ..next
+    };
+    assert_eq!(resized.batch(Some(first)).start, next.start);
+}
+
+fn bind_scrolling(terminal: &Widget, screen: &gtk::Overlay, speed: f64, show_scrollbar: bool) {
     let Some(range) = terminal
         .dynamic_cast_ref::<gtk::Scrollable>()
         .and_then(|vte| vte.vadjustment())
     else {
         return;
     };
+    if speed != 1. {
+        bind_scroll_speed(terminal, &range, speed);
+    }
+    if !show_scrollbar {
+        return;
+    }
     // A DrawingArea owns a GDK window that can intercept pointer
     // input even when the overlay itself is pass-through. Paint on a
     // windowless widget so VTE keeps the full mouse reporting area.
@@ -2755,9 +2976,12 @@ fn start(
     };
     update_cursor(&terminal, finn_ui::preferences::reduced_motion());
     let (screen, notice) = CopyNotice::wrap(&terminal);
-    if profile.show_scrollbar {
-        bind_scrollbar(&terminal, &screen);
-    }
+    bind_scrolling(
+        &terminal,
+        &screen,
+        profile.scroll_speed,
+        profile.show_scrollbar,
+    );
     if profile.copy_on_select {
         if let Some(read) = api.selected_text {
             bind_drag_copy(&terminal, read, notice.clone());
