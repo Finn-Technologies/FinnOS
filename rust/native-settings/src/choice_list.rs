@@ -12,6 +12,11 @@ use finn_native::tokens::{R_PILL, SP_3, TRACK};
 pub const PAGE: usize = 4;
 
 #[cfg(feature = "sdk-preferences")]
+pub(super) fn card_pane(Area(x, y, width, height): Area) -> Area {
+    Area(x - SP_3, y, width + SP_3 * 2., height)
+}
+
+#[cfg(feature = "sdk-preferences")]
 pub(super) fn thumb_track(Area(x, y, width, height): Area) -> Area {
     // One pixel clear of the card outline. The window resize border
     // has priority over the outer part of this gutter.
@@ -135,11 +140,6 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
     }
 
     #[cfg(feature = "sdk-preferences")]
-    fn pane(Area(x, y, width, height): Area) -> Area {
-        Area(x - SP_3, y, width + SP_3 * 2., height)
-    }
-
-    #[cfg(feature = "sdk-preferences")]
     pub fn scroll_by(&mut self, at: (f32, f32), distance: f32, count: usize, i: &Input) -> bool {
         let Some(area) = self.bounds else {
             return false;
@@ -149,7 +149,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
         }
         let stride = Self::STRIDE;
         let current = self.offset as f32 * stride + self.shift;
-        let next = if let Some((position, _)) = i.scroll_thumb_drag(thumb_track(Self::pane(area))) {
+        let next = if let Some((position, _)) = i.scroll_thumb_drag(thumb_track(card_pane(area))) {
             if self.thumb_count != Some(count) {
                 return false;
             }
@@ -369,7 +369,7 @@ impl<const FIRST: usize, const ROW: usize, const GAP: usize> ChoiceList<FIRST, R
                 paint_thumb(
                     f,
                     i,
-                    Self::pane(area),
+                    card_pane(area),
                     offset,
                     limit,
                     previous == Some(count),

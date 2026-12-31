@@ -1,6 +1,7 @@
 //! The account count and search cover only other accounts. The signed-in
 //! card stays on the first page, independent of the query.
 use crate::{
+    choice_list::{card_pane, paint_thumb},
     details::{Cell, Row},
     i18n::Language,
     search::Search,
@@ -250,9 +251,10 @@ impl Directory {
                 return;
             }
         }
+        let offset = page.start;
         let mut y = top;
         let current = rows.first().filter(|r| r.state == Cell::CurrentUser);
-        self.viewport = None;
+        let previous = self.viewport.take();
         // Continuous scrolling moves the other accounts within the card.
         // Explicit paging still frees the whole pane on later pages.
         self.pinned = current.is_some() && (page.start == 0 || self.pinned);
@@ -323,7 +325,10 @@ impl Directory {
         let capacity = page.len();
         // A short final page must keep the same stride when the user
         // scrolls back. A single page can still use the taller rows.
-        let scrollable = self.count(rows) > capacity + usize::from(self.pinned);
+        let overflow = self
+            .count(rows)
+            .saturating_sub(capacity + usize::from(self.pinned));
+        let scrollable = overflow > 0;
         let slots = if scrollable { capacity } else { count };
         let height = ((top + h - y) / slots as f32).floor().min(64.);
         let extent = (capacity as f32 * height).min(top + h - y);
@@ -332,6 +337,14 @@ impl Directory {
             self.viewport = Some((area, height));
             if scrollable {
                 i.drag_scroll_area(area);
+                paint_thumb(
+                    f,
+                    i,
+                    card_pane(area),
+                    offset as f32 * height + shift,
+                    overflow as f32 * height,
+                    previous == self.viewport,
+                );
             }
         }
         let bottom = if shift > 0. {
@@ -626,6 +639,79 @@ cloud:x:1017:1017:ÉVA Arda:/home/cloud:/bin/bash";
             std::thread::yield_now();
         }
         list
+    }
+
+    #[test]
+    fn account_thumb_tracks_pinned_rows_and_short_pages() {
+        use crate::details::List;
+        use finn_native::window::NamedKey::PageDown;
+
+        let mut renderer = Renderer::new().unwrap();
+        for (left, width, scale) in [(250., 550., 1.), (0., 360., 1.25), (0., 360., 2.)] {
+            let mut list = loaded(true);
+            let right = left + width;
+            let mut read = |list: &mut List, busy, y: f32, height: f32| {
+                let mut frame = renderer
+                    .frame(
+                        (right * scale) as u32,
+                        (480. * scale) as u32,
+                        scale,
+                        Theme::default(),
+                    )
+                    .unwrap();
+                list.paint(
+                    &mut frame,
+                    &mut Input::default(),
+                    left,
+                    width,
+                    busy,
+                    Language::English,
+                );
+                let column = ((right - 8.5) * scale) as usize;
+                let cols = frame.pixels.width() as usize;
+                let pixels = frame.pixels.pixels();
+                let bg = pixels[((y - 6.) * scale) as usize * cols + column];
+                let top = (y * scale) as usize;
+                (top + 1..((y + height) * scale) as usize - 1)
+                    .filter(|row| pixels[row * cols + column] != bg)
+                    .map(|row| row - top)
+                    .collect::<Vec<_>>()
+            };
+            // The signed-in card stays fixed above two scrolling rows.
+            let top = read(&mut list, false, 234., 108.);
+            assert!(!top.is_empty() && top.last().copied().unwrap() < (33. * scale) as usize);
+            assert!(!list.scroll_by((right - 9., 250.), 80.));
+            assert!(list.scroll_by((right - 50., 250.), 800.));
+            assert!(!list.account_action(FIRST, &mut Input::default()));
+            let bottom = read(&mut list, false, 234., 108.);
+            assert!(!bottom.is_empty() && bottom[0] > (75. * scale) as usize);
+            assert!(list.avatar_visible());
+            // Paging frees the whole card. Only two of three rows remain,
+            // so the thumb belongs at the end of the taller track.
+            assert!(list.scroll_by((right - 50., 250.), -800.));
+            assert_eq!(read(&mut list, false, 234., 108.), top);
+            list.key(PageDown);
+            let middle = read(&mut list, false, 108., 192.);
+            assert!(!middle.is_empty() && middle[0] > (68. * scale) as usize);
+            list.key(PageDown);
+            let last = read(&mut list, false, 108., 192.);
+            assert!(!list.avatar_visible());
+            assert!(!last.is_empty() && last[0] > (117. * scale) as usize);
+            assert!(list.scroll_by((right - 50., 140.), -900.));
+            assert!(!list.scroll_by((right - 50., 140.), 100.));
+            assert_eq!(read(&mut list, false, 234., 108.), top);
+            assert!(list.avatar_visible());
+            assert!(read(&mut list, true, 234., 108.).is_empty());
+            assert!(list.edit_accounts(|field| field.paste("Éva")));
+            assert!(read(&mut list, false, 234., 108.).is_empty());
+            assert!(list.edit_accounts(Search::clear));
+            assert_eq!(read(&mut list, false, 234., 108.), top);
+            let mut i = Input::default();
+            assert!(list.account_action(FIRST, &mut i));
+            assert!(read(&mut list, false, 234., 108.).is_empty());
+            assert!(list.account_action(CLOSE, &mut i));
+            assert_eq!(read(&mut list, false, 234., 108.), top);
+        }
     }
 
     #[test]

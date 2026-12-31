@@ -2,7 +2,7 @@
 mod cell;
 mod live_radio;
 #[cfg(feature = "sdk-preferences")]
-use crate::choice_list::{paint_thumb, thumb_track};
+use crate::choice_list::{card_pane, paint_thumb, thumb_track};
 use crate::i18n::Language;
 use crate::radio::{Kind, Power, Reading, Request};
 pub use cell::Cell;
@@ -434,52 +434,46 @@ impl List {
         row_slot(id) || matches!(id, TURN_ON | TURN_OFF)
     }
 
+    #[cfg(all(test, feature = "sdk-preferences"))]
+    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
+        self.scroll_pixels(at, distance, &Input::default())
+    }
+
     #[cfg(feature = "sdk-preferences")]
     pub(super) fn scroll_pixels(&mut self, at: (f32, f32), distance: f32, i: &Input) -> bool {
-        if let Some((position, _)) = self
-            .scroll_bounds
-            .and_then(|area| i.scroll_thumb_drag(thumb_track(area)))
-        {
-            // Use the absolute offset so reversing the drag can return to
-            // the original short page, even after passing a full page.
-            self.set_position(position, STRIDE);
-            return true;
-        }
-        self.scroll_by(at, distance)
-    }
-
-    #[cfg(feature = "sdk-preferences")]
-    fn set_position(&mut self, position: f32, stride: f32) {
-        self.offset = (position / stride).floor() as usize;
-        self.shift = position % stride;
-    }
-
-    #[cfg(feature = "sdk-preferences")]
-    pub fn scroll_by(&mut self, at: (f32, f32), distance: f32) -> bool {
         let Some(Ok(rows)) = &self.data else {
             return false;
         };
-        let (area, stride, count) = if let Some(directory) = &self.directory {
-            let Some((area, stride)) = directory.viewport() else {
+        let (area, pane, stride, count) = if let Some(directory) = &self.directory {
+            let Some((card, stride)) = directory.viewport() else {
                 return false;
             };
-            (area, stride, directory.count(rows))
+            (card, card_pane(card), stride, directory.count(rows))
         } else if let Some(area) = self.scroll_bounds {
-            (area, STRIDE, rows.len())
+            (area, area, STRIDE, rows.len())
         } else {
             return false;
         };
         let size = self.page_size();
-        if count <= size || !distance.is_finite() || !area.contains(at.0, at.1) {
+        if count <= size || !distance.is_finite() {
             return false;
         }
         let current = self.offset as f32 * stride + self.shift;
-        // Page Down can land on a short final page. Allow a continuous
-        // return from there without jumping backward on downward input.
-        let limit = (count - size) as f32 * stride;
-        let next = (current + distance).clamp(0., limit.max(current));
+        let next = if let Some((position, _)) = i.scroll_thumb_drag(thumb_track(pane)) {
+            // A grabbed thumb can return to the original short page.
+            position
+        } else {
+            if !area.contains(at.0, at.1) {
+                return false;
+            }
+            // Page Down can land beyond the last full page. Do not
+            // jump backward on downward input from there.
+            let limit = (count - size) as f32 * stride;
+            (current + distance).clamp(0., limit.max(current))
+        };
         if next != current {
-            self.set_position(next, stride);
+            self.offset = (next / stride).floor() as usize;
+            self.shift = next % stride;
             let first = self.offset == 0 && self.account_palette();
             if let Some(directory) = &mut self.directory {
                 directory.clear_targets();

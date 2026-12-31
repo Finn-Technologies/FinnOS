@@ -4873,6 +4873,27 @@ Tab reveals a clipped row before activation. A press held over a page
 change cannot select a different account. Refresh and filter changes
 discard partial movement and row targets from the previous view.
 
+When the other accounts need more than one page, drag the scrollbar
+beside their names. The handle tracks only the rows that can move.
+With a signed-in account and seven others, try these checks on a
+disposable test system.
+
+1. Drag to the bottom. The last two accounts should appear together.
+   Open the last one, then press Escape. Focus should return to the
+   same account and the list should stay at the bottom.
+2. Return to the top and press Page Down twice. The signed-in card
+   gives way to a taller list. Drag up a little and back down to
+   return to the same short page. Drag all the way up to restore the
+   signed-in card. Moving the pointer again before release should
+   leave the first two names in place.
+3. Focus the filter and start moving the handle. Type a unique login.
+   The scrollbar should disappear. Release and check that the matching
+   account stays visible. Clearing the filter restores the first page.
+
+The render tests use synthetic account records at 1×, 1.25× and 2×.
+These checks cover browsing. Creating and changing accounts still
+requires full Settings.
+
 Press Down in **Filter accounts** to focus the first visible match.
 With no matches, focus stays in the field. In the list, Up and Down
 move between accounts across page breaks. Home and End go to the first
