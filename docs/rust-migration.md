@@ -5611,6 +5611,26 @@ private devices and did not test playback.
   client matched Return on five controls, with Power as the General
   link. Physical keyboard testing on an installed desktop remains open.
 
+- [x] In a Settings list, Tab to Next, Previous or Refresh and press
+  Space. Only an available button on the visible list responds.
+  Opening a form, replacing the list with a display editor or reaching
+  the last page can disable a button before the next frame appears.
+
+  In a new 360×480 Compatibility window, press Tab twice and Space
+  to see the next entries. To check Previous, start on the first page
+  with no focus, use Page Down, then Tab twice and Space. For Refresh,
+  use three Tabs after Page Down. Refresh returns to the first entries.
+  The integrated client matched Return on all three buttons in German
+  at 1× and with Space held in Turkish dark mode at 2× on x86_64 and
+  emulated ARM64. The Network input test checks the actual addresses
+  after each step against the pages reached with Page Down.
+
+  Power can look identical after Refresh. On both private Wayland
+  targets, Space and Return each triggered one fresh read between
+  scheduled samples. The standalone x86_64 client did too, keeping
+  the pinned SDK's focus ring. These checks observed requests for
+  the power supply directory. The host had no batteries to report.
+
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
   the page. It returns focus to Change, the selected account or the

@@ -14,8 +14,8 @@ use finn_native::{
 use std::borrow::Cow;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-const PREVIOUS: usize = 30;
-const NEXT: usize = 31;
+pub(super) const PREVIOUS: usize = 30;
+pub(super) const NEXT: usize = 31;
 pub const REFRESH: usize = 32;
 pub const MORE: usize = 33;
 const TURN_ON: usize = 36;
@@ -550,6 +550,15 @@ impl List {
             NamedKey::PageDown => self.activate(NEXT),
             NamedKey::F5 => self.refresh(),
             _ => {}
+        }
+    }
+
+    pub(super) fn page_button_enabled(&self, id: usize) -> bool {
+        match id {
+            PREVIOUS => (self.offset > 0 || self.shift > 0.) && !self.account_detail(),
+            NEXT => self.has_next() && !self.account_detail(),
+            REFRESH => !self.pending(),
+            _ => false,
         }
     }
 
@@ -1315,19 +1324,11 @@ impl List {
             310.
         };
         let cell = (w - 12.) / 3.;
-        for (index, (id, label, enabled)) in [
-            (
-                PREVIOUS,
-                "Previous",
-                (self.offset > 0 || self.shift > 0.) && !self.account_detail(),
-            ),
-            (NEXT, "Next", self.has_next() && !self.account_detail()),
-            (REFRESH, "Refresh", self.pending.is_none()),
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, (id, label)) in [(PREVIOUS, "Previous"), (NEXT, "Next"), (REFRESH, "Refresh")]
+            .into_iter()
+            .enumerate()
         {
-            if enabled && !busy {
+            if !busy && self.page_button_enabled(id) {
                 i.button(
                     f,
                     Area(x + index as f32 * (cell + 6.), actions, cell, 34.),
@@ -1776,7 +1777,6 @@ mod tests {
         assert!(!list.avatar_visible());
     }
 
-    #[cfg(feature = "sdk-preferences")]
     fn sample_list(source: Source) -> List {
         let mut list = List::new(source);
         list.data = Some(Ok((0..7)
@@ -1787,6 +1787,101 @@ mod tests {
             })
             .collect()));
         list
+    }
+
+    #[test]
+    fn list_space_pages_and_refreshes_the_focused_power_reading() {
+        use crate::{Settings, POWER};
+        use finn_native::window::{Client, Key};
+
+        let mut s = Settings::new();
+        s.page = POWER;
+        let mut list = sample_list(Source {
+            read: Reader::Summary(|| (None, Ok(Vec::new()))),
+            ..crate::power::SOURCE
+        });
+        list.summary = Some(["Battery", "Status"].map(|label| Stat {
+            label,
+            value: "Unknown".into(),
+            alert: false,
+        }));
+        s.lists[POWER] = Some(list);
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        for (button, x, offset) in [
+            (NEXT, 180., 2),
+            (PREVIOUS, 60., 0),
+            (NEXT, 180., 2),
+            (REFRESH, 290., 0),
+        ] {
+            let mut i = Input::default();
+            s.paint(&mut frame, &mut i, 360., 480.);
+            i.focus = i.hit(x, 327.);
+            assert_eq!(i.focus, Action::Control(button));
+            i.pressed = Action::Control(MORE);
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            let list = s.list().unwrap();
+            assert_eq!(list.offset, offset);
+            assert_eq!(list.pending(), button == REFRESH);
+            assert_eq!(i.pressed, Action::None);
+            assert_eq!(i.focus, Action::Control(button));
+        }
+    }
+
+    #[test]
+    fn list_space_requires_an_available_button_and_an_unmodified_press() {
+        use crate::{Settings, POWER};
+        use finn_native::window::{Client, Key};
+
+        let mut s = Settings::new();
+        s.page = POWER;
+        s.lists[POWER] = Some(sample_list(crate::power::SOURCE));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        let space = Key::Named(NamedKey::Space);
+        i.focus = Action::Control(NEXT);
+        i.shift = true;
+        s.key(&space, &mut i);
+        i.shift = false;
+        i.shortcut = true;
+        s.key(&space, &mut i);
+        i.shortcut = false;
+        s.menu = true;
+        s.key(&space, &mut i);
+        s.menu = false;
+        assert_eq!(s.list().unwrap().offset, 0);
+        s.key(&space, &mut i);
+        assert_eq!(s.list().unwrap().offset, 4);
+        // Next disappeared on the last page, even before repaint.
+        i.pressed = Action::Control(MORE);
+        s.key(&space, &mut i);
+        assert_eq!(i.pressed, Action::Control(MORE));
+        assert_eq!(s.list().unwrap().offset, 4);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn list_space_ignores_an_old_display_button_after_opening_scale() {
+        use crate::{Settings, DISPLAY};
+        use finn_native::window::{Client, Key};
+
+        let mut s = Settings::new();
+        s.page = DISPLAY;
+        s.lists[DISPLAY] = Some(sample_list(crate::display::SOURCE));
+        let mut renderer = Renderer::new().unwrap();
+        let mut frame = renderer.frame(360, 480, 1., Theme::default()).unwrap();
+        let mut i = Input::default();
+        s.paint(&mut frame, &mut i, 360., 480.);
+        i.focus = i.hit(290., 327.);
+        assert_eq!(i.focus, Action::Control(REFRESH));
+        s.scale.visible = true;
+        i.pressed = Action::Control(MORE);
+        s.key(&Key::Named(NamedKey::Space), &mut i);
+        assert!(s.scale.visible);
+        assert_eq!(i.pressed, Action::Control(MORE));
+        assert!(!s.list().unwrap().pending());
     }
 
     #[cfg(feature = "sdk-preferences")]

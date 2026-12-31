@@ -2048,6 +2048,19 @@ impl Client for Settings {
 }
 
 impl Settings {
+    fn list_button_enabled(&mut self, id: usize) -> bool {
+        // A network subpage has its own list. Forms and display
+        // editors replace the list even before the next frame.
+        #[cfg(feature = "sdk-preferences")]
+        if self.form.is_some()
+            || self.network.as_ref().is_some_and(network::Panel::editing)
+            || (self.page == DISPLAY && self.detail_editor_open())
+        {
+            return false;
+        }
+        self.list().is_some_and(|list| list.page_button_enabled(id))
+    }
+
     fn page_space(&mut self, id: usize, i: &mut Input) -> bool {
         // Consume stale navigation keys too. A form could otherwise
         // interpret a previous frame's Back button as Cancel.
@@ -2057,6 +2070,9 @@ impl Settings {
             MENU => !split && !self.menu,
             search::CLEAR => (split || self.menu) && !self.search.text().is_empty(),
             navigation::BACK | navigation::FORWARD => overview,
+            details::PREVIOUS | details::NEXT | details::REFRESH => {
+                (split || !self.menu) && self.list_button_enabled(id)
+            }
             #[cfg(feature = "sdk-preferences")]
             hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
             _ if id == general::MORE || general::target(id).is_some() => {

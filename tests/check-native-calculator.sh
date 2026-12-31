@@ -1579,6 +1579,21 @@ if calls != ["ip -brief address show"] * len(calls) or not 1 <= len(calls) <= li
 PY
         echo 'Verified touchpad and wheel movement under the Network summary'
 
+        # Focus Next by clicking through to the second pair. Compare
+        # each Space press with the address titles from Page Down and
+        # the unscrolled list. The middle pages have all three buttons.
+        region="502,314 180x114"
+        swaymsg -q 'seat seat0 cursor set 760 493; seat seat0 cursor press button1; seat seat0 cursor release button1'
+        swaymsg -q seat seat0 cursor set 700 422
+        wait_region list-second address-2 same
+        wtype -k space
+        wait_region list-next address-3 same
+        wtype -M shift -k Tab -m shift -k space
+        wait_region list-previous address-2 same
+        wtype -k Tab -k Tab -k space
+        wait_region list-refresh address-start same
+        echo 'Verified Space on Next, Previous and Refresh with Network addresses'
+
         mkdir -p "$runtime/.config/finn"
         prefs="$runtime/.config/finn/settings"
         printf 'pointer_speed=1.00\ncustom=retained\n' >"$prefs"
