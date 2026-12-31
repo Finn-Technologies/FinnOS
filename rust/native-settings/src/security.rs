@@ -87,10 +87,6 @@ impl Editor {
         if self.pending() {
             return None;
         }
-        if id == REFRESH {
-            *self = Self::open();
-            return None;
-        }
         let saved = self.saved.as_ref()?;
         if let Some(minutes) = choice(id) {
             self.draft = (minutes != saved.minutes()).then_some(minutes);
@@ -326,6 +322,40 @@ mod tests {
     }
 
     #[test]
+    fn editor_reload_keeps_the_auto_lock_retry_available_after_a_slow_read() {
+        use finn_native::window::{Client, Key};
+
+        let mut r = Renderer::new().unwrap();
+        for key in [NamedKey::Space, NamedKey::F5] {
+            let mut s = crate::Settings::new();
+            s.page = crate::GENERAL;
+            s.security = Some(Editor::default());
+            let mut i = Input::default();
+            let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut f, &mut i, 360., 480.);
+            i.focus = i.hit(276., 78.);
+            assert_eq!(i.focus, Action::Control(REFRESH));
+            s.key(&Key::Named(key), &mut i);
+            let editor = s.security.as_mut().unwrap();
+            assert!(editor.pending());
+            // Hold the reply across a paint, then simulate an interrupted read.
+            let (tx, rx) = mpsc::channel();
+            editor.loading = Some(rx);
+            i = Input::default();
+            s.paint(&mut f, &mut i, 360., 480.);
+            assert_eq!(i.hit(276., 78.), Action::None);
+            assert_eq!(i.focus, Action::None);
+            drop(tx);
+            assert!(s.poll());
+            s.paint(&mut f, &mut i, 360., 480.);
+            assert_eq!(i.focus, Action::Control(REFRESH));
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            assert!(s.security.as_ref().unwrap().pending());
+            assert!(s.pending.is_none());
+        }
+    }
+
+    #[test]
     fn draft_space_save_returns_to_security_or_the_recovery_button() {
         use finn_native::window::Client;
 
@@ -340,7 +370,7 @@ mod tests {
                 s.operation = crate::Operation::SaveSecurity;
                 let mut i = Input::default();
                 i.focus = Action::Control(SAVE);
-                s.defer_save_focus(SAVE, &mut i);
+                s.defer_focus(SAVE, &mut i);
                 assert_eq!(i.focus, Action::None);
                 let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
                 if delayed {
@@ -369,7 +399,7 @@ mod tests {
         s.operation = crate::Operation::SaveSecurity;
         let mut i = Input::default();
         i.focus = Action::Control(SAVE);
-        s.defer_save_focus(SAVE, &mut i);
+        s.defer_focus(SAVE, &mut i);
         assert_eq!(i.focus, Action::None);
         i.focus = Action::Control(crate::SEARCH);
         let mut r = Renderer::new().unwrap();

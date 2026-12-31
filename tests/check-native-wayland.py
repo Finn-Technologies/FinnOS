@@ -2317,6 +2317,18 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
         if prefs.read_text() != later:
             raise RuntimeError("Refreshing schedules replaced the external edit")
         prefs.write_text(original)
+        # An intervening frame can temporarily remove Refresh. Space
+        # should read the next value without another trip through Tab.
+        desktop.act(key("Space"))
+        desktop.still("editor-key-again", lambda frame: fields(frame) and not moved(frame))
+        if prefs.read_text() != original:
+            raise RuntimeError("The second schedule refresh changed the file")
+        prefs.write_text(later)
+        desktop.act(key("Enter"))
+        desktop.still("editor-key-enter", lambda frame: fields(frame) and moved(frame))
+        if prefs.read_text() != later:
+            raise RuntimeError("Enter on Refresh changed the file")
+        prefs.write_text(original)
         desktop.act(key("F5"))
         desktop.still("editor-key-reset", lambda frame: fields(frame) and not moved(frame))
         desktop.act(click(980, 364), click(714, 406), type_time("2460"))
@@ -2416,6 +2428,7 @@ def schedule_editor(client, desktop, env, root, dark, pause, changed):
             raise RuntimeError("Editor exited abnormally")
     print("Verified validation, save, cancel, conflicts, live hours and both manual overrides")
     print("Verified Space on Cancel, Refresh and Save in Schedules")
+    print("Verified consecutive schedule reads with Space, Enter and F5")
 
 
 def has_network_overview(frame):
@@ -6258,6 +6271,17 @@ def security_editor(client, desktop, env, root, dark, pause):
         keys("Shift+Tab", "Shift+Tab", "Shift+Tab", "Home", "Shift+Tab", "Space")
         desktop.still("key-refresh", selected(2))
         unchanged(2, newer)
+        # Read a second external change with the same focused button.
+        prefs.write_text(content(7))
+        second = prefs.stat().st_mtime_ns
+        keys("Space")
+        desktop.still("key-again", selected(7))
+        unchanged(7, second)
+        prefs.write_text(content(2))
+        third = prefs.stat().st_mtime_ns
+        keys("Enter")
+        desktop.still("key-enter", selected(2))
+        unchanged(2, third)
         previous = 2
         for minutes in (15, 0, 2, 5):
             before = prefs.stat().st_mtime_ns
@@ -6299,6 +6323,7 @@ def security_editor(client, desktop, env, root, dark, pause):
             raise RuntimeError("Settings exited abnormally after the auto-lock review")
     print("Verified four inactivity presets, cancellation, conflicts, readback and Back")
     print("Verified Space on Cancel, Refresh, Save and Change in Security, including focus after Save")
+    print("Verified consecutive auto-lock reads with Space and Enter")
 
 
 def scale_editor(client, desktop, env, root, dark, pause, changed):

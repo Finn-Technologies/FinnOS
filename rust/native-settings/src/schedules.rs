@@ -17,7 +17,7 @@ use std::{
 pub const OPEN: usize = 80;
 pub const CANCEL: usize = 81;
 pub const SAVE: usize = 82;
-const REFRESH: usize = 83;
+pub const REFRESH: usize = 83;
 const EYE: usize = 84;
 const EYE_TIMER: usize = 85;
 const DARK_TIMER: usize = 86;
@@ -121,10 +121,6 @@ impl Editor {
 
     pub fn activate(&mut self, id: usize) -> Option<(Schedules, Schedules)> {
         if self.pending() {
-            return None;
-        }
-        if id == REFRESH {
-            *self = Self::open();
             return None;
         }
         let draft = self.draft.as_mut()?;
@@ -325,6 +321,53 @@ mod tests {
             assert_eq!(paint(&mut editor, false), Action::None);
             assert_eq!(editor.activate(SAVE), None);
             assert!(!editor.poll());
+        }
+    }
+
+    #[test]
+    fn editor_reload_keeps_schedule_refresh_after_an_intervening_paint() {
+        use finn_native::window::Client;
+
+        let mut r = Renderer::new().unwrap();
+        for key in [NamedKey::Space, NamedKey::F5] {
+            for moved in [false, true] {
+                let mut s = crate::Settings::new();
+                s.page = crate::APPEARANCE;
+                s.schedules = Some(Editor {
+                    loading: None,
+                    draft: None,
+                    error: Some("Read failed".into()),
+                    last_eye: None,
+                });
+                let mut f = r.frame(800, 500, 1., Theme::default()).unwrap();
+                let mut i = Input::default();
+                s.paint(&mut f, &mut i, 800., 500.);
+                i.focus = i.hit(525., 425.);
+                assert_eq!(i.focus, Action::Control(REFRESH));
+                s.key(&Key::Named(key), &mut i);
+                let editor = s.schedules.as_mut().unwrap();
+                assert!(editor.pending());
+                let (tx, rx) = mpsc::channel();
+                editor.loading = Some(rx);
+                i = Input::default();
+                if moved {
+                    i.focus = Action::Control(crate::SEARCH);
+                }
+                s.paint(&mut f, &mut i, 800., 500.);
+                assert_eq!(i.hit(525., 425.), Action::None);
+                assert_ne!(i.focus, Action::Control(REFRESH));
+                drop(tx);
+                assert!(s.poll());
+                s.paint(&mut f, &mut i, 800., 500.);
+                assert_eq!(
+                    i.focus,
+                    Action::Control(if moved { crate::SEARCH } else { REFRESH })
+                );
+                i.focus = Action::None;
+                s.paint(&mut f, &mut i, 800., 500.);
+                assert_eq!(i.focus, Action::None);
+                assert!(s.pending.is_none());
+            }
         }
     }
 

@@ -5792,8 +5792,24 @@ private devices and did not test playback.
   at 2× on x86_64 and emulated ARM64. Both C++ readers agreed on the
   15-minute lock interval and the 21:15 to 07:00 schedule. Testing
   actual locking and tint still requires an installed session.
-  In the 800×500 runs, both clients read the same updated values,
-  but the focus outline after Refresh varied with read timing.
+
+- [x] Keep keyboard focus on Refresh after reading Security or
+  Schedules. A frame painted during a slow read temporarily disables
+  Refresh. Previously that frame could drop keyboard focus. A second
+  Space or Enter then left the old value on screen.
+
+  In a private profile, set auto-lock to seven minutes. Focus Refresh
+  in Security. From a second process, change the interval to five
+  minutes. Press Space. Restore seven minutes from the second process
+  and press Space again without tabbing. Both changes should appear.
+  Repeat with Enter. In Schedules, try alternating the Eye Care start
+  time between 20:00 and 21:15. F5 also reloads the editor.
+
+  The 360×480 Wayland checks covered German at 1× and Turkish in dark
+  mode at 2×, including held Space. The 800×500 checks compare Space
+  and Enter across two consecutive reads in each editor. Both targets
+  showed the updated values and kept the focus outline. The checks
+  used temporary files. Refresh never wrote a preference.
 
 - [x] In the integrated Settings client, Back or Ctrl+[ closes the
   output picker, an account card or the language picker before leaving
