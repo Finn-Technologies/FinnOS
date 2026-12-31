@@ -45,6 +45,9 @@ impl Results {
             (GENERAL, "Hostname" | "Current hostname" | "Static hostname") => {
                 Some(super::hostname::OPEN)
             }
+            (GENERAL, "Operating system" | "Kernel" | "Uptime" | "Load average") => {
+                Some(super::general::system::OPEN)
+            }
             (super::USERS, "Filter accounts") => Some(super::users::directory::FILTER),
             (GENERAL, "Security" | "Auto-lock after inactivity" | "Lock screen wallpaper") => {
                 Some(security::OPEN)

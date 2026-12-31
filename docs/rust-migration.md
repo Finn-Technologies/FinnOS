@@ -4239,6 +4239,28 @@ physical brightness separately on a device with a display service.
 
 ### General and Power
 
+In the integrated client, open General → System to read the operating
+system, kernel release, uptime and load averages. This restores the
+system readings from the GTK General page. The panel uses the OS
+release file, `/proc/sys/kernel/osrelease`, `/proc/uptime` and
+`/proc/loadavg`. It takes a snapshot on opening. Refresh or F5 reads
+it again. Uptime shows completed minutes. The three load figures
+cover one, five and fifteen minutes. Each counts the average number of
+tasks runnable or in uninterruptible sleep. Missing or malformed data
+leaves the other readings available. The panel keeps no saved history.
+
+Search for Kernel, Uptime, Load average or Operating system. Each
+result should open the same panel. Escape or Back returns to System
+in General. Test the English, German and Turkish captions at 360, 620
+and 800 logical pixels. Names and version strings should stay intact
+when the decimal separator changes.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/info --system-info`
+and repeat with a fresh output directory and `--dark --scale 2`. Use
+a disposable profile and keep the captures private because they include
+the device name and host readings. The test checks the four links,
+keyboard navigation and the settings file's bytes and modification time.
+
 The integrated Settings sidebar keeps the first eight rows in their
 original positions and reveals six more native destinations as space
 permits. The last row is Compatibility. A thin position indicator

@@ -1516,9 +1516,9 @@ PY
         wtype -k Escape
         wait_region page-restored page-general same
 
-        # This General visit has Back but no Forward. After going back
-        # from Language & Keyboard, both history buttons are enabled.
-        wtype -k Tab -k Tab -k Tab -k Tab -k space
+        # Menu, Back, System, Details, Language & Keyboard. Going back
+        # from Language & Keyboard also enables Forward.
+        wtype -k Tab -k Tab -k Tab -k Tab -k Tab -k space
         wait_region page-language page-general different
         wtype -k Tab -k Tab -k space
         wait_region page-back page-general same

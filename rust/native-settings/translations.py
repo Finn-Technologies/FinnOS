@@ -163,6 +163,9 @@ Turn off to require a physical press on the trackpad.
 Settings
 About
 About this device
+System
+Kernel
+Uptime
 Wi-Fi
 Bluetooth
 Network
@@ -227,6 +230,10 @@ NATIVE = {
     "1 logical CPU": ("1 logische CPU", "1 mantıksal işlemci"),
     "%1 logical CPUs": ("%1 logische CPUs", "%1 mantıksal işlemci"),
     "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),
+    "Operating system": ("Betriebssystem", "İşletim sistemi"),
+    "Load average": ("Durchschnittliche Systemlast", "Ortalama sistem yükü"),
+    "%1 h %2 min": ("%1 Std. %2 Min.", "%1 sa. %2 dk."),
+    "%1 d %2 h %3 min": ("%1 T. %2 Std. %3 Min.", "%1 gün %2 sa. %3 dk."),
     "Privacy": ("Datenschutz", "Gizlilik"),
     "Active IPv4 address": ("Aktive IPv4-Adresse", "Etkin IPv4 adresi"),
     "Active IPv4 addresses": ("Aktive IPv4-Adressen", "Etkin IPv4 adresleri"),

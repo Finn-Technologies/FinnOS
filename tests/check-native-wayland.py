@@ -6010,6 +6010,57 @@ esac
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
+def system_info(client, desktop, env, root, changed):
+    """Read General's system snapshot without modifying the machine."""
+    prefs = root / ".config/finn/settings"
+    before = prefs.read_bytes(), prefs.stat().st_mtime_ns
+
+    def key(name):
+        return dict(action="key", chord=name)
+
+    def in_general(data):
+        return focus_ring(data, (929, 199, 1016, 205))
+
+    def refresh(data):
+        return focus_ring(data, (929, 224, 1016, 230))
+
+    private = dict(env, DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={root}/absent")
+    with process([client, "--page=general"], private) as settings:
+        desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.form_action()
+        general = desktop.still("system-general", lambda frame: True)
+        summary = changed(general, (517, 322, 790, 425), 2)
+        desktop.form_action(click(970, 214))
+        desktop.still("system-readings", summary)
+        desktop.act(key("Escape"))
+        desktop.still("system-return", lambda d: in_general(d) and not summary(d))
+        desktop.act(key("Ctrl+Space"), key("Shift+Space"))
+        desktop.still("system-modified", lambda d: in_general(d) and not summary(d))
+        desktop.act(key("Space"))
+        desktop.still("system-space", summary)
+        desktop.form_action(click(977, 241))
+        desktop.still("system-refresh", lambda d: refresh(d) and summary(d))
+        desktop.act(key("Space"), key("F5"))
+        desktop.still("system-reread", lambda d: refresh(d) and summary(d))
+        desktop.act(key("Tab"))
+        desktop.still("system-back-focus", lambda d: focus_ring(d, (514, 571, 1015, 578)))
+        desktop.act(key("Space"))
+        desktop.still("system-back", in_general)
+        for term in ("Kernel", "Uptime", "Load average", "Operating system"):
+            tag = term.lower().replace(" ", "-")
+            desktop.form_action(key("Ctrl+F"), dict(action="type", text=term), key("Enter"))
+            desktop.still("system-search-" + tag, summary)
+            desktop.act(key("Ctrl+["))
+            desktop.still("system-close-" + tag, in_general)
+        desktop.act(click(1020, 186))
+        if settings.wait(timeout=30):
+            raise RuntimeError("Settings failed to close after reading system information")
+        wait_until(lambda: not desktop.windows(), "System information window leaked")
+    if (prefs.read_bytes(), prefs.stat().st_mtime_ns) != before:
+        raise RuntimeError("Reading system information changed preferences")
+    print("Verified system information, search links, refresh and unchanged preferences")
+
+
 def hostname_editor(client, desktop, env, root):
     """Use a private busctl fixture. Never forward a request to the system."""
     from PIL import Image
@@ -7469,7 +7520,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
            forget=False, interfaces=False, sign_in=None, wired=False, small_png=False,
-           restore=False, launch_broker=None):
+           restore=False, launch_broker=None, information=False):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -7514,6 +7565,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
+        if information:
+            return system_info(bin_dir / "finn-settings-native", desktop, env, root, changed)
         if hostname:
             return hostname_editor(bin_dir / "finn-settings-native", desktop, env, root)
         if sign_in:
@@ -7822,6 +7875,8 @@ if __name__ == "__main__":
                         help="check active connections, saved Wi-Fi profiles and tools/finn-vpn list with synthetic data")
     parser.add_argument("--address-editor", action="store_true",
                         help="check IPv4 and DNS profile editing on synthetic connections")
+    parser.add_argument("--system-info", action="store_true",
+                        help="check the read-only System panel in General")
     parser.add_argument("--hostname-editor", action="store_true",
                         help="check static hostname requests using a private busctl fixture")
     parser.add_argument("--keyboard-brightness", action="store_true",
@@ -7862,7 +7917,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.launch_broker, args.radio_fixture, args.wired_only,
-                     args.brightness_fixture,
+                     args.brightness_fixture, args.system_info,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats, args.small_png,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
@@ -7891,5 +7946,5 @@ if __name__ == "__main__":
                    args.avatar_fixture, args.vpn_import, args.photo_folders, args.photo_trash,
                    args.wallpaper_options, args.photo_sources, args.forget_profile, args.wifi_interfaces,
                    args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
-                   small_png=args.small_png, restore=args.restore_photo,
+                   small_png=args.small_png, restore=args.restore_photo, information=args.system_info,
                    launch_broker=args.launch_broker.resolve() if args.launch_broker else None)

@@ -1489,7 +1489,9 @@ impl Client for Settings {
                         .as_ref()
                         .is_some_and(network::Panel::can_import))
                 || (self.page == NETWORK && id == proxy::OPEN && self.network.is_none())
-                || (self.page == GENERAL && id == hostname::OPEN && self.security.is_none()))
+                || (self.page == GENERAL
+                    && matches!(id, hostname::OPEN | general::system::OPEN)
+                    && self.security.is_none()))
         {
             self.menu = false;
             self.error = None;
@@ -1510,6 +1512,8 @@ impl Client for Settings {
                     Box::new(network::Import::default())
                 } else if id == hostname::OPEN {
                     Box::new(hostname::Editor::open())
+                } else if id == general::system::OPEN {
+                    Box::new(general::system::Info::read())
                 } else {
                     Box::new(proxy::Editor::open())
                 });
@@ -2115,7 +2119,9 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             language::MORE => self.page == LANGUAGE && overview && !self.language.pending(),
             #[cfg(feature = "sdk-preferences")]
-            hostname::OPEN | security::OPEN => self.page == GENERAL && overview,
+            hostname::OPEN | general::system::OPEN | security::OPEN => {
+                self.page == GENERAL && overview
+            }
             #[cfg(feature = "sdk-preferences")]
             schedules::OPEN | wallpaper::OPEN => self.page == APPEARANCE && overview,
             #[cfg(feature = "sdk-preferences")]
@@ -3052,6 +3058,49 @@ mod tests {
         i.focus = link;
         s.key(&space, &mut i);
         assert!(s.menu && s.page == GENERAL);
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn system_info_search_reaches_general_without_reading_live_values() {
+        use i18n::Language::*;
+        for lang in [English, German, Turkish] {
+            for key in ["Operating system", "Kernel", "Uptime", "Load average"] {
+                for query in [key, lang.text(key)] {
+                    let results = sidebar::filter(query, lang);
+                    assert_eq!(results.captions[GENERAL], Some(key), "{query}");
+                    assert!(results.editor(GENERAL).is_some(), "{query}");
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn system_info_header_opens_and_returns_without_a_save() {
+        let mut renderer = Renderer::new().unwrap();
+        for width in [360, 620, 800] {
+            let mut s = Settings::new();
+            let mut i = Input::default();
+            s.visit(GENERAL, &mut i);
+            let mut frame = renderer.frame(width, 480, 1., Theme::default()).unwrap();
+            s.paint(&mut frame, &mut i, width as f32, 480.);
+            let open = i.hit(width as f32 - 60., 50.);
+            assert!(matches!(open, Action::Control(_)), "{width}");
+            i.focus = open;
+            i.shortcut = true;
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            assert!(s.form.is_none());
+            i.shortcut = false;
+            s.key(&Key::Named(NamedKey::Space), &mut i);
+            assert_eq!(Action::Control(s.form.as_ref().unwrap().opener()), open);
+            assert!(s.pending.is_none() && s.security.is_none());
+            s.key(&Key::Named(NamedKey::F5), &mut i);
+            assert!(s.form.is_some() && s.pending.is_none());
+            s.key(&Key::Named(NamedKey::Escape), &mut i);
+            assert!(s.form.is_none() && s.pending.is_none());
+            assert_eq!(i.focus, open);
+        }
     }
 
     #[cfg(feature = "sdk-preferences")]

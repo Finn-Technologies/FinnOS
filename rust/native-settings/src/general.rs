@@ -7,6 +7,9 @@ use finn_native::{
     Area, Frame,
 };
 
+#[cfg(feature = "sdk-preferences")]
+pub mod system;
+
 pub const MORE: usize = 40;
 // Keep row focus independent from a matching sidebar search result.
 const FIRST_LINK: usize = MORE + 1;
@@ -89,6 +92,14 @@ pub fn paint(
     let available = w - SP_6;
     #[cfg(feature = "sdk-preferences")]
     let available = {
+        i.button_enabled(
+            f,
+            Area(x + w - 110., 36., 110., 26.),
+            system::OPEN,
+            language.text("System"),
+            false,
+            !busy,
+        );
         i.button_enabled(
             f,
             Area(x + w - 110., 74., 100., 34.),
