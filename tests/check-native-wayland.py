@@ -6045,7 +6045,67 @@ esac
     (desktop.destination / "network-commands.txt").write_text(log.read_text())
 
 
-def nearby_sharing(client, desktop, env, root, changed):
+def shortcut_clients(broker, client, desktop, env, root, sharing_ready, overview):
+    """Compare GTK page IDs from a private catalogue with direct native launches."""
+    from PIL import Image
+
+    endpoint = env["FINN_SESSION_SOCK"]
+    clients = dict(env, FINN_SESSION_SOCK=str(root / "unused.sock"))
+    catalogue = root / "registry"
+    catalogue.write_text("settings|Settings|settings-app.svg|./finn-settings-native|Settings\n")
+    marker = root / "installed"
+    marker.write_text("settings\n")
+
+    def identity(data):
+        # Live device values can change between launches. Check the
+        # sidebar selection and heading. Handshake also needs a reply.
+        with Image.open(io.BytesIO(data)) as image:
+            frame = image.convert("RGB")
+        return (frame.crop((248, 218, 482, 656)).tobytes(),
+                frame.crop((500, 192, 746, 227)).tobytes())
+
+    def capture(key, name, reference=None):
+        desktop.expect(app="finn-settings-native", focused=True, x=240, y=166, width=800, height=500)
+        desktop.act(dict(action="pointer", x=168, y=130))
+
+        def visible(frame):
+            return ((key != "handshake" or sharing_ready(frame)) and
+                    (reference is None or identity(frame) == reference))
+
+        result = identity(desktop.still(name + "-" + key, visible))
+        if key == "handshake":
+            desktop.act(dict(action="key", chord="Escape"))
+            desktop.still(name + "-back", overview)
+        desktop.act(click(1020, 186))
+        wait_until(lambda: not desktop.windows(), f"Surface leaked after {name} {key}")
+        return result
+
+    seen = set()
+    with process([broker, "--socket", endpoint, "--registry", catalogue, "--installed", marker],
+                 clients, cwd=client.parent):
+        wait_until(lambda: Path(endpoint).is_socket(), "No private shortcut broker")
+        for key in ("wifi", "bluetooth", "network", "handshake", "general",
+                    "appearance", "display", "sound", "about"):
+            canonical = "displays" if key == "display" else key
+            with process([client, "--page=" + canonical], clients) as child:
+                reference = capture(key, "page")
+                if child.wait(timeout=30):
+                    raise RuntimeError(f"Direct launch failed for {key}")
+            if reference in seen:
+                raise RuntimeError(f"Duplicate Settings destination for {key}")
+            seen.add(reference)
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.settimeout(10)
+                conn.connect(endpoint)
+                conn.sendall(f"APP.LAUNCH settings\t{key}\n".encode())
+                with conn.makefile("rb") as reply:
+                    if reply.readline(4096) != b"OK launched\n":
+                        raise RuntimeError(f"Broker refused Settings shortcut {key}")
+            capture(key, "shortcut", reference)
+    print("Verified nine Settings shortcuts against their direct pages")
+
+
+def nearby_sharing(client, desktop, env, root, changed, shortcuts=None):
     """Read and review changes to a private Handshake CLI fixture."""
     from PIL import Image
 
@@ -6140,6 +6200,13 @@ fi
             raise RuntimeError("Unexpected Handshake query")
         if original != (prefs.read_bytes(), prefs.stat().st_mtime_ns):
             raise RuntimeError("Reading Handshake preferences changed Settings")
+
+    if shortcuts:
+        shortcut_clients(shortcuts, client, desktop, private, root, ready, overview)
+        expected.extend(["first settings", "first settings"])
+        check()
+        (desktop.destination / "share-requests.txt").write_text(log.read_text())
+        return
 
     def read(tag, state, *actions, shown=ready):
         mode.write_text(state + "\n")
@@ -7883,7 +7950,7 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
            addresses=False, hostname=False, keyboard=False, scan=False, devices=False, avatars=None,
            imports=None, folders=False, trash=False, wallpaper_controls=False, sources=False,
            forget=False, interfaces=False, sign_in=None, wired=False, small_png=False,
-           restore=False, launch_broker=None, information=False, sharing=False):
+           restore=False, launch_broker=None, information=False, sharing=False, shortcuts=None):
     from PIL import Image, ImageChops, ImageStat
 
     def changed(before, rect, minimum):
@@ -7928,8 +7995,8 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         if accents:
             return accent_fixture(bin_dir / "finn-settings-native", desktop, env, root,
                                   accents, dark, pause, changed)
-        if sharing:
-            return nearby_sharing(bin_dir / "finn-settings-native", desktop, env, root, changed)
+        if sharing or shortcuts:
+            return nearby_sharing(bin_dir / "finn-settings-native", desktop, env, root, changed, shortcuts)
         if information:
             return system_info(bin_dir / "finn-settings-native", desktop, env, root, changed)
         if hostname:
@@ -8175,6 +8242,8 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=int, choices=(1, 2), default=1)
     parser.add_argument("--qt-compositor", type=Path,
                         help="run a separate offscreen disconnect test with a built Qt finn-comp")
+    parser.add_argument("--shortcut-broker", type=Path,
+                        help="compare GTK Settings page IDs via a private finn-session-rs")
     parser.add_argument("--launch-broker", type=Path,
                         help="launch both native clients from a private finn-session-rs catalogue")
     parser.add_argument("--session-broker", type=Path,
@@ -8275,7 +8344,7 @@ if __name__ == "__main__":
     if sum(map(bool, (args.sound_fixture, args.schedule_fixture, args.schedule_editor, args.qt_compositor,
                      args.language_editor, args.wallpaper_editor, args.scale_editor, args.contrast_fixture,
                      args.session_broker, args.launch_broker, args.radio_fixture, args.wired_only,
-                     args.brightness_fixture, args.system_info, args.nearby_sharing,
+                     args.brightness_fixture, args.system_info, args.nearby_sharing, args.shortcut_broker,
                      args.translation_fixture, args.wallpaper_import, args.photo_formats, args.small_png,
                      args.security_editor, args.bitmap_formats, args.proxy_editor, args.network_panels,
                      args.accent_fixture, args.display_modes, args.address_editor, args.hostname_editor,
@@ -8306,4 +8375,5 @@ if __name__ == "__main__":
                    args.network_sign_in.resolve() if args.network_sign_in else None, wired=args.wired_only,
                    small_png=args.small_png, restore=args.restore_photo, information=args.system_info,
                    sharing=args.nearby_sharing,
+                   shortcuts=args.shortcut_broker.resolve() if args.shortcut_broker else None,
                    launch_broker=args.launch_broker.resolve() if args.launch_broker else None)

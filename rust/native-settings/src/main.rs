@@ -174,6 +174,8 @@ fn launch_full(page: &str) -> std::io::Result<()> {
 #[derive(Debug, PartialEq)]
 enum Start {
     Native(usize),
+    #[cfg(feature = "sdk-preferences")]
+    Handshake,
     Full(&'static str),
     Snapshot(String, bool),
     NativePages,
@@ -187,9 +189,18 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
     let start = match first.as_str() {
         "--version" => Start::Version,
         "--list-native-pages" => Start::NativePages,
-        // Search sends this one positional shortcut through APP.LAUNCH.
-        // Other positional arguments must not become broker requests.
+        // Exact positional IDs from the GTK client. Shell search also
+        // sends "display" through APP.LAUNCH. Never forward bare words.
+        "wifi" => Start::Native(WIFI),
+        "bluetooth" => Start::Native(BLUETOOTH),
+        "network" => Start::Native(NETWORK),
+        #[cfg(feature = "sdk-preferences")]
+        "handshake" => Start::Handshake,
+        "general" => Start::Native(GENERAL),
+        "appearance" => Start::Native(APPEARANCE),
         "display" => Start::Native(DISPLAY),
+        "sound" => Start::Native(SOUND),
+        "about" => Start::Native(ABOUT),
         "--snapshot" => {
             let path = args
                 .next()
@@ -213,6 +224,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Start, &'static 
             let key = key.trim().to_ascii_lowercase();
             if key == "display" {
                 Start::Native(DISPLAY)
+            } else if key == "handshake" {
+                #[cfg(not(feature = "sdk-preferences"))]
+                return Err("Unknown Settings page");
+                #[cfg(feature = "sdk-preferences")]
+                {
+                    Start::Handshake
+                }
             } else if let Some(id) = PAGES.iter().position(|p| p.1 == key) {
                 if is_native(id) {
                     Start::Native(id)
@@ -2576,6 +2594,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Start::Version => println!("finn-settings-native {}", env!("CARGO_PKG_VERSION")),
+        #[cfg(feature = "sdk-preferences")]
+        Start::Handshake => {
+            let mut settings = Settings::desktop();
+            settings.open(NETWORK);
+            settings.activate(network::sharing::OPEN, &mut Input::default());
+            return window::run(settings.labels.text("Settings"), settings);
+        }
         Start::Native(page) => {
             let mut settings = Settings::desktop();
             if page != ABOUT {
@@ -2632,6 +2657,41 @@ mod tests {
         );
     }
     #[test]
+    fn classic_shortcut_opens_every_legacy_settings_page_locally() {
+        for page in [
+            WIFI, BLUETOOTH, NETWORK, GENERAL, APPEARANCE, DISPLAY, SOUND, ABOUT,
+        ] {
+            let key = if page == DISPLAY {
+                "display"
+            } else {
+                PAGES[page].1
+            };
+            assert_eq!(start(&[key]), Ok(Start::Native(page)), "{key}");
+            assert!(start(&[key, "about"]).is_err());
+        }
+    }
+
+    #[cfg(feature = "sdk-preferences")]
+    #[test]
+    fn classic_shortcut_recognizes_the_handshake_forms() {
+        for args in [
+            &["handshake"][..],
+            &["--page=handshake"],
+            &["--page", "Handshake"],
+            &["-p", " HANDSHAKE "],
+        ] {
+            assert_eq!(start(args), Ok(Start::Handshake), "{args:?}");
+        }
+    }
+
+    #[cfg(not(feature = "sdk-preferences"))]
+    #[test]
+    fn missing_sharing_panel_cannot_be_delegated() {
+        assert!(start(&["handshake"]).is_err());
+        assert!(start(&["--page=handshake"]).is_err());
+    }
+
+    #[test]
     fn shell_display_shortcut_targets_the_canonical_native_page() {
         for args in [
             &["display"][..],
@@ -2668,6 +2728,14 @@ mod tests {
             &["display-extra"],
             &["display\nsound"],
             &["updates"],
+            &["Sound"],
+            &[" network "],
+            &["wifi\n"],
+            &["users"],
+            &["handshake", "--share"],
+            &["--page=handshake", "--pair-show"],
+            &["--page=handshake\nabout"],
+            &["handshake/extra"],
             &["--page=display-extra"],
             &["--page=missing"],
             &["--page=wifi\nsound"],

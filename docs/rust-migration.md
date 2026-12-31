@@ -2328,8 +2328,26 @@ The Rust shell sends a single positional `display` argument from
 **Search → Display settings**. The native client accepts this exact
 shortcut and the explicit `--page=display` alias. Both open the same
 page as `--page=displays`. The full Settings button still sends one
-`--page=displays` argument. Other positional arguments and trailing
-options are rejected. This change only affects the native client.
+`--page=displays` argument.
+
+The integrated native client accepts the nine lowercase page IDs
+from GTK Settings in this tree. Pass exactly one of `wifi`, `bluetooth`,
+`network`, `handshake`, `general`, `appearance`, `display`, `sound`
+or `about`. Bare names open local views only. They never become
+requests to full Settings. Other positional arguments and trailing
+options are rejected. The integrated client also accepts
+`--page=handshake`, `--page handshake` and `-p handshake`. These open
+the Handshake panel in Network. Escape returns to Network. The
+standalone client accepts the eight names used by GTK Settings at
+`5c80365`. Its SDK lacks the panel, so it rejects Handshake.
+
+Run `python3 tests/check-native-wayland.py BIN_DIR build/shortcuts --shortcut-broker BIN_DIR/finn-session-rs`.
+Repeat in a fresh directory with `--dark --scale 2`. This uses a
+private catalogue and a fixture for sharing. Each launch through
+the test broker must match the direct page's sidebar and heading.
+The Handshake checks also require a settings read and a return to
+Network. Check installed launchers separately. Keep captures private
+because About can show machine details.
 
 In private Wayland sessions on x86_64 and emulated AArch64 the shortcut
 previously exited before showing a window. With a disposable registry
