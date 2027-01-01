@@ -11,7 +11,7 @@ use std::{
     env, fs,
     io::{self, BufRead, BufReader, Error, ErrorKind, Write},
     os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
         net::{UnixListener, UnixStream},
         process::CommandExt,
@@ -634,6 +634,21 @@ pub fn run_power_action(action: &str) -> io::Result<()> {
     }
 }
 
+fn request_logout(uid: u32, marker: &Path, request: &Path) -> io::Result<()> {
+    let data = fs::read_to_string(marker)?;
+    let (name, id) = data.split_once('\n').ok_or_else(|| Error::other("missing login"))?;
+    if uid == 0 || name.is_empty() || name.len() > 32 || id != format!("{uid}\n") {
+        return Err(Error::other("not the signed-in user"));
+    }
+    let temporary = request.with_extension(format!("tmp-{}", std::process::id()));
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temporary)?;
+    let result = file.write_all(data.as_bytes()).and_then(|_| fs::rename(&temporary, request));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
 fn write_replies(stream: &mut UnixStream, lines: &[String]) -> io::Result<()> {
     for line in lines {
         stream.write_all(line.as_bytes())?;
@@ -678,6 +693,14 @@ pub fn handle_connection(
         }
     };
 
+    // Logout must still work when the application registry cannot be loaded.
+    if request == "LOGOUT" {
+        let result = request_logout(expected_uid, Path::new(env!("kLoginMarkerPath")),
+                                    Path::new(env!("kLogoutRequestPath")));
+        let reply = if result.is_ok() { "OK logging out" } else { "ERR could not record the logout" };
+        let _ = write_replies(&mut stream, &[reply.to_owned()]);
+        return;
+    }
     let apps = match cache.load_now() {
         Ok(apps) => apps,
         Err(err) => {
@@ -859,6 +882,20 @@ mod tests {
         }
         assert!(!sock.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn logout_requires_the_marked_uid_and_publishes_one_complete_record() {
+        let dir = temp_dir("logout");
+        let marker = dir.join("marker");
+        let request = dir.join("request");
+        fs::write(&marker, "ada\n1000\n").unwrap();
+        assert!(request_logout(1001, &marker, &request).is_err());
+        assert!(!request.exists());
+        request_logout(1000, &marker, &request).unwrap();
+        assert_eq!(fs::read_to_string(&request).unwrap(), "ada\n1000\n");
+        assert_eq!(request.metadata().unwrap().mode() & 0o777, 0o600);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

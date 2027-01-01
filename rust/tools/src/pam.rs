@@ -110,6 +110,7 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<Aut
     type PamStartFn = unsafe extern "C" fn(*const c_char, *const c_char, *const PamConv, *mut *mut c_void) -> c_int;
     type PamOpFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
     type PamEndFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+    type PamGetItemFn = unsafe extern "C" fn(*const c_void, c_int, *mut *const c_void) -> c_int;
 
     let pam_start: Symbol<PamStartFn> = unsafe { lib.get(b"pam_start\0") }
         .map_err(|e| format!("missing pam_start symbol: {e}"))?;
@@ -119,6 +120,8 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<Aut
         .map_err(|e| format!("missing pam_acct_mgmt symbol: {e}"))?;
     let pam_end: Symbol<PamEndFn> = unsafe { lib.get(b"pam_end\0") }
         .map_err(|e| format!("missing pam_end symbol: {e}"))?;
+    let pam_get_item: Symbol<PamGetItemFn> = unsafe { lib.get(b"pam_get_item\0") }
+        .map_err(|e| format!("missing pam_get_item symbol: {e}"))?;
 
     let c_service = CString::new(service).map_err(|_| "invalid PAM service name")?;
     let c_user = CString::new(username).map_err(|_| "invalid username")?;
@@ -144,7 +147,17 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<Aut
         (rc_auth, AuthOutcome::AuthFailed)
     } else {
         let rc_acct = unsafe { pam_acct_mgmt(pamh, 0) };
+        // A module may canonicalize or change PAM_USER. Only the identity
+        // checked against local account policy may own the resulting desktop.
+        const PAM_USER: c_int = 2;
+        let mut user = ptr::null();
+        let same_user = unsafe {
+            pam_get_item(pamh, PAM_USER, &mut user) == PAM_SUCCESS
+                && !user.is_null()
+                && CStr::from_ptr(user.cast()) == c_user.as_c_str()
+        };
         match rc_acct {
+            _ if !same_user => (rc_acct, AuthOutcome::AuthFailed),
             PAM_SUCCESS => (rc_acct, AuthOutcome::Success),
             PAM_NEW_AUTHTOK_REQD => (rc_acct, AuthOutcome::PasswordChangeRequired),
             _ => (rc_acct, AuthOutcome::AuthFailed),

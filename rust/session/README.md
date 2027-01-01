@@ -21,6 +21,11 @@ without claiming anything is installed.
 Within a signed-in FinnOS session, use `list` for current installation state or
 `launch <id> [arg]` to ask the broker to launch an installed app.
 
+The `LOGOUT` wire request remains available even if the registry is unreadable.
+The broker verifies the marker UID, then atomically publishes the exact login
+record as the session user. `OK logging out` acknowledges the request; the root
+login service independently checks its contents and owner and stops the units.
+
 ## Running the broker daemon
 
 ```sh

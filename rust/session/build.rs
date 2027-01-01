@@ -10,6 +10,8 @@ fn main() {
         "kIconDir",
         "kCompositorStateDir",
         "kSessionLockPath",
+        "kLoginMarkerPath",
+        "kLogoutRequestPath",
     ] {
         let marker = format!(" {key} = ");
         let literal = header

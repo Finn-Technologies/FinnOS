@@ -43,12 +43,38 @@ the signed-in user's private runtime directory.
 
 ## Login boundary
 
-Keep the installed `finn-login-auth` service in place. The experimental
-Rust binary requires root and the greeter group. On Linux it checks socket
-peer credentials, limits authentication to accounts offered by the greeter,
-and responds `ERR session-start-failed` after successful PAM verification.
-It cannot establish the user session, manage password changes or perform
-logout. Never point it at a live login socket. For isolated tests use
-`--socket` with a dedicated root-owned directory in a disposable guest.
-Production promotion requires session startup and rollback, account policy,
-PAM lifecycle, login, logout, suspend and authenticated unlock tests.
+The experimental Rust login service requires root and the greeter group.
+It checks Linux socket credentials, local account policy, the authenticated
+PAM username and the current NSS identity. Only the default invocation may
+start a session. A custom `--socket` is for protocol tests; it does not
+authorize desktop startup or power actions.
+
+After authentication the daemon writes the four unit overrides and publishes
+the login marker last. It clears old lock state, reloads systemd, starts the
+user runtime and broker, and checks the user manager, runtime directory,
+bus and broker socket before starting the shell and wallpaper. It verifies
+each unit is active before acknowledging login. Failed startup stops the
+units, removes login files and reloads systemd before reporting the failure.
+Logout is available through the broker or the root-only `--logout` command.
+The daemon verifies both the request file owner and the complete marker
+contents before acting on a broker request.
+
+Keep the installed helper for unit conditions and first-boot provisioning.
+The Rust service does not yet support expired-password changes, directory
+accounts or the full provisioning CLI. Do not replace the production default.
+
+### Disposable guest integration test
+
+Build `finn-login-auth` from `finn-tools-rs` and `finn-session-rs` from
+`finn-session-client` with `cargo build --locked --manifest-path rust/Cargo.toml`.
+In a disposable ARM64 QEMU guest, stage the login binary at
+`/run/finn-qa/finn-login-auth`. Use a runtime-only `ExecStart` override
+for `finn-login-auth.service`, preserving the installed helper on disk.
+Create a dedicated `finnqa` user with the comment `FinnOS disposable QA`,
+a home directory, Bash and membership in the `finn` group. Mark the guest
+with `/run/finn-disposable-qa`. Start at the greeter, then run
+`sudo python3 tests/check-rust-login.py` from a separate administrator session.
+The test resets only this temporary account's password, forces a shell
+startup failure, checks cleanup, tests login and both logout paths, and
+leaves the desktop signed out. Repeat with a runtime-only override for the
+Rust broker. Remove the test overrides and account after testing.

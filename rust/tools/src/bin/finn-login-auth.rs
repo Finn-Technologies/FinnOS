@@ -2,7 +2,8 @@
 //! Loads `libpam.so.0` dynamically at runtime via `libloading` and refuses auth
 //! loudly if `libpam.so.0` is missing (never fakes login).
 
-use finn_system::accounts::{account_offered_to_greeter, list_accounts, AccountPolicy};
+mod login;
+use finn_system::accounts::{list_accounts, AccountPolicy};
 use finn_system::login_protocol::{
     format_account_line, parse_request_header, FailureLimiter, Reply, Verb, LOGIN_SOCKET_PATH,
     MAX_HEADER_BYTES,
@@ -97,7 +98,13 @@ fn authorized(_: &UnixStream, _: u32) -> bool {
     false
 }
 
-fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: &str, group: u32) {
+fn handle_client(
+    mut stream: UnixStream,
+    limiter: &mut FailureLimiter,
+    service: &str,
+    group: u32,
+    live: bool,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
@@ -122,11 +129,7 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
                 let _ = stream.write_all(Reply::AccountStatusUnknown.format(0).as_bytes());
                 return;
             }
-            let offered: Vec<_> = list
-                .accounts
-                .into_iter()
-                .filter(account_offered_to_greeter)
-                .collect();
+            let offered: Vec<_> = list.accounts.into_iter().filter(login::supported).collect();
             let _ = stream.write_all(Reply::Count.format(offered.len() as u32).as_bytes());
             for acct in offered {
                 let _ = stream.write_all(format_account_line(&acct, "").as_bytes());
@@ -134,7 +137,13 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
         }
         Verb::Auth => {
             let now = Instant::now();
-            let wait = limiter.retry_after(&hdr.username, now);
+            let accounts = list_accounts(&policy, "");
+            let user = accounts.accounts.iter().find(|a| {
+                accounts.error.is_empty() && a.username == hdr.username && login::supported(a)
+            });
+            // Unknown names share one entry so the limiter stays bounded.
+            let key = user.map_or("", |a| a.username.as_str());
+            let wait = limiter.retry_after(key, now);
             if wait > 0 {
                 let _ = stream.write_all(Reply::Locked.format(wait).as_bytes());
                 return;
@@ -143,24 +152,30 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
                 let _ = stream.write_all(Reply::ProtocolError.format(0).as_bytes());
                 return;
             };
-            let accounts = list_accounts(&policy, "");
-            if !accounts.error.is_empty()
-                || !accounts
-                    .accounts
-                    .iter()
-                    .any(|a| a.username == hdr.username && account_offered_to_greeter(a))
-            {
+            if live && login::active().unwrap_or(true) {
                 zeroize(&mut pw_bytes);
-                limiter.note_failure(&hdr.username, now);
-                let _ = stream.write_all(Reply::AuthFailed.format(0).as_bytes());
+                let _ = stream.write_all(Reply::SessionActive.format(0).as_bytes());
                 return;
             }
+            let Some(user) = user.filter(|_| !pw_bytes.is_empty()) else {
+                zeroize(&mut pw_bytes);
+                limiter.note_failure(key, now);
+                let _ = stream.write_all(Reply::AuthFailed.format(0).as_bytes());
+                return;
+            };
             let reply = match std::str::from_utf8(&pw_bytes) {
                 Ok(pw) => match pam::authenticate(service, &hdr.username, pw) {
                     Ok(AuthOutcome::Success) => {
-                        limiter.note_success(&hdr.username);
-                        // PAM success alone cannot establish a desktop session.
-                        Reply::SessionStartFailed
+                        zeroize(&mut pw_bytes);
+                        if !live {
+                            Reply::Unavailable
+                        } else if let Err(e) = login::start(user) {
+                            eprintln!("finn-login-auth: session start: {e}");
+                            Reply::SessionStartFailed
+                        } else {
+                            limiter.note_success(&hdr.username);
+                            Reply::LoggedIn
+                        }
                     }
                     Ok(AuthOutcome::PasswordChangeRequired) => Reply::PasswordChangeRequired,
                     Ok(AuthOutcome::AuthFailed) => {
@@ -177,6 +192,12 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
             };
             zeroize(&mut pw_bytes);
             let _ = stream.write_all(reply.format(0).as_bytes());
+            // Stopping the greeter closes its socket. Send the decision first.
+            match reply {
+                Reply::LoggedIn => login::greeter(false),
+                Reply::SessionStartFailed => login::greeter(true),
+                _ => (),
+            }
         }
         Verb::Chpass => {
             // Drain both payloads and wipe them before replying honestly.
@@ -187,6 +208,10 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
             let _ = stream.write_all(Reply::Unavailable.format(0).as_bytes());
         }
         Verb::Power => {
+            if !live {
+                let _ = stream.write_all(Reply::Unavailable.format(0).as_bytes());
+                return;
+            }
             let status = Command::new("/usr/bin/systemctl").arg(&hdr.power).status();
             let reply = match status {
                 Ok(s) if s.success() => Reply::Ok,
@@ -200,10 +225,20 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: finn-login-auth [--socket PATH] [--service NAME]");
+        println!("Usage: finn-login-auth [--logout | --socket TEST_PATH [--service NAME]]");
         return ExitCode::SUCCESS;
     }
 
+    if args == ["--logout"] && unsafe { libc::geteuid() } == 0 {
+        return match login::logout(None) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("finn-login-auth: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let live = args.is_empty();
     let mut sock_path = LOGIN_SOCKET_PATH.to_owned();
     let mut service = "finn-login-auth".to_owned();
     let mut i = 0;
@@ -224,6 +259,10 @@ fn main() -> ExitCode {
         }
     }
 
+    if !live && sock_path == LOGIN_SOCKET_PATH {
+        eprintln!("finn-login-auth: custom PAM services require a test socket");
+        return ExitCode::FAILURE;
+    }
     if unsafe { libc::geteuid() } != 0 {
         eprintln!("finn-login-auth: requires root");
         return ExitCode::FAILURE;
@@ -267,11 +306,35 @@ fn main() -> ExitCode {
     }
 
     let mut limiter = FailureLimiter::default();
-    for conn in listener.incoming() {
-        match conn {
-            Ok(stream) => handle_client(stream, &mut limiter, &service, group),
+    if live {
+        if let Err(e) = login::active() {
+            eprintln!("finn-login-auth: reconcile: {e}");
+        }
+    }
+    loop {
+        if live {
+            if let Err(e) = login::poll_logout() {
+                eprintln!("finn-login-auth: logout: {e}");
+            }
+        }
+        let mut fd = libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut fd, 1, 500) };
+        if ready == 0
+            || (ready < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted)
+        {
+            continue;
+        }
+        if ready < 0 || fd.revents & libc::POLLIN == 0 {
+            return ExitCode::FAILURE;
+        }
+        match listener.accept() {
+            Ok((stream, _)) => handle_client(stream, &mut limiter, &service, group, live),
             Err(e) => eprintln!("finn-login-auth: accept error: {e}"),
         }
     }
-    ExitCode::SUCCESS
 }
