@@ -113,7 +113,7 @@ jobs:
               pacman -Sy --noconfirm archiso base-devel cmake ninja pkgconf rust \
                 git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
-                qt6-tools libcups qpdf layer-shell-qt libinput wayland \
+                qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
                 wayland-protocols && \
               ./base/mkfinniso /build/out/finnos.iso'
           mv out/finnos.iso finnos.iso
@@ -321,7 +321,13 @@ jobs:
             /tmp/menu/frame-*.png
             /tmp/menu/frame-*.ppm
           if-no-files-found: warn
-      - name: the ISO size
+      - name: upload the ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: finnos-iso
+          path: finnos.iso
+      - name: the release ISO size
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           ls -lh finnos.iso
           bytes="$(stat -c '%s' finnos.iso)"
@@ -331,11 +337,6 @@ jobs:
             echo "error: finnos.iso (${bytes} bytes) exceeds GitHub Releases 2 GiB limit" >&2
             exit 1
           fi
-      - name: upload the ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: finnos-iso
-          path: finnos.iso
       - name: the ISO checksum
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

@@ -744,7 +744,7 @@ bool WorkspaceModel::begin_snap_assist(std::uint64_t id, SnapLayoutPreset preset
     snap_assist_.layout_slots = layout_slots;
     snap_assist_.next_slot = 1;
     snap_assist_.anchor_id = id;
-    snap_assist_.placed_ids = {id};
+    snap_assist_.placed_ids.push_back(id);
     return true;
 }
 
