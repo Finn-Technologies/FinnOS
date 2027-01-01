@@ -92,7 +92,7 @@ pub fn supported(user: &Account) -> bool {
             .contains(&user.shell)
 }
 
-fn confirm(user: &Account) -> io::Result<()> {
+pub fn confirm(user: &Account) -> io::Result<()> {
     let policy = AccountPolicy::default();
     let current = list_accounts(&policy, "");
     if !current.error.is_empty()

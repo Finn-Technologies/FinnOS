@@ -47,12 +47,15 @@ def signed_out():
             and not any(active(u) for u in units) and active("finn-greeter"))
 
 
-def auth(secret, expected):
+def auth(secret, expected, replacement=None):
+    payload = f"AUTH {name} {len(secret)}\n{secret}"
+    if replacement is not None:
+        payload = f"CHPASS {name} {len(secret)} {len(replacement)}\n{secret}{replacement}"
     # Use the real greeter credentials and pass the password only on stdin.
     reply = run("runuser", "-u", "greeter", "--", "python3", "-c",
                 "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
                 "s.sendall(sys.stdin.buffer.read()); print(s.recv(128).decode().strip())",
-                str(shared("kLoginSocketPath")), input=f"AUTH {name} {len(secret)}\n{secret}").strip()
+                str(shared("kLoginSocketPath")), input=payload).strip()
     if reply != expected:
         raise RuntimeError(f"Expected {expected}, received {reply}")
     print(reply, flush=True)
@@ -74,6 +77,24 @@ def main():
     run("chpasswd", input=f"{name}:{password}\n")
     auth("invalid", "ERR auth-failed")
     assert not marker.exists()
+    replacement = secrets.token_urlsafe(24)
+    auth(password, "ERR password-change-not-required", replacement)
+    run("chage", "-d", "0", name)
+    auth(password, "ERR password-change-required")
+    # An administrator resetting the password cancels the requirement in PAM.
+    password = secrets.token_urlsafe(24)
+    run("chpasswd", input=f"{name}:{password}\n")
+    auth(password, "ERR password-change-not-required", replacement)
+    run("chage", "-d", "0", name)
+    auth(password, "ERR password-change-required")
+    auth(password, "ERR password-too-short", "short")
+    auth("invalid", "ERR auth-failed", replacement)
+    auth(password, "OK password-changed", replacement)
+    assert not marker.exists() and active("finn-greeter")
+    auth(replacement, "ERR password-change-not-required", password)
+    auth(password, "ERR auth-failed")
+    password = replacement
+    print("Expired password replaced; replay and original password rejected")
 
     # Fail the last startup step after the real user manager and broker start.
     failure = Path("/run/systemd/system/finn-shell.service.d/99-finn-qa.conf")

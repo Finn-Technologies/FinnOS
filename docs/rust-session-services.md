@@ -60,8 +60,13 @@ The daemon verifies both the request file owner and the complete marker
 contents before acting on a broker request.
 
 Keep the installed helper for unit conditions and first-boot provisioning.
-The Rust service does not yet support expired-password changes, directory
-accounts or the full provisioning CLI. Do not replace the production default.
+The Rust service supports expired local passwords with the installed `pam_unix`
+stack. After PAM requires a change, the greeter has ten minutes to send
+`CHPASS` for that username and UID. The daemon authenticates the current
+password again, checks that PAM still requires a change, then calls
+`pam_chauthtok` with `PAM_CHANGE_EXPIRED_AUTHTOK`. A successful change
+requires a fresh login. Directory accounts and the full provisioning CLI
+remain unsupported. Keep the production default in place.
 
 ### Disposable guest integration test
 
@@ -74,7 +79,8 @@ Create a dedicated `finnqa` user with the comment `FinnOS disposable QA`,
 a home directory, Bash and membership in the `finn` group. Mark the guest
 with `/run/finn-disposable-qa`. Start at the greeter, then run
 `sudo python3 tests/check-rust-login.py` from a separate administrator session.
-The test resets only this temporary account's password, forces a shell
+The test resets only this temporary account's password, checks forced
+expiry, administrative reset, replacement and replay rejection, forces a shell
 startup failure, checks cleanup, tests login and both logout paths, and
 leaves the desktop signed out. Repeat with a runtime-only override for the
 Rust broker. Remove the test overrides and account after testing.

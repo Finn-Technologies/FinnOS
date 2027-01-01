@@ -9,6 +9,7 @@ use finn_system::login_protocol::{
     MAX_HEADER_BYTES,
 };
 use finn_tools_rs::pam::{self, AuthOutcome};
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -98,9 +99,24 @@ fn authorized(_: &UnixStream, _: u32) -> bool {
     false
 }
 
+#[derive(Default)]
+struct PendingChanges(HashMap<String, (u32, Instant)>);
+
+impl PendingChanges {
+    fn prune(&mut self, now: Instant) {
+        self.0
+            .retain(|_, (_, at)| now.duration_since(*at) < Duration::from_secs(600));
+    }
+
+    fn accepts(&self, name: &str, uid: u32) -> bool {
+        self.0.get(name).is_some_and(|(id, _)| *id == uid)
+    }
+}
+
 fn handle_client(
     mut stream: UnixStream,
     limiter: &mut FailureLimiter,
+    pending: &mut PendingChanges,
     service: &str,
     group: u32,
     live: bool,
@@ -167,6 +183,7 @@ fn handle_client(
                 Ok(pw) => match pam::authenticate(service, &hdr.username, pw) {
                     Ok(AuthOutcome::Success) => {
                         zeroize(&mut pw_bytes);
+                        pending.0.remove(&hdr.username);
                         if !live {
                             Reply::Unavailable
                         } else if let Err(e) = login::start(user) {
@@ -177,12 +194,18 @@ fn handle_client(
                             Reply::LoggedIn
                         }
                     }
-                    Ok(AuthOutcome::PasswordChangeRequired) => Reply::PasswordChangeRequired,
+                    Ok(AuthOutcome::PasswordChangeRequired) if live => {
+                        pending.prune(Instant::now());
+                        pending
+                            .0
+                            .insert(hdr.username.clone(), (user.uid, Instant::now()));
+                        Reply::PasswordChangeRequired
+                    }
                     Ok(AuthOutcome::AuthFailed) => {
                         limiter.note_failure(&hdr.username, now);
                         Reply::AuthFailed
                     }
-                    Ok(AuthOutcome::Unavailable) => Reply::Unavailable,
+                    Ok(_) => Reply::Unavailable,
                     Err(msg) => {
                         eprintln!("finn-login-auth: {msg}");
                         Reply::Unavailable
@@ -200,12 +223,69 @@ fn handle_client(
             }
         }
         Verb::Chpass => {
-            // Drain both payloads and wipe them before replying honestly.
-            let mut old_pw = read_exact_bytes(&mut stream, hdr.first_bytes).unwrap_or_default();
-            let mut new_pw = read_exact_bytes(&mut stream, hdr.second_bytes).unwrap_or_default();
-            zeroize(&mut old_pw);
-            zeroize(&mut new_pw);
-            let _ = stream.write_all(Reply::Unavailable.format(0).as_bytes());
+            let Ok(mut payload) = read_exact_bytes(&mut stream, hdr.first_bytes + hdr.second_bytes)
+            else {
+                let _ = stream.write_all(Reply::ProtocolError.format(0).as_bytes());
+                return;
+            };
+            let (old, new) = payload.split_at(hdr.first_bytes);
+            let mut wait = 0;
+            let reply = (|| {
+                if !live {
+                    return Reply::Unavailable;
+                }
+                let accounts = list_accounts(&policy, "");
+                let Some(user) = accounts
+                    .accounts
+                    .iter()
+                    .find(|a| a.username == hdr.username && login::supported(a))
+                else {
+                    return Reply::AuthFailed;
+                };
+                wait = limiter.retry_after(&hdr.username, Instant::now());
+                if wait > 0 {
+                    return Reply::Locked;
+                }
+                pending.prune(Instant::now());
+                if !pending.accepts(&hdr.username, user.uid) {
+                    return Reply::PasswordChangeNotRequired;
+                }
+                if login::active().unwrap_or(true) {
+                    return Reply::SessionActive;
+                }
+                if new.len() < 8 {
+                    return Reply::PasswordTooShort;
+                }
+                let (Ok(old), Ok(new)) = (std::str::from_utf8(old), std::str::from_utf8(new))
+                else {
+                    return Reply::ProtocolError;
+                };
+                if old.contains('\0') || new.contains('\0') {
+                    return Reply::ProtocolError;
+                }
+                if login::confirm(user).is_err() {
+                    return Reply::AccountStatusUnknown;
+                }
+                match pam::change_expired(service, &hdr.username, old, new) {
+                    Ok(AuthOutcome::PasswordChanged) => {
+                        pending.0.remove(&hdr.username);
+                        limiter.note_success(&hdr.username);
+                        Reply::PasswordChanged
+                    }
+                    Ok(AuthOutcome::Success) => {
+                        // The account may have been reset since the first AUTH.
+                        pending.0.remove(&hdr.username);
+                        Reply::PasswordChangeNotRequired
+                    }
+                    Ok(AuthOutcome::AuthFailed) => {
+                        limiter.note_failure(&hdr.username, Instant::now());
+                        Reply::AuthFailed
+                    }
+                    _ => Reply::Unavailable,
+                }
+            })();
+            zeroize(&mut payload);
+            let _ = stream.write_all(reply.format(wait).as_bytes());
         }
         Verb::Power => {
             if !live {
@@ -306,6 +386,7 @@ fn main() -> ExitCode {
     }
 
     let mut limiter = FailureLimiter::default();
+    let mut pending = PendingChanges::default();
     if live {
         if let Err(e) = login::active() {
             eprintln!("finn-login-auth: reconcile: {e}");
@@ -333,8 +414,23 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
         match listener.accept() {
-            Ok((stream, _)) => handle_client(stream, &mut limiter, &service, group, live),
+            Ok((stream, _)) => {
+                handle_client(stream, &mut limiter, &mut pending, &service, group, live)
+            }
             Err(e) => eprintln!("finn-login-auth: accept error: {e}"),
         }
     }
+}
+
+#[test]
+fn changes_expire_and_are_bound_to_identity() {
+    let mut pending = PendingChanges::default();
+    let now = Instant::now();
+    pending.0.insert("qa".into(), (1001, now));
+    assert!(!pending.accepts("other", 1001));
+    assert!(!pending.accepts("qa", 1002));
+    pending.prune(now + Duration::from_secs(599));
+    assert!(pending.accepts("qa", 1001));
+    pending.prune(now + Duration::from_secs(600));
+    assert!(!pending.accepts("qa", 1001));
 }
