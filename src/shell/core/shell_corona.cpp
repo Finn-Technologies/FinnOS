@@ -2266,7 +2266,7 @@ bool ShellCorona::copyToClipboard(const QString& text) {
     return false;
 }
 
-void ShellCorona::launchApp(const QString& appId) {
+bool ShellCorona::launchApp(const QString& appId) {
     closePanels();
     finn::SessionClient client;
     std::string err;
@@ -2274,21 +2274,21 @@ void ShellCorona::launchApp(const QString& appId) {
         // finn-session already recorded this launch (every spawn_app branch
         // records recents); recording again here was a second load+rewrite
         // of the same file racing the broker's own write.
-        return;
+        return true;
     }
     // Development host fallback: try sibling executable next to finn-shell
     const QString sibling = QCoreApplication::applicationDirPath() +
                             QStringLiteral("/../../apps/") + appId +
                             QStringLiteral("/finn-") + appId;
-    if (QFileInfo::exists(sibling)) {
-        QProcess::startDetached(sibling, {});
+    if (QFileInfo::exists(sibling) && QProcess::startDetached(sibling, {})) {
         finn::sys::record_recent_app(appId.toStdString());
-        return;
+        return true;
     }
     notif_model_->push(QStringLiteral("FinnOS"), 0, QStringLiteral("info"),
                        QStringLiteral("Could not launch %1").arg(appId),
                        QString::fromStdString(err.empty() ? "Session broker unavailable" : err),
                        4500);
+    return false;
 }
 
 void ShellCorona::openTarget(const QString& target) {

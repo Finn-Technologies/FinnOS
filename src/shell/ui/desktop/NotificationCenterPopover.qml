@@ -11,23 +11,19 @@ Item {
 
     width: 380
     height: 440
-    visible: openSpring.value > 0.01
-    opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 10 }
+    enabled: shown
+    visible: shown || motion.fraction > 0
+    opacity: motion.fade
+    transform: Translate { y: motion.offset }
     property real presentationScale: 1
-    scale: presentationScale * (0.975 + 0.025 * openSpring.value)
+    scale: presentationScale * motion.zoom
 
-    FinnSpring {
-        id: openSpring
-        preset: "popover"
-    }
+    PanelMotion { id: motion; shown: root.shown; travel: 14 }
     Component.onCompleted: {
-        openSpring.snap(shown ? 1.0 : 0.0)
         refreshCalendar()
     }
     onShownChanged: {
         if (shown) refreshCalendar()
-        openSpring.target = shown ? 1.0 : 0.0
     }
 
     property string monthTitle: ""

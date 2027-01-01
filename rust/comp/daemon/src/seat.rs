@@ -232,6 +232,40 @@ pub(super) fn route(
         }
         Action::Key(code, mask) => {
             let focus = focused(state);
+            if !state.session_locked && mask == 6 && matches!(code, 105 | 106) {
+                // Ctrl+Alt+Left/Right: keep the outermost workspace at its edge.
+                let next = if code == 105 {
+                    state.current_desktop.saturating_sub(1)
+                } else {
+                    state.current_desktop.saturating_add(1)
+                };
+                state.switch_desktop(next);
+                let _ = state.write_windows_tsv();
+                return "";
+            }
+            if let Some(id) = focus.filter(|id| state.find_window(*id).is_some_and(|w| w.desktop.is_some())) {
+                if mask == 4 && code == 62 {
+                    state.pending_close = Some(id);
+                    return "";
+                }
+                if matches!(mask, 4 | 5) && code == 15 {
+                    // Cycle in stable creation order even as raising changes Z order.
+                    let candidates = state.windows.iter().filter(|w| {
+                        w.mapped && !w.minimized && w.desktop == Some(state.current_desktop)
+                            && w.id.get() != id
+                    }).map(|w| w.id.get());
+                    let next = if mask == 4 {
+                        candidates.min_by_key(|other| other.wrapping_sub(id))
+                    } else {
+                        candidates.min_by_key(|other| id.wrapping_sub(*other))
+                    };
+                    if let Some(next) = next {
+                        state.focus_window(next);
+                        let _ = state.write_windows_tsv();
+                    }
+                    return "";
+                }
+            }
             let mut delivered = false;
             for c in clients {
                 if !state.desktop_protocol_allowed(c.peer_uid) {

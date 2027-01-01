@@ -9,20 +9,19 @@ Item {
     width: 520
     height: 300
     focus: shown
-    visible: openSpring.value > 0.01
+    enabled: shown
+    visible: shown || motion.fraction > 0
 
     Keys.onEscapePressed: function(event) {
         ShellCorona.closePanels()
         event.accepted = true
     }
-    opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 8 }
+    opacity: motion.fade
+    transform: Translate { y: motion.offset }
     property real presentationScale: 1
-    scale: presentationScale * (0.985 + 0.015 * openSpring.value)
+    scale: presentationScale * motion.zoom
 
-    FinnSpring { id: openSpring; preset: "snappy" }
-    Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)
-    onShownChanged: openSpring.target = shown ? 1.0 : 0.0
+    PanelMotion { id: motion; shown: root.shown; travel: 16; compression: 0.045 }
 
     FinnGlassPanel {
         id: panelGlass

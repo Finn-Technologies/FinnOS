@@ -222,6 +222,9 @@ pub struct CompositorState {
     pub keyboard_layout: String,
     pub keyboard_variant: String,
     pub windows: Vec<ManagedWindow>,
+    // At most one detached buffer, never a focus or input candidate.
+    departing: Option<ManagedWindow>,
+    pub pending_close: Option<u64>,
     pub overlay_blur_rects: Vec<OverlayBlurRect>,
     next_id: u64,
     blur_rects_raw: Vec<u8>,
@@ -255,6 +258,8 @@ impl CompositorState {
             keyboard_layout: "us".to_owned(),
             keyboard_variant: String::new(),
             windows: Vec::new(),
+            departing: None,
+            pending_close: None,
             overlay_blur_rects: Vec::new(),
             next_id: 1,
             blur_rects_raw: Vec::new(),
@@ -350,6 +355,9 @@ impl CompositorState {
             }
         }
         let was_focused = win.focused;
+        // A clock tick or a panel fade changes the overlay, not the pixels
+        // sampled underneath it. Other overlay surfaces may sample this one.
+        let overlay = win.layer == SceneLayer::LayerOverlay;
         let activate = first && image.is_some() && win.layer == SceneLayer::Toplevels;
         win.mapped = image.is_some();
         win.frame = image;
@@ -361,7 +369,11 @@ impl CompositorState {
         } else if activate {
             self.focus_window(id);
         }
-        self.bump_backdrop();
+        if !overlay || self.windows.iter().any(|w| {
+            w.layer == SceneLayer::LayerOverlay && w.id.get() != id && w.mapped
+        }) {
+            self.bump_backdrop();
+        }
     }
 
     fn restore_focus(&mut self) {
@@ -393,6 +405,9 @@ impl CompositorState {
     }
 
     pub fn focus_window(&mut self, id: u64) -> bool {
+        if self.session_locked {
+            return false;
+        }
         let Some(pos) = self.windows.iter().position(|w| w.id.get() == id) else {
             return false;
         };
@@ -410,6 +425,9 @@ impl CompositorState {
         // Preserve the actual focus history when another window takes focus.
         self.windows[pos..].rotate_left(1);
         let target = self.windows.last_mut().unwrap();
+        if target.minimized {
+            target.motion.y.set_target(target.target_rect.y as f64);
+        }
         target.minimized = false;
         target.focused = true;
         target.motion.opacity.set_target(1.0);
@@ -441,13 +459,17 @@ impl CompositorState {
 
     pub fn minimize_window(&mut self, id: u64) -> bool {
         let reduced = self.reduced_motion;
+        let bottom = self.output_height.saturating_sub(36 * self.output_scale) as f64;
         let Some(w) = self.find_window_mut(id) else {
             return false;
         };
+        if w.layer != SceneLayer::Toplevels || !w.mapped || w.minimized {
+            return false;
+        }
         let was_focused = w.focused;
         w.minimized = true;
         w.focused = false;
-        w.motion.begin_close(reduced);
+        w.motion.minimize(bottom, reduced);
         if was_focused { self.restore_focus(); }
         self.bump_backdrop();
         true
@@ -465,15 +487,21 @@ impl CompositorState {
     }
 
     pub fn close_window(&mut self, id: u64) -> bool {
-        let focused = self.find_window(id).is_some_and(|w| w.focused);
-        let before = self.windows.len();
-        self.windows.retain(|w| w.id.get() != id);
-        let removed = self.windows.len() != before;
-        if removed {
-            if focused { self.restore_focus(); }
-            self.bump_backdrop();
+        let Some(index) = self.windows.iter().position(|w| w.id.get() == id) else {
+            return false;
+        };
+        let mut win = self.windows.remove(index);
+        if win.focused {
+            self.restore_focus();
+            if !self.reduced_motion && !self.session_locked && win.mapped
+                && win.layer == SceneLayer::Toplevels && win.frame.is_some()
+            {
+                win.motion.begin_close(false);
+                self.departing = Some(win);
+            }
         }
-        removed
+        self.bump_backdrop();
+        true
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -495,6 +523,9 @@ impl CompositorState {
     }
 
     pub fn switch_desktop(&mut self, index: u32) {
+        if self.session_locked {
+            return;
+        }
         let clamped = index.min(self.desktop_count.saturating_sub(1));
         if clamped == self.current_desktop {
             return;
@@ -517,23 +548,26 @@ impl CompositorState {
         self.backdrop_version = self.backdrop_version.wrapping_add(1);
     }
 
+    fn presented_rect(&self, win: &ManagedWindow) -> Rect {
+        let mut rect = if win.fullscreen {
+            Rect { x: 0, y: 0, width: self.output_width, height: self.output_height }
+        } else {
+            win.animated_rect()
+        };
+        if let Some(desktop) = win.desktop {
+            let dx = desktop as f64 * self.output_width as f64 + self.workspace_slide.value;
+            rect.x = rect.x.saturating_add(dx.round() as i32);
+        }
+        rect
+    }
+
     /// Hit-tests pointer coordinates using the single `finn-comp-core` 8-layer stack.
     pub fn hit_test_at(&self, x: f64, y: f64) -> Option<(NonZeroU64, Target)> {
-        let full = Rect {
-            x: 0,
-            y: 0,
-            width: self.output_width,
-            height: self.output_height,
-        };
         let stack: Vec<Surface<'_>> = self
             .windows
             .iter()
             .map(|w| {
-                let frame = if w.fullscreen {
-                    full
-                } else {
-                    w.animated_rect()
-                };
+                let frame = self.presented_rect(w);
                 let accepts = w.input_region.as_ref().is_none_or(|ops| {
                     let local = |v: f64, start: i32, span: u32, size: u32| {
                         (v - start as f64) * size as f64 / span.max(1) as f64 / self.output_scale as f64
@@ -569,16 +603,29 @@ impl CompositorState {
 
     /// Steps all active spring animations. Returns `true` if another frame is needed.
     pub fn step_animations(&mut self, dt_secs: f64) -> bool {
+        let previous_slide = self.workspace_slide.value;
         let mut active = if self.reduced_motion {
             self.workspace_slide.snap(self.workspace_slide.target);
             false
         } else {
             self.workspace_slide.step(dt_secs, 0.25, 0.5)
         };
-        for w in &mut self.windows {
-            active |= w.motion.step(dt_secs, self.reduced_motion);
+        let mut changed = self.workspace_slide.value != previous_slide;
+        if let Some(win) = &mut self.departing {
+            win.motion.step(dt_secs, self.reduced_motion);
+            changed = true;
+            if self.session_locked || win.motion.opacity.value <= 0.01 {
+                self.departing = None;
+            } else {
+                active = true;
+            }
         }
-        if active {
+        for w in &mut self.windows {
+            let previous = w.motion;
+            active |= w.motion.step(dt_secs, self.reduced_motion);
+            changed |= previous != w.motion;
+        }
+        if changed {
             self.bump_backdrop();
         }
         active
@@ -639,6 +686,9 @@ impl CompositorState {
             return false;
         };
         let _ = fs::remove_file(&path);
+        if self.session_locked {
+            return false;
+        }
         let line = content.lines().next().unwrap_or("").trim();
         let mut parts = line.split_whitespace();
         let (Some(verb), Some(arg_s)) = (parts.next(), parts.next()) else {
@@ -647,6 +697,10 @@ impl CompositorState {
         let Ok(arg) = arg_s.parse::<u64>() else {
             return false;
         };
+        if verb == "workspace" && arg < self.desktop_count as u64 {
+            self.switch_desktop(arg as u32);
+            return true;
+        }
         if arg == 0 {
             return false;
         }
@@ -654,7 +708,12 @@ impl CompositorState {
             "focus" => self.focus_window(arg),
             "minimize" => self.minimize_window(arg),
             "toggle" => self.toggle_window(arg),
-            "close" => self.close_window(arg),
+            "close" if self.find_window(arg).is_some_and(|w| {
+                w.mapped && w.layer == SceneLayer::Toplevels
+            }) => {
+                self.pending_close = Some(arg);
+                true
+            }
             "yield-focus" => {
                 if self.session_locked {
                     false
@@ -690,6 +749,15 @@ impl CompositorState {
     /// Synchronizes lock state with `<state_dir>/session-lock` and `<state_dir>/unlock`.
     pub fn poll_lock_files(&mut self) -> bool {
         let unlock = self.state_dir.join(UNLOCK_FILE);
+        let lock = self.state_dir.join(SESSION_LOCK_FILE);
+        if lock.exists() {
+            let _ = fs::remove_file(&unlock);
+            let _ = fs::remove_file(&lock);
+            let changed = !self.session_locked;
+            self.session_locked = true;
+            self.departing = None;
+            return changed;
+        }
         if unlock.exists() {
             let _ = fs::remove_file(&unlock);
             if self.session_locked {
@@ -697,14 +765,6 @@ impl CompositorState {
                 return true;
             }
             return false;
-        }
-        let lock = self.state_dir.join(SESSION_LOCK_FILE);
-        if lock.exists() {
-            let _ = fs::remove_file(&lock);
-            if !self.session_locked {
-                self.session_locked = true;
-                return true;
-            }
         }
         false
     }
@@ -770,27 +830,27 @@ impl CompositorState {
     pub fn render_frame(&self, blur_cache: &mut BlurCache) -> Vec<u32> {
         let w = self.output_width as usize;
         let h = self.output_height as usize;
+        if self.session_locked {
+            return vec![0xff000000; w * h];
+        }
         blur_cache.ensure_output(self.output_width, self.output_height, self.dark_theme, self.output_scale);
         let mut frame = blur_cache.desktop().to_vec();
 
         let mut ordered: Vec<(usize, &ManagedWindow)> = self
             .windows
             .iter()
+            .chain(self.departing.iter())
             .enumerate()
             .filter(|(_, win)| {
                 win.mapped
                     && win.motion.opacity.value > 0.01
-                    && win.desktop.is_none_or(|d| d == self.current_desktop)
+                    && win.desktop.is_none_or(|d| {
+                        (d as f64 * w as f64 + self.workspace_slide.value).abs() < w as f64
+                    })
             })
             .collect();
         ordered.sort_by_key(|(i, win)| win.effective_layer().priority(win.focused, *i));
 
-        let full = Rect {
-            x: 0,
-            y: 0,
-            width: self.output_width,
-            height: self.output_height,
-        };
         let mut overlay_pending = !self.overlay_blur_rects.is_empty();
         let mut background_only = true;
         let mut mask = Vec::new();
@@ -804,11 +864,7 @@ impl CompositorState {
                 self.paint_overlay_glass(&mut frame, blur_cache, background_only);
                 overlay_pending = false;
             }
-            let r = if win.fullscreen {
-                full
-            } else {
-                win.animated_rect()
-            };
+            let r = self.presented_rect(win);
             let Some(image) = &win.frame else { continue };
             let opacity = (win.motion.opacity.value.clamp(0.0, 1.0) * 255.0).round() as u32;
             let x0 = r.x.max(0) as usize;
@@ -1295,6 +1351,102 @@ mod tests {
         st.find_window_mut(panel).unwrap().input_region = Some(Vec::new());
         assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), d);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn workspace_tracks_pixels_input_and_pinned_layers() {
+        let dir = test_temp_dir("slide");
+        let mut st = mk_state(&dir);
+        st.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 1280, height: 800 };
+        let add = |st: &mut CompositorState, color| {
+            let id = st.add_window(SceneLayer::Toplevels, String::new(), String::new(), rect, 100);
+            st.commit_buffer(id.get(), Some(crate::shm::Frame {
+                width: 1280, height: 800, pixels: std::sync::Arc::new(vec![color; 1280*800]),
+            }), 1);
+            id
+        };
+        add(&mut st, 0xffff0000);
+        st.switch_desktop(1);
+        let second = add(&mut st, 0xff00ff00);
+        let panel = st.add_window(SceneLayer::LayerOverlay, String::new(), String::new(),
+            Rect { x: 0, y: 0, width: 40, height: 12 }, 101);
+        st.switch_desktop(0);
+        st.reduced_motion = false;
+        fs::write(dir.join(WINDOW_CMD_FILE), "workspace 1").unwrap();
+        assert!(st.poll_window_commands());
+        assert!(st.step_animations(0.05));
+        let frame = st.render_frame(&mut BlurCache::new(4));
+        assert_eq!(frame[10], 0xffff0000);
+        assert_eq!(frame[1200], 0xff00ff00);
+        assert_eq!(st.hit_test_at(10., 4.).unwrap().0, panel);
+        assert!(st.hit_test_at(10., 30.).is_none());
+        assert_eq!(st.hit_test_at(1200., 30.).unwrap().0, second);
+        st.reduced_motion = true;
+        assert!(!st.step_animations(0.01));
+        assert_eq!(st.hit_test_at(10., 30.).unwrap().0, second);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn overlay_repaint_reuses_glass_until_the_desktop_changes() {
+        let dir = test_temp_dir("glass-motion");
+        let mut st = mk_state(&dir);
+        st.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 1280, height: 800 };
+        let mut layer = |kind| st.add_window(kind, String::new(), String::new(), rect, 100).get();
+        let client = layer(SceneLayer::Toplevels);
+        let shell = layer(SceneLayer::LayerOverlay);
+        let buffer = |color| Some(crate::shm::Frame {
+            width: 1280, height: 800, pixels: std::sync::Arc::new(vec![color; 1280*800]),
+        });
+        st.commit_buffer(client, buffer(0xff00ff00), 1);
+        st.commit_buffer(shell, buffer(0), 1);
+        st.overlay_blur_rects.push(OverlayBlurRect {
+            x: 50., y: 50., w: 40., h: 40., r: 0., opacity: 1.,
+        });
+        let mut cache = BlurCache::new(4);
+        let before = st.render_frame(&mut cache);
+        st.commit_buffer(shell, buffer(0), 1);
+        assert_eq!(st.render_frame(&mut cache), before);
+        assert_eq!(cache.cache_hits, 1);
+        st.commit_buffer(client, buffer(0xff0000ff), 1);
+        assert_ne!(st.render_frame(&mut cache)[60*1280+60], before[60*1280+60]);
+        assert_eq!(cache.cache_misses, 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn minimize_reverses_and_lock_discards_departing_content() {
+        let dir = test_temp_dir("depart");
+        let mut st = mk_state(&dir);
+        st.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 100, height: 80 };
+        let id = st.add_window(SceneLayer::Toplevels, String::new(), String::new(), rect, 100).get();
+        st.commit_buffer(id, Some(crate::shm::Frame {
+            width: 100, height: 80, pixels: std::sync::Arc::new(vec![0xffffffff; 8000]),
+        }), 1);
+        st.reduced_motion = false;
+        assert!(st.minimize_window(id));
+        st.step_animations(0.04);
+        let win = st.find_window(id).unwrap();
+        let y = win.motion.y.value;
+        assert!(y > win.target_rect.y as f64);
+        assert!(st.focus_window(id));
+        assert_eq!(st.find_window(id).unwrap().motion.y.value, y);
+        for _ in 0..60 { st.step_animations(0.016); }
+        let win = st.find_window(id).unwrap();
+        assert_eq!(win.animated_rect(), win.target_rect);
+        assert!(st.close_window(id));
+        assert!(st.windows.is_empty() && st.departing.is_some());
+        assert!(st.hit_test_at(640., 400.).is_none());
+        fs::write(dir.join(UNLOCK_FILE), "").unwrap();
+        fs::write(dir.join(SESSION_LOCK_FILE), "").unwrap();
+        assert!(st.poll_lock_files());
+        assert!(st.departing.is_none());
+        assert!(st.render_frame(&mut BlurCache::new(4)).iter().all(|p| *p == 0xff000000));
+        assert!(!st.poll_lock_files() && st.session_locked);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

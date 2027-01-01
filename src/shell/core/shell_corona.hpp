@@ -290,7 +290,7 @@ public:
     Q_INVOKABLE void trackDock(QQuickItem* dock, QQuickItem* apps);
     Q_INVOKABLE void setNotificationStackExpandProgress(double progress);
 
-    Q_INVOKABLE void launchApp(const QString& appId);
+    Q_INVOKABLE bool launchApp(const QString& appId);
     Q_INVOKABLE void handleDockAppClick(const QString& appId, const QString& windowId);
     Q_INVOKABLE void pinApp(const QString& appId);
     Q_INVOKABLE void unpinApp(const QString& appId);

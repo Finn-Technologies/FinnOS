@@ -4,7 +4,7 @@ import FinnUI 1.0
 // Exact Figma Spotlight Search (4:226):
 // - Top floating pill 300x44 (5:16, r=pill)
 // - Below: 350x228 frosted card (5:2, r=12) with Recommendations (up to 5 apps)
-//   & Quick actions (2x2), switching seamlessly to live search + math results.
+//   & recently launched search results (2x2).
 Column {
     id: root
     property bool shown: false
@@ -18,34 +18,29 @@ Column {
     spacing: 15
     width: 350
     enabled: shown
-    visible: openSpring.value > 0.01
-    opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * -8 }
+    visible: shown || motion.fraction > 0
+    opacity: motion.fade
+    transform: Translate { y: motion.offset }
     property real presentationScale: 1
-    scale: presentationScale * (0.978 + 0.022 * openSpring.value)
+    scale: presentationScale * motion.zoom
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTranslate("FinnOS", "Search")
 
-    FinnSpring {
-        id: openSpring
-        preset: "popover"
-    }
+    PanelMotion { id: motion; shown: root.shown; travel: -10; compression: 0.02 }
     Timer {
         id: copiedResetTimer
         interval: 1800
         onTriggered: root.copiedMathTitle = ""
     }
-    Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)
     onShownChanged: {
-        openSpring.target = shown ? 1.0 : 0.0
         copiedResetTimer.stop()
         copiedMathTitle = ""
         if (shown) {
             searchInput.text = ""
             queryText = ""
             selectedIndex = 0
-            Qt.callLater(searchInput.focusInput)
+            Qt.callLater(() => { if (root.shown) searchInput.focusInput() })
         }
     }
 
@@ -70,36 +65,15 @@ Column {
         return ShellApps.favoriteApps(5)
     }
 
+    property var recentIds: []
     readonly property var quickActionsModel: {
         Qt.uiLanguage
-        return [
-            {
-                label: qsTranslate("FinnOS", "Dark / Light mode"),
-                icon: FinnTheme.dark ? "sun-01" : "moon",
-                action: "theme",
-                description: FinnTheme.dark
-                    ? qsTranslate("FinnOS", "Switch to Light appearance")
-                    : qsTranslate("FinnOS", "Switch to Dark appearance")
-            },
-            {
-                label: qsTranslate("FinnOS", "Settings"),
-                icon: "settings-app",
-                action: "settings",
-                description: qsTranslate("FinnOS", "Open Settings")
-            },
-            {
-                label: qsTranslate("FinnOS", "Terminal"),
-                icon: "terminal",
-                action: "terminal",
-                description: qsTranslate("FinnOS", "Open Terminal")
-            },
-            {
-                label: qsTranslate("FinnOS", "Monitor"),
-                icon: "monitor",
-                action: "monitor",
-                description: qsTranslate("FinnOS", "Open Monitor")
-            }
-        ]
+        ShellApps.catalogVersion
+        const apps = ShellApps.appsInCategory("")
+        return recentIds.map(id => apps.find(app => app.appId === id))
+            .filter(app => !!app)
+            .map(app => ({label: app.name, icon: app.icon, action: app.appId,
+                         description: qsTranslate("FinnOS", "Launch %1").arg(app.name)}))
     }
 
     function actionHintFor(item) {
@@ -120,7 +94,7 @@ Column {
         if (item.kind === "ask") {
             if (FinnAssistant.open("chat", item.target || "")) ShellCorona.closePanels()
         } else if (item.kind === "app") {
-            ShellCorona.launchApp(item.appId)
+            root.activateQuickAction(item.appId)
         } else if (item.kind === "math") {
             if (ShellCorona.copyToClipboard(item.title)) {
                 root.copiedMathTitle = item.title
@@ -139,12 +113,8 @@ Column {
     }
 
     function activateQuickAction(actionId) {
-        if (actionId === "theme") {
-            FinnTheme.dark = !FinnTheme.dark
-            ShellCorona.closePanels()
-        } else {
-            ShellCorona.launchApp(actionId)
-        }
+        if (actionId && ShellCorona.launchApp(actionId))
+            recentIds = [actionId].concat(recentIds.filter(id => id !== actionId)).slice(0, 4)
     }
 
     function focusRecItem(index) {
@@ -278,11 +248,11 @@ Column {
 
         MouseArea { anchors.fill: parent }
 
-        // Empty-query Recommendations & Quick actions view
+        // Keep typed queries, calculations and assistant prompts out of history.
         Item {
             visible: !root.hasQuery
             anchors.fill: parent
-            anchors.margins: 12
+            anchors.margins: 15
             clip: true
 
             Column {
@@ -293,8 +263,8 @@ Column {
                     text: qsTranslate("FinnOS", "Recommendations")
                     color: FinnTheme.dim
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
+                    font.pixelSize: 14
+                    font.weight: Font.Normal
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
                 }
@@ -329,7 +299,7 @@ Column {
                             Accessible.role: Accessible.Button
                             Accessible.name: cleanName
                             Accessible.description: qsTranslate("FinnOS", "Launch %1").arg(cleanName)
-                            Accessible.onPressAction: ShellCorona.launchApp(modelData.appId)
+                            Accessible.onPressAction: root.activateQuickAction(modelData.appId)
 
                             Keys.onTabPressed: function(event) {
                                 if (itemIndex + 1 < recRepeater.count) {
@@ -367,11 +337,11 @@ Column {
                                 event.accepted = true
                             }
                             Keys.onReturnPressed: function(event) {
-                                ShellCorona.launchApp(modelData.appId)
+                                root.activateQuickAction(modelData.appId)
                                 event.accepted = true
                             }
                             Keys.onSpacePressed: function(event) {
-                                ShellCorona.launchApp(modelData.appId)
+                                root.activateQuickAction(modelData.appId)
                                 event.accepted = true
                             }
                             Keys.onEscapePressed: function(event) {
@@ -410,7 +380,7 @@ Column {
                                 FinnIcon {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     name: modelData.icon
-                                    size: 30
+                                    size: 32
                                     monochrome: false
                                 }
 
@@ -420,7 +390,7 @@ Column {
                                     text: recTile.cleanName
                                     color: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     font.weight: Font.Normal
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
@@ -432,18 +402,18 @@ Column {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: ShellCorona.launchApp(modelData.appId)
+                                onClicked: root.activateQuickAction(modelData.appId)
                             }
                         }
                     }
                 }
 
                 Text {
-                    text: qsTranslate("FinnOS", "Quick actions")
+                    text: qsTranslate("FinnOS", "Recently asked")
                     color: FinnTheme.dim
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
+                    font.pixelSize: 14
+                    font.weight: Font.Normal
                     Accessible.role: Accessible.Heading
                     Accessible.name: text
                 }
@@ -556,8 +526,8 @@ Column {
                                 FinnIcon {
                                     id: qaIcon
                                     name: modelData.icon
-                                    size: 18
-                                    monochrome: modelData.action === "theme"
+                                    size: 28
+                                    monochrome: false
                                     tint: FinnTheme.ink
                                     anchors.verticalCenter: parent.verticalCenter
                                 }

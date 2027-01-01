@@ -128,10 +128,17 @@ def main():
             if not focus("finn-notes"):
                 raise RuntimeError("Closing discarded an unsaved note")
             desktop.capture("protected-note")
+            note_id = next(w["id"] for w in desktop.windows() if w["app"] == "finn-notes")
+            command = root / "window-cmd"
+            command.write_text(f"close {note_id}\n")
+            wait_until(lambda: not command.exists(), "Shell close was not consumed")
+            time.sleep(.2)
+            if not focus("finn-notes"):
+                raise RuntimeError("Shell close discarded an unsaved note")
             desktop.act(dict(action="key", chord="Ctrl+s"))
             wait_until(lambda: any(p.is_file() and p.read_text() == "before after"
                                    for p in (root / "data/finn/notes").glob("*")), "Incorrect saved text")
-            desktop.act(click(1020, 186))
+            desktop.act(dict(action="key", chord="Alt+F4"))
             wait_until(lambda: len(desktop.windows()) == 1, "Saved note failed to close")
             desktop.act(click(597, 795))
             wait_until(lambda: focus("finn-shell") and len(geometry()) > 4, "No Search focus")
@@ -212,6 +219,29 @@ def main():
                 wait_until(lambda: any((root / "Pictures/Screenshots").glob("*.png")), "Capture failed")
             print("Passed:", app, flush=True)
         wait_until(mapped, "A previously opened SDK app disappeared")
+        key = lambda chord: desktop.act(dict(action="key", chord=chord))
+        key("Alt+Tab")
+        wait_until(lambda: not mapped(), "Window cycling did not move focus")
+        key("Alt+Shift+Tab")
+        wait_until(mapped, "Reverse window cycling did not restore focus")
+        key("Ctrl+Alt+Right")
+        wait_until(lambda: not any(w["focused"] for w in desktop.windows()), "Workspace not empty")
+        key("Ctrl+Alt+Left")
+        wait_until(mapped, "Workspace did not restore focus")
+        lock, unlock = root / "session-lock", root / "unlock"
+        lock.touch()
+        wait_until(lambda: not lock.exists(), "Lock marker was not consumed")
+        for operation in (desktop.windows, desktop.screenshot):
+            try:
+                operation()
+            except RuntimeError as err:
+                if "unlock" not in str(err).lower():
+                    raise
+            else:
+                raise RuntimeError("Desktop access remained available while locked")
+        unlock.touch()
+        wait_until(lambda: not unlock.exists(), "Unlock marker was not consumed")
+        wait_until(mapped, "Unlock lost the active window")
         if args.with_shell:
             if any("\tfinn-shell\t" in row for row in (root / "windows.tsv").read_text().splitlines()):
                 raise RuntimeError("The overlay appeared in the app switcher")

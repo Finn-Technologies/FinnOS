@@ -1072,7 +1072,8 @@ fn handle_finn_desktop(
             conn.input.push(seat::Request { reply: obj_id, action: seat::Action::Pointer(x, y, button, scroll) });
         }
         OP_KEY => {
-            if !state.windows.iter().any(|w| w.mapped && w.focused) {
+            let workspace_key = y == 6 && matches!(x, 105 | 106);
+            if !workspace_key && !state.windows.iter().any(|w| w.mapped && w.focused) {
                 send_done(conn, "No keyboard focus", ow, oh, cur_d);
                 return;
             }
@@ -1217,6 +1218,7 @@ pub fn run_server(
             return Err(err);
         }
 
+        let mut changed = state.poll_lock_files();
         let polled_clients = clients.len();
         if (pfds[0].revents & libc::POLLIN) != 0 {
             loop {
@@ -1266,10 +1268,23 @@ pub fn run_server(
         }
         clients.retain(|c| !c.dead);
 
-        let mut changed = false;
         changed |= state.poll_lock_files();
         changed |= state.poll_blur_rects();
         changed |= state.poll_window_commands();
+        // xdg_toplevel.close is a request. Only the client can decide to
+        // discard an edited document and destroy its surface.
+        if let Some(id) = state.pending_close.take().filter(|_| !state.session_locked) {
+            for client in &mut clients {
+                let top = client.objects.iter().find_map(|(&object, role)| match role {
+                    ObjKind::XdgToplevel { window_id, .. } if *window_id == id => Some(object),
+                    _ => None,
+                });
+                if let Some(object) = top {
+                    client.send(WireBuf::new(object, 1).finish(), &[]);
+                    break;
+                }
+            }
+        }
         seat::sync_focus(&mut clients, state);
         clipboard.sync(&mut clients, state);
         let now = Instant::now();

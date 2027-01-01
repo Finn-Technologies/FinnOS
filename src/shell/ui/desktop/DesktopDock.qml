@@ -66,7 +66,7 @@ Row {
 
     Behavior on dockProgress {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: 300; easing.type: Easing.OutQuint }
+        NumberAnimation { duration: 245; easing.type: Easing.InOutCubic }
     }
 
     Component.onCompleted: ShellCorona.trackDock(root, appsRow)
@@ -108,7 +108,7 @@ Row {
 
         Behavior on width {
             enabled: !FinnTheme.reducedMotion
-            NumberAnimation { duration: 220; easing.type: Easing.OutQuint }
+            NumberAnimation { duration: 195; easing.type: Easing.OutQuart }
         }
 
         FinnGlassPanel {
@@ -704,10 +704,17 @@ Row {
                             x: Math.round((parent.width - width) / 2) + tileWrap.dragOffsetX
                             y: tileWrap.dragging && !FinnTheme.reducedMotion ? -17 : Math.round((parent.height - height) / 2)
                             z: tileWrap.dragging ? 20 : 1
-                            scale: tileWrap.dragging || FinnTheme.reducedMotion ? 1 : (iconMa.containsPress ? 0.94 : (iconMa.containsMouse ? 1.10 : 1))
+                            scale: tileWrap.dragging || FinnTheme.reducedMotion ? 1 : (iconMa.containsPress ? 0.95 : (iconMa.containsMouse ? 1.085 : 1))
+                            transform: Translate {
+                                y: !FinnTheme.reducedMotion && !tileWrap.dragging && iconMa.containsMouse && !iconMa.containsPress ? -2 : 0
+                                Behavior on y {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 135; easing.type: Easing.OutQuart }
+                                }
+                            }
                             Behavior on scale {
                                 enabled: !FinnTheme.reducedMotion
-                                NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
+                                NumberAnimation { duration: iconMa.containsPress ? 75 : 155; easing.type: Easing.OutQuart }
                             }
 
                             FinnIcon {

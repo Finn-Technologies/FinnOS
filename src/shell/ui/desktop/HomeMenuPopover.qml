@@ -24,14 +24,11 @@ FocusScope {
         ShellCorona.closePanels()
         ShellCorona.launchApp(id)
     }
-    visible: opacity > 0
+    PanelMotion { id: motion; shown: root.shown; travel: 14 }
+    visible: shown || motion.fraction > 0
     enabled: shown
     focus: shown
-    opacity: shown ? 1 : 0
-    Behavior on opacity {
-        enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: root.shown ? 210 : 150; easing.type: Easing.OutCubic }
-    }
+    opacity: motion.fade
     onShownChanged: {
         powerRequest = ""
         context.close()
@@ -54,7 +51,7 @@ FocusScope {
         width: root.width / root.unit
         height: root.height / root.unit
         scale: root.unit
-        transform: Translate { y: FinnTheme.reducedMotion ? 0 : (1 - root.opacity) * 12 }
+        transform: Translate { y: motion.offset }
         transformOrigin: Item.TopLeft
         Rectangle {
             id: field
@@ -143,6 +140,11 @@ FocusScope {
             delegate: Rectangle {
                 id: tile
                 required property var modelData
+                required property int index
+                readonly property real lag: Math.min(4, Math.floor(index / Math.max(1, Math.floor(grid.width / grid.cellWidth)))) * 0.045
+                readonly property real reveal: Math.max(0, (motion.fraction - lag) / (1 - lag))
+                opacity: reveal
+                scale: 0.96 + reveal * 0.04
                 width: 99; height: 94; radius: 14
                 color: hover.hovered || (grid.activeFocus && GridView.isCurrentItem) ? FinnTheme.notifGlass : "transparent"
                 border.width: grid.activeFocus && GridView.isCurrentItem ? 2 : 0

@@ -1,8 +1,8 @@
 //! Deterministic `#![no_std]` damped harmonic oscillator springs for compositor
 //! window open/close/move/resize and workspace slide animations.
 //!
-//! Uses substepped semi-implicit Euler integration so it runs with zero `libm`
-//! or heap dependencies and stays stable even across large frame drops.
+//! The built-in critically damped curves use the closed-form solution. Custom
+//! curves retain the substepped integrator without pulling in libm.
 
 const MAX_DT_SECS: f64 = 0.05;
 const SUBSTEP_SECS: f64 = 0.004;
@@ -16,24 +16,24 @@ pub struct SpringConfig {
 }
 
 impl SpringConfig {
-    /// Window move, resize, open, close, and scale transitions (matches `kWindow`).
+    /// Geometry reaches 95% in about 198 ms.
     pub const WINDOW: Self = Self {
-        stiffness: 340.0,
-        damping: 32.0,
+        stiffness: 576.0,
+        damping: 48.0,
         mass: 1.0,
     };
 
-    /// Fast opacity and focus fade transitions (matches `kSnappy`).
+    /// Opacity leads geometry, reaching 95% in about 132 ms.
     pub const SNAPPY: Self = Self {
-        stiffness: 520.0,
-        damping: 42.0,
+        stiffness: 1296.0,
+        damping: 72.0,
         mass: 1.0,
     };
 
     /// Horizontal virtual-desktop slide transition (smooth critically damped).
     pub const WORKSPACE: Self = Self {
-        stiffness: 280.0,
-        damping: 33.4,
+        stiffness: 400.0,
+        damping: 40.0,
         mass: 1.0,
     };
 }
@@ -74,6 +74,9 @@ impl Spring {
     /// Advances the spring by `dt_secs` (clamped to `[0, 0.05]`).
     /// Returns `true` if still animating, `false` once snapped and settled.
     pub fn step(&mut self, dt_secs: f64, value_eps: f64, vel_eps: f64) -> bool {
+        if self.value == self.target && self.velocity == 0.0 {
+            return false;
+        }
         if !dt_secs.is_finite() || dt_secs <= 0.0 {
             return !self.is_settled(value_eps, vel_eps);
         }
@@ -83,6 +86,23 @@ impl Spring {
         } else {
             1.0
         };
+        let rate = self.config.damping / (2.0 * mass);
+        if rate * rate * mass == self.config.stiffness && (0.0..=40.0).contains(&rate) {
+            // [3/3] Padé approximation to exp(-rate * dt / 8), then square
+            // three times. The reduced argument is bounded by 0.25.
+            let x = rate * remaining / 8.0;
+            let even = 120.0 + 12.0 * x * x;
+            let odd = x * (60.0 + x * x);
+            let mut decay = (even - odd) / (even + odd);
+            for _ in 0..3 {
+                decay *= decay;
+            }
+            let offset = self.value - self.target;
+            let drift = (self.velocity + rate * offset) * remaining;
+            self.value = self.target + (offset + drift) * decay;
+            self.velocity = (self.velocity - rate * drift) * decay;
+            remaining = 0.0;
+        }
         while remaining > 0.0 {
             let h = remaining.min(SUBSTEP_SECS);
             let force = -self.config.stiffness * (self.value - self.target)
@@ -135,13 +155,13 @@ impl WindowMotion {
             return;
         }
         self.x.snap(x);
-        self.y.snap(y + 12.0);
+        self.y.snap(y + height.min(800.0) * 0.025);
         self.y.set_target(y);
         self.width.snap(width);
         self.height.snap(height);
         self.opacity.snap(0.0);
         self.opacity.set_target(1.0);
-        self.scale.snap(0.95);
+        self.scale.snap(0.965);
         self.scale.set_target(1.0);
     }
 
@@ -149,11 +169,20 @@ impl WindowMotion {
     pub fn begin_close(&mut self, reduced_motion: bool) {
         if reduced_motion {
             self.opacity.snap(0.0);
-            self.scale.snap(0.96);
+            self.scale.snap(0.965);
             return;
         }
         self.opacity.set_target(0.0);
-        self.scale.set_target(0.95);
+        self.scale.set_target(0.965);
+    }
+
+    pub fn minimize(&mut self, bottom: f64, reduced: bool) {
+        self.opacity.set_target(0.0);
+        self.scale.set_target(0.78);
+        self.y.set_target(bottom - self.height.target * 0.5);
+        if reduced {
+            self.step(0.0, true);
+        }
     }
 
     /// Animates move/resize to a new target frame.
@@ -203,6 +232,26 @@ impl WindowMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_matches_across_refresh_rates_and_reversals() {
+        for config in [SpringConfig::WINDOW, SpringConfig::SNAPPY, SpringConfig::WORKSPACE] {
+            let sample = |hz: usize| {
+                let mut s = Spring::new(config, 0.);
+                for target in [1000., -200.] {
+                    s.set_target(target);
+                    for _ in 0..hz / 6 {
+                        s.step(1. / hz as f64, 0., 0.);
+                    }
+                }
+                s
+            };
+            for hz in [30, 90, 120, 144] {
+                assert!((sample(hz).value - sample(60).value).abs() < 0.0001);
+                assert!((sample(hz).velocity - sample(60).velocity).abs() < 0.001);
+            }
+        }
+    }
 
     #[test]
     fn spring_converges_and_settles_cleanly() {

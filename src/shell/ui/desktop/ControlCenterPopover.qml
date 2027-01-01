@@ -5,8 +5,7 @@ import FinnUI 1.0
 // - Top-left: Network (Wi-Fi/Ethernet, 211x42 or 211x94) & Bluetooth (211x42) toggle tiles
 // - Top-right: Media Control card (211x94, 82x82 art well, clamped progress bar, transport buttons)
 // - Middle: Full-width Brightness (432x38) & Volume (432x38) pill sliders with live readouts
-// - Bottom: 50px frosted footer bar at y=250 with Battery/Power status, Dark/Light toggle,
-//   Appearance settings, and System Settings (settings-03).
+// - Bottom: 50px frosted footer with Appearance and System Settings.
 Item {
     id: root
     property bool shown: false
@@ -24,19 +23,16 @@ Item {
     height: 300
     enabled: shown
     focus: shown
-    visible: openSpring.value > 0.01
-    opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 10 }
+    visible: shown || motion.fraction > 0
+    opacity: motion.fade
+    transform: Translate { y: motion.offset }
     property real presentationScale: 1
-    scale: presentationScale * (0.975 + 0.025 * openSpring.value)
+    scale: presentationScale * motion.zoom
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTranslate("FinnOS", "Quick Settings")
 
-    FinnSpring {
-        id: openSpring
-        preset: "popover"
-    }
+    PanelMotion { id: motion; shown: root.shown }
 
     // FinnSlider assigns `root.value = v` during pointer/key input, which would
     // sever a declarative binding on `value`. Sync explicitly on every status
@@ -53,7 +49,7 @@ Item {
             netCard, btCard,
             mediaPrevBtn, mediaPlayBtn, mediaNextBtn,
             brightnessSlider, muteBtn, volumeSlider,
-            batteryPill, themeToggleBtn, appearanceBtn, settingsBtn
+            appearanceBtn, settingsBtn
         ]
         const list = []
         for (let i = 0; i < candidates.length; ++i) {
@@ -63,11 +59,8 @@ Item {
         return list
     }
 
-    function focusFirstControl() {
-        const list = focusableControls()
-        if (list.length > 0) list[0].forceActiveFocus()
-        else root.forceActiveFocus()
-    }
+    Keys.onTabPressed: event => { moveFocus(root, 1); event.accepted = true }
+    Keys.onBacktabPressed: event => { moveFocus(root, -1); event.accepted = true }
 
     function moveFocus(currentItem, delta) {
         const list = focusableControls()
@@ -89,14 +82,12 @@ Item {
     }
 
     Component.onCompleted: {
-        openSpring.snap(shown ? 1.0 : 0.0)
         syncSliders()
     }
     onShownChanged: {
-        openSpring.target = shown ? 1.0 : 0.0
         if (shown) {
             syncSliders()
-            Qt.callLater(focusFirstControl)
+            Qt.callLater(() => { if (root.shown) root.forceActiveFocus() })
         }
     }
 
@@ -649,115 +640,11 @@ Item {
             specularRim: false
             color: FinnTheme.glassFooter
 
-            // Live Battery / Plugged-in status pill
-            Item {
-                id: batteryPill
-                readonly property int maxWidth: 280
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(maxWidth, batFooterIcon.width + batStatusRow.spacing + batStatusText.width + 16)
-                height: 32
-                activeFocusOnTab: root.shown
-
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTranslate("FinnOS", "Power") + ", " + ShellCorona.batteryText
-                Accessible.description: qsTranslate("FinnOS", "Open Power Settings")
-                Accessible.onPressAction: ShellCorona.openSettings("power")
-
-                Keys.onReturnPressed: function(event) { ShellCorona.openSettings("power"); event.accepted = true }
-                Keys.onSpacePressed: function(event) { ShellCorona.openSettings("power"); event.accepted = true }
-                Keys.onTabPressed: function(event) { root.moveFocus(batteryPill, 1); event.accepted = true }
-                Keys.onBacktabPressed: function(event) { root.moveFocus(batteryPill, -1); event.accepted = true }
-                Keys.onEscapePressed: function(event) { ShellCorona.closePanels(); event.accepted = true }
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: FinnTheme.radiusMd
-                    color: batFooterMa.containsPress
-                        ? FinnTheme.surfacePressed
-                        : ((batFooterMa.containsMouse || batteryPill.activeFocus)
-                            ? FinnTheme.surfaceHover
-                            : root.hoverClear)
-
-                    Behavior on color {
-                        enabled: !FinnTheme.reducedMotion
-                        ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
-                    }
-                }
-
-                FinnFocusRing {
-                    anchors.fill: parent
-                    anchors.margins: 0
-                    shown: batteryPill.activeFocus
-                    radiusValue: FinnTheme.radiusMd
-                }
-
-                Row {
-                    id: batStatusRow
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    FinnIcon {
-                        id: batFooterIcon
-                        name: ShellCorona.batteryIcon
-                        size: 20
-                        tint: (ShellCorona.batteryAvailable && !ShellCorona.batteryCharging && ShellCorona.batteryPercent <= 15)
-                            ? FinnTheme.danger
-                            : FinnTheme.ink
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        id: batStatusText
-                        text: ShellCorona.batteryText
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        width: Math.min(implicitWidth, Math.max(0, batteryPill.maxWidth - 16 - batFooterIcon.width - batStatusRow.spacing))
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-
-                MouseArea {
-                    id: batFooterMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: ShellCorona.openSettings("power")
-                }
-            }
-
             Row {
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
-
-                FinnIconButton {
-                    id: themeToggleBtn
-                    iconName: FinnTheme.dark ? "sun-01" : "moon"
-                    buttonSize: 32
-                    iconSize: 19
-                    active: FinnTheme.dark
-                    tooltipText: FinnTheme.dark
-                        ? qsTranslate("FinnOS", "Switch to Light appearance")
-                        : qsTranslate("FinnOS", "Switch to Dark appearance")
-                    Accessible.role: Accessible.CheckBox
-                    Accessible.name: qsTranslate("FinnOS", "Dark mode")
-                    Accessible.description: tooltipText
-                    Accessible.checked: FinnTheme.dark
-                    Accessible.onPressAction: FinnTheme.dark = !FinnTheme.dark
-                    Keys.onTabPressed: function(event) { root.moveFocus(themeToggleBtn, 1); event.accepted = true }
-                    Keys.onBacktabPressed: function(event) { root.moveFocus(themeToggleBtn, -1); event.accepted = true }
-                    Keys.onEscapePressed: function(event) { ShellCorona.closePanels(); event.accepted = true }
-                    onClicked: FinnTheme.dark = !FinnTheme.dark
-                }
 
                 FinnIconButton {
                     id: appearanceBtn

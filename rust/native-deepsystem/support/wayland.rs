@@ -82,10 +82,25 @@ impl Dispatch<Manager, ()> for Events {
     }
 }
 
+// Qt can still have the previous frame mapped when the conversation shrinks
+// to Search. As in finn-native, never grow a pool behind a live wl_buffer.
+struct FrameBuffer {
+    buffer: Buffer,
+    pool: SlotPool,
+}
+
+fn pool_size(stride: i32, height: i32) -> Result<usize> {
+    let bytes = stride
+        .checked_mul(height)
+        .and_then(|n| n.checked_add(63))
+        .ok_or("Wayland buffer too large")?;
+    Ok((bytes & !63) as usize)
+}
+
 pub(super) struct Presenter {
     clipboard: Option<smithay_clipboard::Clipboard>,
-    buffers: Vec<Buffer>,
-    pool: SlotPool,
+    buffers: Vec<FrameBuffer>,
+    shm: Shm,
     surface: WlSurface,
     compositor: WlCompositor,
     effect: Option<Effect>,
@@ -123,7 +138,6 @@ impl Presenter {
         }
         let shm: WlShm = globals.bind(&qh, 1..=1, ())?;
         let compositor = globals.bind(&qh, 1..=1, ())?;
-        let pool = SlotPool::new(4096, &Shm::from(shm))?;
         let mut events = Events::default();
         let effect = if let Ok(manager) = globals.bind::<Manager, _, _>(&qh, 1..=1, ()) {
             queue.roundtrip(&mut events)?;
@@ -145,7 +159,7 @@ impl Presenter {
         Ok(Self {
             clipboard,
             buffers: Vec::new(),
-            pool,
+            shm: Shm::from(shm),
             surface,
             compositor,
             effect,
@@ -170,28 +184,25 @@ impl Presenter {
         let width = i32::try_from(pixels.width())?;
         let height = i32::try_from(pixels.height())?;
         let stride = width.checked_mul(4).ok_or("Wayland stride overflow")?;
-        stride
-            .checked_mul(height)
-            .ok_or("Wayland buffer too large")?;
+        let size = pool_size(stride, height)?;
         self.buffers
-            .retain(|b| b.stride() == stride && b.height() == height);
+            .retain(|b| b.buffer.stride() == stride && b.buffer.height() == height);
         let index = match self
             .buffers
             .iter()
-            .position(|b| !b.slot().has_active_buffers())
+            .position(|b| !b.buffer.slot().has_active_buffers())
         {
             Some(i) => i,
             None => {
-                let (buffer, _) =
-                    self.pool
-                        .create_buffer(width, height, stride, Format::Argb8888)?;
-                self.buffers.push(buffer);
+                let mut pool = SlotPool::new(size, &self.shm)?;
+                let (buffer, _) = pool.create_buffer(width, height, stride, Format::Argb8888)?;
+                self.buffers.push(FrameBuffer { buffer, pool });
                 self.buffers.len() - 1
             }
         };
-        let buffer = &self.buffers[index];
+        let FrameBuffer { buffer, pool } = &mut self.buffers[index];
         let canvas = buffer
-            .canvas(&mut self.pool)
+            .canvas(pool)
             .ok_or("Wayland buffer still busy")?;
         for (dst, src) in canvas.chunks_exact_mut(4).zip(pixels.pixels()) {
             let argb = u32::from_be_bytes([src.alpha(), src.red(), src.green(), src.blue()]);
@@ -242,4 +253,12 @@ impl Presenter {
         self.surface.commit();
         Ok(())
     }
+}
+
+#[test]
+fn pool_fits_aligned_conversation_and_search_frames() {
+    assert_eq!(pool_size(3200, 700).unwrap(), 2_240_000);
+    assert_eq!(pool_size(1552, 287).unwrap(), 445_440);
+    assert!(pool_size(i32::MAX - 3, 1).is_err());
+    assert!(pool_size(1 << 20, 2048).is_err());
 }

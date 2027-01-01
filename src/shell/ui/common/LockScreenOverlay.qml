@@ -28,12 +28,16 @@ Item {
         NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
     }
 
-    visible: opacity > 0.01
-    opacity: locked ? 1.0 : 0.0
+    // Cover the session immediately, even if a previous unlock is fading.
+    visible: locked || reveal > 0
+    enabled: locked
+    property real reveal: locked ? 1 : 0
+    opacity: locked ? 1 : reveal
+    PanelMotion { id: entrance; shown: root.locked; travel: 14 }
 
     onLockedChanged: {
+        passInput.text = ""
         if (locked) {
-            passInput.text = ""
             passInput.forceActiveFocus()
         }
     }
@@ -51,12 +55,9 @@ Item {
         }
     }
 
-    Behavior on opacity {
-        enabled: !FinnTheme.reducedMotion
-        NumberAnimation {
-            duration: root.locked ? FinnTheme.motionSurfaceOpen : FinnTheme.motionSurfaceClose
-            easing.type: root.locked ? Easing.OutCubic : Easing.InCubic
-        }
+    Behavior on reveal {
+        enabled: !root.locked && !FinnTheme.reducedMotion
+        NumberAnimation { duration: 165; easing.type: Easing.InOutCubic }
     }
 
     FinnSpring {
@@ -91,6 +92,7 @@ Item {
     // Top-center Day & Time (Figma 84:585: y=132, Date 24px Regular, Time 64px Regular)
     Column {
         id: clockGroup
+        transform: Translate { y: -entrance.offset }
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: Math.round((root.isMobile ? 96 : (root.isTv ? 110 : 132)) * root.lockScale)
@@ -120,6 +122,7 @@ Item {
     // Bottom-center User + Password Pill + Power Pill (Exact Figma 84:587, 84:593, 84:618)
     Column {
         id: loginGroup
+        transform: Translate { y: entrance.offset }
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.round((root.isMobile ? 48 : (root.isTv ? 72 : 39)) * root.lockScale)

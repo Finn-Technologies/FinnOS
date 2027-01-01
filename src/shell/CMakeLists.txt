@@ -15,6 +15,7 @@ set(CMAKE_AUTOMOC ON)
 set(SHELL_QML_FILES
     ui/SystemUI.qml
     ui/common/WallpaperLayer.qml
+    ui/common/PanelMotion.qml
     ui/common/NotificationStack.qml
     ui/common/LockScreenOverlay.qml
     ui/desktop/DesktopShell.qml

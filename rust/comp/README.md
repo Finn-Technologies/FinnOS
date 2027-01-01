@@ -6,9 +6,10 @@ This directory contains two Rust crates with zero app IDs:
    policy and rendering-math crate with zero external dependencies:
    - Eight-layer `SceneLayer` stack and `hit_test` matching
      `src/comp/core/scene_stack.hpp` and `CompositorServer::hitTestWindowAt`.
-   - `spring`: substepped semi-implicit Euler damped harmonic oscillator springs
+   - `spring`: critically damped closed-form motion with a rational approximation
+     for exponential decay, plus a substepped integrator for custom springs
      (`SpringConfig::WINDOW`, `SNAPPY`, `WORKSPACE`) and `WindowMotion` for
-     open/close/move/resize/workspace-slide animations.
+     open/close/minimize/restore/move/resize/workspace-slide animations.
    - `blur`: slice-based quarter-res 3-pass radius-4 box blur (matching Figma
      `blur_glass = 35`, `sigma ~= 4.47` sampled px / `17.9` screen px),
      fixed-point premultiplied saturation boost (`312 / 256 ~= 1.22x`), 4x4
@@ -28,7 +29,9 @@ This directory contains two Rust crates with zero app IDs:
      hardware scanout remain unsupported.
    - Reads `/run/finn/state/blur-rects.tsv` and `/run/finn/state/window-cmd`
      (plus `session-lock`/`unlock`), writes `/run/finn/state/windows.tsv`
-     atomically.
+     atomically. `workspace N` selects a zero-based workspace. `close ID`
+     requests xdg_toplevel.close and leaves unsaved data decisions to the client.
+     See [desktop verification](../../docs/desktop-motion.md).
    - Wraps `finn_comp_core::blur` in `BlurCache` keyed by scene version and
      crop bounds so static frames hit cache with ~0% extra CPU.
 

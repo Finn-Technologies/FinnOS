@@ -1559,10 +1559,7 @@ struct NeonTextReveal {
     }
 };
 
-// Buttery sequential fade + subtle optical blur transition for OOBE steps.
-// Outgoing page accelerates softly away with a whisper of blur and fades out
-// completely before the incoming page decelerates into place on a long quintic
-// ease-out tail (zero overlap, zero sudden stop).
+// Overlap the two page snapshots so the backdrop never flashes between steps.
 class OobeSlideTransitionOverlay final : public QWidget {
 public:
     OobeSlideTransitionOverlay(QWidget* parent, QWidget* stack_widget,
@@ -1602,7 +1599,8 @@ public:
             if (stack_widget_ && geometry() != stack_widget_->geometry()) {
                 setGeometry(stack_widget_->geometry());
             }
-            if (elapsed_.nsecsElapsed() / 1e9 >= kDurationSec) {
+            if (FinnThemeManager::instance().reducedMotion() ||
+                elapsed_.nsecsElapsed() / 1e9 >= kDurationSec) {
                 finish();
                 return;
             }
@@ -1648,19 +1646,19 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         const double t = std::clamp((elapsed_.nsecsElapsed() / 1e9) / kDurationSec, 0.0, 1.0);
-        constexpr qreal kDrift = 28.0;
+        const qreal kDrift = std::clamp(width() * 0.035, 12.0, 32.0);
         const qreal dir = forward_ ? 1.0 : -1.0;
 
         QPainter p(this);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-        if (t < 0.38) {
-            const double u = std::clamp(t / 0.38, 0.0, 1.0);
+        if (t < 0.62) {
+            const double u = t / 0.62;
             const double ease_in = u * u * (3.0 - 2.0 * u);
             const double alpha = 1.0 - ease_in;
             const QPointF off(-dir * kDrift * ease_in, 0.0);
             if (alpha > 0.01) {
-                const double blur_mix = ease_in * 0.55;
+                const double blur_mix = ease_in * 0.35;
                 p.setOpacity(alpha * (1.0 - blur_mix));
                 p.drawPixmap(off, old_snap_);
                 if (!old_blur_.isNull() && blur_mix > 0.02) {
@@ -1669,13 +1667,14 @@ protected:
                                  old_blur_, QRectF(old_blur_.rect()));
                 }
             }
-        } else {
-            const double u = std::clamp((t - 0.38) / 0.62, 0.0, 1.0);
+        }
+        if (t > 0.24) {
+            const double u = (t - 0.24) / 0.76;
             const double inv = 1.0 - u;
             const double ease_out = 1.0 - inv * inv * inv;
             const QPointF off(dir * kDrift * (1.0 - ease_out), 0.0);
             if (ease_out > 0.01) {
-                const double blur_mix = (1.0 - ease_out) * 0.55;
+                const double blur_mix = (1.0 - ease_out) * 0.35;
                 p.setOpacity(ease_out * (1.0 - blur_mix));
                 p.drawPixmap(off, new_snap_);
                 if (!new_blur_.isNull() && blur_mix > 0.02) {
@@ -1689,7 +1688,7 @@ protected:
     }
 
 private:
-    static constexpr double kDurationSec = 0.28;
+    static constexpr double kDurationSec = 0.245;
     QPointer<QWidget> stack_widget_;
     QPixmap old_snap_;
     QPixmap new_snap_;

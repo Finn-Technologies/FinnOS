@@ -11,12 +11,13 @@ Item {
     readonly property bool expanded: expandedProgress > 0.5
 
     readonly property int cardCount: Math.min(3, ShellNotifications.count)
-    implicitHeight: expanded ? (cardCount * 88) : (cardCount <= 1 ? 84 : (cardCount === 2 ? 96 : 108))
+    readonly property real collapsedHeight: cardCount <= 1 ? 84 : (cardCount === 2 ? 96 : 108)
+    implicitHeight: collapsedHeight + (cardCount * 88 - collapsedHeight) * expandedProgress
     height: implicitHeight
 
     Behavior on expandedProgress {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: 210; easing.type: Easing.OutQuart }
     }
     onExpandedProgressChanged: ShellCorona.setNotificationStackExpandProgress(expandedProgress)
 
@@ -29,6 +30,10 @@ Item {
         delegate: Item {
             id: cardWrap
             visible: index < 3
+            enabled: index === 0 || root.expanded
+            property bool arrived: false
+            Component.onCompleted: arrived = true
+            PanelMotion { id: arrival; shown: cardWrap.arrived; travel: -12; compression: 0.025 }
             readonly property int depthIdx: index
             readonly property real collapsedScale: depthIdx === 0 ? 1.0 : (depthIdx === 1 ? 0.90 : 0.81)
             readonly property real targetScale: collapsedScale + (1.0 - collapsedScale) * root.expandedProgress
@@ -37,10 +42,11 @@ Item {
 
             width: root.width
             height: 80
-            y: targetY
-            scale: targetScale
+            y: targetY + arrival.offset
+            scale: targetScale * arrival.zoom
             z: 10 - depthIdx
-            opacity: depthIdx === 0 ? 1.0 : (depthIdx === 1 ? 0.92 : 0.82) + (1.0 - (depthIdx === 1 ? 0.92 : 0.82)) * root.expandedProgress
+            readonly property real restingOpacity: depthIdx === 0 ? 1 : (depthIdx === 1 ? 0.92 : 0.82)
+            opacity: arrival.fade * (restingOpacity + (1 - restingOpacity) * root.expandedProgress)
             transformOrigin: Item.Top
 
             FinnGlassPanel {
