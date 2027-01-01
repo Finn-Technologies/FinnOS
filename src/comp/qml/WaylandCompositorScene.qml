@@ -288,7 +288,8 @@ Window {
                     inputEventsEnabled: true
                     touchEventsEnabled: true
                     focusOnClick: true
-                    focus: focused
+                    // Transfer focus after the delegate is complete. A live focus
+                    // binding here competes with forceActiveFocus during creation.
                     onSurfaceChanged: if (focused && surface) Qt.callLater(winDelegate.takeFocusIfCurrent)
 
                     transform: Scale {
@@ -343,10 +344,12 @@ Window {
             }
 
             function takeFocusIfCurrent() {
-                if (!surfaceItem || !surfaceItem.surface || !focused) return
+                if (!surfaceItem || !surfaceItem.surface || !focused || !visible) return
+                if (surfaceItem.surface.isDestroyed()) return
                 surfaceItem.forceActiveFocus()
                 surfaceItem.takeFocus()
             }
+            onVisibleChanged: if (visible && _isFocused) Qt.callLater(takeFocusIfCurrent)
             readonly property bool _isFocused: focused
             on_IsFocusedChanged: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
             Component.onCompleted: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
@@ -359,8 +362,7 @@ Window {
                 onPressed: (mouse) => {
                     if (FinnComp.overviewActive) FinnComp.toggleOverview()
                     FinnComp.focusWindow(windowId)
-                    surfaceItem.forceActiveFocus()
-                    surfaceItem.takeFocus()
+                    winDelegate.takeFocusIfCurrent()
                     mouse.accepted = false
                 }
             }

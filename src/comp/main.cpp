@@ -1,6 +1,9 @@
 // finn-comp entry point: FinnOS Qt 6 + Wayland Compositor.
 
 #include "comp/server.hpp"
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+#include "comp/keyboard_lifetime.hpp"
+#endif
 #include "system/display_modes.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
@@ -145,6 +148,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "finn-comp: failed to start compositor server\n");
         return 1;
     }
+
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (auto* compositor = server->findChild<QWaylandQuickCompositor*>())
+        finn::comp::watchKeyboardLifetime(compositor);
+#endif
 
     const QUrl scene_url = preview_mode
         ? QUrl(QStringLiteral("qrc:/qt/qml/FinnComp/CompositorScene.qml"))
