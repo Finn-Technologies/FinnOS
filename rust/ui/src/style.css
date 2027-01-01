@@ -1,5 +1,5 @@
 window {background:@bone_light;color:@ink_light;border-radius:@r_lgpx;}
-* {font:14px "Fixel Display", sans-serif;}
+* {font:14px "Fixel Display";}
 .sidebar {background:@bone_light;color:@ink_light;padding:0 12px;}
 .panel {background:alpha(@tile_light,0.75);border-left:1px solid alpha(@ink_light,.1);padding:6px 12px 12px 11px;}
 .heading {font-size:16px;min-height:30px;}

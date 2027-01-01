@@ -1850,8 +1850,7 @@ def settings_routes(broker, client, desktop, env, root, pause, changed):
                     # read. Wait for Refresh before recording the page.
                     desktop.still("route-network", device_list_ready)
                 elif page == "sound":
-                    # The handoff is clickable even while the initial
-                    # mixer query is pending. Capture the result first.
+                    desktop.form_action(key("Ctrl+o"))
                     desktop.still("route-sound", sound_output_ready)
                 else:
                     pause(1.3)
@@ -2163,6 +2162,7 @@ if mode == "denied" and args[0].startswith("set-"):
 
     with process([client, "--page=sound"], isolated) as settings:
         desktop.expect(x=240, y=166, width=800, height=500, focused=True)
+        desktop.form_action(dict(action="key", chord="Ctrl+o"))
         ready("audio", 0)
         if slider:
             alternate = check_saved_sounds()
@@ -8122,17 +8122,22 @@ def review(bin_dir, destination, dark, root, scale, settle, broker=None, audio=F
         rows_changed = changed(hover, detail, 2)
 
         def sound_ready(frame):
-            return heading_changed(frame) and rows_changed(frame) and sound_output_ready(frame)
+            # Figma 71:54 contains five interface rows. Wait for the
+            # saved switches and reject a visible device toolbar.
+            return (heading_changed(frame) and rows_changed(frame)
+                    and refresh_enabled(frame, (508, 299, 681, 383))
+                    and not sound_output_ready(frame))
 
-        sound = desktop.capture("sound", sound_ready)
+        desktop.act(dict(action="pointer", x=1100, y=714))
+        sound = desktop.still("sound", sound_ready)
         # The title and left column identify the page. About refreshes
         # available RAM and disk space on the right every time it opens.
         # The content can return before the Sound row loses its highlight.
         # Compare it with the initial About page, before the hover.
         sound_highlight = changed(about, (252, 540, 478, 578), 1)
-        for x, label, reference in ((890, "back", hover), (922, "forward", sound)):
+        for chord, label, reference in (("Ctrl+[", "back", hover), ("Ctrl+]", "forward", sound)):
             differs = changed(reference, page, 1)
-            desktop.act(click(x, 186))
+            desktop.act(dict(action="key", chord=chord))
             pause(1.3)
             desktop.still(label, lambda frame: not differs(frame)
                           and (not sound_highlight(frame) if label == "back" else sound_ready(frame)))

@@ -8,7 +8,6 @@ use finn_ui::{
 use gtk::{cairo, gdk_pixbuf::Pixbuf, prelude::*, Widget};
 use std::path::Path;
 
-pub const APPS_BACKDROP_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/apps.png"));
 pub const DESKTOP_LIGHT_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop.png"));
 pub const DESKTOP_DARK_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktop-dark.png"));
 
@@ -32,7 +31,6 @@ pub const SVG_HANDSHAKE: &[u8] = include_bytes!("../../../assets/icons/shell/fin
 pub const SVG_FOLDER_PLUS: &[u8] = include_bytes!("../../../assets/icons/shell/folder-plus.svg");
 pub const SVG_GRID: &[u8] = include_bytes!("../../../assets/icons/shell/grid.svg");
 pub const SVG_KEYBOARD: &[u8] = include_bytes!("../../../assets/icons/shell/keyboard.svg");
-pub const SVG_MOON: &[u8] = include_bytes!("../../../assets/icons/shell/moon.svg");
 pub const SVG_RESTART: &[u8] = include_bytes!("../../../assets/icons/shell/restart.svg");
 pub const SVG_POWER: &[u8] = include_bytes!("../../../assets/icons/shell/power.svg");
 pub const SVG_ARROW_RIGHT: &[u8] = include_bytes!("../../../assets/icons/shell/arrow-right.svg");
@@ -75,7 +73,13 @@ pub fn paint_svg_tinted(
     rgba: (u8, u8, u8, u8),
 ) {
     let scale = widget.scale_factor().max(1);
-    if let Some(pb) = media::render_svg_bytes_tinted_cached(id, svg, size, size, scale, rgba) {
+    // Keep the rear pane's grey fill on the two-tone Windows glyph.
+    let image = if id == "dock-windows" && rgba == (0, 0, 0, 255) {
+        media::render_svg_bytes_cached(id, svg, size, size, scale)
+    } else {
+        media::render_svg_bytes_tinted_cached(id, svg, size, size, scale, rgba)
+    };
+    if let Some(pb) = image {
         cr.save().ok();
         cr.translate(x, y);
         cr.scale(1.0 / f64::from(scale), 1.0 / f64::from(scale));
@@ -96,7 +100,28 @@ pub fn app_icon_pixbuf(icon_file: &str, size: i32) -> Option<Pixbuf> {
     media::load_image_file_at_scale(&path, size.max(1) as u32, size.max(1) as u32, true).ok()
 }
 
-/// Draws the 1:1 Figma frosted glass pill/card chrome matching dark (`125:97`) and light (`2:285`).
+/// GTK only knows the output scale once the widget has joined a window.
+/// Keep both raster sizes when the same tile moves between displays.
+pub fn tile_art(icon_file: &str, size: i32) -> impl Fn(i32) -> Option<Pixbuf> {
+    let name = icon_file.to_owned();
+    let cache = [std::cell::OnceCell::new(), std::cell::OnceCell::new()];
+    move |scale| {
+        let scale = scale.clamp(1, 2);
+        cache[(scale - 1) as usize].get_or_init(|| {
+            let Some(pb) = app_icon_pixbuf(&name, size * scale) else {
+                eprintln!("Missing app icon: {name}");
+                return None;
+            };
+            if size == 64 {
+                media::clip_rounded_pixbuf(&pb, 14.0 * f64::from(scale)).or(Some(pb))
+            } else {
+                Some(pb)
+            }
+        }).clone()
+    }
+}
+
+/// Draw the shell tint above the compositor's blurred backdrop.
 pub fn paint_glass_surface(
     cr: &cairo::Context,
     x: f64,
@@ -119,7 +144,7 @@ pub fn paint_glass_surface(
     cr.clip();
 
     if is_dark {
-        // Figma 125:97 / 144:169: #68686859 (104, 104, 104, 0.35)
+        // Retain the existing dark variant pending a matching reference.
         cr.set_source_rgba(104.0 / 255.0, 104.0 / 255.0, 104.0 / 255.0, 0.42 * a);
         let _ = cr.paint();
 
@@ -132,15 +157,8 @@ pub fn paint_glass_surface(
         let _ = cr.fill();
     } else {
         // Figma 2:285 / 11:19 / 4:226: #ffffffb2 (0.70)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.72 * a);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.70 * a);
         let _ = cr.paint();
-
-        let grad = cairo::LinearGradient::new(x, y, x, y + h.min(20.0));
-        grad.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.28 * a);
-        grad.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
-        let _ = cr.set_source(&grad);
-        cr.rectangle(x, y, w, h.min(20.0));
-        let _ = cr.fill();
     }
     cr.restore().ok();
 
@@ -148,11 +166,6 @@ pub fn paint_glass_surface(
         rounded_rect_path(cr, x + 0.5, y + 0.5, (w - 1.0).max(0.0), (h - 1.0).max(0.0), (radius - 0.5).max(0.0));
         cr.set_line_width(1.0);
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.18 * a);
-        let _ = cr.stroke();
-    } else {
-        rounded_rect_path(cr, x + 0.25, y + 0.25, (w - 0.5).max(0.0), (h - 0.5).max(0.0), (radius - 0.25).max(0.0));
-        cr.set_line_width(0.5);
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.08 * a);
         let _ = cr.stroke();
     }
 }
@@ -174,7 +187,7 @@ pub fn paint_avatar(cr: &cairo::Context, cx: f64, cy: f64, diameter: f64) {
     cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
     cr.clip();
 
-    let grad = cairo::LinearGradient::new(cx, cy - r, cx, cy + r);
+    let grad = cairo::LinearGradient::new(cx, cy + r, cx, cy - r);
     grad.add_color_stop_rgba(0.0, 0.0, 0x6F as f64 / 255.0, 1.0, 1.0);
     grad.add_color_stop_rgba(1.0, 0x62 as f64 / 255.0, 0xA6 as f64 / 255.0, 1.0, 1.0);
     let _ = cr.set_source(&grad);
@@ -182,8 +195,8 @@ pub fn paint_avatar(cr: &cairo::Context, cx: f64, cy: f64, diameter: f64) {
     let _ = cr.fill();
 
     // Head circle.
-    let head_r = r * 0.34;
-    let head_cy = cy - r * 0.16;
+    let head_r = r * 0.40;
+    let head_cy = cy - r * 0.20;
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.96);
     cr.arc(cx, head_cy, head_r, 0.0, std::f64::consts::TAU);
     let _ = cr.fill();
@@ -202,4 +215,31 @@ pub fn paint_avatar(cr: &cairo::Context, cx: f64, cy: f64, diameter: f64) {
 /// Returns active theme dark boolean with optional preference check.
 pub fn is_dark() -> bool {
     preferences::is_dark()
+}
+
+/// GTK 3 hides the placeholder on focus. Both search surfaces take
+/// focus immediately, so keep the prompt until typing or IME preedit.
+pub fn search_field(entry: &gtk::Entry) -> gtk::Overlay {
+    let field = gtk::Overlay::new();
+    let hint = gtk::Label::new(Some("Search or ask anything"));
+    hint.set_halign(gtk::Align::Start);
+    hint.set_margin_start(46);
+    hint.style_context().add_class("shell-pill-text");
+    hint.set_opacity(0.7);
+    let theme = |label: &gtk::Label, dark: bool| {
+        let ctx = label.style_context();
+        ctx.remove_class(if dark { "shell-light" } else { "shell-dark" });
+        ctx.add_class(if dark { "shell-dark" } else { "shell-light" });
+    };
+    theme(&hint, is_dark());
+    preferences::subscribe_widget(&hint, move |label, pref| theme(label, pref.dark));
+    field.add(entry);
+    field.add_overlay(&hint);
+    field.set_overlay_pass_through(&hint, true);
+    hint.set_no_show_all(true);
+    hint.show();
+    let label = hint.clone();
+    entry.connect_changed(move |e| label.set_visible(e.text().is_empty()));
+    entry.connect_preedit_changed(move |e, text| hint.set_visible(text.is_empty() && e.text().is_empty()));
+    field
 }

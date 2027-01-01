@@ -8,6 +8,8 @@ members = [
     "desktop",
     "printing",
     "native",
+    "native-apps",
+    "native-deepsystem",
     "native-settings",
     "native-calculator",
     "recovery",

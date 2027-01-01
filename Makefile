@@ -2,9 +2,26 @@ BUILD_DIR ?= build
 CXX       ?= c++
 PREFIX    ?= /usr/local
 DESTDIR   ?=
+FINN_NATIVE ?= 0
+SDK_APPS := settings files terminal deepsystem notes store viewer monitor calculator archive capture
+SDK_PACKAGES := -p finn-native-apps -p finn-deepsystem-native -p finn-settings-native -p finn-calculator-native
+CARGO_TARGET_DIR ?= $(CURDIR)/rust/target
 VM        ?= finn@10.211.55.6
 CURSOR_BACKEND ?= auto
 CMAKE_FLAGS ?= -DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON
+
+# Reject an unsafe root before the regular install can modify the host.
+ifneq ($(filter install-native,$(MAKECMDGOALS))$(if $(filter 1,$(FINN_NATIVE)),$(filter install,$(MAKECMDGOALS))),)
+ifneq ($(PREFIX),/usr/local)
+$(error Native executable paths in assets/apps.registry require PREFIX=/usr/local)
+endif
+ifeq ($(strip $(DESTDIR)),)
+$(error Set DESTDIR to a staged FinnOS root)
+endif
+ifneq ($(shell python3 -c 'from pathlib import Path; import sys; root=Path(sys.argv[1]).resolve(); print(int(root.parent != root and all((root / p).resolve().is_relative_to(root) for p in ("usr/local/bin","usr/share/finn","usr/share/fonts/OTF"))))' "$(DESTDIR)"),1)
+$(error Unsafe native installation root)
+endif
+endif
 
 .PHONY: all configure ui qtplugin compositor session boot darwin ohos android shell apps tools \
         login-auth test test-unit bench check lint install install-udev-rules clean deploy help
@@ -120,6 +137,9 @@ install: all install-udev-rules
 		$(DESTDIR)/etc/polkit-1/rules.d/50-finn-media.rules
 	$(MAKE) -C src/session install PREFIX=$(PREFIX) DESTDIR=$(DESTDIR)
 	DESTDIR=$(DESTDIR) cmake --install $(BUILD_DIR) --prefix $(PREFIX)
+ifeq ($(FINN_NATIVE),1)
+	$(MAKE) install-native
+endif
 	./scripts/install-elaris.sh "$(DESTDIR)$(PREFIX)"
 	install -d $(DESTDIR)/usr/share/finn
 	install -m644 assets/apps.registry $(DESTDIR)/usr/share/finn/apps.registry
@@ -250,9 +270,9 @@ clean:
 	rm -rf tests/__pycache__ tools/__pycache__
 
 help:
-	@echo "targets: all ui qtplugin compositor session darwin ohos android shell apps tools test test-unit lint install deploy clean rust-test rust-settings rust-preview"
+	@echo "targets: all ui qtplugin compositor session darwin ohos android shell apps tools test test-unit lint install deploy clean rust-test rust-settings rust-preview rust-apps install-native"
 
-.PHONY: rust-test rust-settings rust-build rust-shell rust-apps rust-tools
+.PHONY: rust-test rust-settings rust-build rust-shell rust-apps rust-tools install-native rust-apps-gtk
 rust-test:
 	cargo test --manifest-path rust/Cargo.toml --workspace
 
@@ -263,6 +283,30 @@ rust-shell:
 	cargo build --manifest-path rust/Cargo.toml --release -p finn-shell-rs
 
 rust-apps:
+	cargo build --locked --manifest-path rust/Cargo.toml --release --target-dir "$(CARGO_TARGET_DIR)" \
+		$(SDK_PACKAGES) --features finn-settings-native/sdk-preferences
+
+# Install to a disposable image root. Keep the system registry and direct
+# executable paths identical for desktop files, the broker and finn-open.
+install-native: rust-apps
+	cargo build --locked --manifest-path rust/Cargo.toml --release --target-dir "$(CARGO_TARGET_DIR)" \
+		-p finn-shell-rs --features gtk-layer-shell
+	@set -e; bin="$(DESTDIR)$(PREFIX)/bin"; mkdir -p "$$bin"; \
+	for app in $(SDK_APPS); do \
+		src="$(CARGO_TARGET_DIR)/release/finn-$$app-native"; \
+		if [ -f "$$bin/finn-$$app" ] && [ ! -e "$$bin/finn-$$app-classic" ] && \
+		   [ ! -e "$$bin/.finn-sdk-installed" ] && ! cmp -s "$$src" "$$bin/finn-$$app"; then \
+			install -m755 "$$bin/finn-$$app" "$$bin/finn-$$app-classic"; \
+		fi; \
+		install -m755 "$$src" "$$bin/finn-$$app"; \
+	done; touch "$$bin/.finn-sdk-installed"
+	# The login-managed shell still owns session locking and notifications.
+	install -m755 "$(CARGO_TARGET_DIR)/release/finn-shell-rs" "$(DESTDIR)$(PREFIX)/bin/finn-shell-rs"
+	install -Dm644 assets/apps.registry "$(DESTDIR)/usr/share/finn/apps.registry"
+	install -d "$(DESTDIR)/usr/share/fonts/OTF"
+	install -m644 assets/fonts/FixelDisplay/*.otf "$(DESTDIR)/usr/share/fonts/OTF/"
+
+rust-apps-gtk:
 	cargo build --manifest-path rust/Cargo.toml --release \
 		-p finn-settings -p finn-files -p finn-terminal -p finn-monitor \
 		-p finn-notes -p finn-calculator -p finn-viewer -p finn-archive \

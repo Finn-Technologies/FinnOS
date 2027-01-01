@@ -302,7 +302,11 @@ mod tests {
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let path = dir.join("wg.conf");
         let next = dir.join("next.conf");
-        fs::write(&path, b"").unwrap();
+        // A group-writable login umask would invalidate both positive
+        // fixtures before the explicit shared-writer case below.
+        for file in [&path, &next] {
+            File::options().write(true).create_new(true).mode(0o600).open(file).unwrap();
+        }
         assert!(Source::at(&path).is_err());
         assert!(Source::at(&dir).is_err());
         fs::write(&path, b"[Interface]\n").unwrap();

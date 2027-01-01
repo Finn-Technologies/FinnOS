@@ -229,7 +229,6 @@ NATIVE = {
     "Copy requested": ("Kopieren angefordert", "Kopyalama istendi"),
     "1 logical CPU": ("1 logische CPU", "1 mantıksal işlemci"),
     "%1 logical CPUs": ("%1 logische CPUs", "%1 mantıksal işlemci"),
-    "Copy details": ("Details kopieren", "Ayrıntıları kopyala"),
     # Search captions use these product names in all three languages.
     "Handshake": ("Handshake", "Handshake"),
     "Quick Share": ("Quick Share", "Quick Share"),
@@ -512,7 +511,6 @@ NATIVE = {
     "Cannot save appearance": ("Darstellung konnte nicht gesichert werden", "Görünüm kaydedilemedi"),
     "Session request interrupted": ("Sitzungsanfrage unterbrochen", "Oturum isteği kesildi"),
     "Checking outputs…": ("Ausgaben werden geprüft…", "Çıkışlar denetleniyor…"),
-    "System sounds unavailable": ("Systemtöne nicht verfügbar", "Sistem sesleri kullanılamıyor"),
     "Back to Sound": ("Zurück zu Ton", "Ses ayarlarına dön"),
     "Checking output…": ("Ausgabe wird geprüft…", "Çıkış denetleniyor…"),
     "Output unavailable": ("Ausgabe nicht verfügbar", "Çıkış kullanılamıyor"),

@@ -14,6 +14,7 @@ pub mod broker;
 pub const CATALOGUE: &str = env!("kCataloguePath");
 pub const INSTALLED: &str = env!("kInstalledPath");
 pub const ICON_DIR: &str = env!("kIconDir");
+pub const STATE_DIR: &str = env!("kCompositorStateDir");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {

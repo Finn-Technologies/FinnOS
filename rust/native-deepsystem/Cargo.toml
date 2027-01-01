@@ -1,0 +1,25 @@
+[package]
+name = "finn-deepsystem-native"
+version = "1.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+finn-native = { path = "../native" }
+finn-session-client = { path = "../session" }
+resvg = { version = "0.45", default-features = false }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
+unicode-segmentation = "1"
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio = { version = "1", features = ["rt", "net", "time", "process", "io-util", "sync", "macros"] }
+tempfile = "3"
+getrandom = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-clipboard = "=0.7.2"
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }

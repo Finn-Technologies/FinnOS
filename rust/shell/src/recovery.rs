@@ -150,7 +150,6 @@ pub fn build() -> Box {
     let drives_view = TextView::builder()
         .editable(false)
         .cursor_visible(false)
-        .monospace(true)
         .build();
     drives_view.set_left_margin(14);
     drives_view.set_top_margin(12);

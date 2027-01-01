@@ -123,7 +123,7 @@ fn main() {
                     .lines()
                     .any(|line| line.split('|').nth(2).map(str::trim) == Some(name))
                 {
-                    for size in [32i32, 64i32] {
+                    for size in [32i32, 64i32, 128i32] {
                         let margin = size / 16;
                         let canvas = (size + 2 * margin) as u32;
                         let (cw, ch, crgba) = render_svg_file(&path, Some(canvas), Some(canvas));

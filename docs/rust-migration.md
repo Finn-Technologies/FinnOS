@@ -7,6 +7,11 @@ revisions are SDK `ccb9753`, Settings `5c80365`, Calculator `e878805` and
 System UI `daab4de` (terminal only). Keep the production registry and
 components.lock intact until each replacement passes installed tests.
 
+The [staged SDK build](apps-and-sdk.md#staged-rust-applications) installs
+eleven Rust clients and a Rust/GTK layer-shell client to a disposable root.
+The system services and default build remain unchanged. The application
+tables below include earlier preview and production implementations.
+
 - [x] Native Settings now shows read-only link state and addresses, refresh
   and paging. Calculator supports caret movement, Shift selection, replacement,
   cut and a revised keypad. The VTE preview uses Ctrl+Shift+C/V.
@@ -1853,32 +1858,10 @@ Lifting it caused no extra buffer attachment. These were virtual seats.
 
 ### About
 
-Open `--page=about` and choose **Copy details** to share the system,
-RAM, storage, CPU and GPU readings from the cards. Enter and Space
-activate the focused button. F5 refreshes the readings. A click held
-across a refresh is discarded. Search retains its own Copy command.
-The button needs both a clipboard provider and a usable reading.
-
-In the integrated client, **Copy requested** means Settings queued
-a clipboard offer. Only a reader can verify delivery. The message
-contains no machine details. It clears on refresh, a focus change or
-navigation. Short windows keep the GPU reading visible. The pinned
-standalone SDK still uses the original button without this notice.
-
-On private Wayland seats, a separate reader checked the previous and
-current releases on x86_64 and emulated ARM64. English, German and
-Turkish runs covered clicks, Enter, Space and three resizes. All 72
-reads matched the expected processor and retained the same snapshot
-until refresh. The 36 new messages stayed within the notification
-area. At 480 px high the shadow reaches the bottom edge. An initial
-comparison mixed keyboard focus states after Tab. With the same
-focus sequence, 54 pairs matched outside live RAM and storage values.
-
-The report uses the full values behind the cards, including localized
-capacity labels. It omits missing readings and fields over 512 bytes
-or containing control characters. It excludes the device name, kernel and display metadata
-from the Qt controller's larger system report. A clipboard offer does
-not prove another application received the text.
+Open `--page=about` and compare the five cards with `20:64`. The header
+has no action. Clicking the space beside the title must leave the clipboard
+alone. F5 refreshes the readings. The Memory card shows disk capacity and
+free space; RAM has its own card. Search retains its own Copy command.
 
 The CPU card follows the Qt controller's model and clock formatting.
 It removes literal `(R)` and `(TM)` marks and shows any clock after
@@ -1893,13 +1876,11 @@ The card groups distinct parts by implementer and counts unique
 logical processor IDs. Earlier builds could pair fields from different
 records and label logical processors as physical cores. The count
 reflects the IDs in `/proc/cpuinfo` and can exceed a process's CPU
-quota. Copy details includes the full reading and localized count
-within the existing length and character limits.
+quota.
 
 About lists graphics adapters in numeric DRM card order. The first
 gets one line. Additional adapters share the second. The visible text
-can shorten to fit, while Copy details keeps the identifiers from the
-same snapshot. F5 reads the cards again. Changing the language updates
+can shorten to fit. F5 reads the cards again. Changing the language updates
 the captions without reading new devices.
 
 Intel and NVIDIA use the FinnOS catalog labels from the Qt Settings
@@ -5630,8 +5611,8 @@ older SDK retains the existing handoff.
 
 ### Sound
 
-Open Sound with the integrated SDK. The top card shows the saved alert,
-volume and three switches under “System sounds unavailable”.
+Open Sound with the integrated SDK. The single card shows the saved alert,
+volume and three read-only switches.
 The values come from the same settings file and defaults as the Qt
 controller. Change the file in a disposable profile and press F5 to read
 it again. The native client never plays an alert or writes these values.
@@ -5641,12 +5622,12 @@ standalone SDK keeps the unavailable labels.
 Compare with the 1280 × 832 Sound frame. Preserve the 800 × 500 window,
 250 px sidebar, five 32 px rows, 150 × 18 volume bar and 30 × 18 switches.
 The bar can shrink beside long translations. The actual settings determine
-the fill and switch positions. The unavailable notice and disabled colors
-are deliberate. When there is room next to a known alert, the integrated
+the fill and switch positions. When there is room next to a known alert, the integrated
 client displays the same selector and play symbols as the original
 disabled row. Neither symbol receives focus or responds to a click.
 The row keeps the space for text when the artwork is unavailable.
-Live output controls and the full Settings link remain below the card.
+Press Ctrl+O to toggle live output controls below the card. Searching for
+an output device or volume also reveals the corresponding controls.
 
 In the English 1× Sound frame, compare the Default label and the
 two symbols with the original 1280 × 832 reference. In the reference,
@@ -5981,9 +5962,9 @@ private devices and did not test playback.
 
   For the reverse case, start on General in the integrated client.
   Press Ctrl+F and Shift+Tab to reach the last detail button. Narrowing
-  keeps that button in view. On About, check that Copy details returns
-  on widening when a clipboard is available and the sidebar appeared
-  only for the resize. An explicit search stays open. Repainting at
+  keeps that button in view. On About, check that widening restores
+  the five cards if the sidebar appeared only for the resize.
+  An explicit search stays open. Repainting at
   the same width while saved networks load must leave the page alone.
 
 - [x] Use Space on the compact Settings button, Clear in the search

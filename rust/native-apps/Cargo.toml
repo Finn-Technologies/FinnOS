@@ -1,0 +1,18 @@
+[package]
+name = "finn-native-apps"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+finn-native = { path = "../native" }
+finn-system = { path = "../system" }
+finn-session-client = { path = "../session" }
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+resvg = { version = "0.45", default-features = false }
+flate2 = "1.1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+vt100 = "0.16"
+serde_json = "1"

@@ -2855,37 +2855,12 @@ def verify_clipboard(bin_dir, root, calc_bin, terminal_bin, vte_lib_dir, compile
                 )
                 settings_id = next(w["id"] for w in desktop.windows() if w["app"] == "finn-settings-native")
                 pause(0.8)
-                if settings_paste:
-                    # The reader must see the same card snapshot through
-                    # each input path. Keep machine details out of diagnostics.
-                    window = window_by_id(settings_id)
-                    right, top = window["x"] + window["width"], window["y"]
-                    first = None
-                    for name, action in (
-                        ("click", click(right - 65, top + 49)),
-                        ("Enter", dict(action="key", chord="Enter")),
-                        ("Space", dict(action="key", chord="Space")),
-                    ):
-                        before = count_in(settings_log, ".set_selection(")
-                        desktop.act(action)
-                        wait_source_offer(settings_log, before, wait_checked,
-                                          f"About did not offer a system summary on {name}")
-                        focus_window(reader_id, READER_TITLE)
-                        wait_checked(lambda: (st := reader.status())["focused"] and st["offer"] != 0,
-                                     "Missing About clipboard offer")
-                        data = reader.read(UTF8_MIME)
-                        lines = data.decode("utf-8").splitlines() if data else []
-                        if not 1 <= len(lines) <= 5 or not any(row.startswith("RAM\t") for row in lines):
-                            raise RuntimeError("Missing About readings in the private clipboard")
-                        if first is not None and data != first:
-                            raise RuntimeError(f"About copied a different snapshot on {name}")
-                        if count_in(settings_log, ".set_selection(") != before + 1:
-                            raise RuntimeError(f"About offered more than one summary on {name}")
-                        first = data
-                        focus_window(settings_id, "Settings")
-                    print("Verified About details from a click, Enter and Space")
                 expected_offers = count_in(settings_log, ".set_selection(")
                 if settings_paste:
+                    # The About header has no clipboard action. The next cut
+                    # below must be the first selection offer.
+                    window = window_by_id(settings_id)
+                    desktop.act(click(window["x"] + window["width"] - 65, window["y"] + 49))
                     # A modified Space must leave the selection alone.
                     # Check the count after reading the following cut so
                     # a slow client cannot make a negative check pass.
@@ -3049,7 +3024,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--settings-paste",
         action="store_true",
-        help="test About copy and the integrated Settings paste receiver and cancellation",
+        help="test the inactive About header and Settings paste receiver and cancellation",
     )
     sway = parser.add_mutually_exclusive_group()
     sway.add_argument(

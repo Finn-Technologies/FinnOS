@@ -31,7 +31,7 @@
 .app-body > progressbar trough, .app-body > progressbar progress { min-height: 6px; border-radius: 5px; }
 .app-body .processes { -GtkTreeView-vertical-separator: 10; }
 .app-body .processes header button { border-radius: 0; }
-.app-body textview.monospace text { font-family: monospace; }
+.app-body textview.monospace text { font-family: "Fixel Display"; }
 .app-body .catalogue-row { padding: 8px 12px; border-bottom: 1px solid alpha(@ink_light,.07); }
 .app-body .catalogue-row button { min-width: 62px; }
 .app-body.calculator entry { min-height: 52px; font-size: 26px; padding: 0 14px; }

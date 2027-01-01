@@ -8,6 +8,7 @@ fn main() {
         "kCataloguePath",
         "kInstalledPath",
         "kIconDir",
+        "kCompositorStateDir",
     ] {
         let marker = format!(" {key} = ");
         let literal = header

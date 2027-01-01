@@ -91,6 +91,7 @@ libxi
 libxrandr
 libxkbcommon-x11
 layer-shell-qt
+gtk-layer-shell
 xorg-xwayland
 xdg-desktop-portal
 xdg-desktop-portal-gtk

@@ -6,6 +6,7 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Absolute binary directory in the guest")
+    parser.add_argument("--sdk", action="store_true", help="Use staged SDK app binaries")
     args = parser.parse_args()
     directory = args.directory
     if not directory.is_absolute() or any(
@@ -20,6 +21,9 @@ def main():
         app, name, icon, _, note = map(str.strip, line.split("|"))
         if app == "elaris":
             print(line)
+            continue
+        if args.sdk:
+            print(" | ".join([app, name, icon, str(directory / f"finn-{app}"), note]))
             continue
         if app == "calculator":
             command = str(directory / "finn-calculator")

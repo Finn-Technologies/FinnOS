@@ -64,7 +64,7 @@ const PAGES: [(&str, &str, &str, Pair); 15] = [
     ("Appearance", "appearance", "SwatchBook", APPEARANCE_BADGE),
     ("Display", "displays", "SunDim", NETWORK_BADGE),
     ("Sound", "sound", "Volume3", SOUND_BADGE),
-    ("About", "about", "Info", NETWORK_BADGE),
+    ("About", "about", "Wifi2", NETWORK_BADGE),
     // Preserve the initial sidebar and keep the General links available.
     ("Language & Keyboard", "language", "Cog", GENERAL_BADGE),
     ("Mouse & Touchpad", "mouse", "Cog", GENERAL_BADGE),
@@ -91,7 +91,6 @@ const POWER: usize = 12;
 #[cfg(any(feature = "sdk-preferences", test))]
 const COMPAT: usize = 13;
 const MENU: usize = SEARCH + 1;
-const COPY_DETAILS: usize = 269;
 
 impl Settings {
     fn badge(&self, f: &mut Frame, id: usize, y: f32) {
@@ -128,17 +127,6 @@ impl Settings {
             f.rect(Area(22.25, y + 7.25, 15.5, 21.5), R_PILL, FILL, None);
             f.rect(Area(23.75, y + 8.75, 12.5, 18.5), R_PILL, color, None);
             f.rect(Area(29.25, y + 11.25, 1.5, 5.5), R_PILL, FILL, None);
-        } else if icon == "Info" {
-            #[cfg(feature = "sdk-preferences")]
-            f.icon(icon, 22.5, y + 10.5);
-            #[cfg(not(feature = "sdk-preferences"))]
-            {
-                // The pinned SDK does not register Info. Draw the same disc
-                // with its controls, without asking it for an unknown asset.
-                f.rect(Area(23.5, y + 11.5, 13., 13.), R_PILL, FILL, None);
-                f.rect(Area(29.2, y + 14.8, 1.6, 1.6), R_PILL, color, None);
-                f.rect(Area(29.35, y + 17.2, 1.3, 3.7), R_PILL, color, None);
-            }
         } else {
             f.icon(icon, 19.5, y + 7.5);
         }
@@ -165,9 +153,19 @@ fn is_native(page: usize) -> bool {
         || (cfg!(feature = "sdk-preferences") && matches!(page, LANGUAGE | MOUSE | INTELLIGENCE))
 }
 
-// Keep the existing Settings registration until every destination is native.
-// Only forward known page keys, never a raw argument from the command line.
+// An image with the SDK app at the canonical path must never send a legacy
+// handoff back to itself. Standalone review clients use the broker as before.
 fn launch_full(page: &str) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    if exe.file_name().is_some_and(|name| name == "finn-settings") {
+        let mut child = std::process::Command::new(exe.with_file_name("finn-settings-classic"))
+            .arg(format!("--page={page}"))
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        return Ok(());
+    }
     finn_session_client::launch("settings", Some(&format!("--page={page}")))
 }
 
@@ -307,7 +305,6 @@ struct Settings {
     #[cfg(feature = "sdk-preferences")]
     next_preference_check: Option<std::time::Instant>,
     facts: Facts,
-    about_report: Option<String>,
     #[cfg(feature = "sdk-preferences")]
     report_feedback: Option<(usize, i18n::Language)>,
     page: usize,
@@ -361,7 +358,6 @@ impl Settings {
             #[cfg(feature = "sdk-preferences")]
             next_preference_check: None,
             facts: Facts::read(),
-            about_report: None,
             #[cfg(feature = "sdk-preferences")]
             report_feedback: None,
             page: ABOUT,
@@ -447,7 +443,6 @@ impl Settings {
         let changed = labels != self.labels;
         self.labels = labels;
         if changed {
-            self.about_report = None;
             self.language.set_language(labels);
         }
         // Different preferences can share one translation, including
@@ -577,7 +572,7 @@ impl Settings {
     }
     fn open(&mut self, page: usize) {
         self.deferred_focus = None;
-        self.about_report = None;
+        self.audio.output_visible = false;
         #[cfg(feature = "sdk-preferences")]
         {
             self.schedules = None;
@@ -769,7 +764,6 @@ impl Settings {
             return;
         };
         let current = match id {
-            COPY_DETAILS => self.page == ABOUT && self.about_report.is_some(),
             network::COPY_REPORT => {
                 self.page == NETWORK
                     && self.form.is_none()
@@ -793,36 +787,10 @@ impl Settings {
             input.toast_below(436.);
         }
     }
-    fn about(&mut self, f: &mut Frame, i: &mut Input, left: f32, width: f32) {
+    fn about(&self, f: &mut Frame, left: f32, width: f32) {
         let first = left + SP_3;
         let full = width - SP_3 * 2.;
-        // A held click belongs to the displayed readings. F5 or a locale
-        // change between press and release must not replace the selection.
-        if !i.can_copy() || self.menu || self.pending.is_some() {
-            self.about_report = None;
-        } else if self.about_report.is_none() {
-            if i.pressed == Action::Control(COPY_DETAILS) {
-                i.pressed = Action::None;
-            }
-            self.about_report = self.facts.report(self.labels);
-        }
-        if self.about_report.is_some() {
-            let caption = self.labels.text("Copy details");
-            let button_width = (f.measure(caption, BODY).ceil() + SP_6).max(106.);
-            i.button(
-                f,
-                Area(first + full - button_width, 36., button_width, 26.),
-                COPY_DETAILS,
-                caption,
-                false,
-            );
-        }
         let single = full < 420.;
-        // In a single column the GPU reading is on the last line at y=437.
-        #[cfg(feature = "sdk-preferences")]
-        if single && self.report_feedback.is_some() {
-            i.toast_below(450.);
-        }
         let col = if single { full } else { (full - 10.) * 0.5 };
         let second = first + col + 10.;
         let height = if single { 70. } else { 150. };
@@ -866,7 +834,7 @@ impl Settings {
         let (graphics, other) = data.graphics(self.labels);
         let cards = [
             ("RAM", ram.as_str(), available.as_str(), second, 64.),
-            ("Storage", storage.as_str(), free.as_str(), second, 144.),
+            ("Memory", storage.as_str(), free.as_str(), second, 144.),
             ("CPU", model, detail.as_str(), first, 224.),
             ("GPU", graphics.as_str(), other.as_str(), second, 224.),
         ];
@@ -890,23 +858,22 @@ impl Settings {
             } else {
                 value
             };
-            // Keep a CPU suffix on its baseline when it fits. Separate
-            // graphics adapters get the same emphasis on different lines.
-            let stacked = !detail.is_empty()
-                && (title == "GPU"
-                    || (title == "CPU"
-                        && f.measure(value, BODY) + 4. + f.measure(detail, BODY) > col - 20.));
-            let line_y = if stacked { 34. } else { 53. };
+            // The four readings share one baseline, including long model names.
+            let detail = if f.measure(value, BODY) + 4. + f.measure(detail, BODY) <= col - 20. {
+                detail
+            } else {
+                ""
+            };
             let len = f.label(
                 value,
                 x + 10.,
-                i18n::label_center(y + line_y, BODY),
+                i18n::label_center(y + 53., BODY),
                 BODY,
                 col - 20.,
                 WINDOW_INK,
             );
             if !detail.is_empty() {
-                let offset = if stacked { 0. } else { len + 4. };
+                let offset = len + 4.;
                 f.label(
                     detail,
                     x + 10. + offset,
@@ -1240,7 +1207,7 @@ impl Client for Settings {
                     WINDOW_INK,
                 );
             }
-            if !editing {
+            if !editing && !matches!(self.page, ABOUT | SOUND) {
                 self.history.paint(f, i, w, busy);
             }
             let page = self.page;
@@ -1358,7 +1325,7 @@ impl Client for Settings {
                 self.assistant
                     .paint(f, i, sidebar, w - sidebar, busy, labels);
             } else {
-                self.about(f, i, sidebar, w - sidebar);
+                self.about(f, sidebar, w - sidebar);
             }
         }
         let error = self.error.as_deref().map(|msg| self.labels.failure(msg));
@@ -1426,16 +1393,6 @@ impl Client for Settings {
                     .is_some_and(|list| !list.pending() && list.editable(id))
             {
                 self.visit(NETWORK, i);
-            }
-            return;
-        }
-        if id == COPY_DETAILS {
-            if self.page == ABOUT && !self.menu && self.pending.is_none() {
-                if let Some(text) = self.about_report.as_deref() {
-                    i.copy(text);
-                    #[cfg(feature = "sdk-preferences")]
-                    self.report_requested(i, id);
-                }
             }
             return;
         }
@@ -2343,6 +2300,15 @@ impl Settings {
         {
             return;
         }
+        if self.page == SOUND && !self.menu && self.pending.is_none() && !self.audio.choosing()
+            && ((i.shortcut && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("o")))
+                || (self.audio.output_visible && matches!(key, Key::Named(NamedKey::Escape))))
+        {
+            self.audio.output_visible = !self.audio.output_visible;
+            i.pressed = Action::None;
+            i.focus = Action::None;
+            return;
+        }
         if i.shortcut {
             if matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("f")) {
                 self.focus_search(i);
@@ -2541,16 +2507,10 @@ impl Settings {
             {
                 self.activate(network::COPY_REPORT, i);
             }
-            Key::Named(NamedKey::Space)
-                if !i.shortcut && i.focus == Action::Control(COPY_DETAILS) =>
-            {
-                self.activate(COPY_DETAILS, i);
-            }
             Key::Named(k @ (NamedKey::PageDown | NamedKey::PageUp | NamedKey::F5))
                 if !self.menu && self.pending.is_none() =>
             {
                 if self.page == ABOUT && *k == NamedKey::F5 {
-                    self.about_report = None;
                     self.facts = Facts::read();
                     return;
                 }
@@ -2973,7 +2933,7 @@ mod tests {
     }
 
     #[test]
-    fn about_badge_has_an_information_stem_inside_a_disc() {
+    fn about_badge_matches_the_first_sidebar_badge_in_both_reference_frames() {
         let mut renderer = Renderer::new().unwrap();
         let mut settings = Settings::new();
         for scale in [1., 1.25, 2.] {
@@ -2991,43 +2951,27 @@ mod tests {
                     .unwrap();
                 let mut i = Input::default();
                 settings.paint(&mut f, &mut i, 800., 500.);
-                // The installed information glyph has a blue stem cut
-                // out of a white disc. Check both sides and the cutout.
-                for y in [449., 450.] {
-                    let red = |x: u32| f.pixels.pixel(x, (y * scale) as u32).unwrap().red();
-                    for x in [25., 27., 32., 34.] {
-                        assert!(red((x * scale) as u32) > 215, "scale {scale} at {x},{y}");
-                    }
-                    assert!(((28. * scale) as u32..(32. * scale) as u32).any(|x| red(x) < 170));
-                }
+                assert_eq!(PAGES[ABOUT].2, PAGES[WIFI].2);
+                assert_eq!(PAGES[ABOUT].3, PAGES[WIFI].3);
+                let center = f.pixels.pixel((30. * scale) as u32, (449. * scale) as u32).unwrap();
+                assert!(center.blue() > 200);
                 assert_eq!(i.hit(30., 449.), Action::Control(ABOUT));
             }
         }
     }
 
     #[test]
-    fn about_copy_fits_the_smallest_header_and_needs_a_clipboard_and_current_data() {
+    fn about_header_has_no_action_in_any_locale() {
         use i18n::Language::{English, German, Turkish};
         let mut settings = Settings::new();
         let mut renderer = Renderer::new().unwrap();
         let mut input = Input::default();
-        let mut frame = renderer.frame(450, 600, 1.25, Theme::default()).unwrap();
         for lang in [English, German, Turkish] {
-            let heading = frame.measure(lang.text("About this device"), SECTION);
-            let button = (frame.measure(lang.text("Copy details"), BODY).ceil() + SP_6).max(106.);
-            assert!(heading + SP_3 + button <= 360. - 2. * SP_3);
+            let mut frame = renderer.frame(800, 500, 1., Theme::default()).unwrap();
             settings.labels = lang;
-            settings.about_report = Some("old".into());
-            settings.about(&mut frame, &mut input, 0., 360.);
-            assert!(settings.about_report.is_none());
-            assert_eq!(input.hit(291., 49.), Action::None);
+            settings.paint(&mut frame, &mut input, 800., 500.);
+            assert!(!matches!(input.hit(730., 49.), Action::Control(_)));
         }
-        settings.about_report = Some("before refresh".into());
-        settings.key(&Key::Named(NamedKey::F5), &mut input);
-        assert!(settings.about_report.is_none());
-        settings.about_report = Some("before navigation".into());
-        settings.open(GENERAL);
-        assert!(settings.about_report.is_none());
     }
 
     #[test]
@@ -3045,7 +2989,7 @@ mod tests {
                         Theme::default(),
                     )
                     .unwrap();
-                settings.about(&mut frame, &mut Input::default(), 250., 550.);
+                settings.about(&mut frame, 250., 550.);
                 let mut ink = ((270. * scale) as u32..(512. * scale) as u32).filter(|&x| {
                     ((122. * scale) as u32..(156. * scale) as u32)
                         .any(|y| frame.pixels.pixel(x, y).unwrap().red() < 150)
@@ -4055,8 +3999,13 @@ mod tests {
         assert_eq!(i.focus, Action::Control(target));
         assert_eq!(s.history_buttons(), Some((BACK, FORWARD)));
         s.paint(&mut frame, i, 800., 500.);
-        assert_eq!(i.hit(650., 20.), Action::Control(BACK));
-        assert_eq!(i.hit(682., 20.), Action::Control(FORWARD));
+        if page == SOUND {
+            assert_eq!(i.hit(650., 20.), Action::Drag);
+            assert_eq!(i.hit(682., 20.), Action::Drag);
+        } else {
+            assert_eq!(i.hit(650., 20.), Action::Control(BACK));
+            assert_eq!(i.hit(682., 20.), Action::Control(FORWARD));
+        }
         assert_eq!(s.history.take(page, FORWARD), Some(APPEARANCE));
         assert_eq!(s.history.take(APPEARANCE, BACK), Some(page));
         assert_eq!(s.history.take(page, BACK), Some(GENERAL));
@@ -4104,8 +4053,8 @@ mod tests {
             assert_eq!(i.hit(w - 82., 20.), Action::Maximize);
             s.activate(navigation::BACK, &mut i);
             s.paint(&mut f, &mut i, w, 480.);
-            assert_eq!(i.hit(w - 150., 20.), Action::None);
-            assert_eq!(i.hit(w - 118., 20.), Action::Control(navigation::FORWARD));
+            assert_eq!(i.hit(w - 150., 20.), Action::Drag);
+            assert_eq!(i.hit(w - 118., 20.), Action::Drag);
             if w < 620. {
                 s.activate(MENU, &mut i);
                 s.paint(&mut f, &mut i, w, 480.);

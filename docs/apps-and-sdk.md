@@ -138,6 +138,55 @@ the hardware force threshold. Pointer motion requests an output update even
 when desktop animations are idle. Visible frame rate depends on display
 refresh and render load.
 
+## Staged Rust applications
+
+On Linux, build the eleven first-party registry clients with `make rust-apps`.
+They share `rust/native` for Wayland windows, Fixel Display, rendering and
+input. Missing glyphs use the SDK's fallback fonts. `make rust-apps-gtk`
+still builds the older previews. Elaris has separate external packaging.
+
+Use an empty, private directory for a trial installation. The shell requires
+GTK 3 and gtk-layer-shell development packages. The smoke test needs Python
+with Pillow, `ldd`, `fc-match`, and the three release tools below.
+
+```sh
+stage=$(mktemp -d)
+make install-native DESTDIR="$stage"
+cargo build --locked --release --manifest-path rust/Cargo.toml \
+    -p finn-comp-rs -p finn-session-client -p finn-tools-rs \
+    --bin finn-comp-rs --bin finn-session-rs --bin finn-mcp
+python3 tests/check-sdk-apps.py rust/target/release "$stage" "$stage/windows" --with-shell
+python3 tests/check-sdk-apps.py rust/target/release "$stage" "$stage/windows2" --with-shell --scale 2
+python3 tests/check-sdk-apps.py rust/target/release "$stage" "$stage/shell" --shell
+python3 tests/check-sdk-apps.py rust/target/release "$stage" "$stage/shell2" --shell --scale 2
+```
+
+For a complete disposable image, `make install FINN_NATIVE=1 DESTDIR="$stage"`
+installs the regular build first. Use a fresh directory for this command.
+The native step preserves existing executables under `-classic` names,
+then installs the clients at the paths in `assets/apps.registry`. Settings
+uses the preserved executable for unported pages. A standalone staged root
+lacks that fallback. The overlay is installed alongside the system shell as
+`finn-shell-rs`. Run it on the private test compositor. Its desktop mode does
+not yet handle the session's lock requests or provide the notification service.
+The installed shell, compositor, login, setup, recovery and session services
+retain their existing installation paths and implementations.
+
+`rust/native-apps` provides Files, Notes, Monitor, Store, Archive, Capture,
+Viewer and Terminal. The clients cover common operations. Advanced editing,
+terminal features, file management, media, printing and process management
+still need work. Viewer uses the document engine for supported paged files;
+verify those with a trusted engine installed. DeepSystem is integrated from
+revision `0dfd9c85cce9eaac2907ea013bfe9c9b19cc07aa` and uses the local SDK.
+Inference remains opt-in.
+
+The shell uses the nine-column launcher in `183:169`. Search remembers up
+to four successful destinations until the shell exits. Control Center uses
+Ctrl+H for Handshake. In Settings, Ctrl+O reveals live output controls in
+Sound. The five interface sound rows are read-only pending playback support.
+The headless compositor exercises layer placement, click-through and focus;
+hardware output and installed session security require separate verification.
+
 ## Rust SDK preview
 
 See [component repositories](repositories.md) for the standalone FinnOS SDK for Rust.

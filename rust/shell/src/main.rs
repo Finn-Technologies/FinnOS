@@ -29,7 +29,7 @@ mod state;
 
 use dock::ActiveSurface;
 use finn_ui::{
-    glass::{BlurPublisher, BlurRect},
+    glass::BlurRect,
     media, preferences,
 };
 use gtk::{
@@ -44,6 +44,7 @@ use std::{
 };
 
 const SHELL_CSS: &str = r#"
+* { font-family: "Fixel Display"; }
 window.shell-transparent, .shell-transparent {
     background: transparent;
     border: none;
@@ -53,16 +54,13 @@ window.shell-transparent, .shell-transparent {
 .shell-light { color: #000000; }
 .shell-dark-mute { color: rgba(255, 255, 255, 0.70); }
 .shell-light-mute { color: rgba(0, 0, 0, 0.62); }
-.shell-dock-clock { font-family: "Fixel Display", sans-serif; font-size: 16px; }
-.shell-pill-text { font-family: "Fixel Display", sans-serif; font-size: 16px; }
+.shell-dock-clock, .shell-pill-text { font-size: 16px; }
 .shell-launcher-label {
-    font-family: "Fixel Display", sans-serif;
     font-size: 16px;
     color: #ffffff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .shell-launcher-status {
-    font-family: "Fixel Display", sans-serif;
     font-size: 14px;
     color: rgba(255, 255, 255, 0.85);
 }
@@ -74,29 +72,29 @@ window.shell-transparent, .shell-transparent {
     min-height: 0;
     padding: 0;
 }
-.shell-entry { font-family: "Fixel Display", sans-serif; font-size: 16px; }
+.shell-entry { font-size: 16px; }
 .shell-entry.shell-dark { caret-color: #ffffff; }
 .shell-entry.shell-light { caret-color: #000000; }
-.shell-lock-entry { font-family: "Fixel Display", sans-serif; font-size: 14px; }
-.shell-cc-title { font-family: "Fixel Display", sans-serif; font-size: 14px; font-weight: 500; }
-.shell-cc-sub { font-family: "Fixel Display", sans-serif; font-size: 12px; }
-.shell-cc-media-title { font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 500; }
-.shell-cc-media-sub { font-family: "Fixel Display", sans-serif; font-size: 12px; }
-.shell-cc-media-time { font-family: "Fixel Display", sans-serif; font-size: 9px; }
-.shell-search-heading { font-family: "Fixel Display", sans-serif; font-size: 14px; }
-.shell-search-app { font-family: "Fixel Display", sans-serif; font-size: 13px; }
-.shell-search-chip { font-family: "Fixel Display", sans-serif; font-size: 14px; }
-.shell-search-calc { font-family: "Fixel Display", sans-serif; font-size: 20px; font-weight: 600; }
-.shell-flyout-title { font-family: "Fixel Display", sans-serif; font-size: 15px; font-weight: 600; }
-.shell-lock-date { font-family: "Fixel Display", sans-serif; font-size: 24px; }
-.shell-lock-time { font-family: "Fixel Display", sans-serif; font-size: 64px; }
-.shell-lock-user { font-family: "Fixel Display", sans-serif; font-size: 20px; }
-.shell-lock-feedback { font-family: "Fixel Display", sans-serif; font-size: 13px; }
-.shell-oobe-brand { font-family: "Fixel Display", sans-serif; font-size: 20px; }
-.shell-oobe-title { font-family: "Fixel Display", sans-serif; font-size: 24px; }
-.shell-oobe-hint { font-family: "Fixel Display", sans-serif; font-size: 14px; }
-.shell-oobe-pill-label { font-family: "Fixel Display", sans-serif; font-size: 15px; font-weight: 500; }
-.shell-oobe-choice { font-family: "Fixel Display", sans-serif; font-size: 18px; }
+.launcher-light label, .launcher-light .shell-entry {
+    color: #000000;
+    caret-color: #000000;
+    text-shadow: none;
+}
+.launcher-dark label, .launcher-dark .shell-entry { color: #ffffff; caret-color: #ffffff; }
+.shell-lock-entry, .shell-search-heading, .shell-search-app, .shell-search-chip,
+.shell-oobe-hint { font-size: 14px; }
+.shell-cc-title { font-size: 14px; font-weight: 400; }
+.shell-cc-sub, .shell-cc-media-sub { font-size: 12px; }
+.shell-cc-media-title { font-size: 12px; font-weight: 400; }
+.shell-cc-media-time { font-size: 9px; }
+.shell-search-calc { font-size: 20px; font-weight: 600; }
+.shell-flyout-title { font-size: 15px; font-weight: 600; }
+.shell-lock-date, .shell-oobe-title { font-size: 24px; }
+.shell-lock-time { font-size: 64px; }
+.shell-lock-user, .shell-oobe-brand { font-size: 20px; }
+.shell-lock-feedback { font-size: 13px; }
+.shell-oobe-pill-label { font-size: 15px; font-weight: 500; }
+.shell-oobe-choice { font-size: 18px; }
 .shell-oobe-list, .shell-oobe-list row { background: transparent; }
 .shell-oobe-list row { border-radius: 10px; margin-bottom: 8px; }
 .shell-oobe-list row:selected { background: #ffffff; color: #000000; }
@@ -108,7 +106,6 @@ window.shell-transparent, .shell-transparent {
     border-radius: 6px;
 }
 .shell-status-toast {
-    font-family: "Fixel Display", sans-serif;
     font-size: 13px;
     color: #ffffff;
     background: rgba(20, 22, 28, 0.78);
@@ -131,7 +128,13 @@ fn install_shell_css() {
     }
 }
 
-fn build_wallpaper(lock_mode: bool) -> Overlay {
+#[derive(Default, PartialEq)]
+struct PreviewGlass {
+    rects: Vec<BlurRect>,
+    launcher: bool,
+}
+
+fn build_wallpaper(lock_mode: bool, glass: Option<Rc<RefCell<PreviewGlass>>>) -> Overlay {
     let ov = Overlay::new();
     let area = DrawingArea::new();
     ov.add(&area);
@@ -148,17 +151,33 @@ fn build_wallpaper(lock_mode: bool) -> Overlay {
     let custom_pb: Rc<RefCell<Option<gtk::gdk_pixbuf::Pixbuf>>> = Rc::new(RefCell::new(None));
 
     let c_draw = custom_pb.clone();
+    let cache = RefCell::new(None);
     area.connect_draw(move |w, cr| {
         let width = f64::from(w.allocated_width());
         let height = f64::from(w.allocated_height());
-        if let Some(ref pb) = *c_draw.borrow() {
+        let custom = c_draw.borrow();
+        let fallback = if assets::is_dark() && !lock_mode { &dark_pb } else { &light_pb };
+        if let Some(pb) = custom.as_ref().or(fallback.as_ref()) {
             assets::paint_cover(cr, pb, width, height, 1.0);
-        } else if assets::is_dark() && !lock_mode {
-            if let Some(ref pb) = dark_pb {
-                assets::paint_cover(cr, pb, width, height, 1.0);
+            if let Some(glass) = &glass {
+                let glass = glass.borrow();
+                let key = (pb.clone(), w.allocated_width(), w.allocated_height(), glass.launcher);
+                let mut saved = cache.borrow_mut();
+                if saved.as_ref().map(|(old, _)| old) != Some(&key) {
+                    let radius = if glass.launcher { 24. } else { 35. };
+                    *saved = media::blurred_wallpaper(pb, key.1, key.2, radius).map(|p| (key, p));
+                }
+                if let Some((_, blurred)) = &*saved {
+                    for r in &glass.rects {
+                        cr.save().ok();
+                        finn_ui::glass::rounded_rect_path(cr, r.x.into(), r.y.into(), r.w.into(),
+                            r.h.into(), r.radius.into());
+                        cr.clip();
+                        assets::paint_cover(cr, blurred, width, height, r.opacity.into());
+                        cr.restore().ok();
+                    }
+                }
             }
-        } else if let Some(ref pb) = light_pb {
-            assets::paint_cover(cr, pb, width, height, 1.0);
         }
         glib::Propagation::Stop
     });
@@ -211,13 +230,14 @@ fn widget_blur_rect(win: &Window, w: &Widget, radius: i32) -> Option<BlurRect> {
 
 fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
     let stage = Overlay::new();
+    let preview = Rc::new(RefCell::new(PreviewGlass::default()));
     if overlay_mode {
         // Transparent base widget so compositor shows live desktop windows behind the shell.
         let clear = DrawingArea::new();
         clear.connect_draw(|_, _| glib::Propagation::Stop);
         stage.add(&clear);
     } else {
-        stage.add(&build_wallpaper(false));
+        stage.add(&build_wallpaper(false, Some(preview.clone())));
     }
 
     // Transparent click-catcher behind active flyouts so clicking outside dismisses cleanly.
@@ -261,7 +281,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
     };
 
     let active_surface = Rc::new(Cell::new(ActiveSurface::None));
-    let publisher = Rc::new(BlurPublisher::system());
+    let publisher = Rc::new(state::publisher());
     let sync_masks_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let switch_slot: Rc<RefCell<Option<Rc<dyn Fn(ActiveSurface)>>>> = Rc::new(RefCell::new(None));
 
@@ -291,7 +311,6 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let ss = show_status.clone();
         move |m| ss(m)
     });
-    let cc_share_switch = trigger_switch.clone();
     let cc_surf = control_center::build(
         close_all.clone(),
         {
@@ -302,7 +321,6 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
             let ss = show_status.clone();
             move |m| ss(m)
         },
-        move || cc_share_switch(ActiveSurface::Share),
     );
     let search_surf = search::build(close_all.clone(), {
         let ss = show_status.clone();
@@ -338,7 +356,6 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let weak_win = win.downgrade();
         let active = active_surface.clone();
         let dock_w = dock_widgets.clone();
-        let launcher_s = launcher_surf.clone();
         let cc_s = cc_surf.clone();
         let search_s = search_surf.clone();
         let cal_s = calendar_surf.clone();
@@ -347,9 +364,6 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let notif_s = notif_surf.clone();
         let pub_ref = publisher.clone();
         Rc::new(move || {
-            if !overlay_mode {
-                return;
-            }
             let Some(w) = weak_win.upgrade() else {
                 return;
             };
@@ -409,15 +423,22 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
                     }
                 }
                 ActiveSurface::Apps => {
-                    for pill in launcher_s.top_pills() {
-                        if let Some(br) = widget_blur_rect(&w, pill, 22) {
-                            rects.push(br);
-                        }
-                    }
+                    // A single backdrop avoids drawing over the same pixels
+                    // twice below the launcher controls and the dock.
+                    rects.clear();
+                    rects.push(BlurRect::new(0, 0, w.allocated_width(), w.allocated_height(), 0, 1.0));
                 }
                 ActiveSurface::None => {}
             }
 
+            if !overlay_mode {
+                let next = PreviewGlass { rects, launcher: cur == ActiveSurface::Apps };
+                if *preview.borrow() != next {
+                    *preview.borrow_mut() = next;
+                    w.queue_draw();
+                }
+                return;
+            }
             w.input_shape_combine_region(if cur == ActiveSurface::None {
                 Some(&input_region)
             } else {
@@ -482,6 +503,13 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let active = active_surface.clone();
         let set_s = set_surface;
         move |_, ev| {
+            if active.get() == ActiveSurface::ControlCenter
+                && ev.state().contains(gdk::ModifierType::CONTROL_MASK)
+                && ev.keyval() == gdk::keys::constants::h
+            {
+                set_s(ActiveSurface::Share);
+                return glib::Propagation::Stop;
+            }
             if ev.keyval() == gdk::keys::constants::Escape && active.get() != ActiveSurface::None {
                 set_s(ActiveSurface::None);
                 return glib::Propagation::Stop;
@@ -559,6 +587,23 @@ fn configure_transparent_overlay(win: &Window) {
     });
 }
 
+fn place_shell(win: &Window) {
+    #[cfg(feature = "gtk-layer-shell")]
+    if gtk_layer_shell::is_supported() {
+        use gtk_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+        win.init_layer_shell();
+        win.set_namespace("finn-shell");
+        win.set_layer(Layer::Overlay);
+        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+            win.set_anchor(edge, true);
+        }
+        win.set_exclusive_zone(-1);
+        win.set_keyboard_mode(KeyboardMode::OnDemand);
+        return;
+    }
+    win.fullscreen();
+}
+
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_else(|| "shell".into());
     gtk::init().expect("A graphical session is required");
@@ -574,7 +619,7 @@ fn main() {
         "shell" => {
             win.set_title("FinnOS Shell");
             configure_transparent_overlay(&win);
-            win.fullscreen();
+            place_shell(&win);
             let stage = build_shell_stage(&win, true);
             win.add(&stage);
         }
@@ -587,7 +632,7 @@ fn main() {
         "wallpaper" => {
             win.set_title("FinnOS Wallpaper");
             win.fullscreen();
-            win.add(&build_wallpaper(false));
+            win.add(&build_wallpaper(false, None));
         }
         "lock-preview" | "lock" => {
             let preview_only = mode == "lock-preview";
@@ -598,7 +643,7 @@ fn main() {
             });
             win.fullscreen();
             let stage = Overlay::new();
-            stage.add(&build_wallpaper(true));
+            stage.add(&build_wallpaper(true, None));
             lock::build(&stage, preview_only);
             if preview_only {
                 win.connect_key_press_event(|w, ev| {

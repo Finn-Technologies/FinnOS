@@ -45,53 +45,6 @@ impl Facts {
         (first.caption(labels), others)
     }
 
-    // Copy only the readings on the five cards. Keep firmware and OS
-    // strings from inserting extra fields or reordering nearby text.
-    pub fn report(&self, labels: Language) -> Option<String> {
-        fn usable(s: &str) -> bool {
-            s.len() <= 512
-                && !s.trim().is_empty()
-                && s != UNAVAILABLE
-                && !s.chars().any(|c| {
-                    c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                })
-        }
-        let mut lines = Vec::with_capacity(5);
-        let (name, version) = &self.system;
-        if usable(name) {
-            lines.push(if usable(version) {
-                format!("{name} {version}")
-            } else {
-                name.clone()
-            });
-        }
-        for (label, (value, detail)) in [("RAM", &self.ram), ("Storage", &self.storage)] {
-            if usable(value) {
-                let mut line = format!("{}\t{}", labels.text(label), labels.capacity(value));
-                if usable(detail) {
-                    line.push_str(&format!(" ({})", labels.capacity(detail)));
-                }
-                lines.push(line);
-            }
-        }
-        let (model, detail) = self.processor(labels);
-        let cpu = if detail.is_empty() {
-            model.to_owned()
-        } else {
-            format!("{model} ({detail})")
-        };
-        let (mut gpu, others) = self.graphics(labels);
-        if !others.is_empty() {
-            gpu.push_str(", ");
-            gpu.push_str(&others);
-        }
-        for (label, value) in [("CPU", &cpu), ("GPU", &gpu)] {
-            if usable(value) {
-                lines.push(format!("{}\t{value}", labels.text(label)));
-            }
-        }
-        (!lines.is_empty()).then(|| lines.join("\n"))
-    }
 }
 
 fn non_empty(value: &str) -> Option<&str> {
@@ -452,41 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn report_uses_the_localized_card_snapshot_without_inventing_missing_data() {
-        let mut facts = Facts {
-            system: ("Example OS".into(), "4.2".into()),
-            ram: ("15.5 GiB".into(), "2.7 GiB available".into()),
-            storage: ("100 GiB".into(), "49 GiB free".into()),
-            cpu: Cpu::Model("Processor 2.4".into()),
-            gpu: Vec::new(),
-        };
-        assert_eq!(facts.report(Language::English).as_deref(), Some(
-            "Example OS 4.2\nRAM\t15.5 GiB (2.7 GiB available)\nStorage\t100 GiB (49 GiB free)\nCPU\tProcessor 2.4"));
-        assert_eq!(facts.report(Language::German).as_deref(), Some(
-            "Example OS 4.2\nRAM\t15,5 GiB (2,7 GiB verfügbar)\nSpeicher\t100 GiB (49 GiB frei)\nCPU\tProcessor 2.4"));
-        facts.system.1 = "\nGPU\tExtra row".into();
-        facts.gpu = vec![Graphics::Compatible("Graphics 5".into())];
-        facts.ram.1.clear();
-        facts.cpu = Cpu::Model("CPU\u{202e}rev".into());
-        assert_eq!(
-            facts.report(Language::Turkish).as_deref(),
-            Some("Example OS\nRAM\t15,5 GiB\nDepolama\t100 GiB (49 GiB boş)\nGPU\tGraphics 5")
-        );
-        facts.system.0.clear();
-        facts.ram.0 = UNAVAILABLE.into();
-        facts.storage.0 = " ".into();
-        for bad in [
-            "a".repeat(513),
-            "name\0".into(),
-            "a\u{2028}b".into(),
-            UNAVAILABLE.into(),
-        ] {
-            facts.gpu = vec![Graphics::Compatible(bad)];
-            assert!(facts.report(Language::English).is_none());
-        }
-    }
-
-    #[test]
     fn os_preserves_actual_identity_or_reports_unavailable() {
         let finn =
             telemetry::parse_os_release("NAME=\"FinnOS\"\nPRETTY_NAME=\"FinnOS One Preview\"\n");
@@ -644,10 +562,6 @@ mod tests {
                 facts.processor(lang),
                 ("Apple Silicon (0x032, 0x033)", caption.to_owned())
             );
-            assert_eq!(
-                facts.report(lang),
-                Some(format!("CPU\tApple Silicon (0x032, 0x033) ({caption})"))
-            );
         }
         let other = format!("{sample}processor: 4\nCPU implementer: 0x41\nCPU part: 0xd0b");
         assert_eq!(
@@ -660,8 +574,8 @@ mod tests {
     }
 
     #[test]
-    fn processor_card_keeps_the_count_visible_and_short_names_inline() {
-        use crate::{Input, Renderer, Settings, Theme};
+    fn processor_card_keeps_long_and_short_names_on_the_same_baseline() {
+        use crate::{Renderer, Settings, Theme};
         let mut renderer = Renderer::new().unwrap();
         let mut settings = Settings::new();
         settings.labels = Language::Turkish;
@@ -687,7 +601,7 @@ mod tests {
                         Theme::default(),
                     )
                     .unwrap();
-                settings.about(&mut f, &mut Input::default(), left, width);
+                settings.about(&mut f, left, width);
                 let x = left as u32 + 12;
                 let ink = |start: u32, end: u32, y: u32| {
                     ((x + start) * scale..(x + end) * scale).any(|u| {
@@ -695,7 +609,7 @@ mod tests {
                             .any(|v| f.pixels.pixel(u, v).unwrap().red() < 190)
                     })
                 };
-                assert_eq!(ink(10, col - 10, 34), long);
+                assert!(!ink(10, col - 10, 34));
                 assert!(ink(10, 42, 53));
                 assert!(ink(58, 115, 53));
                 assert!(!ink(col - 7, col - 3, 53));
@@ -773,10 +687,9 @@ mod tests {
             ),
         ] {
             assert_eq!(facts.graphics(lang), (first.into(), second.into()));
-            assert_eq!(facts.report(lang), Some(format!("GPU\t{first}, {second}")));
         }
         facts.gpu.clear();
-        assert_eq!(facts.report(Language::English), None);
+        assert_eq!(facts.graphics(Language::English), (UNAVAILABLE.into(), String::new()));
     }
 
     #[test]

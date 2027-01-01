@@ -114,17 +114,17 @@ impl Action {
 pub fn theme_css(dark: bool) -> String {
     if dark {
         r#"
-.writing-entry { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; min-height: 0; color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 13px; }
-.writing-label { color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 400; }
-.writing-big-label { color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 500; }
-.writing-placeholder { color: #949DAE; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 400; }
-.writing-extra-label { color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 500; }
+.writing-entry { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; min-height: 0; color: #F5F7FA; font-family: "Fixel Display"; font-size: 13px; }
+.writing-label { color: #F5F7FA; font-family: "Fixel Display"; font-size: 13px; font-weight: 400; }
+.writing-big-label { color: #F5F7FA; font-family: "Fixel Display"; font-size: 13px; font-weight: 500; }
+.writing-placeholder { color: #949DAE; font-family: "Fixel Display"; font-size: 13px; font-weight: 400; }
+.writing-extra-label { color: #F5F7FA; font-family: "Fixel Display"; font-size: 12px; font-weight: 500; }
 .writing-result { background-color: rgba(23,27,36,0.94); border: 0.75px solid rgba(255,255,255,0.13); border-radius: 12px; padding: 12px; box-shadow: 0 12px 28px rgba(0,0,0,0.38); min-width: 252px; }
-.writing-title { color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 500; }
-.writing-status { color: #949DAE; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 400; }
-.writing-preview, .writing-preview text { background: transparent; color: #F5F7FA; font-family: "Fixel Display", sans-serif; font-size: 13px; }
+.writing-title { color: #F5F7FA; font-family: "Fixel Display"; font-size: 13px; font-weight: 500; }
+.writing-status { color: #949DAE; font-family: "Fixel Display"; font-size: 12px; font-weight: 400; }
+.writing-preview, .writing-preview text { background: transparent; color: #F5F7FA; font-family: "Fixel Display"; font-size: 13px; }
 .writing-preview { padding: 2px 0; }
-.writing-btn { background: rgba(255,255,255,0.07); color: #F5F7FA; border: none; border-radius: 8px; min-height: 28px; padding: 0 12px; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 500; box-shadow: none; text-shadow: none; }
+.writing-btn { background: rgba(255,255,255,0.07); color: #F5F7FA; border: none; border-radius: 8px; min-height: 28px; padding: 0 12px; font-family: "Fixel Display"; font-size: 12px; font-weight: 500; box-shadow: none; text-shadow: none; }
 .writing-btn:hover { background: rgba(255,255,255,0.12); }
 .writing-btn:active { background: rgba(255,255,255,0.18); }
 .writing-btn.primary { background: #0066DB; color: #FFFFFF; }
@@ -134,17 +134,17 @@ pub fn theme_css(dark: bool) -> String {
         .to_owned()
     } else {
         r#"
-.writing-entry { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; min-height: 0; color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 13px; }
-.writing-label { color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 400; }
-.writing-big-label { color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 500; }
-.writing-placeholder { color: #646D7A; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 400; }
-.writing-extra-label { color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 500; }
+.writing-entry { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; min-height: 0; color: #0F141A; font-family: "Fixel Display"; font-size: 13px; }
+.writing-label { color: #0F141A; font-family: "Fixel Display"; font-size: 13px; font-weight: 400; }
+.writing-big-label { color: #0F141A; font-family: "Fixel Display"; font-size: 13px; font-weight: 500; }
+.writing-placeholder { color: #646D7A; font-family: "Fixel Display"; font-size: 13px; font-weight: 400; }
+.writing-extra-label { color: #0F141A; font-family: "Fixel Display"; font-size: 12px; font-weight: 500; }
 .writing-result { background-color: rgba(251,251,253,0.95); border: 0.75px solid rgba(0,0,0,0.08); border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.16); min-width: 252px; }
-.writing-title { color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 13px; font-weight: 500; }
-.writing-status { color: #646D7A; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 400; }
-.writing-preview, .writing-preview text { background: transparent; color: #0F141A; font-family: "Fixel Display", sans-serif; font-size: 13px; }
+.writing-title { color: #0F141A; font-family: "Fixel Display"; font-size: 13px; font-weight: 500; }
+.writing-status { color: #646D7A; font-family: "Fixel Display"; font-size: 12px; font-weight: 400; }
+.writing-preview, .writing-preview text { background: transparent; color: #0F141A; font-family: "Fixel Display"; font-size: 13px; }
 .writing-preview { padding: 2px 0; }
-.writing-btn { background: rgba(15,20,26,0.05); color: #0F141A; border: none; border-radius: 8px; min-height: 28px; padding: 0 12px; font-family: "Fixel Display", sans-serif; font-size: 12px; font-weight: 500; box-shadow: none; text-shadow: none; }
+.writing-btn { background: rgba(15,20,26,0.05); color: #0F141A; border: none; border-radius: 8px; min-height: 28px; padding: 0 12px; font-family: "Fixel Display"; font-size: 12px; font-weight: 500; box-shadow: none; text-shadow: none; }
 .writing-btn:hover { background: rgba(15,20,26,0.09); }
 .writing-btn:active { background: rgba(15,20,26,0.14); }
 .writing-btn.primary { background: #0066DB; color: #FFFFFF; }

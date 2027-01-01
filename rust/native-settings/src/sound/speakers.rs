@@ -275,6 +275,7 @@ mod tests {
     fn warning_fits_below_outputs_and_has_no_hit_target() {
         let mut renderer = Renderer::new().unwrap();
         let mut sound = Sound {
+            output_visible: true,
             speakers: Guard {
                 required: Some(true),
                 ..Guard::default()

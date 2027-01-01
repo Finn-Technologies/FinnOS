@@ -1,6 +1,6 @@
 //! Route the authenticated virtual seat to Wayland resources owned by the hit client.
 use super::{ClientConn, CompositorState, ObjKind, WireBuf};
-use finn_comp_core::{SceneLayer, Target};
+use finn_comp_core::Target;
 use std::os::fd::AsRawFd;
 
 pub(super) enum Action {
@@ -181,7 +181,7 @@ pub(super) fn focused(state: &CompositorState) -> Option<u64> {
                 && w.mapped
                 && w.focused
                 && !w.minimized
-                && w.desktop == Some(state.current_desktop)
+                && (w.desktop == Some(state.current_desktop) || w.accepts_overlay_keys())
         })
         .map(|w| w.id.get())
 }
@@ -215,12 +215,7 @@ pub(super) fn route(
                 _ => None,
             };
             if let Some((id, _, _)) = target {
-                if button != 0
-                    && state
-                        .find_window(id)
-                        .is_some_and(|w| w.layer == SceneLayer::Toplevels)
-                {
-                    state.focus_window(id);
+                if button != 0 && state.focus_clicked(id) {
                     let _ = state.write_windows_tsv();
                     sync_focus(clients, state);
                 }

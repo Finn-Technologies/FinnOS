@@ -350,6 +350,24 @@ pub fn load_image_file_at_scale(
         .ok_or_else(|| format!("{}: failed to create scaled pixbuf", path.display()))
 }
 
+/// Quarter-resolution, centre-cropped wallpaper for standalone shell previews.
+/// The live overlay receives the backdrop directly from the compositor.
+pub fn blurred_wallpaper(source: &Pixbuf, width: i32, height: i32, radius: f32) -> Option<Pixbuf> {
+    let (w, h) = ((width / 4).max(1), (height / 4).max(1));
+    if w > MAX_DIMENSION as i32 || h > MAX_DIMENSION as i32 {
+        return None;
+    }
+    let scale = (w as f64 / source.width() as f64).max(h as f64 / source.height() as f64);
+    let small = Pixbuf::new(Colorspace::Rgb, true, 8, w, h)?;
+    source.scale(&small, 0, 0, w, h,
+        (w as f64 - source.width() as f64 * scale) / 2.,
+        (h as f64 - source.height() as f64 * scale) / 2.,
+        scale, scale, gtk::gdk_pixbuf::InterpType::Bilinear);
+    let pixels = image::RgbaImage::from_raw(w as u32, h as u32, small.read_pixel_bytes().to_vec())?;
+    let blurred = image::imageops::fast_blur(&pixels, radius / 8.);
+    rgba_to_pixbuf(blurred.into_raw(), w as u32, h as u32)
+}
+
 /// Applies an anti-aliased rounded-rectangle alpha mask to a `Pixbuf`.
 pub fn clip_rounded_pixbuf(pixbuf: &Pixbuf, radius: f64) -> Option<Pixbuf> {
     let w = pixbuf.width();

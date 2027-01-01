@@ -95,6 +95,7 @@ enum Restore {
 
 #[derive(Default)]
 pub struct Sound {
+    pub(super) output_visible: bool,
     interface: Interface,
     speakers: speakers::Guard,
     samples: crate::sampling::Sampler<Reading>,
@@ -143,6 +144,7 @@ impl Sound {
 
     #[cfg(feature = "sdk-preferences")]
     pub(super) fn open_result(&mut self, id: usize, input: &mut Input) {
+        self.output_visible = matches!(id, SELECT | LEVEL);
         match id {
             SELECT => self.activate(SELECT),
             // Focus only. Slider activation would consume a pointer position.
@@ -636,7 +638,7 @@ impl Sound {
     ) {
         let x = left + SP_3;
         let w = width - 2. * SP_3;
-        if !broker_busy && self.pending.is_none() {
+        if self.output_visible && !broker_busy && self.pending.is_none() {
             self.restore_focus(i);
         }
         self.speakers.paint(
@@ -655,6 +657,9 @@ impl Sound {
             self.picker.set_bounds(x, picker::TOP, w);
         }
         self.interface.paint(f, x, w, labels);
+        if !self.output_visible {
+            return;
+        }
         f.card(Area(x, 236., w, 105.), false);
         let change = !broker_busy && self.enabled(SELECT);
         let available = w - 24. - if change { 92. } else { 0. };
@@ -1109,6 +1114,7 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         for picker in [false, true] {
             let mut s = Sound {
+                output_visible: true,
                 choosing: picker,
                 ..Default::default()
             };
@@ -1217,6 +1223,7 @@ mod tests {
     #[test]
     fn chooser_pages_only_offer_visible_noncurrent_devices() {
         let mut s = Sound {
+            output_visible: true,
             output: Some(Ok((50., false))),
             devices: (1..=5)
                 .map(|id| Sink {
@@ -1359,6 +1366,7 @@ mod tests {
         let mut r = Renderer::new().unwrap();
         let mut f = r.frame(360, 480, 1., Theme::default()).unwrap();
         let mut s = Sound {
+            output_visible: true,
             output: Some(Err("Offline")),
             ..Default::default()
         };

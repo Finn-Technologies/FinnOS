@@ -109,9 +109,8 @@ fn wrap_pill_bg(
         let width_f = f64::from(w.allocated_width());
         let height_f = f64::from(w.allocated_height());
         let surface = act_draw.get();
-        let force_dark = surface == ActiveSurface::Apps;
-        let dark = assets::is_dark() || force_dark;
-        assets::paint_glass_surface(cr, 0.0, 0.0, width_f, height_f, 12.0, dark, force_dark, 1.0);
+        let dark = assets::is_dark();
+        assets::paint_glass_surface(cr, 0.0, 0.0, width_f, height_f, 12.0, dark, false, 1.0);
 
         if highlight_when == Some(surface) {
             // Figma 11:204 selected inner pill (124x38, radius 9, inset 3px).
@@ -138,6 +137,9 @@ pub fn build(
     root.set_halign(Align::Center);
     root.set_valign(Align::End);
     root.set_margin_bottom(15);
+    // Centre Home. The hardware and time groups extend 45 px farther
+    // right than the pinned apps extend left.
+    root.set_margin_start(45);
 
     let active = Rc::new(Cell::new(ActiveSurface::None));
     let running_ids = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -151,15 +153,15 @@ pub fn build(
     apps_inner.set_homogeneous(true);
     apps_inner.set_margin_start(0);
     apps_inner.set_margin_end(0);
-    let apps_box = Box::new(Orientation::Horizontal, 0);
+    let apps_box = Box::new(Orientation::Horizontal, 10);
     apps_box.set_homogeneous(true);
     apps_box.set_margin_start(6);
     apps_box.set_margin_end(6);
 
     for (app_id, name, icon_file) in DOCK_APPS {
-        let icon_pb = assets::app_icon_pixbuf(icon_file, 32);
+        let icon_pb = assets::tile_art(icon_file, 32);
         let tile = DrawingArea::new();
-        tile.set_size_request(38, 44);
+        tile.set_size_request(32, 44);
         tile.set_tooltip_text(Some(name));
         tile.add_events(
             gdk::EventMask::ENTER_NOTIFY_MASK
@@ -172,17 +174,16 @@ pub fn build(
         let hovered = Rc::new(Cell::new(false));
         let sv_draw = scale_val.clone();
         let run_draw = running_ids.clone();
-        let act_draw = active.clone();
         tile.connect_draw(move |w, cr| {
             let cw = f64::from(w.allocated_width());
             let ch = f64::from(w.allocated_height());
             let s = sv_draw.get();
-            if let Some(ref pb) = icon_pb {
+            if let Some(ref pb) = icon_pb(w.scale_factor()) {
                 let iw = f64::from(pb.width()).max(1.0);
                 let ih = f64::from(pb.height()).max(1.0);
                 let fit = (32.0 / iw.max(ih)).min(1.0);
                 cr.save().ok();
-                cr.translate(cw * 0.5, ch * 0.5 - 1.0);
+                cr.translate(cw * 0.5, ch * 0.5);
                 cr.scale(s * fit, s * fit);
                 cr.translate(-iw * 0.5, -ih * 0.5);
                 cr.set_source_pixbuf(pb, 0.0, 0.0);
@@ -196,7 +197,7 @@ pub fn build(
                 .iter()
                 .any(|rid| state::app_matches_dock(rid, app_id));
             if is_running {
-                let dark = assets::is_dark() || act_draw.get() == ActiveSurface::Apps;
+                let dark = assets::is_dark();
                 cr.arc(cw * 0.5, ch - 3.0, 2.0, 0.0, std::f64::consts::TAU);
                 if dark {
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
@@ -296,8 +297,7 @@ pub fn build(
             let cw = f64::from(w.allocated_width());
             let ch = f64::from(w.allocated_height());
             let is_active = act_draw.get() == target;
-            let force_dark = act_draw.get() == ActiveSurface::Apps;
-            let dark = assets::is_dark() || force_dark;
+            let dark = assets::is_dark();
             let h = h_draw.get().clamp(0.0, 1.0);
 
             if is_active {
@@ -318,11 +318,11 @@ pub fn build(
                 let _ = cr.fill();
             }
 
-            let tint = assets::icon_tint(dark, is_active);
-            let icon_px = 22u32;
+            let tint = assets::icon_tint(dark, true);
+            let icon_px = 28u32;
             let s = 1.0 + 0.06 * h;
             cr.save().ok();
-            cr.translate(cw * 0.5, ch * 0.5);
+            cr.translate((cw * 0.5).floor(), ch * 0.5);
             cr.scale(s, s);
             assets::paint_svg_tinted(
                 cr,
@@ -397,7 +397,7 @@ pub fn build(
     hw_area.connect_draw(move |w, cr| {
         let cw = f64::from(w.allocated_width());
         let ch = f64::from(w.allocated_height());
-        let dark = assets::is_dark() || ha_draw.get() == ActiveSurface::Apps;
+        let dark = assets::is_dark();
         let h = hh_draw.get().clamp(0.0, 1.0);
         if h > 0.01 && ha_draw.get() != ActiveSurface::ControlCenter {
             rounded_rect_path(cr, 3.0, 3.0, (cw - 6.0).max(0.0), (ch - 6.0).max(0.0), 9.0);
@@ -415,8 +415,8 @@ pub fn build(
         let wifi_avail = hw.wifi.is_some();
         let bat = hw.battery.as_ref();
 
-        let slot_xs = [cw * 0.21, cw * 0.50, cw * 0.79];
-        let y = (ch - 20.0) * 0.5;
+        let slot_xs = [22.0, cw * 0.50, cw - 22.0];
+        let y = (ch - 28.0) * 0.5;
         let tint_for = |avail: bool, on: bool| {
             let mut t = assets::icon_tint(dark, on);
             if !avail {
@@ -430,18 +430,18 @@ pub fn build(
         } else {
             ("dock-vol", assets::SVG_VOLUME)
         };
-        assets::paint_svg_tinted(cr, w.upcast_ref(), vid, vsvg, slot_xs[0] - 10.0, y, 20, tint_for(vol_avail, !vol_muted));
+        assets::paint_svg_tinted(cr, w.upcast_ref(), vid, vsvg, slot_xs[0] - 14.0, y, 28, tint_for(vol_avail, !vol_muted));
 
         let (wid, wsvg) = if wifi_avail && wifi_on {
             ("dock-wifi", assets::SVG_WIFI)
         } else {
             ("dock-wifi-off", assets::SVG_WIFI_OFF)
         };
-        assets::paint_svg_tinted(cr, w.upcast_ref(), wid, wsvg, slot_xs[1] - 10.0, y, 20, tint_for(wifi_avail, wifi_on));
+        assets::paint_svg_tinted(cr, w.upcast_ref(), wid, wsvg, slot_xs[1] - 14.0, y, 28, tint_for(wifi_avail, wifi_on));
 
         // Draw crisp live battery fill matching Figma 125:102.
-        let bx = slot_xs[2] - 11.0;
-        let by = ch * 0.5 - 6.5;
+        let bx = slot_xs[2] - 13.0;
+        let by = ch * 0.5 - 7.5;
         let bat_tint = if bat.is_some() {
             if dark { (1.0, 1.0, 1.0, 1.0) } else { (0.0, 0.0, 0.0, 1.0) }
         } else if dark {
@@ -449,16 +449,16 @@ pub fn build(
         } else {
             (0.0, 0.0, 0.0, 0.35)
         };
-        rounded_rect_path(cr, bx, by, 20.0, 13.0, 3.0);
+        rounded_rect_path(cr, bx, by, 23.0, 15.0, 3.5);
         cr.set_line_width(1.3);
         cr.set_source_rgba(bat_tint.0, bat_tint.1, bat_tint.2, bat_tint.3 * 0.38);
         let _ = cr.stroke();
-        rounded_rect_path(cr, bx + 21.0, by + 4.0, 2.0, 5.0, 1.0);
+        rounded_rect_path(cr, bx + 24.0, by + 5.0, 2.0, 5.0, 1.0);
         cr.set_source_rgba(bat_tint.0, bat_tint.1, bat_tint.2, bat_tint.3 * 0.38);
         let _ = cr.fill();
         if let Some(b) = bat {
-            let fill_w = (15.0 * (f64::from(b.capacity) / 100.0)).clamp(2.0, 15.0);
-            rounded_rect_path(cr, bx + 2.5, by + 2.5, fill_w, 8.0, 1.5);
+            let fill_w = (18.0 * (f64::from(b.capacity) / 100.0)).clamp(2.0, 18.0);
+            rounded_rect_path(cr, bx + 2.5, by + 2.5, fill_w, 10.0, 2.0);
             if b.charging {
                 cr.set_source_rgba(0.18, 0.78, 0.36, 1.0);
             } else if b.capacity <= 15 {
@@ -512,59 +512,39 @@ pub fn build(
     time_eb.set_visible_window(false);
     time_eb.set_size_request(154, 44);
     time_eb.set_tooltip_text(Some("Calendar"));
+    let clock = Box::new(Orientation::Horizontal, 10);
+    clock.set_halign(Align::Center);
+    let date_lbl = gtk::Label::new(None);
+    date_lbl.set_opacity(0.7);
+    date_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    date_lbl.set_max_width_chars(11);
     let clock_lbl = gtk::Label::new(None);
-    clock_lbl.set_halign(Align::Center);
-    clock_lbl.set_valign(Align::Center);
-    clock_lbl.style_context().add_class("shell-dock-clock");
-    time_eb.add(&clock_lbl);
-
-    let sync_clock_style = {
-        let act = active.clone();
-        move |lbl: &gtk::Label| {
-            let dark = assets::is_dark() || act.get() == ActiveSurface::Apps;
+    for label in [&date_lbl, &clock_lbl] {
+        let theme = |lbl: &gtk::Label, dark: bool| {
             let ctx = lbl.style_context();
-            if dark {
-                ctx.add_class("shell-dark");
-                ctx.remove_class("shell-light");
-            } else {
-                ctx.add_class("shell-light");
-                ctx.remove_class("shell-dark");
-            }
-        }
-    };
-    sync_clock_style(&clock_lbl);
-    preferences::subscribe_widget(&clock_lbl, {
-        let act = active.clone();
-        move |lbl, pref| {
-            let dark = pref.dark || act.get() == ActiveSurface::Apps;
-            let ctx = lbl.style_context();
-            if dark {
-                ctx.add_class("shell-dark");
-                ctx.remove_class("shell-light");
-            } else {
-                ctx.add_class("shell-light");
-                ctx.remove_class("shell-dark");
-            }
-        }
-    });
+            ctx.remove_class(if dark { "shell-light" } else { "shell-dark" });
+            ctx.add_class(if dark { "shell-dark" } else { "shell-light" });
+        };
+        label.style_context().add_class("shell-dock-clock");
+        theme(label, assets::is_dark());
+        preferences::subscribe_widget(label, move |lbl, p| theme(lbl, p.dark));
+        clock.pack_start(label, false, false, 0);
+    }
+    time_eb.add(&clock);
 
     let weak_clock = clock_lbl.downgrade();
-    let act_clock = active.clone();
+    let weak_date = date_lbl.downgrade();
     let tick_clock = move || {
-        let Some(lbl) = weak_clock.upgrade() else {
+        let (Some(lbl), Some(date)) = (weak_clock.upgrade(), weak_date.upgrade()) else {
             return glib::ControlFlow::Break;
         };
-        if let Ok(now) = glib::DateTime::now_local().and_then(|d| d.format("%a %-d %b  %H:%M")) {
-            lbl.set_text(&now);
-        }
-        let dark = assets::is_dark() || act_clock.get() == ActiveSurface::Apps;
-        let ctx = lbl.style_context();
-        if dark {
-            ctx.add_class("shell-dark");
-            ctx.remove_class("shell-light");
-        } else {
-            ctx.add_class("shell-light");
-            ctx.remove_class("shell-dark");
+        if let Ok(now) = glib::DateTime::now_local() {
+            if let Ok(day) = now.format("%a %-d %b") {
+                date.set_text(&day);
+            }
+            if let Ok(time) = now.format("%H:%M") {
+                lbl.set_text(&time);
+            }
         }
         glib::ControlFlow::Continue
     };

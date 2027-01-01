@@ -1,6 +1,8 @@
 # FinnOS Rust Workspace
 
-The native Settings and Calculator review clients use `finn-native` and Wayland.
+The [eleven staged clients](../docs/apps-and-sdk.md#staged-rust-applications)
+use `finn-native` and Wayland. `make install-native DESTDIR=...` includes
+the GTK layer-shell build. `make rust-apps-gtk` builds the earlier previews.
 The Rust compositor currently runs headless. GTK previews remain in `finn-ui`,
 `finn-shell-rs`, `finn-desktop-rs` and several app crates. Follow the
 [parity checklist](../docs/rust-migration.md) before switching production
@@ -30,7 +32,7 @@ The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---A
 | Screen / Mode | Preview | Notes |
 | --- | --- | --- |
 | Desktop (`shell`) | [desktop.jpg](../docs/rust-preview/desktop.jpg) | 4-pill blurred dock (`254×44`, `130×44`, `130×44`, `154×44`), live running dots, live clock & hardware glyphs |
-| Apps Launcher (`144:169`) | [apps.jpg](../docs/rust-preview/apps.jpg) | 9-column grid, blurred backdrop, live search filter, `22ms` staggered spring entrance, power controls |
+| Apps Launcher (`183:169`) | [apps.jpg](../docs/rust-preview/apps.jpg) | 9-column grid, blurred backdrop, live search filter, `22ms` staggered spring entrance, power controls |
 | Control Center (`11:19`) | [control-center.jpg](../docs/rust-preview/control-center.jpg) | `444×300` frosted card, Wi-Fi/Bluetooth tiles, Now Playing, pill sliders for Brightness & Volume |
 | Search Spotlight (`4:226`) | [search.jpg](../docs/rust-preview/search.jpg) | `300×44` pill + `350×228` Recommendations card, live app filter, inline calculator |
 | Notifications | [notifications.jpg](../docs/rust-preview/notifications.jpg) | Top-right `340×80` / `340×101` stacked `NotificationCard` with spring slide-in and click-to-dismiss |
@@ -41,7 +43,7 @@ The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---A
 
 Additional historical captures in `docs/rust-preview/`: [country.jpg](../docs/rust-preview/country.jpg), [dark.jpg](../docs/rust-preview/dark.jpg), [devices.jpg](../docs/rust-preview/devices.jpg), [language.jpg](../docs/rust-preview/language.jpg), [qt-launcher.jpg](../docs/rust-preview/qt-launcher.jpg), and [recovery.jpg](../docs/rust-preview/recovery.jpg).
 
-## Standalone System Applications (11)
+## Earlier standalone application previews (11)
 
 Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. The standalone Calculator uses `finn-native`. Other standalone apps still use `finn-ui`.
 

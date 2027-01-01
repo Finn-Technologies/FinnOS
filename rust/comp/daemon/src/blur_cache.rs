@@ -4,7 +4,7 @@
 //! zero re-blurring work.
 
 use finn_comp_core::blur::{
-    blur_frosted_quarter, boost_saturation_premul, pack_argb, rounded_rect_sdf, BACKDROP_MARGIN_PX,
+    blur_frosted_quarter, boost_saturation_premul, box_blur_pass, pack_argb, rounded_rect_sdf, BACKDROP_MARGIN_PX,
     BACKDROP_SCALE_DIV, GLASS_SATURATION_FP,
 };
 use std::collections::HashMap;
@@ -566,10 +566,12 @@ type WallpaperSource = fn(u32, u32, bool) -> Option<Vec<u32>>;
 
 /// Reusable scratch buffers + backdrop blur cache.
 pub struct BlurCache {
+    scale: usize,
     wp_width: usize,
     wp_height: usize,
     wp_quarter: Vec<u32>,
     wp_blurred: Vec<u32>,
+    fullscreen: Option<(Option<u64>, CachedBackdrop)>,
     wp_dark: bool,
     source: Option<WallpaperSource>,
     output: (u32, u32),
@@ -595,10 +597,12 @@ impl BlurCache {
     pub fn new(max_entries: usize) -> Self {
         let max_entries = max_entries.max(8);
         Self {
+            scale: 1,
             wp_width: 0,
             wp_height: 0,
             wp_quarter: Vec::new(),
             wp_blurred: Vec::new(),
+            fullscreen: None,
             wp_dark: true,
             source: None,
             output: (0, 0),
@@ -707,12 +711,22 @@ impl BlurCache {
 
     // Widths differing by a single pixel can have the same quarter-resolution
     // extent but different centre crops. Key the cache by the full output.
-    pub fn ensure_default_wallpaper(&mut self, out_w: u32, out_h: u32, dark: bool) {
+    #[cfg(test)]
+    fn ensure_default_wallpaper(&mut self, out_w: u32, out_h: u32, dark: bool) {
+        self.ensure_output(out_w, out_h, dark, 1);
+    }
+
+    pub fn ensure_output(&mut self, out_w: u32, out_h: u32, dark: bool, scale: u32) {
+        // The Figma blur is measured in logical pixels. Bound the scratch
+        // margin even if the command line supplies a nonsensical scale.
+        let scale = scale.clamp(1, 8) as usize;
         let qw = (out_w as usize / BACKDROP_SCALE_DIV).max(16);
         let qh = (out_h as usize / BACKDROP_SCALE_DIV).max(16);
-        if self.output == (out_w, out_h) && self.wp_dark == dark && !self.wp_quarter.is_empty() {
+        if self.output == (out_w, out_h) && self.wp_dark == dark && self.scale == scale && !self.wp_quarter.is_empty() {
             return;
         }
+        self.scale = scale;
+        self.fullscreen = None;
         self.wp_width = qw;
         self.wp_height = qh;
         self.wp_dark = dark;
@@ -762,7 +776,8 @@ impl BlurCache {
         let (col_r, rest) = rest.split_at_mut(qw);
         let (col_g, col_b) = rest.split_at_mut(qw);
         if self.scratch_buf.len() >= wp_len {
-            blur_frosted_quarter(
+            blur_at_scale(
+                self.scale,
                 &mut self.wp_blurred,
                 &mut self.scratch_buf[..wp_len],
                 col_a,
@@ -774,7 +789,8 @@ impl BlurCache {
             );
         } else {
             let mut tmp_scratch = vec![0u32; wp_len];
-            blur_frosted_quarter(
+            blur_at_scale(
+                self.scale,
                 &mut self.wp_blurred,
                 &mut tmp_scratch,
                 col_a,
@@ -792,6 +808,36 @@ impl BlurCache {
     #[cfg(test)]
     pub fn wallpaper_quarter(&self) -> (usize, usize, &[u32]) {
         (self.wp_width, self.wp_height, &self.wp_quarter)
+    }
+
+    /// Full-screen glass uses the 24 px effect from 183:169. The smaller
+    /// panels use the stronger 35 px effect. A bare wallpaper stays valid
+    /// across overlay animation frames until ensure_output changes it.
+    pub fn fullscreen_glass(&mut self, scene: &[u32], version: Option<u64>) -> &CachedBackdrop {
+        let (width, height) = (self.wp_width, self.wp_height);
+        if self.fullscreen.as_ref().is_none_or(|(saved, _)| *saved != version) {
+            let mut pixels = self.fullscreen.take().map(|(_, b)| b.pixels).unwrap_or_default();
+            pixels.resize(width * height, 0);
+            if version.is_none() {
+                pixels.copy_from_slice(&self.wp_quarter);
+            } else {
+                finn_comp_core::blur::downsample_quarter(
+                    scene, self.output.0 as usize, self.output.1 as usize, &mut pixels, width, height,
+                );
+            }
+            self.scratch_buf.resize(width * height, 0);
+            self.ensure_col_buf(width);
+            let (a, rest) = self.col_buf.split_at_mut(width);
+            let (r, rest) = rest.split_at_mut(width);
+            let (g, b) = rest.split_at_mut(width);
+            // Three box passes approximate sigma 12 at quarter resolution.
+            let radius = 3 * self.scale;
+            for rad in [radius - 1, radius - 1, radius] {
+                box_blur_pass(&mut pixels, &mut self.scratch_buf, a, r, g, b, width, height, rad);
+            }
+            self.fullscreen = Some((version, CachedBackdrop { width, height, pixels }));
+        }
+        &self.fullscreen.as_ref().unwrap().1
     }
 
     /// Samples a blurred quarter-res crop of `scene` (full-resolution ARGB8888
@@ -863,8 +909,9 @@ impl BlurCache {
                 ch,
             );
         } else {
-            let canvas_w = cw + 2 * BACKDROP_MARGIN_PX;
-            let canvas_h = ch + 2 * BACKDROP_MARGIN_PX;
+            let margin = BACKDROP_MARGIN_PX * self.scale;
+            let canvas_w = cw + 2 * margin;
+            let canvas_h = ch + 2 * margin;
             self.ensure_scratch(canvas_w, canvas_h);
             let bg = if key.dark {
                 pack_argb(255, 11, 14, 20)
@@ -879,15 +926,16 @@ impl BlurCache {
                 &mut self.crop_buf[..canvas_w * canvas_h],
                 canvas_w,
                 canvas_h,
-                ox as i64 - BACKDROP_MARGIN_PX as i64,
-                oy as i64 - BACKDROP_MARGIN_PX as i64,
+                ox as i64 - margin as i64,
+                oy as i64 - margin as i64,
                 bg,
             );
 
             let (col_a, rest) = self.col_buf.split_at_mut(canvas_w);
             let (col_r, rest) = rest.split_at_mut(canvas_w);
             let (col_g, col_b) = rest.split_at_mut(canvas_w);
-            blur_frosted_quarter(
+            blur_at_scale(
+                self.scale,
                 &mut self.crop_buf[..canvas_w * canvas_h],
                 &mut self.scratch_buf[..canvas_w * canvas_h],
                 col_a,
@@ -898,7 +946,7 @@ impl BlurCache {
                 canvas_h,
             );
             for (y, dst_row) in pixels.chunks_exact_mut(cw).enumerate() {
-                let src_row = (y + BACKDROP_MARGIN_PX) * canvas_w + BACKDROP_MARGIN_PX;
+                let src_row = (y + margin) * canvas_w + margin;
                 dst_row.copy_from_slice(&self.crop_buf[src_row..src_row + cw]);
             }
             boost_saturation_premul(&mut pixels, GLASS_SATURATION_FP);
@@ -1014,6 +1062,18 @@ fn reuse_or_take_buf(cache: &mut BlurCache, mut old_buf: Vec<u32>, len: usize) -
         cache.free_bufs.push(old_buf);
     }
     cache.take_pixel_buf(len)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blur_at_scale(scale: usize, pixels: &mut [u32], scratch: &mut [u32],
+                 a: &mut [i32], r: &mut [i32], g: &mut [i32], b: &mut [i32],
+                 width: usize, height: usize) {
+    if scale == 1 {
+        return blur_frosted_quarter(pixels, scratch, a, r, g, b, width, height);
+    }
+    for _ in 0..3 {
+        box_blur_pass(pixels, scratch, a, r, g, b, width, height, 4 * scale);
+    }
 }
 
 /// Fills the default quarter-res gradient wallpaper with bit-exact arithmetic
@@ -2021,6 +2081,40 @@ mod tests {
         for x in 0..=65_534u32 {
             assert_eq!(div255_u32(x), x / 255, "mismatch at x={x}");
         }
+    }
+
+    #[test]
+    fn fullscreen_glass_uses_a_lighter_blur_and_tracks_the_scene() {
+        let mut cache = BlurCache::with_wallpaper(8, |w, h, _| {
+            Some((0..w*h).map(|p| if p % w < w/2 { 0xff000000 } else { 0xffffffff }).collect())
+        });
+        for scale in [1, 2] {
+            cache.ensure_output(320, 128, false, scale);
+            let at = 40 - 4 * scale as usize;
+            let panel = cache.wp_blurred[at] & 255;
+            let full = cache.fullscreen_glass(&[], None).pixels[at] & 255;
+            assert!(full < panel);
+            let white = vec![0xffffffff; 320 * 128];
+            assert_eq!(cache.fullscreen_glass(&white, Some(1)).pixels[at], 0xffffffff);
+            assert_eq!(cache.fullscreen_glass(&[], None).pixels[at] & 255, full);
+        }
+    }
+
+    #[test]
+    fn scale_change_rebuilds_glass_even_at_the_same_output_size() {
+        let mut cache = BlurCache::with_wallpaper(8, |w, h, _| {
+            Some((0..w*h).map(|p| if p % w < w/2 { 0xff000000 } else { 0xffffffff }).collect())
+        });
+        cache.ensure_output(320, 128, false, 1);
+        let one = cache.wp_blurred.clone();
+        cache.ensure_output(320, 128, false, 2);
+        // A sample 32 physical pixels from the edge should be close to
+        // the 1x sample 16 physical pixels away.
+        let level = |pixels: &[u32], x: usize| (pixels[x] & 255) as i32;
+        assert!(level(&cache.wp_blurred, 32) > level(&one, 32) + 20);
+        assert!((level(&cache.wp_blurred, 32) - level(&one, 36)).abs() < 12);
+        cache.ensure_output(320, 128, false, 1);
+        assert_eq!(cache.wp_blurred, one);
     }
 
     #[test]

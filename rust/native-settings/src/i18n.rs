@@ -690,11 +690,6 @@ mod tests {
                     .contains(&id));
             }
         }
-        assert_eq!(Language::German.text("Copy details"), "Details kopieren");
-        assert_eq!(
-            Language::Turkish.text("Copy details"),
-            "Ayrıntıları kopyala"
-        );
         assert_eq!(normalized("DİL ve KLAVYE"), normalized("Dil ve Klavye"));
         assert_eq!(normalized("HAKKINDA"), normalized("Hakkında"));
         assert_eq!(normalized("Wi-Fi"), "wifi");

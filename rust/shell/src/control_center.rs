@@ -61,9 +61,9 @@ fn tile_bg(width: i32, height: i32) -> (EventBox, Box) {
     eb.set_visible_window(false);
     eb.set_size_request(width, height);
     let inner = Box::new(Orientation::Horizontal, 10);
-    inner.set_size_request(width, height);
     inner.set_app_paintable(true);
-    inner.connect_draw(|w, cr| {
+    // Paint the complete tile, including the padding around its content.
+    eb.connect_draw(|w, cr| {
         let cw = f64::from(w.allocated_width());
         let ch = f64::from(w.allocated_height());
         let dark = assets::is_dark();
@@ -74,13 +74,13 @@ fn tile_bg(width: i32, height: i32) -> (EventBox, Box) {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.72);
         }
         let _ = cr.fill_preserve();
-        cr.set_line_width(0.5);
         if dark {
+            cr.set_line_width(0.5);
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+            let _ = cr.stroke();
         } else {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.05);
+            cr.new_path();
         }
-        let _ = cr.stroke();
         glib::Propagation::Proceed
     });
     preferences::repaint_on_change(&inner);
@@ -92,7 +92,6 @@ pub fn build(
     on_close: impl Fn() + 'static,
     on_hw_update: impl Fn(hardware::Snapshot) + 'static,
     on_status: impl Fn(String) + 'static,
-    on_share: impl Fn() + 'static,
 ) -> ControlCenterSurface {
     let card = EventBox::new();
     card.set_no_show_all(true);
@@ -102,13 +101,13 @@ pub fn build(
     card.set_halign(Align::Center);
     card.set_valign(Align::End);
     card.set_margin_bottom(74); // 15px bottom + 44px dock + 15px gap
-    card.set_margin_start(140); // Align right over Hardware Options pill
+    // Figma 11:216 shares its edges with Home and Time.
+    card.set_margin_start(314);
     card.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
     card.connect_button_press_event(|_, _| glib::Propagation::Stop);
 
     let open = Rc::new(Cell::new(false));
     let progress = Rc::new(Cell::new(0.0_f64));
-    let edit_mode = Rc::new(Cell::new(false));
     let hw_state = Rc::new(RefCell::new(hardware::Snapshot::default()));
     let close_cb = Rc::new(on_close);
     let hw_cb = Rc::new(on_hw_update);
@@ -128,7 +127,7 @@ pub fn build(
     });
     preferences::repaint_on_change(&root);
 
-    let body = Box::new(Orientation::Vertical, 12);
+    let body = Box::new(Orientation::Vertical, 10);
     body.set_margin_start(6);
     body.set_margin_end(6);
     body.set_margin_top(6);
@@ -230,35 +229,27 @@ pub fn build(
     // Now Playing card (211x94)
     let (media_eb, media_box) = tile_bg(211, 94);
     media_box.set_margin_start(6);
-    media_box.set_margin_end(8);
+    media_box.set_margin_end(6);
     media_box.set_margin_top(6);
     media_box.set_margin_bottom(6);
 
     let art = DrawingArea::new();
     art.set_size_request(82, 82);
     art.set_valign(Align::Center);
-    let media_hw_art = hw_state.clone();
-    art.connect_draw(move |w, cr| {
+    art.connect_draw(move |_, cr| {
         let dark = assets::is_dark();
-        rounded_rect_path(cr, 0.0, 0.0, 82.0, 82.0, 4.0);
+        rounded_rect_path(cr, 0.0, 0.0, 82.0, 82.0, 2.0);
         if dark {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
         } else {
             cr.set_source_rgba(0xCC as f64 / 255.0, 0xCC as f64 / 255.0, 0xCC as f64 / 255.0, 1.0);
         }
         let _ = cr.fill();
-        let active = media_hw_art.borrow().media.is_some();
-        let tint = if dark {
-            (255, 255, 255, if active { 230 } else { 110 })
-        } else {
-            (0, 0, 0, if active { 180 } else { 90 })
-        };
-        assets::paint_svg_tinted(cr, w.upcast_ref(), "cc-art-note", assets::SVG_PLAY, 29.0, 29.0, 24, tint);
         glib::Propagation::Proceed
     });
     media_box.pack_start(&art, false, false, 0);
 
-    let media_col = Box::new(Orientation::Vertical, 4);
+    let media_col = Box::new(Orientation::Vertical, 0);
     media_col.set_valign(Align::Center);
     let song_lbl = Label::new(Some("Nothing playing"));
     song_lbl.set_xalign(0.0);
@@ -272,7 +263,8 @@ pub fn build(
     media_col.pack_start(&artist_lbl, false, false, 0);
 
     let prog_bar = DrawingArea::new();
-    prog_bar.set_size_request(103, 14);
+    prog_bar.set_size_request(107, 8);
+    prog_bar.set_margin_top(3);
     let media_hw_bar = hw_state.clone();
     prog_bar.connect_draw(move |_, cr| {
         let dark = assets::is_dark();
@@ -283,7 +275,7 @@ pub fn build(
             .filter(|m| m.length_us > 0)
             .map(|m| (m.position_us as f64 / m.length_us as f64).clamp(0.0, 1.0))
             .unwrap_or(0.0);
-        rounded_rect_path(cr, 0.0, 2.0, 103.0, 4.0, 2.0);
+        rounded_rect_path(cr, 0.0, 2.0, 107.0, 4.0, 2.0);
         if dark {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.20);
         } else {
@@ -291,7 +283,7 @@ pub fn build(
         }
         let _ = cr.fill();
         if frac > 0.005 {
-            rounded_rect_path(cr, 0.0, 2.0, (103.0 * frac).max(4.0), 4.0, 2.0);
+            rounded_rect_path(cr, 0.0, 2.0, (107.0 * frac).max(4.0), 4.0, 2.0);
             if dark {
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.95);
             } else {
@@ -303,8 +295,8 @@ pub fn build(
     });
     media_col.pack_start(&prog_bar, false, false, 0);
 
-    let time_lbl = Label::new(Some("00:00"));
-    time_lbl.set_xalign(0.0);
+    let time_lbl = Label::new(None);
+    time_lbl.set_xalign(0.25);
     time_lbl.style_context().add_class("shell-cc-media-time");
     media_col.pack_start(&time_lbl, false, false, 0);
 
@@ -415,7 +407,7 @@ pub fn build(
     root.pack_start(&body, true, true, 0);
 
     // Bottom 50px toolbar matching Figma 17:42 (#ffffff66 light)
-    let toolbar = Box::new(Orientation::Horizontal, 14);
+    let toolbar = Box::new(Orientation::Horizontal, 5);
     toolbar.set_size_request(444, 50);
     toolbar.set_app_paintable(true);
     toolbar.connect_draw(|w, cr| {
@@ -445,26 +437,13 @@ pub fn build(
     });
     preferences::repaint_on_change(&toolbar);
 
-    let edit_hint = Label::new(None);
-    edit_hint.set_margin_start(16);
-    edit_hint.set_xalign(0.0);
-    edit_hint.style_context().add_class("shell-cc-sub");
-    toolbar.pack_start(&edit_hint, true, true, 0);
-
     let edit_btn = DrawingArea::new();
     edit_btn.set_size_request(32, 32);
     edit_btn.set_valign(Align::Center);
-    edit_btn.set_tooltip_text(Some("Edit controls"));
-    edit_btn.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
-    let em_draw = edit_mode.clone();
+    edit_btn.set_sensitive(false);
+    edit_btn.set_tooltip_text(Some("Control editing unavailable"));
     edit_btn.connect_draw(move |w, cr| {
         let dark = assets::is_dark();
-        if em_draw.get() {
-            cr.arc(16.0, 16.0, 15.0, 0.0, std::f64::consts::TAU);
-            let accent = preferences::accent_rgba();
-            cr.set_source_rgba(accent.0, accent.1, accent.2, 0.24);
-            let _ = cr.fill();
-        }
         assets::paint_svg_tinted(
             cr,
             w.upcast_ref(),
@@ -477,51 +456,11 @@ pub fn build(
         );
         glib::Propagation::Proceed
     });
-    edit_btn.connect_button_press_event(|_, _| glib::Propagation::Stop);
-    let em_click = edit_mode;
-    let eh_lbl = edit_hint;
-    edit_btn.connect_button_release_event(move |w, ev| {
-        if ev.button() == 1 {
-            let next = !em_click.get();
-            em_click.set(next);
-            eh_lbl.set_text(if next { "Editing not yet customizable" } else { "" });
-            w.queue_draw();
-        }
-        glib::Propagation::Stop
-    });
-
-    let share_btn = DrawingArea::new();
-    share_btn.set_size_request(32, 32);
-    share_btn.set_valign(Align::Center);
-    share_btn.set_tooltip_text(Some("Handshake"));
-    share_btn.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
-    share_btn.connect_draw(|w, cr| {
-        let dark = assets::is_dark();
-        assets::paint_svg_tinted(
-            cr,
-            w.upcast_ref(),
-            "cc-share",
-            assets::SVG_HANDSHAKE,
-            5.0,
-            5.0,
-            22,
-            assets::icon_tint(dark, true),
-        );
-        glib::Propagation::Proceed
-    });
-    share_btn.connect_button_press_event(|_, _| glib::Propagation::Stop);
-    let share_cb = move || on_share();
-    share_btn.connect_button_release_event(move |_, ev| {
-        if ev.button() == 1 {
-            share_cb();
-        }
-        glib::Propagation::Stop
-    });
 
     let settings_btn = DrawingArea::new();
     settings_btn.set_size_request(32, 32);
     settings_btn.set_valign(Align::Center);
-    settings_btn.set_margin_end(12);
+    settings_btn.set_margin_end(10);
     settings_btn.set_tooltip_text(Some("Open Settings"));
     settings_btn.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
     settings_btn.connect_draw(|w, cr| {
@@ -554,10 +493,8 @@ pub fn build(
         glib::Propagation::Stop
     });
     preferences::repaint_on_change(&edit_btn);
-    preferences::repaint_on_change(&share_btn);
     preferences::repaint_on_change(&settings_btn);
     toolbar.pack_end(&settings_btn, false, false, 0);
-    toolbar.pack_end(&share_btn, false, false, 0);
     toolbar.pack_end(&edit_btn, false, false, 0);
     root.pack_end(&toolbar, false, false, 0);
 
@@ -648,7 +585,7 @@ pub fn build(
                     None => {
                         song_lbl.set_text("Nothing playing");
                         artist_lbl.set_text("No media player");
-                        time_lbl.set_text("00:00");
+                        time_lbl.set_text("");
                     }
                 }
                 upd.set(true);

@@ -19,12 +19,23 @@ use std::{
     rc::Rc,
 };
 
-const QUICK_QUERIES: [(&str, &str, &str); 4] = [
-    ("Display settings", "settings", "display"),
-    ("Open Terminal", "terminal", ""),
-    ("Browse Files", "files", ""),
-    ("Open Notes", "notes", ""),
-];
+type Destination = (String, Option<String>);
+
+// Keep only successful destinations for this session. Never store typed text.
+fn remember(recent: &mut Vec<Destination>, target: Destination) {
+    recent.retain(|item| item != &target);
+    recent.insert(0, target);
+    recent.truncate(4);
+}
+
+#[test]
+fn recent_destinations_are_unique_and_bounded() {
+    let mut recent = Vec::new();
+    for id in ["a", "b", "c", "d", "b", "e"] {
+        remember(&mut recent, (id.to_owned(), None));
+    }
+    assert_eq!(recent.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["e", "b", "d", "c"]);
+}
 
 #[derive(Clone)]
 pub struct SearchSurface {
@@ -69,12 +80,12 @@ fn app_chip(app: &App, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBo
 
     let col = Box::new(Orientation::Vertical, 5);
     col.set_halign(Align::Center);
-    let pb = assets::app_icon_pixbuf(&app.icon, 32);
+    let pb = assets::tile_art(&app.icon, 32);
     let icon_area = DrawingArea::new();
     icon_area.set_size_request(32, 32);
     icon_area.set_halign(Align::Center);
-    icon_area.connect_draw(move |_, cr| {
-        if let Some(ref p) = pb {
+    icon_area.connect_draw(move |w, cr| {
+        if let Some(ref p) = pb(w.scale_factor()) {
             let iw = f64::from(p.width()).max(1.0);
             let ih = f64::from(p.height()).max(1.0);
             let fit = (32.0 / iw.max(ih)).min(1.0);
@@ -88,7 +99,10 @@ fn app_chip(app: &App, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBo
         glib::Propagation::Proceed
     });
     let lbl = Label::new(Some(&app.name));
-    lbl.set_max_width_chars(10);
+    // Constrain the natural width as well as the minimum. The longest
+    // installed app would otherwise widen all five homogeneous columns.
+    lbl.set_max_width_chars(1);
+    lbl.set_width_request(62);
     lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
     lbl.style_context().add_class("shell-search-app");
     if assets::is_dark() {
@@ -121,7 +135,7 @@ fn app_chip(app: &App, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBo
     eb
 }
 
-fn query_chip(label_text: &str, app_id: &'static str, arg: &'static str, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBox {
+fn query_chip(app: &App, arg: Option<String>, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBox {
     let eb = EventBox::new();
     eb.set_visible_window(false);
     eb.set_size_request(152, 28);
@@ -130,14 +144,12 @@ fn query_chip(label_text: &str, app_id: &'static str, arg: &'static str, on_laun
     let row = Box::new(Orientation::Horizontal, 10);
     let badge = DrawingArea::new();
     badge.set_size_request(28, 28);
-    let icon_name = match app_id {
-        "settings" => "settings-app.svg",
-        "terminal" => "terminal.svg",
-        "files" => "files.svg",
-        _ => "notes.svg",
+    let label_text = match arg.as_deref() {
+        Some("display") => "Display settings".to_owned(),
+        _ => format!("Open {}", app.name),
     };
-    let pb = assets::app_icon_pixbuf(icon_name, 22);
-    badge.connect_draw(move |_, cr| {
+    let pb = assets::tile_art(&app.icon, 32);
+    badge.connect_draw(move |w, cr| {
         rounded_rect_path(cr, 0.0, 0.0, 28.0, 28.0, 7.0);
         if assets::is_dark() {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
@@ -145,7 +157,7 @@ fn query_chip(label_text: &str, app_id: &'static str, arg: &'static str, on_laun
             cr.set_source_rgba(0xAE as f64 / 255.0, 0xAE as f64 / 255.0, 0xAE as f64 / 255.0, 0.35);
         }
         let _ = cr.fill();
-        if let Some(ref p) = pb {
+        if let Some(ref p) = pb(w.scale_factor()) {
             let iw = f64::from(p.width()).max(1.0);
             let ih = f64::from(p.height()).max(1.0);
             let fit = (22.0 / iw.max(ih)).min(1.0);
@@ -159,7 +171,8 @@ fn query_chip(label_text: &str, app_id: &'static str, arg: &'static str, on_laun
         glib::Propagation::Proceed
     });
     preferences::repaint_on_change(&badge);
-    let lbl = Label::new(Some(label_text));
+    let lbl = Label::new(Some(&label_text));
+    lbl.set_max_width_chars(1);
     lbl.set_xalign(0.0);
     lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
     lbl.style_context().add_class("shell-search-chip");
@@ -182,13 +195,11 @@ fn query_chip(label_text: &str, app_id: &'static str, arg: &'static str, on_laun
     row.pack_start(&lbl, true, true, 0);
     eb.add(&row);
 
+    let app_id = app.id.clone();
     eb.connect_button_press_event(|_, _| glib::Propagation::Stop);
     eb.connect_button_release_event(move |_, ev| {
         if ev.button() == 1 {
-            on_launch(
-                app_id.to_owned(),
-                (!arg.is_empty()).then(|| arg.to_owned()),
-            );
+            on_launch(app_id.clone(), arg.clone());
         }
         glib::Propagation::Stop
     });
@@ -236,9 +247,9 @@ pub fn build(
             w.upcast_ref(),
             "spot-search-ico",
             assets::SVG_SEARCH,
-            13.0,
-            (ch - 20.0) * 0.5,
-            20,
+            8.0,
+            (ch - 28.0) * 0.5,
+            28,
             assets::icon_tint(dark, true),
         );
         glib::Propagation::Proceed
@@ -247,8 +258,8 @@ pub fn build(
 
     let entry = Entry::new();
     entry.set_has_frame(false);
-    entry.set_placeholder_text(Some("Search or ask anything"));
-    entry.set_margin_start(40);
+    entry.set_tooltip_text(Some("Search or ask anything"));
+    entry.set_margin_start(46);
     entry.set_margin_end(14);
     entry.style_context().add_class("shell-entry");
     if assets::is_dark() {
@@ -266,7 +277,7 @@ pub fn build(
             ctx.remove_class("shell-dark");
         }
     });
-    pill_box.pack_start(&entry, true, true, 0);
+    pill_box.pack_start(&assets::search_field(&entry), true, true, 0);
     pill.add(&pill_box);
     root.pack_start(&pill, false, false, 0);
 
@@ -291,25 +302,28 @@ pub fn build(
     });
     preferences::repaint_on_change(&card_box);
 
-    let body = Box::new(Orientation::Vertical, 12);
-    body.set_margin_start(15);
-    body.set_margin_end(15);
-    body.set_margin_top(14);
+    let body = Box::new(Orientation::Vertical, 10);
+    body.set_margin_top(12);
     body.set_margin_bottom(14);
     card_box.pack_start(&body, true, true, 0);
     card.add(&card_box);
     root.pack_start(&card, false, false, 0);
 
+    let history = Rc::new(RefCell::new(Vec::new()));
     let launch_and_close: Rc<dyn Fn(String, Option<String>)> = {
+        let history = history.clone();
         let cl = close_cb.clone();
         let st = status_cb;
         Rc::new(move |id: String, arg: Option<String>| {
             let st2 = st.clone();
             let cl2 = cl.clone();
+            let history = history.clone();
             glib::MainContext::default().spawn_local(async move {
+                let target = (id.clone(), arg.clone());
                 let res = gtk::gio::spawn_blocking(move || finn_session_client::launch(&id, arg.as_deref())).await;
                 match res {
                     Ok(Ok(())) => {
+                        remember(&mut history.borrow_mut(), target);
                         st2(String::new());
                         cl2();
                     }
@@ -337,6 +351,8 @@ pub fn build(
 
             let make_heading = |text: &str| {
                 let l = Label::new(Some(text));
+                l.set_margin_start(15);
+                l.set_height_request(19);
                 l.set_xalign(0.0);
                 l.style_context().add_class("shell-search-heading");
                 l.style_context()
@@ -347,7 +363,7 @@ pub fn build(
             if q.is_empty() {
                 *top_match.borrow_mut() = None;
                 body.pack_start(&make_heading("Recommendations"), false, false, 0);
-                let row = Box::new(Orientation::Horizontal, 8);
+                let row = Box::new(Orientation::Horizontal, 10);
                 row.set_homogeneous(true);
                 for app in all.iter().take(5) {
                     row.pack_start(&app_chip(app, launch.clone()), true, true, 0);
@@ -361,14 +377,21 @@ pub fn build(
                 }
                 body.pack_start(&row, false, false, 0);
 
-                body.pack_start(&make_heading("Recently asked"), false, false, 0);
+                let recent = make_heading("Recently asked");
+                recent.set_margin_top(5);
+                body.pack_start(&recent, false, false, 0);
                 let qgrid = Grid::new();
+                qgrid.set_margin_start(15);
+                qgrid.set_margin_end(15);
                 qgrid.set_row_spacing(10);
-                qgrid.set_column_spacing(12);
+                qgrid.set_column_spacing(10);
                 qgrid.set_column_homogeneous(true);
-                for (i, (text, id, arg)) in QUICK_QUERIES.iter().enumerate() {
+                let recent = history.borrow();
+                for (i, (app, arg)) in recent.iter().filter_map(|(id, arg)| {
+                    all.iter().find(|app| &app.id == id).map(|app| (app, arg))
+                }).enumerate() {
                     qgrid.attach(
-                        &query_chip(text, id, arg, launch.clone()),
+                        &query_chip(app, arg.clone(), launch.clone()),
                         (i % 2) as i32,
                         (i / 2) as i32,
                         1,
@@ -384,6 +407,10 @@ pub fn build(
                     let row = EventBox::new();
                     row.set_visible_window(false);
                     let lbl = Label::new(Some(&format!("{q}  =  {formatted}")));
+                    lbl.set_margin_start(15);
+                    lbl.set_margin_end(15);
+                    lbl.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                    lbl.set_max_width_chars(24);
                     lbl.set_xalign(0.0);
                     lbl.style_context().add_class("shell-search-calc");
                     lbl.style_context()
@@ -401,6 +428,15 @@ pub fn build(
                 }
 
                 body.pack_start(&make_heading("Results"), false, false, 0);
+                if "display settings".starts_with(&ql) {
+                    if let Some(app) = all.iter().find(|app| app.id == "settings") {
+                        let arg = Some("display".to_owned());
+                        let chip = query_chip(app, arg.clone(), launch.clone());
+                        chip.set_margin_start(15);
+                        body.pack_start(&chip, false, false, 0);
+                        first = Some((app.id.clone(), arg));
+                    }
+                }
                 let matches: Vec<&App> = all
                     .iter()
                     .filter(|a| a.name.to_lowercase().contains(&ql) || a.id.to_lowercase().contains(&ql))
@@ -408,12 +444,13 @@ pub fn build(
                     .collect();
                 if matches.is_empty() && first.is_none() {
                     let none = Label::new(Some("No matching apps"));
+                    none.set_margin_start(15);
                     none.set_xalign(0.0);
                     none.style_context()
                         .add_class(if dark { "shell-dark-mute" } else { "shell-light-mute" });
                     body.pack_start(&none, false, false, 0);
                 } else {
-                    let row = Box::new(Orientation::Horizontal, 8);
+                    let row = Box::new(Orientation::Horizontal, 10);
                     row.set_homogeneous(true);
                     for app in &matches {
                         if first.is_none() {
@@ -472,6 +509,8 @@ pub fn build(
                         )
                     });
                     *apps_c.borrow_mut() = list;
+                } else {
+                    apps_c.borrow_mut().clear();
                 }
                 rb_c();
             });

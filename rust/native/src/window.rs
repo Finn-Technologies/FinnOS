@@ -1087,7 +1087,11 @@ impl Input {
         win: &Window,
     ) -> bool {
         match action {
-            Action::Close => events.exit(),
+            Action::Close => {
+                if client.can_close() {
+                    events.exit();
+                }
+            }
             Action::Minimize => win.set_minimized(true),
             Action::Maximize => WindowMode::toggle(win),
             Action::Control(id) => {
@@ -1102,6 +1106,16 @@ impl Input {
 }
 
 pub trait Client {
+    /// A terminal forwards Tab to the foreground program for completion.
+    fn handles_tab(&self) -> bool {
+        false
+    }
+
+    /// Editors may veto a close while a document still needs attention.
+    fn can_close(&mut self) -> bool {
+        true
+    }
+
     /// Optional Back and Forward control IDs for mouse side buttons.
     /// The control must also be enabled in the last painted frame.
     /// Return None while a dialog or an editor owns navigation.
@@ -1989,7 +2003,11 @@ impl<C: Client> ApplicationHandler for App<C> {
                 }
             }
             WindowEvent::CloseRequested => {
-                events.exit();
+                if self.client.can_close() {
+                    events.exit();
+                } else {
+                    win.request_redraw();
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -2309,7 +2327,7 @@ impl<C: Client> ApplicationHandler for App<C> {
                         true
                     }
                     _ if i.sliding.is_some() => return,
-                    Key::Named(NamedKey::Tab) => {
+                    Key::Named(NamedKey::Tab) if !self.client.handles_tab() => {
                         i.traverse(i.shift);
                         i.focus != previous || cancelled
                     }

@@ -28,30 +28,12 @@ impl Interface {
     }
 
     #[cfg(feature = "sdk-preferences")]
-    fn show_status(
-        &self,
-        f: &mut Frame,
-        x: f32,
-        w: f32,
-        labels: Language,
-    ) -> Option<InterfaceSounds> {
+    fn saved_for_width(&self, f: &mut Frame, w: f32, labels: Language) -> Option<InterfaceSounds> {
         let saved = self.saved?;
-        let status = labels.text("System sounds unavailable");
-        let sw = f.measure(status, LABEL).ceil();
-        let title = f.measure(labels.text("Sound"), SECTION);
         // Allow room for the alert label, two speakers and a 64 px bar.
-        if sw + SP_3 + title > w || f.measure(labels.text("Alert volume"), LABEL) + 146. > w {
+        if f.measure(labels.text("Alert volume"), LABEL) + 146. > w {
             return None;
         }
-        let y = if x == SP_3 { 49. } else { 43. };
-        f.label(
-            status,
-            x + w - sw,
-            i18n::label_center(y, LABEL),
-            LABEL,
-            sw,
-            WINDOW_HINT,
-        );
         Some(saved)
     }
 
@@ -61,7 +43,7 @@ impl Interface {
 
         // A failed read or a narrow title bar keeps the earlier fallback.
         #[cfg(feature = "sdk-preferences")]
-        let saved = self.show_status(f, x, w, labels);
+        let saved = self.saved_for_width(f, w, labels);
 
         for (n, source) in TITLES.iter().enumerate() {
             let y = 64. + HEIGHT * (n as f32 + 0.5);
@@ -86,7 +68,7 @@ impl Interface {
                     text_y,
                     LABEL,
                     width,
-                    WINDOW_CAPTION,
+                    if alert.is_some() { WINDOW_INK } else { WINDOW_CAPTION },
                 );
                 space - inset
             };
@@ -108,7 +90,7 @@ impl Interface {
                     w - 58.
                 }
             };
-            i18n::wrapped(f, title, x + 10., text_y, LABEL, space, WINDOW_HINT);
+            i18n::wrapped(f, title, x + 10., text_y, LABEL, space, WINDOW_INK);
             if n + 1 < TITLES.len() {
                 f.rect(
                     Area(x + 1., y + HEIGHT * 0.5, w - 2., 0.5),
@@ -144,7 +126,7 @@ fn alert_icons(f: &mut Frame, right: f32, y: f32) -> f32 {
 #[cfg(feature = "sdk-preferences")]
 fn switch(f: &mut Frame, right: f32, y: f32, on: bool) {
     let track = match (on, f.theme.high_contrast) {
-        (true, false) => f.theme.focus().scale_alpha(0.48),
+        (true, false) => f.theme.focus(),
         (false, false) => TRACK.scale_alpha(0.56),
         (true, true) => WINDOW_HINT,
         (false, true) => TRACK,

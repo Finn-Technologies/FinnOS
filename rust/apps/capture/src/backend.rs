@@ -1,5 +1,5 @@
 //! Compositor capture backend supporting `finn_desktop_v1` (`OP_CAPTURE`) over
-//! the Wayland UNIX socket and fallback to `finn_ui::STATE_DIR/capture-request`.
+//! the Wayland UNIX socket and fallback to `finn_session_client::STATE_DIR/capture-request`.
 //! Zero fake screenshots: returns honest errors when capture IPC is unavailable.
 
 use image::{ColorType, ImageEncoder};
@@ -542,7 +542,7 @@ fn capture_via_state_dir(state_dir: &Path) -> Result<CapturedFrame, String> {
 pub fn capture_screen() -> Result<CapturedFrame, String> {
     match capture_via_wayland() {
         Ok(frame) => Ok(frame),
-        Err(wl_err) => match capture_via_state_dir(Path::new(finn_ui::STATE_DIR)) {
+        Err(wl_err) => match capture_via_state_dir(Path::new(finn_session_client::STATE_DIR)) {
             Ok(frame) => Ok(frame),
             Err(state_err) => Err(format!(
                 "Compositor capture IPC unavailable. Wayland: {wl_err}. State dir: {state_err}."

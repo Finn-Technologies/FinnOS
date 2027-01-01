@@ -1,24 +1,16 @@
-//! 1:1 Figma full-screen Apps Launcher (`144:169` Apps - New).
-//!
-//! Geometry:
-//! - Blurred dark iridescent backdrop (`apps.png`) + `#00000066` scrim
-//! - Top bar at `y=100`, `gap: 25px`:
-//!   - User avatar pill (`92x44`, blue gradient circular avatar + live username)
-//!   - Search pill (`300x44`, `"Search or ask anything"`)
-//!   - Power pill (`118x44`, Sleep / Restart / Power via `finn_session_client::power`)
-//! - 9-column centered grid (`width: 856px`, `y=202`), `64x64` rounded-`14px` icons
-//!   with subtle drop shadow, `16px` Fixel Display labels, `22ms` staggered spring entrance.
+//! Full-screen Apps Launcher (Figma 183:169). The 64 px icons have
+//! a 99 px horizontal pitch; wider hit areas leave space for labels.
 
 use crate::assets;
 use finn_session_client::App;
 use finn_ui::{
     glass::rounded_rect_path,
-    media, preferences,
+    preferences,
     spring::{Spring, SpringController, GRID_DELAY_MS, GRID_STAGGER_MS},
 };
 use gtk::{
-    gdk, gdk_pixbuf::Pixbuf, glib, prelude::*, Align, Box, DrawingArea, Entry, EventBox, Grid,
-    Label, Orientation, Overlay, ScrolledWindow, Widget,
+    gdk, glib, prelude::*, Align, Box, DrawingArea, Entry, EventBox, Grid,
+    Label, Orientation, Overlay, ScrolledWindow,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -36,9 +28,6 @@ struct TileEntry {
 #[derive(Clone)]
 pub struct LauncherSurface {
     pub root: Overlay,
-    pub user_pill: Widget,
-    pub search_pill: Widget,
-    pub power_pill: Widget,
     entry: Entry,
     on_refresh: Rc<dyn Fn()>,
     panel_spring: SpringController,
@@ -65,25 +54,15 @@ impl LauncherSurface {
         }
     }
 
-    pub fn top_pills(&self) -> [&Widget; 3] {
-        [&self.user_pill, &self.search_pill, &self.power_pill]
-    }
-}
-
-fn launcher_icon(icon_file: &str) -> Option<Pixbuf> {
-    let pb = assets::app_icon_pixbuf(icon_file, 64)?;
-    media::clip_rounded_pixbuf(&pb, 14.0).or(Some(pb))
 }
 
 fn make_tile(
     app: &App,
-    index: usize,
-    selected_idx: Rc<Cell<usize>>,
     on_launch: Rc<dyn Fn(String)>,
 ) -> TileEntry {
     let eb = EventBox::new();
     eb.set_visible_window(false);
-    eb.set_size_request(86, 98);
+    eb.set_size_request(96, 95);
     eb.set_tooltip_text(Some(&app.name));
     eb.add_events(
         gdk::EventMask::ENTER_NOTIFY_MASK
@@ -92,11 +71,11 @@ fn make_tile(
             | gdk::EventMask::BUTTON_RELEASE_MASK,
     );
 
-    let col = Box::new(Orientation::Vertical, 8);
+    let col = Box::new(Orientation::Vertical, 0);
     col.set_halign(Align::Center);
     col.set_valign(Align::Start);
 
-    let pb = launcher_icon(&app.icon);
+    let pb = assets::tile_art(&app.icon, 64);
     let area = DrawingArea::new();
     area.set_size_request(76, 72);
     area.set_halign(Align::Center);
@@ -125,7 +104,7 @@ fn make_tile(
             let _ = cr.stroke();
         }
 
-        if let Some(ref pix) = pb {
+        if let Some(ref pix) = pb(w.scale_factor()) {
             let iw = f64::from(pix.width()).max(1.0);
             let ih = f64::from(pix.height()).max(1.0);
             let fit = (64.0 / iw.max(ih)).min(1.0);
@@ -133,11 +112,6 @@ fn make_tile(
             cr.save().ok();
             cr.translate(cw * 0.5, ch * 0.5);
             cr.scale(s * fit, s * fit);
-
-            // Soft drop shadow beneath rounded 64x64 tile.
-            rounded_rect_path(cr, -31.0, -29.0, 62.0, 62.0, 14.0);
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.28 * alpha);
-            let _ = cr.fill();
 
             cr.translate(-iw * 0.5, -ih * 0.5);
             cr.set_source_pixbuf(pix, 0.0, 0.0);
@@ -148,7 +122,8 @@ fn make_tile(
     });
 
     let label = Label::new(Some(&app.name));
-    label.set_max_width_chars(10);
+    label.set_width_request(96);
+    label.set_margin_top(2);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     label.style_context().add_class("shell-launcher-label");
     col.pack_start(&area, false, false, 0);
@@ -166,10 +141,10 @@ fn make_tile(
 
     let hs_e = hover_spring.clone();
     let hv_e = hovered.clone();
-    let sel_e = selected_idx.clone();
+    // Hover animates the pointer target. Enter follows the keyboard highlight,
+    // even if a filter moves a different app under the pointer.
     eb.connect_enter_notify_event(move |_, _| {
         hv_e.set(true);
-        sel_e.set(index);
         hs_e.set_spring_params(650.0, 42.0, 1.0);
         hs_e.set_target(1.08);
         glib::Propagation::Proceed
@@ -245,18 +220,18 @@ pub fn build(
     let close_cb = Rc::new(on_close);
     let status_cb = Rc::new(on_status);
 
-    // Full-screen blurred dark backdrop (`apps.png` + #00000066 scrim).
-    let backdrop_pb = assets::load_embedded_png(assets::APPS_BACKDROP_PNG);
+    // Let the compositor blur the current desktop, including custom wallpaper.
     let bg = DrawingArea::new();
     let prog_bg = progress.clone();
     bg.connect_draw(move |w, cr| {
         let width = f64::from(w.allocated_width());
         let height = f64::from(w.allocated_height());
         let a = prog_bg.get().clamp(0.0, 1.0);
-        if let Some(ref pb) = backdrop_pb {
-            assets::paint_cover(cr, pb, width, height, a);
+        if assets::is_dark() {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.40 * a);
+        } else {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.05 * a);
         }
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.40 * a);
         cr.rectangle(0.0, 0.0, width, height);
         let _ = cr.fill();
         glib::Propagation::Stop
@@ -271,38 +246,39 @@ pub fn build(
     });
     root.add(&bg);
 
-    // Foreground container with top bar at y=100 and 9-column grid at y=202.
+    preferences::repaint_on_change(&bg);
     let content = Box::new(Orientation::Vertical, 0);
     content.set_halign(Align::Fill);
     content.set_valign(Align::Fill);
 
-    let top_bar = Box::new(Orientation::Horizontal, 25);
+    let top_bar = Box::new(Orientation::Horizontal, 15);
     top_bar.set_halign(Align::Center);
-    top_bar.set_margin_top(100);
+    top_bar.set_margin_top(128);
+    top_bar.set_margin_end(13);
 
-    // User avatar pill (92x44)
+    // User avatar pill (100x44)
     let user_pill = EventBox::new();
     user_pill.set_visible_window(false);
-    user_pill.set_size_request(92, 44);
+    user_pill.set_size_request(100, 44);
     let user_row = Box::new(Orientation::Horizontal, 10);
-    user_row.set_size_request(92, 44);
+    user_row.set_size_request(100, 44);
     user_row.set_app_paintable(true);
     let prog_u = progress.clone();
     user_row.connect_draw(move |w, cr| {
         let width = f64::from(w.allocated_width());
         let height = f64::from(w.allocated_height());
         let a = prog_u.get().clamp(0.0, 1.0);
-        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, true, true, a);
-        assets::paint_avatar(cr, 22.0, height * 0.5, 30.0);
+        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, assets::is_dark(), false, a);
+        assets::paint_avatar(cr, 23.0, height * 0.5, 30.0);
         glib::Propagation::Proceed
     });
     let username = glib::user_name();
     let user_lbl = Label::new(username.to_str());
-    user_lbl.set_margin_start(44);
-    user_lbl.set_margin_end(12);
+    user_lbl.set_xalign(0.);
+    user_lbl.set_margin_start(53);
+    user_lbl.set_margin_end(7);
     user_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    user_lbl.set_max_width_chars(10);
-    user_lbl.style_context().add_class("shell-dark");
+    user_lbl.set_max_width_chars(4);
     user_lbl.style_context().add_class("shell-pill-text");
     user_row.pack_start(&user_lbl, true, true, 0);
     user_pill.add(&user_row);
@@ -321,36 +297,35 @@ pub fn build(
         let width = f64::from(w.allocated_width());
         let height = f64::from(w.allocated_height());
         let a = prog_s.get().clamp(0.0, 1.0);
-        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, true, true, a);
+        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, assets::is_dark(), false, a);
         assets::paint_svg_tinted(
             cr,
             w.upcast_ref(),
             "launcher-search-ico",
             assets::SVG_SEARCH,
-            12.0,
-            (height - 20.0) * 0.5,
-            20,
-            (255, 255, 255, (235.0 * a) as u8),
+            8.0,
+            (height - 28.0) * 0.5,
+            28,
+            assets::icon_tint(assets::is_dark(), true),
         );
         glib::Propagation::Proceed
     });
     let entry = Entry::new();
     entry.set_has_frame(false);
-    entry.set_placeholder_text(Some("Search or ask anything"));
-    entry.set_margin_start(40);
+    entry.set_tooltip_text(Some("Search or ask anything"));
+    entry.set_margin_start(46);
     entry.set_margin_end(14);
     entry.style_context().add_class("shell-entry");
-    entry.style_context().add_class("shell-dark");
-    search_bg.pack_start(&entry, true, true, 0);
+    search_bg.pack_start(&assets::search_field(&entry), true, true, 0);
     search_pill.add(&search_bg);
     top_bar.pack_start(&search_pill, false, false, 0);
 
-    // Power pill (118x44): Sleep / Restart / Shut down
+    // Sleep is an alternative in the power dialog.
     let power_pill = EventBox::new();
     power_pill.set_visible_window(false);
-    power_pill.set_size_request(118, 44);
+    power_pill.set_size_request(87, 44);
     let power_row = Box::new(Orientation::Horizontal, 0);
-    power_row.set_size_request(118, 44);
+    power_row.set_size_request(87, 44);
     power_row.set_homogeneous(true);
     power_row.set_app_paintable(true);
     let prog_p = progress.clone();
@@ -358,23 +333,22 @@ pub fn build(
         let width = f64::from(w.allocated_width());
         let height = f64::from(w.allocated_height());
         let a = prog_p.get().clamp(0.0, 1.0);
-        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, true, true, a);
+        assets::paint_glass_surface(cr, 0.0, 0.0, width, height, 22.0, assets::is_dark(), false, a);
         glib::Propagation::Proceed
     });
 
     let status_lbl = Label::new(None);
     status_lbl.set_halign(Align::Center);
-    status_lbl.set_height_request(58);
+    status_lbl.set_height_request(26);
     status_lbl.style_context().add_class("shell-launcher-status");
 
     for (name, verb, svg_id, svg_bytes) in [
-        ("Sleep", "suspend", "pwr-moon", assets::SVG_MOON),
         ("Restart", "reboot", "pwr-restart", assets::SVG_RESTART),
         ("Shut down", "poweroff", "pwr-power", assets::SVG_POWER),
     ] {
         let btn = DrawingArea::new();
-        btn.set_size_request(36, 44);
-        btn.set_tooltip_text(Some(name));
+        btn.set_size_request(43, 44);
+        btn.set_tooltip_text(Some(if verb == "poweroff" { "Sleep or shut down" } else { name }));
         btn.add_events(
             gdk::EventMask::ENTER_NOTIFY_MASK
                 | gdk::EventMask::LEAVE_NOTIFY_MASK
@@ -396,10 +370,10 @@ pub fn build(
                 w.upcast_ref(),
                 svg_id,
                 svg_bytes,
-                cw * 0.5 - 10.0,
-                ch * 0.5 - 10.0,
-                20,
-                (255, 255, 255, 240),
+                (cw * 0.5).floor() - 14.0,
+                ch * 0.5 - 14.0,
+                28,
+                assets::icon_tint(assets::is_dark(), true),
             );
             glib::Propagation::Proceed
         });
@@ -434,11 +408,18 @@ pub fn build(
                     gtk::ButtonsType::Cancel,
                     &format!("{name} this computer?"),
                 );
+                if verb == "poweroff" {
+                    dialog.add_button("Sleep", gtk::ResponseType::Other(1));
+                }
                 dialog.add_button(name, gtk::ResponseType::Accept);
                 dialog.set_default_response(gtk::ResponseType::Cancel);
-                let accepted = dialog.run() == gtk::ResponseType::Accept;
+                let choice = match dialog.run() {
+                    gtk::ResponseType::Accept => Some(verb),
+                    gtk::ResponseType::Other(1) if verb == "poweroff" => Some("suspend"),
+                    _ => None,
+                };
                 dialog.close();
-                if accepted {
+                if let Some(verb) = choice {
                     let st_l2 = st_l.clone();
                     let st_cb2 = st_cb.clone();
                     glib::MainContext::default().spawn_local(async move {
@@ -460,7 +441,7 @@ pub fn build(
     content.pack_start(&top_bar, false, false, 0);
     content.pack_start(&status_lbl, false, false, 0);
 
-    // 9-column grid anchored at y=202 (100 top + 44 bar + 58 status = 202px!)
+    // The icon has 4 px of breathing room inside its animation area.
     let scroll = ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroll.set_margin_bottom(84);
@@ -477,17 +458,24 @@ pub fn build(
     let grid = Grid::new();
     grid.set_halign(Align::Center);
     grid.set_valign(Align::Start);
-    grid.set_width_request(856);
-    grid.set_column_spacing(10);
-    grid.set_row_spacing(16);
+    grid.set_column_spacing(3);
+    grid.set_row_spacing(5);
     grid.set_column_homogeneous(true);
     scroll.add(&grid);
     content.pack_start(&scroll, true, true, 0);
 
     root.add_overlay(&content);
+    let apply_theme = |widget: &Box, dark: bool| {
+        let ctx = widget.style_context();
+        ctx.remove_class(if dark { "launcher-light" } else { "launcher-dark" });
+        ctx.add_class(if dark { "launcher-dark" } else { "launcher-light" });
+        widget.queue_draw();
+    };
+    apply_theme(&content, assets::is_dark());
+    preferences::subscribe_widget(&content, move |w, p| apply_theme(w, p.dark));
 
     let tiles: Rc<RefCell<Vec<TileEntry>>> = Rc::new(RefCell::new(Vec::new()));
-    let selected_idx = Rc::new(Cell::new(0usize));
+    let selected_idx = Rc::new(Cell::new(None::<usize>));
     let filtered_ids: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let cols = Rc::new(Cell::new(9i32));
 
@@ -542,8 +530,6 @@ pub fn build(
                     || item.app.name.to_lowercase().contains(&q)
                     || item.app.id.to_lowercase().contains(&q)
                 {
-                    let is_sel = idx as usize == sel.get();
-                    item.focused.set(is_sel);
                     grid.attach(&item.button, idx % c, idx / c, 1, 1);
                     if animate && !preferences::reduced_motion() {
                         let delay = GRID_DELAY_MS + (idx.min(18) as u64) * GRID_STAGGER_MS;
@@ -558,14 +544,15 @@ pub fn build(
             }
             for pad in idx..c {
                 let spacer = Label::new(None);
-                spacer.set_width_request(86);
+                spacer.set_width_request(96);
                 grid.attach(&spacer, pad, 0, 1, 1);
             }
-            if !matched.is_empty() && sel.get() >= matched.len() {
-                sel.set(0);
+            if sel.get().is_some_and(|pos| pos >= matched.len()) {
+                sel.set(None);
             }
+            let highlight = sel.get().or_else(|| (!q.is_empty()).then_some(0));
             for (pos, item) in list.iter().filter(|t| matched.contains(&t.app.id)).enumerate() {
-                item.focused.set(!q.is_empty() && pos == sel.get());
+                item.focused.set(highlight == Some(pos));
                 item.area.queue_draw();
             }
             *filt.borrow_mut() = matched;
@@ -578,7 +565,7 @@ pub fn build(
         let pop = populate.clone();
         let cols = cols.clone();
         move |_, rect| {
-            let next = ((rect.width() - 40) / 96).clamp(3, 9);
+            let next = ((rect.width() - 40) / 99).clamp(3, 9);
             if cols.replace(next) != next {
                 pop(false);
             }
@@ -589,7 +576,7 @@ pub fn build(
         let pop = populate.clone();
         let sel = selected_idx.clone();
         move |_| {
-            sel.set(0);
+            sel.set(None);
             pop(false);
         }
     });
@@ -600,7 +587,7 @@ pub fn build(
         let launch = launch_app.clone();
         move |_| {
             let list = filt.borrow();
-            if let Some(id) = list.get(sel.get()).or_else(|| list.first()) {
+            if let Some(id) = list.get(sel.get().unwrap_or(0)) {
                 launch(id.clone());
             }
         }
@@ -615,28 +602,29 @@ pub fn build(
         move |_, ev| {
             let len = filt.borrow().len();
             let c = cols.get().max(1) as usize;
+            let current = sel.get().unwrap_or(0);
             match ev.keyval() {
                 gdk::keys::constants::Escape => {
                     close_k();
                     return glib::Propagation::Stop;
                 }
                 gdk::keys::constants::Right if len > 0 => {
-                    sel.set((sel.get() + 1).min(len - 1));
+                    sel.set(Some((current + 1).min(len - 1)));
                     pop(false);
                     return glib::Propagation::Stop;
                 }
                 gdk::keys::constants::Left if len > 0 => {
-                    sel.set(sel.get().saturating_sub(1));
+                    sel.set(Some(current.saturating_sub(1)));
                     pop(false);
                     return glib::Propagation::Stop;
                 }
                 gdk::keys::constants::Down if len > 0 => {
-                    sel.set((sel.get() + c).min(len - 1));
+                    sel.set(Some((current + c).min(len - 1)));
                     pop(false);
                     return glib::Propagation::Stop;
                 }
                 gdk::keys::constants::Up if len > 0 => {
-                    sel.set(sel.get().saturating_sub(c));
+                    sel.set(Some(current.saturating_sub(c)));
                     pop(false);
                     return glib::Propagation::Stop;
                 }
@@ -659,7 +647,9 @@ pub fn build(
             let tiles_c = tiles.clone();
             let st_c = status_lbl.clone();
             let pop_c = pop.clone();
-            let sel_c = sel.clone();
+            if sel.replace(None).is_some() {
+                pop(false);
+            }
             let launch_c = launch.clone();
             glib::MainContext::default().spawn_local(async move {
                 let result = gtk::gio::spawn_blocking(finn_session_client::list).await;
@@ -702,8 +692,7 @@ pub fn build(
                         }
                         *tiles_c.borrow_mut() = list
                             .into_iter()
-                            .enumerate()
-                            .map(|(i, app)| make_tile(&app, i, sel_c.clone(), launch_c.clone()))
+                            .map(|app| make_tile(&app, launch_c.clone()))
                             .collect();
                         pop_c(true);
                     }
@@ -743,9 +732,6 @@ pub fn build(
 
     LauncherSurface {
         root,
-        user_pill: user_pill.upcast(),
-        search_pill: search_pill.upcast(),
-        power_pill: power_pill.upcast(),
         entry,
         on_refresh,
         panel_spring,

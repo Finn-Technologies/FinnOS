@@ -11,6 +11,7 @@ use std::{
 pub struct PtySession {
     pub master_fd: RawFd,
     child_pid: libc::pid_t,
+    reaped: std::cell::Cell<bool>,
 }
 
 impl PtySession {
@@ -92,6 +93,7 @@ impl PtySession {
         Ok(Self {
             master_fd: master,
             child_pid: pid,
+            reaped: std::cell::Cell::new(false),
         })
     }
 
@@ -141,9 +143,13 @@ impl PtySession {
     }
 
     pub fn try_reap(&self) -> Option<i32> {
+        if self.reaped.get() {
+            return None;
+        }
         let mut status: libc::c_int = 0;
         let rc = unsafe { libc::waitpid(self.child_pid, &mut status, libc::WNOHANG) };
         if rc == self.child_pid {
+            self.reaped.set(true);
             // WIFEXITED / WEXITSTATUS
             if status & 0x7f == 0 {
                 Some((status >> 8) & 0xff)
@@ -159,8 +165,11 @@ impl PtySession {
 impl Drop for PtySession {
     fn drop(&mut self) {
         unsafe {
-            libc::kill(self.child_pid, libc::SIGHUP);
             libc::close(self.master_fd);
+            if self.reaped.get() {
+                return;
+            }
+            libc::kill(self.child_pid, libc::SIGHUP);
             let mut status: libc::c_int = 0;
             libc::waitpid(self.child_pid, &mut status, libc::WNOHANG);
         }

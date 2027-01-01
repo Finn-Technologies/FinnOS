@@ -183,7 +183,7 @@ enum ObjKind {
     XdgSurface { surface_obj: u32 },
     XdgToplevel { window_id: u64, xdg: u32, surface: u32 },
     LayerShell,
-    LayerSurface { window_id: u64 },
+    LayerSurface { window_id: u64, surface: u32 },
     FinnDesktop,
 }
 
@@ -196,6 +196,7 @@ struct SurfaceState {
     pending_scale: Option<u32>,
     initial_configure: Option<(u32, u32)>,
     pending_input: Option<Option<crate::state::Region>>,
+    pending_keyboard: Option<bool>,
     restore: Option<Rect>,
     requested: Option<(u32, bool, Rect)>,
     acknowledged: Option<(bool, Rect)>,
@@ -736,6 +737,9 @@ fn dispatch_message(
                 surface.scale = surface.pending_scale.take().or(surface.scale);
                 let scale = surface.scale.unwrap_or(1);
                 let attachment = surface.attachment.take();
+                if let (Some(id), Some(enabled)) = (window_id, surface.pending_keyboard.take()) {
+                    state.set_overlay_keyboard(id, enabled);
+                }
                 if let (Some(id), Some(region)) = (window_id, surface.pending_input.take()) {
                     if let Some(win) = state.find_window_mut(id) {
                         win.input_region = region;
@@ -931,8 +935,12 @@ fn dispatch_message(
                 0 => SceneLayer::LayerBackground,
                 1 => SceneLayer::LayerBottom,
                 2 => SceneLayer::LayerTop,
-                _ => SceneLayer::LayerOverlay,
+                3 => SceneLayer::LayerOverlay,
+                _ => return conn.send_error(obj_id, 0, "invalid layer"),
             };
+            if !matches!(conn.objects.get(&surf_obj), Some(ObjKind::Surface { window_id: None })) {
+                return conn.send_error(obj_id, 0, "expected an unassigned surface");
+            }
             let full = Rect {
                 x: 0,
                 y: 0,
@@ -942,19 +950,26 @@ fn dispatch_message(
             let wid = state
                 .add_window(layer, ns.to_owned(), ns.to_owned(), full, conn.peer_pid)
                 .get();
+            // Until the first buffer arrives the overlay must pass clicks through.
+            state.find_window_mut(wid).unwrap().mapped = false;
             if let Some(ObjKind::Surface { window_id }) = conn.objects.get_mut(&surf_obj) {
                 *window_id = Some(wid);
             }
             conn.objects
-                .insert(ls_id, ObjKind::LayerSurface { window_id: wid });
+                .insert(ls_id, ObjKind::LayerSurface { window_id: wid, surface: surf_obj });
             let serial = conn.next_serial();
             let mut cfg = WireBuf::new(ls_id, 0);
             cfg.u32(serial);
-            cfg.u32(state.output_width);
-            cfg.u32(state.output_height);
+            cfg.u32(state.output_width / state.output_scale);
+            cfg.u32(state.output_height / state.output_scale);
             conn.send(cfg.finish(), &[]);
         }
-        ObjKind::LayerSurface { window_id } if opcode == 7 => {
+        ObjKind::LayerSurface { surface, .. } if opcode == 4 => {
+            if let Some(s) = conn.surfaces.get_mut(&surface) {
+                s.pending_keyboard = Some(r.u32() == Some(2));
+            }
+        }
+        ObjKind::LayerSurface { window_id, .. } if opcode == 7 => {
             state.close_window(window_id);
             conn.objects.remove(&obj_id);
             conn.send_delete_id(obj_id);

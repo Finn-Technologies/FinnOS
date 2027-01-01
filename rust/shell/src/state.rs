@@ -67,7 +67,7 @@ pub fn parse_windows_tsv(text: &str) -> Vec<WindowEntry> {
 }
 
 pub fn read_windows() -> io::Result<Vec<WindowEntry>> {
-    let path = Path::new(STATE_DIR).join(WINDOW_LIST_FILE);
+    let path = state_dir().join(WINDOW_LIST_FILE);
     Ok(parse_windows_tsv(&fs::read_to_string(path)?))
 }
 
@@ -158,7 +158,17 @@ pub fn publish_blur_rects(publisher: &BlurPublisher, rects: &[BlurRect]) {
 }
 
 pub fn send_window_cmd(cmd: &str) -> io::Result<()> {
-    BlurPublisher::window_command(cmd)
+    publisher().send_command(cmd)
+}
+
+fn state_dir() -> PathBuf {
+    std::env::var_os("FINN_SHELL_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(STATE_DIR))
+}
+
+pub fn publisher() -> BlurPublisher {
+    BlurPublisher::new(state_dir())
 }
 
 pub fn request_lock_marker() -> io::Result<()> {

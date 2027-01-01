@@ -510,7 +510,8 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
     def with_boot_options(self, options):
         cmdline = Path(self.tmp) / "cmdline"
         cmdline.write_text(options + "\n")
-        installer = Path(self.tmp) / "installer"
+        installer = Path(self.tmp) / "vm" / "installer"
+        installer.parent.mkdir(exist_ok=True)
         installer.write_text(Path(INSTALLER).read_text().replace("/proc/cmdline", str(cmdline)))
         installer.chmod(0o755)
         return str(installer)
@@ -519,6 +520,13 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
         verifier = Path(installer).with_name("finn-verify-image.py")
         if Path(installer) != Path(INSTALLER) and not verifier.exists():
             verifier.symlink_to(Path(INSTALLER).with_name(verifier.name))
+        # Preserve the relative tools path when the test relocates the
+        # installer. Apple VMs also report "Apple Inc." in DMI.
+        if Path(installer).parent.parent == Path(self.tmp):
+            helper = Path(self.tmp) / "tools" / "finn-macbook-setup"
+            helper.parent.mkdir(exist_ok=True)
+            if not helper.exists():
+                helper.symlink_to(Path(ROOT) / "tools" / helper.name)
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["FINN_TARGET_MNT"] = self.mnt_dir
@@ -1715,11 +1723,7 @@ exec /usr/bin/install "$@"
                                       ("ext4 FINNOS\niso9660 ANOTHER", False)):
             with self.subTest(filesystems=filesystems), tempfile.TemporaryDirectory() as tmp:
                 h = _InstallerHarness(tmp)
-                cmdline = Path(tmp) / "cmdline"
-                cmdline.write_text("finn.recovery archisolabel=FINNOS copytoram=y\n")
-                script = Path(tmp) / "installer"
-                script.write_text(Path(INSTALLER).read_text().replace("/proc/cmdline", str(cmdline)))
-                script.chmod(0o755)
+                script = h.with_boot_options("finn.recovery archisolabel=FINNOS copytoram=y")
                 (Path(h.state_dir) / "filesystems").write_text(filesystems + "\n")
                 result = h.run(["--disk", h.disk, "--mode", "clean", "--offline-only", "--yes"],
                                installer=str(script))

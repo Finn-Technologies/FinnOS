@@ -6,7 +6,6 @@
 
 use crate::blur_cache::{BackdropKey, BlurCache};
 use finn_comp_core::{
-    blur::pack_argb,
     hit_test,
     spring::{Spring, SpringConfig, WindowMotion},
     Rect, SceneLayer, Surface, Target,
@@ -178,9 +177,14 @@ pub struct ManagedWindow {
     pub frame: Option<crate::shm::Frame>,
     pub blur: Region,
     pub input_region: Option<Region>,
+    keyboard_on_demand: bool,
 }
 
 impl ManagedWindow {
+    pub fn accepts_overlay_keys(&self) -> bool {
+        self.layer == SceneLayer::LayerOverlay && self.keyboard_on_demand
+    }
+
     pub fn effective_layer(&self) -> SceneLayer {
         if self.fullscreen && self.layer == SceneLayer::Toplevels {
             SceneLayer::Fullscreen
@@ -279,7 +283,9 @@ impl CompositorState {
             rect.y as f64,
             rect.width as f64,
             rect.height as f64,
-            self.reduced_motion,
+            // Layer surfaces animate their own content. Scaling the surface
+            // here would move its controls away from the published mask.
+            self.reduced_motion || layer != SceneLayer::Toplevels,
         );
         let desktop = if layer == SceneLayer::Toplevels {
             Some(self.current_desktop)
@@ -309,6 +315,7 @@ impl CompositorState {
             frame: None,
             blur: Vec::new(),
             input_region: None,
+            keyboard_on_demand: false,
         });
         self.bump_backdrop();
         id
@@ -373,6 +380,18 @@ impl CompositorState {
         self.windows.iter_mut().find(|w| w.id.get() == id)
     }
 
+    pub fn set_overlay_keyboard(&mut self, id: u64, enabled: bool) {
+        let Some(win) = self.find_window_mut(id) else { return };
+        if win.layer != SceneLayer::LayerOverlay {
+            return;
+        }
+        win.keyboard_on_demand = enabled;
+        if !enabled && win.focused {
+            win.focused = false;
+            self.restore_focus();
+        }
+    }
+
     pub fn focus_window(&mut self, id: u64) -> bool {
         let Some(pos) = self.windows.iter().position(|w| w.id.get() == id) else {
             return false;
@@ -400,6 +419,24 @@ impl CompositorState {
         }
         self.bump_backdrop();
         true
+    }
+
+    /// Only a pointer click inside a mapped, opt-in overlay grants it keys.
+    /// It must not reorder the application's focus history.
+    pub fn focus_clicked(&mut self, id: u64) -> bool {
+        if self.session_locked {
+            return false;
+        }
+        if self.find_window(id).is_some_and(|w| {
+            w.accepts_overlay_keys() && w.mapped && !w.minimized
+        }) {
+            for win in &mut self.windows {
+                win.focused = win.id.get() == id;
+            }
+            self.bump_backdrop();
+            return true;
+        }
+        self.focus_window(id)
     }
 
     pub fn minimize_window(&mut self, id: u64) -> bool {
@@ -625,11 +662,15 @@ impl CompositorState {
                     let focused_owner = self
                         .windows
                         .iter()
-                        .find(|w| w.focused && w.fullscreen && w.owner_pid as u64 == arg)
+                        .find(|w| w.focused && (w.fullscreen || w.layer == SceneLayer::LayerOverlay)
+                            && w.owner_pid as u64 == arg)
                         .map(|w| w.id.get());
                     if let Some(id) = focused_owner {
                         if let Some(w) = self.find_window_mut(id) {
                             w.focused = false;
+                            if w.layer == SceneLayer::LayerOverlay {
+                                self.restore_focus();
+                            }
                         }
                         self.bump_backdrop();
                         true
@@ -673,7 +714,7 @@ impl CompositorState {
         let mut buf = Vec::new();
         writeln!(buf, "#OUT\t{}\t{}", self.output_width, self.output_height)?;
         for w in &self.windows {
-            if !w.mapped || w.fullscreen {
+            if !w.mapped || w.fullscreen || w.layer != SceneLayer::Toplevels {
                 continue;
             }
             let app = w.app_id.replace(['\t', '\n'], " ");
@@ -729,7 +770,7 @@ impl CompositorState {
     pub fn render_frame(&self, blur_cache: &mut BlurCache) -> Vec<u32> {
         let w = self.output_width as usize;
         let h = self.output_height as usize;
-        blur_cache.ensure_default_wallpaper(self.output_width, self.output_height, self.dark_theme);
+        blur_cache.ensure_output(self.output_width, self.output_height, self.dark_theme, self.output_scale);
         let mut frame = blur_cache.desktop().to_vec();
 
         let mut ordered: Vec<(usize, &ManagedWindow)> = self
@@ -750,13 +791,19 @@ impl CompositorState {
             width: self.output_width,
             height: self.output_height,
         };
-        let wallpaper_only = ordered.iter().all(|(_, win)| win.frame.is_none());
+        let mut overlay_pending = !self.overlay_blur_rects.is_empty();
         let mut background_only = true;
         let mut mask = Vec::new();
         let mut spans = Vec::new();
         let mut x_lut = Vec::new();
         let mut sx_lut = Vec::new();
         for (_, win) in ordered {
+            // Layer-shell surfaces supply their own
+            // glass tint. Blur the scene below the shell, never its controls.
+            if overlay_pending && win.effective_layer() >= SceneLayer::LayerOverlay {
+                self.paint_overlay_glass(&mut frame, blur_cache, background_only);
+                overlay_pending = false;
+            }
             let r = if win.fullscreen {
                 full
             } else {
@@ -921,50 +968,60 @@ impl CompositorState {
             }
         }
 
-        // Composite frosted overlay blur rectangles using the dirty-version cache.
-        if !self.overlay_blur_rects.is_empty() {
+        if overlay_pending {
+            self.paint_overlay_glass(&mut frame, blur_cache, background_only);
+        }
+        frame
+    }
+
+    fn paint_overlay_glass(&self, frame: &mut [u32], blur_cache: &mut BlurCache, wallpaper_only: bool) {
+            let (w,h) = (self.output_width as usize, self.output_height as usize);
+            let scale = f64::from(self.output_scale);
             // Only overlapping live surfaces need the original scene preserved
             // across draws. A single panel can sample before modifying the frame.
             let scene_snapshot = (!wallpaper_only && self.overlay_blur_rects.len() > 1)
-                .then(|| frame.clone());
-            let tint = if self.dark_theme {
-                pack_argb(135, 24, 26, 32)
-            } else {
-                pack_argb(150, 248, 250, 254)
-            };
+                .then(|| frame.to_vec());
             for ov in &self.overlay_blur_rects {
                 if ov.w <= 0.0 || ov.h <= 0.0 || ov.opacity <= 0.01 {
                     continue;
                 }
+                // The publisher uses GTK logical coordinates. Clip before
+                // allocating the sampled region, including stale resize data.
+                let x = (ov.x * scale).round().clamp(0., w as f64);
+                let y = (ov.y * scale).round().clamp(0., h as f64);
+                let right = ((ov.x + ov.w) * scale).round().min(w as f64);
+                let bottom = ((ov.y + ov.h) * scale).round().min(h as f64);
+                if right <= x || bottom <= y { continue; }
                 let key = BackdropKey {
                     version: self.backdrop_version,
                     exclude_id: 0,
-                    x: ov.x.round() as i32,
-                    y: ov.y.round() as i32,
-                    w: ov.w.round() as u32,
-                    h: ov.h.round() as u32,
+                    x: x as i32,
+                    y: y as i32,
+                    w: (right-x) as u32,
+                    h: (bottom-y) as u32,
                     dark: self.dark_theme,
                     dim_alpha: 0,
                 };
-                let scene = scene_snapshot.as_deref().unwrap_or(&frame);
-                let blur = blur_cache.sample_region(key, scene, w, h, wallpaper_only);
+                let scene = scene_snapshot.as_deref().unwrap_or(frame);
+                let blur = if ov.r == 0. && key.w == self.output_width && key.h == self.output_height {
+                    blur_cache.fullscreen_glass(scene, (!wallpaper_only).then_some(self.backdrop_version))
+                } else {
+                    blur_cache.sample_region(key, scene, w, h, wallpaper_only)
+                };
                 BlurCache::composite_glass_rect(
-                    &mut frame,
+                    frame,
                     w,
                     h,
                     key.x,
                     key.y,
                     key.w,
                     key.h,
-                    ov.r as f32,
-                    tint,
+                    (ov.r * scale) as f32,
+                    0,
                     ov.opacity as f32,
                     blur,
                 );
             }
-        }
-
-        frame
     }
 }
 
@@ -1113,6 +1170,36 @@ mod tests {
     }
 
     #[test]
+    fn overlay_blur_scales_before_the_shell_and_never_blurs_its_foreground() {
+        let dir = test_temp_dir("overlay-scale");
+        let mut state = mk_state(&dir);
+        state.output_scale = 2;
+        state.reduced_motion = true;
+        let rect = Rect { x: 0, y: 0, width: 1280, height: 800 };
+        let mut layer = |kind, pixels| {
+            let id = state.add_window(kind, String::new(), String::new(), rect, 100);
+            state.commit_buffer(id.get(), Some(crate::shm::Frame {
+                width: 1280, height: 800, pixels: std::sync::Arc::new(pixels),
+            }), 2);
+        };
+        let mut scene = vec![0xff000000; 1280*800];
+        scene[120*1280+120] = 0xffffffff;
+        scene[60*1280+60] = 0xffffffff;
+        layer(SceneLayer::Toplevels, scene);
+        let mut overlay = vec![0; 1280*800];
+        overlay[119*1280+120] = 0xffff0000;
+        layer(SceneLayer::LayerOverlay, overlay);
+        state.overlay_blur_rects.push(OverlayBlurRect {
+            x: 50., y: 50., w: 40., h: 40., r: 0., opacity: 1.,
+        });
+        let frame = state.render_frame(&mut BlurCache::new(4));
+        assert_eq!(frame[60*1280+60], 0xffffffff);
+        assert_eq!(frame[119*1280+120], 0xffff0000);
+        assert!(frame[120*1280+120] & 255 < 32);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn clipped_blur_region_preserves_subtraction_order_at_double_scale() {
         let rect = |x, width| Rect { x, y: 1, width, height: 1 };
         let region = vec![(true, rect(-2, 8)), (false, rect(1, 2)), (true, rect(2, 1))];
@@ -1181,9 +1268,30 @@ mod tests {
         assert_eq!(active(&st), [c]);
         st.switch_desktop(1);
         assert_eq!(active(&st), [d]);
+        st.reduced_motion = false;
         let panel = add(&mut st, SceneLayer::LayerOverlay);
+        assert_eq!(st.find_window(panel).unwrap().animated_rect(), rect);
+        assert_eq!(st.find_window(panel).unwrap().motion.opacity.value, 1.);
+        st.write_windows_tsv().unwrap();
+        let rows = fs::read_to_string(dir.join(WINDOWS_TSV_FILE)).unwrap();
+        assert!(!rows.lines().any(|row| row.starts_with(&format!("{panel}\t"))));
         assert!(!st.focus_window(panel));
         assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), panel);
+        assert!(!st.focus_clicked(panel));
+        st.set_overlay_keyboard(panel, true);
+        assert!(st.focus_clicked(panel));
+        assert_eq!(active(&st), [panel]);
+        st.set_overlay_keyboard(panel, false);
+        assert_eq!(active(&st), [d]);
+        assert!(!st.focus_clicked(panel));
+        st.set_overlay_keyboard(panel, true);
+        assert!(st.focus_clicked(panel));
+        fs::write(dir.join(WINDOW_CMD_FILE), "yield-focus 100\n").unwrap();
+        assert!(st.poll_window_commands());
+        assert_eq!(active(&st), [d]);
+        st.session_locked = true;
+        assert!(!st.focus_clicked(panel));
+        st.session_locked = false;
         st.find_window_mut(panel).unwrap().input_region = Some(Vec::new());
         assert_eq!(st.hit_test_at(50., 50.).unwrap().0.get(), d);
         let _ = fs::remove_dir_all(dir);
