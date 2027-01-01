@@ -11,7 +11,7 @@ use std::{
     env, fs,
     io::{self, BufRead, BufReader, Error, ErrorKind, Write},
     os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         io::AsRawFd,
         net::{UnixListener, UnixStream},
         process::CommandExt,
@@ -696,6 +696,7 @@ pub fn handle_connection(
 pub struct SocketGuard {
     path: PathBuf,
     listener: UnixListener,
+    inode: (u64, u64),
 }
 
 impl SocketGuard {
@@ -710,7 +711,11 @@ impl SocketGuard {
 
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if fs::symlink_metadata(&self.path)
+            .is_ok_and(|m| (m.dev(), m.ino()) == self.inode && m.file_type().is_socket())
+        {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -723,21 +728,29 @@ pub fn bind_socket(path: &Path) -> io::Result<SocketGuard> {
             .mode(0o700)
             .create(parent)?;
     }
-    if path.exists() {
-        if UnixStream::connect(path).is_ok() {
-            return Err(Error::new(
-                ErrorKind::AlreadyExists,
-                format!("session broker already listening on {}", path.display()),
-            ));
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if !meta.file_type().is_socket() || meta.uid() != current_euid() {
+            return Err(Error::new(ErrorKind::AlreadyExists, "unsafe socket path"));
         }
-        fs::remove_file(path)?;
+        match UnixStream::connect(path) {
+            Err(e) if e.kind() == ErrorKind::ConnectionRefused => fs::remove_file(path)?,
+            Err(e) => return Err(e),
+            Ok(_) => {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("session broker already listening on {}", path.display()),
+                ));
+            }
+        }
     }
     let listener = UnixListener::bind(path)?;
+    let meta = fs::symlink_metadata(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     Ok(SocketGuard {
         path: path.to_owned(),
         listener,
+        inode: (meta.dev(), meta.ino()),
     })
 }
 
@@ -846,6 +859,23 @@ mod tests {
         }
         assert!(!sock.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn never_unlinks_an_unrelated_file_or_replacement_listener() {
+        let dir = temp_dir("replacement");
+        let path = dir.join("session.sock");
+        fs::write(&path, "keep").unwrap();
+        assert!(bind_socket(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
+        fs::remove_file(&path).unwrap();
+        let guard = bind_socket(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let replacement = bind_socket(&path).unwrap();
+        drop(guard);
+        assert!(UnixStream::connect(&path).is_ok());
+        drop(replacement);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

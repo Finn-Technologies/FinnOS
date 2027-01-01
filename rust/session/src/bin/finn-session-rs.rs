@@ -28,6 +28,12 @@ fn main() -> io::Result<()> {
     let Some(config) = BrokerConfig::from_env_and_args(&args)? else {
         return Ok(());
     };
+    if finn_session_client::broker::current_euid() == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "run as the signed-in user",
+        ));
+    }
     install_signal_handlers()?;
     run(&config, &SHUTDOWN)
 }

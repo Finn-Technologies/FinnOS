@@ -11,7 +11,8 @@ use finn_tools_rs::pam::{self, AuthOutcome};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{chown, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -36,7 +37,10 @@ fn read_header(stream: &mut UnixStream) -> Result<String, ()> {
 
 fn read_exact_bytes(stream: &mut UnixStream, len: usize) -> Result<Vec<u8>, ()> {
     let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf).map_err(|_| ())?;
+    if stream.read_exact(&mut buf).is_err() {
+        zeroize(&mut buf);
+        return Err(());
+    }
     Ok(buf)
 }
 
@@ -47,10 +51,60 @@ fn zeroize(buf: &mut [u8]) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: &str) {
+#[cfg(target_os = "linux")]
+fn authorized(stream: &UnixStream, group: u32) -> bool {
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
+    // Use credentials captured at connect time, including supplementary groups.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut peer as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 || len as usize != std::mem::size_of_val(&peer) {
+        return false;
+    }
+    if peer.uid == 0 || peer.gid == group {
+        return true;
+    }
+    let mut groups = [0u32; 256];
+    len = std::mem::size_of_val(&groups) as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERGROUPS,
+            groups.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    rc == 0
+        && groups
+            .get(..len as usize / 4)
+            .is_some_and(|g| g.contains(&group))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn authorized(_: &UnixStream, _: u32) -> bool {
+    false
+}
+
+fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: &str, group: u32) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
+    if !authorized(&stream, group) {
+        let _ = stream.write_all(Reply::PermissionDenied.format(0).as_bytes());
+        return;
+    }
     let Ok(raw_hdr) = read_header(&mut stream) else {
         let _ = stream.write_all(Reply::ProtocolError.format(0).as_bytes());
         return;
@@ -89,11 +143,24 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
                 let _ = stream.write_all(Reply::ProtocolError.format(0).as_bytes());
                 return;
             };
+            let accounts = list_accounts(&policy, "");
+            if !accounts.error.is_empty()
+                || !accounts
+                    .accounts
+                    .iter()
+                    .any(|a| a.username == hdr.username && account_offered_to_greeter(a))
+            {
+                zeroize(&mut pw_bytes);
+                limiter.note_failure(&hdr.username, now);
+                let _ = stream.write_all(Reply::AuthFailed.format(0).as_bytes());
+                return;
+            }
             let reply = match std::str::from_utf8(&pw_bytes) {
                 Ok(pw) => match pam::authenticate(service, &hdr.username, pw) {
                     Ok(AuthOutcome::Success) => {
                         limiter.note_success(&hdr.username);
-                        Reply::LoggedIn
+                        // PAM success alone cannot establish a desktop session.
+                        Reply::SessionStartFailed
                     }
                     Ok(AuthOutcome::PasswordChangeRequired) => Reply::PasswordChangeRequired,
                     Ok(AuthOutcome::AuthFailed) => {
@@ -120,7 +187,7 @@ fn handle_client(mut stream: UnixStream, limiter: &mut FailureLimiter, service: 
             let _ = stream.write_all(Reply::Unavailable.format(0).as_bytes());
         }
         Verb::Power => {
-            let status = Command::new("systemctl").arg(&hdr.power).status();
+            let status = Command::new("/usr/bin/systemctl").arg(&hdr.power).status();
             let reply = match status {
                 Ok(s) if s.success() => Reply::Ok,
                 _ => Reply::Unavailable,
@@ -157,11 +224,33 @@ fn main() -> ExitCode {
         }
     }
 
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("finn-login-auth: requires root");
+        return ExitCode::FAILURE;
+    }
+    let greeter = unsafe { libc::getgrnam(c"greeter".as_ptr()) };
+    if greeter.is_null() {
+        eprintln!("finn-login-auth: missing greeter group");
+        return ExitCode::FAILURE;
+    }
+    let group = unsafe { (*greeter).gr_gid };
     let path = Path::new(&sock_path);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::remove_file(path);
+    if let Ok(meta) = path.symlink_metadata() {
+        if !meta.file_type().is_socket()
+            || meta.uid() != 0
+            || !matches!(UnixStream::connect(path), Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused)
+        {
+            eprintln!("finn-login-auth: refusing to replace {sock_path}");
+            return ExitCode::FAILURE;
+        }
+        let _ = fs::remove_file(path);
+    }
+    unsafe {
+        libc::umask(0o077);
+    }
 
     let listener = match UnixListener::bind(path) {
         Ok(l) => l,
@@ -170,7 +259,9 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o660)) {
+    if let Err(e) = chown(path, Some(0), Some(group))
+        .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(0o660)))
+    {
         eprintln!("finn-login-auth: cannot chmod 0660 {sock_path}: {e}");
         return ExitCode::from(1);
     }
@@ -178,7 +269,7 @@ fn main() -> ExitCode {
     let mut limiter = FailureLimiter::default();
     for conn in listener.incoming() {
         match conn {
-            Ok(stream) => handle_client(stream, &mut limiter, &service),
+            Ok(stream) => handle_client(stream, &mut limiter, &service, group),
             Err(e) => eprintln!("finn-login-auth: accept error: {e}"),
         }
     }

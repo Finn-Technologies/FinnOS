@@ -7,7 +7,10 @@ This crate provides:
   `Entry`, `catalog`, `list`, `launch`, `power`) is unchanged from prior releases.
 - **`finn-session-rs`** (daemon binary): drop-in Rust replacement for the C++
   `finn-session` launch broker during transition (named `finn-session-rs` so both
-  binaries can coexist cleanly).
+  binaries can coexist cleanly). Run it as the signed-in user; root is refused.
+- **`finn-notifications-rs`** (optional `notifications` feature): receives
+  session bus notifications for the Rust shell. See the [service checks and
+  limitations](../../docs/rust-session-services.md).
 
 ## Running the client
 

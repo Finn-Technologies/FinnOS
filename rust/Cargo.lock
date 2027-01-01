@@ -921,6 +921,7 @@ dependencies = [
 name = "finn-session-client"
 version = "0.0.4"
 dependencies = [
+ "gio",
  "libc",
 ]
 
