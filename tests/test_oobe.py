@@ -13,6 +13,23 @@ HELPER = os.path.join(ROOT, "tools", "finn-oobe-apply")
 
 class OobeApplyHelperTest(unittest.TestCase):
 
+    def test_help_and_incomplete_records_never_provision(self):
+        self.assertNotEqual(os.geteuid(), 0, "Test roots require an unprivileged account")
+        valid = "username=ada\npassword=test=only\n"
+        for args, data, status in [
+            (["--help"], valid, 0), (["-h"], "", 0), (["--unknown"], valid, 2),
+            ([], "", 1), ([], "username=ada\n", 1), ([], "password=test\n", 1),
+            ([], "username=ada\npassword=\n", 1), ([], valid + "username=bob\n", 1),
+            ([], valid + "password=test\n", 1), ([], valid + "bad line\n", 1),
+        ]:
+            with self.subTest(args=args, data=data), tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run([HELPER, *args], input=data, text=True,
+                                        env=dict(os.environ, FINN_OOBE_TEST_ROOT=tmp),
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn("test=only", result.stderr + result.stdout)
+                self.assertEqual(os.listdir(tmp), [])
+
     def test_first_boot_keeps_turkish_q_console_and_xkb_names_separate(self):
         self.assertNotEqual(os.geteuid(), 0, "Test roots require an unprivileged account")
         with tempfile.TemporaryDirectory() as tmp:
@@ -21,7 +38,7 @@ class OobeApplyHelperTest(unittest.TestCase):
             with open(console, "w", encoding="utf-8") as f:
                 f.write("KEYMAP=trq\n")
             res = subprocess.run(
-                [HELPER], input="kb_layout=tr\nusername=ada\n", text=True,
+                [HELPER], input="kb_layout=tr\nusername=ada\npassword=test=only\n", text=True,
                 env=dict(os.environ, FINN_OOBE_TEST_ROOT=tmp), capture_output=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)

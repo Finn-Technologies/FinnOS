@@ -13,6 +13,15 @@
 # and removes the first-boot /etc/sudoers.d/finn-oobe drop-in.
 set -euo pipefail
 
+if [ "$#" -ne 0 ]; then
+    if [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = -h ]; }; then
+        echo "Usage: finn-oobe-apply < setup-record (requires username and password)"
+        exit 0
+    fi
+    echo "error: unexpected arguments; use --help" >&2
+    exit 2
+fi
+
 if [ "$(id -u)" -eq 0 ]; then
     ROOT_DIR="/"
     DRY_SYSTEM=0
@@ -45,7 +54,9 @@ TIMEZONE=""
 KB_LAYOUT="us"
 KB_VARIANT=""
 HOSTNAME_VAL="finnos"
-USERNAME_VAL="finn"
+USERNAME_VAL=""
+seen_user=0
+seen_password=0
 FULL_NAME=""
 PASSWORD_VAL=""
 DARK_VAL="0"
@@ -58,6 +69,10 @@ while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
         \#*) continue ;;
     esac
+    case "$line" in
+        *=*) ;;
+        *) echo "error: malformed setup record" >&2; exit 1 ;;
+    esac
     key="${line%%=*}"
     val="${line#*=}"
     case "$key" in
@@ -67,9 +82,15 @@ while IFS= read -r line || [ -n "$line" ]; do
         kb_layout)    KB_LAYOUT="$val" ;;
         kb_variant)   KB_VARIANT="$val" ;;
         hostname)     HOSTNAME_VAL="$val" ;;
-        username)     USERNAME_VAL="$val" ;;
+        username)
+            if [ "$seen_user" = 1 ]; then echo "error: duplicate username" >&2; exit 1; fi
+            seen_user=1
+            USERNAME_VAL="$val" ;;
         full_name)    FULL_NAME="$val" ;;
-        password)     PASSWORD_VAL="$val" ;;
+        password)
+            if [ "$seen_password" = 1 ]; then echo "error: duplicate password" >&2; exit 1; fi
+            seen_password=1
+            PASSWORD_VAL="$val" ;;
         dark)         DARK_VAL="$val" ;;
         avatar_color) AVATAR_COLOR="$val" ;;
         screen_zoom_enabled) SCREEN_ZOOM="$val" ;;
@@ -118,6 +139,11 @@ fi
 
 if ! printf '%s' "$USERNAME_VAL" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || [ "$USERNAME_VAL" = "root" ]; then
     echo "error: invalid username '$USERNAME_VAL'" >&2
+    exit 1
+fi
+
+if [ -z "$PASSWORD_VAL" ]; then
+    echo "error: administrator password required" >&2
     exit 1
 fi
 
@@ -218,11 +244,7 @@ if [ "$DRY_SYSTEM" -eq 0 ]; then
         usermod -c "$SAFE_FULL_NAME" "$USERNAME_VAL" || chfn -f "$SAFE_FULL_NAME" "$USERNAME_VAL" || true
     fi
 
-    if [ -n "$PASSWORD_VAL" ]; then
-        printf '%s:%s\n' "$USERNAME_VAL" "$PASSWORD_VAL" | chpasswd
-    else
-        passwd -d "$USERNAME_VAL" >/dev/null 2>&1 || true
-    fi
+    printf '%s:%s\n' "$USERNAME_VAL" "$PASSWORD_VAL" | chpasswd
 
     USER_HOME="$(getent passwd "$USERNAME_VAL" | cut -d: -f6)"
     USER_GRP="$(id -gn "$USERNAME_VAL" 2>/dev/null || printf '%s' "$USERNAME_VAL")"
