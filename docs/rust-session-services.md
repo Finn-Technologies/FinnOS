@@ -104,7 +104,7 @@ password changes, desktop access and logout. The test removes the mounts,
 verifies all original executable hashes and checks login and logout again.
 Remove the guest marker afterwards. A reboot also drops the mounts.
 Use the [wizard test](rust-first-boot.md) for graphical setup. The image
-defaults are unchanged. Directory unlock still needs separate work.
+defaults are unchanged.
 
 ### Persistent deployment after setup
 
@@ -170,11 +170,23 @@ numeric KCM cache for that principal and UID when the collection was empty
 and PAM reported KCM. Failed login attempts trigger cleanup as the user.
 After successful startup the session unit runs cleanup when it stops.
 The cache selection rules have unit coverage. The LDAP test below does
-not verify live Kerberos tickets, Active Directory or directory unlock.
-The installed Qt lock screen still authenticates local passwords only.
+not verify live Kerberos tickets or Active Directory.
 
-Use a signed-out, disposable ARM64 QEMU guest with OpenLDAP, SSSD, OpenSSL
-and the Rust debug build of `finn-login-auth`. The guest must have no
+For directory sessions only, the daemon writes `FINN_DIRECTORY_SESSION`
+to the root-owned shell override. The updated Qt shell invokes the Rust
+helper with `--unlock-directory` as the session user, sending the password
+over stdin. The helper reads the pin from the override, checks the caller's
+effective UID and GID and the login marker, rejects local collisions and
+revalidates NSS, shell and home before and after the dedicated PAM check.
+It returns only an exit status. The shell keeps the desktop locked if the
+check fails or exceeds 15 seconds. Local users retain `unix_chkpwd`.
+Install the updated shell alongside the Rust authority; the service
+deployment tool does not update the shell.
+
+Use a signed-out, disposable ARM64 QEMU guest with OpenLDAP, SSSD, `sssctl`,
+OpenSSL, Python evdev, uinput, `build/src/shell/finn-shell` and the Rust
+debug build of `finn-login-auth`. Start with the original installed binaries,
+without a managed Rust deployment. The guest must have no
 configured directory provider or existing SSSD cache. From a separate
 administrator connection, create `/run/finn-disposable-qa` and run
 `sudo python3 tests/check-rust-directory.py`. The test temporarily configures
@@ -182,6 +194,9 @@ NSS, the shipped PAM policy, an isolated SSSD domain and a loopback-only
 LDAP server with certificate verification. It checks access denial, identity
 mismatch, home permissions, failed shell startup, rollback, a real application
 launch, broker logout, offline refusal and local login during the outage.
+Temporary bind mounts select the candidate shell and helper. A virtual
+keyboard drives the real password field; MCP checks desktop access before
+locking, after failed attempts and after recovery.
 It restores the installed authority and removes the test identities. Copy
 `/run/finn-directory-qa.jpg` for review, then remove the frame and guest
 marker. Use a fresh guest if interrupted during configuration.

@@ -131,7 +131,7 @@ pub fn confirm(user: &Account) -> io::Result<()> {
     Ok(())
 }
 
-fn publish(user: &Account, cache: Option<&str>) -> io::Result<()> {
+fn publish(user: &Account, directory: bool, cache: Option<&str>) -> io::Result<()> {
     let (uid, gid, name, home) = (user.uid, user.gid, &user.username, &user.home);
     let body = format!("[Unit]\nAfter=user-runtime-dir@{uid}.service\nWants=user-runtime-dir@{uid}.service\n\n\
         [Service]\nUser={name}\nGroup={gid}\nSupplementaryGroups=finn\nWorkingDirectory={home}\n\
@@ -148,6 +148,11 @@ fn publish(user: &Account, cache: Option<&str>) -> io::Result<()> {
             return Err(io::Error::other("unsafe unit directory"));
         }
         let mut unit_body = body.clone();
+        if directory && unit == "finn-shell" {
+            unit_body.push_str(&format!(
+                "Environment=FINN_DIRECTORY_SESSION={name}:{uid}:{gid}\n"
+            ));
+        }
         if unit == "finn-session" {
             if let Some(name) = cache {
                 unit_body.push_str(&format!("ExecStopPost=-/usr/bin/kdestroy -c {name}\n"));
@@ -198,8 +203,8 @@ fn runtime_ready(dir: &Path, uid: u32) -> bool {
         .is_some_and(|m| m.file_type().is_socket() && m.mode() & 0o777 == 0o600)
 }
 
-fn launch(user: &Account, cache: Option<&str>) -> io::Result<()> {
-    publish(user, cache)?;
+fn launch(user: &Account, directory: bool, cache: Option<&str>) -> io::Result<()> {
+    publish(user, directory, cache)?;
     clear_lock()?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["restart", "finn-user-runtime", "finn-session"])?;
@@ -316,12 +321,12 @@ pub fn start(user: &Account, directory: bool, cache: Option<&str>) -> io::Result
     } else {
         confirm(user)?;
     }
-    launch_or_rollback(user, cache)
+    launch_or_rollback(user, directory, cache)
 }
 
 // The caller holds the session lock and has confirmed the account.
-fn launch_or_rollback(user: &Account, cache: Option<&str>) -> io::Result<()> {
-    if let Err(e) = launch(user, cache) {
+fn launch_or_rollback(user: &Account, directory: bool, cache: Option<&str>) -> io::Result<()> {
+    if let Err(e) = launch(user, directory, cache) {
         if let Err(rollback) = stop().and(cleanup()) {
             eprintln!("finn-login-auth: rollback: {rollback}");
         }

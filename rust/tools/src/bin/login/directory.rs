@@ -4,7 +4,7 @@ use super::*;
 use finn_system::accounts::{AccountList, DEFAULT_GROUP_PATH, DEFAULT_PASSWD_PATH};
 use std::{collections::HashSet, env, process::Output};
 
-use finn_tools_rs::pam::DIRECTORY_SERVICE;
+use finn_tools_rs::pam::{authenticate_directory, AuthOutcome, DIRECTORY_SERVICE};
 
 fn id(s: &str) -> Option<u32> {
     let value = s.parse().ok()?;
@@ -122,6 +122,60 @@ pub fn confirm(user: &Account) -> io::Result<()> {
         return Err(io::Error::other("directory identity changed"));
     }
     Ok(())
+}
+
+// An unprivileged shell child cannot read shadow. The daemon already checked
+// the roster at login; read its single pin from the root-owned shell override
+// and recheck all public identities without trusting the caller's environment.
+fn session_identity() -> Option<Account> {
+    let path = unit_dir("finn-shell").join("10-login-user.conf");
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return None;
+    }
+    let body = fs::read_to_string(path).ok()?;
+    let mut pins = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("Environment=FINN_DIRECTORY_SESSION="));
+    let mut rows = parse(pins.next()?)?;
+    if rows.len() != 1 || pins.next().is_some() {
+        return None;
+    }
+    let user = rows.pop()?;
+    if user.uid != unsafe { libc::geteuid() }
+        || user.gid != unsafe { libc::getegid() }
+        || marker().ok()?? != (user.username.clone(), user.uid)
+        || collision(
+            &user,
+            &fs::read_to_string(DEFAULT_PASSWD_PATH).ok()?,
+            &fs::read_to_string(DEFAULT_GROUP_PATH).ok()?,
+        )
+    {
+        return None;
+    }
+    resolve(user)
+}
+
+pub fn unlock() -> bool {
+    use finn_system::login_protocol::MAX_PASSWORD_BYTES;
+    let mut secret = String::new();
+    if io::stdin()
+        .take(MAX_PASSWORD_BYTES as u64 + 1)
+        .read_to_string(&mut secret)
+        .is_err()
+        || secret.is_empty()
+        || secret.len() > MAX_PASSWORD_BYTES
+        || secret.contains('\0')
+    {
+        return false;
+    }
+    let Some(user) = session_identity() else {
+        return false;
+    };
+    matches!(
+        authenticate_directory(&user.username, &secret, &mut || {}),
+        Ok(AuthOutcome::Success)
+    ) && session_identity().as_ref() == Some(&user)
 }
 
 const HEADER: &str =

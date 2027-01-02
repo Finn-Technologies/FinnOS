@@ -2494,7 +2494,9 @@ void ShellCorona::attemptUnlock(const QString& password) {
 
     // The lock screen belongs to the account that owns the running session,
     // and that is the only account this check may name.
-    const struct passwd* self = ::getpwuid(::geteuid());
+    // Keep directory NSS lookups inside the child covered by the watchdog.
+    const bool directory = qEnvironmentVariableIsSet("FINN_DIRECTORY_SESSION");
+    const struct passwd* self = directory ? nullptr : ::getpwuid(::geteuid());
     const QString session_user = (self && self->pw_name)
         ? QString::fromLocal8Bit(self->pw_name)
         : selected_user_;
@@ -2506,7 +2508,7 @@ void ShellCorona::attemptUnlock(const QString& password) {
         : (QFileInfo(QStringLiteral("/sbin/unix_chkpwd")).isExecutable()
             ? QStringLiteral("/sbin/unix_chkpwd")
             : QString());
-    if (session_user.isEmpty() || chkpwd_bin.isEmpty()) {
+    if ((!directory && (session_user.isEmpty() || chkpwd_bin.isEmpty())) || password.contains(QChar::Null)) {
         finishUnlockFailure(QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
         return;
     }
@@ -2514,9 +2516,6 @@ void ShellCorona::attemptUnlock(const QString& password) {
     verifying_unlock_ = true;
     unlock_error_.clear();
     emit lockStateChanged();
-
-    const finn::shell::UnlockCommand command = finn::shell::unlock_command(
-        session_user.toStdString(), password.toStdString(), chkpwd_bin.toStdString());
 
     auto* p = new QProcess(this);
     auth_proc_ = p;
@@ -2552,10 +2551,17 @@ void ShellCorona::attemptUnlock(const QString& password) {
         finishUnlockFailure(
             QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
     });
-    p->start(QString::fromStdString(command.argv[0]),
-             {QString::fromStdString(command.argv[1]),
-              QString::fromStdString(command.argv[2])});
-    p->write(QByteArray::fromStdString(command.payload));
+    if (directory) {
+        p->start(QString::fromLatin1(finn::kLoginAuthBinPath), {QStringLiteral("--unlock-directory")});
+        p->write(password.toUtf8());
+    } else {
+        const auto command = finn::shell::unlock_command(
+            session_user.toStdString(), password.toStdString(), chkpwd_bin.toStdString());
+        p->start(QString::fromStdString(command.argv[0]),
+                 {QString::fromStdString(command.argv[1]),
+                  QString::fromStdString(command.argv[2])});
+        p->write(QByteArray::fromStdString(command.payload));
+    }
     p->closeWriteChannel();
 }
 

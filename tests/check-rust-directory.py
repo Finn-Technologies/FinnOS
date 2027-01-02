@@ -6,6 +6,7 @@ import pwd
 import runpy
 import secrets
 import shutil
+import string
 import subprocess
 import time
 
@@ -67,12 +68,20 @@ gidNumber: {uid}
 """
     run("slapadd", "-f", config, input=ldif)
     run("chown", "-R", "ldap:ldap", db, qa / "key")
+    start_ldap()
+    configure_sssd()
+
+
+def start_ldap():
     run("systemd-run", "--quiet", "--collect", "--unit=finn-qa-ldap", "--uid=ldap",
-        "/usr/bin/slapd", "-d", "0", "-f", config, "-h", uri)
+        "/usr/bin/slapd", "-d", "0", "-f", qa / "slapd.conf", "-h", uri)
     wait(lambda: subprocess.run(["ldapsearch", "-x", "-H", uri, "-b", "dc=qa,dc=test",
                                  "-s", "base", "dc"], env=dict(os.environ, LDAPTLS_CACERT=str(qa / "cert"),
                                  LDAPTLS_REQCERT="demand"), capture_output=True).returncode == 0,
          "TLS LDAP unavailable")
+
+
+def configure_sssd():
     sssd.write_text(f"""[sssd]
 domains = qa.test
 services = nss, pam
@@ -86,6 +95,9 @@ ldap_search_base = dc=qa,dc=test
 ldap_tls_cacert = {qa}/cert
 ldap_tls_reqcert = demand
 ldap_network_timeout = 2
+offline_timeout = 3
+offline_timeout_max = 6
+offline_timeout_random_offset = 0
 cache_credentials = false
 enumerate = false
 """)
@@ -117,13 +129,69 @@ def auth(name, secret, expected):
     print(name, reply, flush=True)
 
 
+def unlock(desktop, password, local=False):
+    from evdev import UInput, ecodes
+
+    def blocked():
+        try:
+            desktop.windows()
+            return False
+        except RuntimeError as error:
+            if "Requires your unlocked FinnOS desktop" not in str(error):
+                raise
+            return True
+
+    def submit(text):
+        for key in [*(ecodes.ecodes["KEY_" + c.upper()] for c in text), ecodes.KEY_ENTER]:
+            for value in (1, 0):
+                keyboard.write(ecodes.EV_KEY, key, value)
+                keyboard.syn()
+                time.sleep(.015)
+
+    def attempts():
+        return run("journalctl", "-b", "-u", "finn-shell", "-o", "cat", "--no-pager").count(
+            "pam_sss(finn-login-directory:auth): authentication ")
+
+    with UInput(name="FinnOS disposable test keyboard") as keyboard:
+        pid = run("systemctl", "show", "finn-shell", "-p", "MainPID", "--value").strip()
+        assert Path(f"/proc/{pid}/exe").samefile(qa / "shell")
+        assert (b"FINN_DIRECTORY_SESSION=" in Path(f"/proc/{pid}/environ").read_bytes()) != local
+        time.sleep(1)
+        desktop.windows()
+        shared("kLockRequestPath").write_text("lock\n")
+        wait(blocked, "MCP still accessible while locked")
+        time.sleep(1)
+        if local:
+            submit(password)
+            wait(lambda: not blocked(), "local unlock failed during LDAP outage")
+            print("Local password unlocked the desktop while LDAP remained offline")
+            return
+        sssd_pid = run("systemctl", "show", "sssd", "-p", "MainPID", "--value")
+        for secret, offline in (("incorrect", False), (password, True)):
+            if offline:
+                run("systemctl", "stop", "finn-qa-ldap")
+            before = attempts()
+            submit(secret)
+            wait(lambda: attempts() > before, "no directory PAM attempt")
+            time.sleep(3)
+            assert blocked()
+            print("Offline password refused" if offline else "Incorrect password refused", flush=True)
+        start_ldap()
+        wait(lambda: "Online status: Online" in run("sssctl", "domain-status", "qa.test", "--online",
+                                                   env=dict(os.environ, LC_ALL="C")),
+             "SSSD did not reconnect")
+        assert sssd_pid == run("systemctl", "show", "sssd", "-p", "MainPID", "--value")
+        submit(password)
+        wait(lambda: not blocked(), "desktop remained locked after provider recovery")
+        assert pid == run("systemctl", "show", "finn-shell", "-p", "MainPID", "--value").strip()
+        assert any("calculator" in w["app"].lower() for w in desktop.windows())
+        print("Directory unlock restored MCP and the original Calculator window", flush=True)
+
+
 def exercise(passwords, local_password):
-    run("install", "-m755", root / "rust/target/debug/finn-login-auth", qa / "auth")
     run("install", "-m644", root / "vm/finn-login-directory.pam", policy)
     override.parent.mkdir(exist_ok=True)
     override.write_text(f"""[Service]
-ExecStart=
-ExecStart={qa}/auth
 Environment=FINN_DIRECTORY_ACCOUNTS=dirqa:43001:43001,dirdenied:43002:43002,dirwrong:43004:43003
 """)
     run("systemctl", "daemon-reload")
@@ -155,6 +223,19 @@ Environment=FINN_DIRECTORY_ACCOUNTS=dirqa:43001:43001,dirdenied:43002:43002,dirw
     auth("dirqa", password, "OK logged-in")
     wait(lambda: not active("finn-greeter"), "greeter still active")
     assert login["marker"].read_text() == "dirqa\n43001\n"
+    def rejected(actor, payload):
+        result = subprocess.run(["runuser", "-u", actor, "--", qa / "auth", "--unlock-directory"],
+                                input=payload, text=True, timeout=15)
+        assert result.returncode == 1
+    rejected("localqa", password)
+    for bad in ("", password + "\0", "x" * 513):
+        rejected("dirqa", bad)
+    home.chmod(0o755)
+    try:
+        rejected("dirqa", password)
+    finally:
+        home.chmod(0o700)
+    print("Unlock rejected another UID, malformed secrets and changed home permissions")
     for unit in login["units"]:
         pid = run("systemctl", "show", unit, "-p", "MainPID", "--value").strip()
         assert Path(f"/proc/{pid}").stat().st_uid == 43001
@@ -175,6 +256,7 @@ Environment=FINN_DIRECTORY_ACCOUNTS=dirqa:43001:43001,dirdenied:43002:43002,dirw
         with Path("/run/finn-directory-qa.jpg").open("xb") as capture:
             capture.write(frame)
         print("UID 43001 owns all four services and focused Calculator; frame bytes:", len(frame))
+        unlock(desktop, password)
         proc.stdin.close()
         proc.wait(timeout=10)
     broker = Path("/run/user/43001") / shared("kSessionDirectory") / shared("kSessionSocket")
@@ -191,6 +273,12 @@ Environment=FINN_DIRECTORY_ACCOUNTS=dirqa:43001:43001,dirdenied:43002:43002,dirw
     auth("localqa", local_password, "OK logged-in")
     wait(lambda: not active("finn-greeter"), "local greeter remained active")
     assert login["marker"].read_text() == f"localqa\n{pwd.getpwnam('localqa').pw_uid}\n"
+    with native["process"](["runuser", "-u", "localqa", "--", "/usr/local/bin/finn-mcp"],
+                           os.environ.copy(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           text=True) as proc:
+        unlock(native["Desktop"](proc, qa, 1), local_password, local=True)
+        proc.stdin.close()
+        proc.wait(timeout=10)
     run(qa / "auth", "--logout")
     wait(login["signed_out"], "local logout failed")
     print("Local login and logout passed during directory outage")
@@ -218,10 +306,21 @@ def main():
     qa.mkdir(mode=0o755)
     shutil.copy2(nss, qa / "original")
     passwords = {name: secrets.token_urlsafe(24) for name in users}
-    local_password = secrets.token_urlsafe(24)
+    passwords["dirqa"] = "".join(secrets.choice(string.ascii_lowercase) for _ in range(24))
+    local_password = "".join(secrets.choice(string.ascii_lowercase) for _ in range(24))
     created_local = False
     homes = []
+    mounted = []
     try:
+        shell = Path(run("systemctl", "show", "finn-shell", "-p", "ExecStart", "--value")
+                     .split("path=", 1)[1].split()[0])
+        assert shell.is_absolute() and shell.name == "finn-shell"
+        for target, source, name in ((shared("kLoginAuthBinPath"), "rust/target/debug/finn-login-auth", "auth"),
+                                     (shell, "build/src/shell/finn-shell", "shell")):
+            assert target.is_file() and not target.is_symlink() and not os.path.ismount(target)
+            run("install", "-m755", root / source, qa / name)
+            run("mount", "--bind", qa / name, target)
+            mounted.append(target)
         run("useradd", "-m", "-s", "/bin/bash", "-G", "finn", "localqa")
         created_local = True
         run("chpasswd", input=f"localqa:{local_password}\n")
@@ -236,6 +335,8 @@ def main():
         if login["marker"].exists() and login["marker"].read_text().splitlines()[0] in ("dirqa", "localqa"):
             run(qa / "auth", "--logout")
         run("systemctl", "stop", "finn-greeter", "finn-login-auth")
+        for target in reversed(mounted):
+            run("umount", target)
         run("install", "-m644", qa / "original", nss)
         run("systemctl", "stop", "sssd")
         if active("finn-qa-ldap"):

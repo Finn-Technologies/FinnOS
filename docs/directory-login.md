@@ -2,7 +2,9 @@
 
 Directory login is an opt-in pilot for the graphical greeter. Keep a working local administrator on each machine. The school operates the directory, issues credentials and controls access. Enrolling a name here only adds a sign-in choice. It does not create a local password or grant administrator privileges.
 
-**Test on a spare PC first.** The Qt lock screen still checks local credentials. A directory password can start a desktop but cannot unlock it. Save work and log out before leaving the PC. An administrator can end a locked session with `sudo /usr/local/libexec/finn-login-auth --logout`, which closes applications and loses unsaved work. Wait for directory-aware unlock before deploying to shared classrooms.
+**Test on a spare PC first.** Directory password unlock requires both the updated Qt shell and the [Rust login service](rust-session-services.md#persistent-deployment-after-setup). The default login service still starts sessions with local-only unlock. Verify the combination before deployment: lock a test session, reject an incorrect password, then unlock with the directory password.
+
+The Rust service pins the name, UID and primary GID for the session. The shell checks that identity and uses the same PAM authentication and account policy as login. If the provider is offline and credential caching is disabled, leave the session locked, restore connectivity and retry once SSSD is online. No local password substitutes for the directory account. As a last resort an administrator can end a locked session with `sudo /usr/local/libexec/finn-login-auth --logout`, which closes applications and loses unsaved work.
 
 ## Prepare the identity provider
 

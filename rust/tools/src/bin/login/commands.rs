@@ -94,13 +94,13 @@ fn provision(options: Provision<'_>) -> io::Result<()> {
     if !options.restart {
         // The setup process lives in the original shell's cgroup. Its caller
         // must be allowed to finish before systemd restarts that shell.
-        if let Err(e) = publish(user, None) {
+        if let Err(e) = publish(user, false, None) {
             cleanup()?;
             return Err(e);
         }
         return Ok(());
     }
-    let result = launch_or_rollback(user, None);
+    let result = launch_or_rollback(user, false, None);
     greeter(result.is_err());
     result
 }
@@ -115,6 +115,13 @@ pub fn dispatch(args: &[String]) -> Option<ExitCode> {
         }
         "--may-start-greeter" | "--may-start-session" if args.len() == 1 => {
             return Some(if condition(op == "--may-start-greeter").unwrap_or(false) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        "--unlock-directory" if args.len() == 1 => {
+            return Some(if directory::unlock() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
