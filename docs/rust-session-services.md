@@ -1,7 +1,35 @@
 # Rust session services
 
-These are opt-in Linux components. The installed desktop still uses the
-production broker, Qt notification service and login authority.
+Full native installation images select the Rust login authority and
+session broker. The Qt shell and notification service remain in use.
+Existing installations can opt in separately.
+
+## Native installation images
+
+`base/mkfinniso` builds the two release binaries from the staged sources
+after installing and stripping the classic suite. The installed paths use
+relative links so the same files resolve in the live tree, SquashFS and
+on the installed disk. The original executables and their checksums live
+beside the login helper in `.finn-services`. The image retains the existing
+setup helper for bootstrap account reuse and Homebrew ownership transfer.
+It calls the Rust authority's deferred `--login-user` handoff.
+
+From a trusted, root-controlled matching checkout, use
+`sudo python3 -I tools/finn-rust-services status` to check the selection.
+After signing out, `sudo python3 -I tools/finn-rust-services rollback`
+restores the original two executables. Roll back before upgrading the
+runtime or installing a different suite. The separate `install` command
+below also replaces the setup helper and requires completed provisioning.
+
+For destructive acceptance on a fresh ARM64 QEMU disk, use an independent
+root test console and a trusted checkout. Before completing the first-boot
+wizard, create `/run/finn-disposable-qa` and run
+`python3 -I tests/check-rust-image.py`. The test checks the running wizard,
+submits a generated setup record through the bootstrap sudo rule, verifies
+the handoff, exercises PAM login and the real keyboard lock field, checks
+MCP access and broker logout, then rolls back and repeats login and logout.
+It leaves the test account and a frame in `/root/finn-image-qa`. Discard
+the test disk. The test does not navigate the wizard pages.
 
 ## Notifications and application launch
 
@@ -103,8 +131,7 @@ conditions, deferred and immediate provisioning, startup failure, PAM
 password changes, desktop access and logout. The test removes the mounts,
 verifies all original executable hashes and checks login and logout again.
 Remove the guest marker afterwards. A reboot also drops the mounts.
-Use the [wizard test](rust-first-boot.md) for graphical setup. The image
-defaults are unchanged.
+Use the [wizard test](rust-first-boot.md) for graphical setup.
 
 ### Persistent deployment after setup
 

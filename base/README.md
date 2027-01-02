@@ -19,6 +19,13 @@ It produces a separate raw USB image for a clean UEFI installation.
 
 ---
 
+Full native ISO builds use the Rust login daemon and session broker by
+default. The build host needs Cargo and the locked dependencies from
+`rust/Cargo.lock`. A Rust build failure stops image creation. Set
+`FINN_IMAGE_SERVICES=classic` for a deliberate classic build. Recovery-only
+builds, assembled trees and separately packaged runtimes keep their own
+service selection. See [image rollback and verification](../docs/rust-session-services.md#native-installation-images).
+
 Both runtime packages ship the session, user runtime, login, greeter and
 Recovery units under `/usr/lib/systemd/system`. The default login policy
 lives in `/usr/lib/pam.d/finn-login-auth`. Existing unit and authentication

@@ -74,6 +74,10 @@ class Deployment:
         self.store = next(iter(targets)).parent / ".finn-services"
         self.current = self.store / "current"
 
+    def destination(self, path):
+        # Native ISO trees move twice: into the live root, then onto disk.
+        return Path(os.path.relpath(self.current / path.name, path.parent))
+
     def verify(self, restoring=False):
         trusted(self.store, True)
         require(self.current.is_symlink() and str(self.current.readlink()) in ("original", "rust"),
@@ -90,7 +94,8 @@ class Deployment:
                         f"changed service backup or release: {file}")
         for path in self.targets:
             if path.is_symlink():
-                require(path.readlink() == self.current / path.name, f"foreign link: {path}")
+                require(path.readlink() in (self.destination(path), self.current / path.name),
+                        f"foreign link: {path}")
             else:
                 require(self.current.readlink() == Path("original"), f"unexpected direct file: {path}")
                 require(path.samefile(self.store / "original" / path.name),
@@ -131,7 +136,7 @@ class Deployment:
     def activate(self):
         require(self.verify() == "original", "already running Rust")
         for path in self.targets:
-            link(self.current / path.name, path)
+            link(self.destination(path), path)
         link("rust", self.current)
         require(self.verify() == "rust", "activation failed")
 
@@ -191,17 +196,41 @@ def start(authority):
     raise RuntimeError("login authority or greeter unavailable")
 
 
+def image(root, targets):
+    require(root.is_absolute() and root.resolve() == root and root != Path("/"),
+            "expected a separate absolute staging root")
+    staged = {}
+    for path, binary in targets.items():
+        target = root / path.relative_to("/")
+        require(target.parent.resolve() == target.parent, "symlink in staging path")
+        trusted(target.parent, True)
+        staged[target] = binary
+    deployment = Deployment(staged)
+    deployment.stage()
+    (deployment.store / "image").write_text("login+broker\n")
+    deployment.activate()
+    print("Staged Rust login and broker with original executables for rollback")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["install", "status", "rollback"])
-    action = parser.parse_args().action
+    parser.add_argument("action", choices=["install", "status", "rollback", "stage-image"])
+    parser.add_argument("--root", type=Path)
+    args = parser.parse_args()
+    action = args.action
+    if (action == "stage-image") != (args.root is not None):
+        parser.error("--root is required only for stage-image")
     require(sys.platform == "linux" and os.geteuid() == 0, "requires root on FinnOS")
     os.umask(0o022)
     authority = shared("kLoginAuthBinPath")
     broker = Path((ROOT / "base/finn-session.service").read_text().split("\nExecStart=", 1)[1].splitlines()[0])
-    deployment = Deployment({authority: RELEASE / "finn-login-auth",
-                             shared("kOobeApplyHelperPath"): RELEASE / "finn-oobe-apply",
-                             broker: RELEASE / "finn-session-rs"})
+    targets = {authority: RELEASE / "finn-login-auth", broker: RELEASE / "finn-session-rs"}
+    if action == "stage-image":
+        image(args.root, targets)
+        return
+    deployment = Deployment(targets)
+    if not (deployment.store / "image").exists():
+        targets[shared("kOobeApplyHelperPath")] = RELEASE / "finn-oobe-apply"
     for path in deployment.targets:
         require(path.is_absolute(), "invalid service path")
         for parent in path.parents:

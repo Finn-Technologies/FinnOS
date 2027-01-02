@@ -621,6 +621,18 @@ stage_live_recovery() {
           strip --strip-unneeded "$f" 2>/dev/null || true
         done
     fi
+    # Stage after stripping: rollback verifies the exact original bytes.
+    case "${FINN_IMAGE_SERVICES:-rust}" in
+      rust)
+        say "building Rust login and session services for $ARCH"
+        cargo build --locked --release --manifest-path "$src_copy/rust/Cargo.toml" \
+          --target-dir "$src_copy/rust/target" -p finn-tools-rs -p finn-session-client \
+          --bin finn-login-auth --bin finn-session-rs
+        python3 -I "$src_copy/tools/finn-rust-services" stage-image --root "$dest"
+        ;;
+      classic) say "retaining classic login and session services" ;;
+      *) die "FINN_IMAGE_SERVICES must be rust or classic" ;;
+    esac
     ln -sf recovery-mode "$dest/usr/local/bin/finn-recovery"
     install -d "$dest/etc/ld.so.conf.d"
     printf '%s\n' '/usr/local/lib' > "$dest/etc/ld.so.conf.d/finn.conf"

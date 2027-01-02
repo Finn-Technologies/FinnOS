@@ -180,6 +180,7 @@ jobs:
             opt/finnos/base/airootfs/usr/local/bin/finn-install \
             opt/finnos/scripts/install-homebrew.sh \
             usr/local/bin/finn-install usr/local/bin/recovery-mode \
+            usr/local/libexec/.finn-services usr/local/libexec/finn-login-auth \
             usr/local/bin/finn-comp usr/local/bin/finn-session \
             usr/local/bin/finn-shell usr/local/bin/finn-wallpaper \
             home/linuxbrew/.linuxbrew/bin/brew \
@@ -197,6 +198,10 @@ jobs:
             root/.zprofile root/.bash_profile
           # The installer is run, not read, so the mode is part of it.
           test -x /tmp/live/opt/finnos/vm/finn-install.sh
+          test /tmp/live/usr/local/libexec/finn-login-auth -ef /tmp/live/usr/local/libexec/.finn-services/rust/finn-login-auth
+          test /tmp/live/usr/local/bin/finn-session -ef /tmp/live/usr/local/libexec/.finn-services/rust/finn-session
+          test -x /tmp/live/usr/local/libexec/.finn-services/original/finn-login-auth
+          test -x /tmp/live/usr/local/libexec/.finn-services/original/finn-session
           for b in finn-install recovery-mode finn-comp finn-session finn-shell finn-wallpaper; do
             test -x "/tmp/live/usr/local/bin/$b" || { echo "not executable in airootfs.sfs: /usr/local/bin/$b" >&2; exit 1; }
           done
@@ -426,8 +431,13 @@ jobs:
             etc/os-release etc/hostname etc/mkinitcpio.conf \
             root/.zprofile root/.bash_profile \
             usr/local/bin/finn-install usr/local/bin/recovery-mode \
+            usr/local/libexec/.finn-services usr/local/libexec/finn-login-auth \
             usr/local/bin/finn-comp usr/local/bin/finn-session \
             usr/local/bin/finn-shell usr/local/bin/finn-wallpaper
+          test /tmp/live/usr/local/libexec/finn-login-auth -ef /tmp/live/usr/local/libexec/.finn-services/rust/finn-login-auth
+          test /tmp/live/usr/local/bin/finn-session -ef /tmp/live/usr/local/libexec/.finn-services/rust/finn-session
+          test -x /tmp/live/usr/local/libexec/.finn-services/original/finn-login-auth
+          test -x /tmp/live/usr/local/libexec/.finn-services/original/finn-session
           for b in finn-install recovery-mode finn-comp finn-session finn-shell finn-wallpaper; do
             test -x "/tmp/live/usr/local/bin/$b" || { echo "not executable in airootfs.sfs: /usr/local/bin/$b" >&2; exit 1; }
           done
