@@ -45,9 +45,9 @@ the signed-in user's private runtime directory.
 
 The experimental Rust login service requires root and the greeter group.
 It checks Linux socket credentials, local account policy, the authenticated
-PAM username and the current NSS identity. Only the default invocation may
-start a session. A custom `--socket` is for protocol tests; it does not
-authorize desktop startup or power actions.
+PAM username and the current NSS identity. The default invocation serves
+the installed login socket. A custom `--socket` is for protocol tests;
+it does not authorize desktop startup or power actions.
 
 After authentication the daemon writes the four unit overrides and publishes
 the login marker last. It clears old lock state, reloads systemd, starts the
@@ -59,14 +59,53 @@ Logout is available through the broker or the root-only `--logout` command.
 The daemon verifies both the request file owner and the complete marker
 contents before acting on a broker request.
 
-Keep the installed helper for unit conditions and first-boot provisioning.
 The Rust service supports expired local passwords with the installed `pam_unix`
 stack. After PAM requires a change, the greeter has ten minutes to send
 `CHPASS` for that username and UID. The daemon authenticates the current
 password again, checks that PAM still requires a change, then calls
 `pam_chauthtok` with `PAM_CHANGE_EXPIRED_AUTHTOK`. A successful change
-requires a fresh login. Keep the production default in place until the
-remaining provisioning and unit-condition commands are supported.
+requires a fresh login.
+
+### Installed unit conditions and provisioning
+
+The installed systemd units can invoke the Rust binary at the existing
+helper path. `--may-start-session` permits setup before completion or a
+marked desktop afterwards. `--may-start-greeter` requires a completed,
+installed system with no marked user and a normal boot. Both checks are
+read-only and run under the unit account. An unreadable or malformed
+login marker fails both checks.
+
+`--login-user NAME` is a root provisioning command. It starts an enabled
+local account with a password, without asking for that password. Never grant
+this command to the greeter or an unprivileged user. It refuses to overwrite
+a marked login. `--no-restart` publishes the overrides and marker and leaves
+the reload and handoff to the caller. `--linger` preserves an existing linger
+setting; otherwise the helper disables it. `--clear-lock-state` requests a
+compositor unlock and `--logout` ends the marked session. Both require root.
+
+### Release activation and rollback test
+
+Use a signed-out disposable ARM64 QEMU guest with the standard systemd units,
+no login or session overrides and no `finnqa` user. Mark it with
+`/run/finn-disposable-qa`. From an independent administrator connection run:
+
+```sh
+cargo build --release --locked --manifest-path rust/Cargo.toml \
+  -p finn-tools-rs -p finn-session-client \
+  --bin finn-login-auth --bin finn-oobe-apply --bin finn-session-rs
+sudo python3 tests/check-rust-activation.py
+```
+
+The test bind-mounts temporary root-owned copies over the three installed
+executables. It uses the original unit files and checks the running daemon
+and broker inodes. It exercises the setup helper's help command, unit
+conditions, deferred and immediate provisioning, startup failure, PAM
+password changes, desktop access and logout. The test removes the mounts,
+verifies all original executable hashes and checks login and logout again.
+Remove the guest marker afterwards. A reboot also drops the mounts.
+Use the [wizard test](rust-first-boot.md) for graphical setup. The image
+defaults are unchanged; directory unlock and persistent deployment still
+need separate verification.
 
 ### Directory login
 

@@ -61,14 +61,14 @@ def auth(secret, expected, replacement=None):
     print(reply, flush=True)
 
 
-def main():
+def main(candidate=Path("/run/finn-qa/finn-login-auth")):
     if (os.geteuid() or not __debug__ or os.uname().machine != "aarch64"
             or run("systemd-detect-virt", "--vm").strip() not in ("kvm", "qemu")
             or not Path("/run/finn-disposable-qa").is_file() or marker.exists()
             or not active("finn-greeter")):
         raise RuntimeError("Requires a disposable, signed-out ARM64 QEMU test guest")
     pid = run("systemctl", "show", "finn-login-auth", "-p", "MainPID", "--value").strip()
-    if Path(f"/proc/{pid}/exe").resolve() != Path("/run/finn-qa/finn-login-auth"):
+    if not Path(f"/proc/{pid}/exe").samefile(candidate):
         raise RuntimeError("Expected the temporary Rust login service")
     user = pwd.getpwnam(name)
     if not 1000 <= user.pw_uid < 2000 or user.pw_gecos != "FinnOS disposable QA":
@@ -152,7 +152,7 @@ def main():
     print("Broker logout verified")
     auth(password, "OK logged-in")
     wait(lambda: not active("finn-greeter"), "greeter remained active")
-    run("/run/finn-qa/finn-login-auth", "--logout")
+    run(candidate, "--logout")
     wait(signed_out, "CLI logout did not restore greeter")
     print("Second login and CLI logout verified")
 

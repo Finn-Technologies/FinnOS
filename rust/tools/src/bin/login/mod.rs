@@ -1,5 +1,6 @@
 //! The marker is the compositor's authority for the signed-in UID. Publish
 //! it last and revoke it before returning to the greeter.
+pub mod commands;
 pub mod directory;
 use finn_system::accounts::{
     account_offered_to_greeter, is_valid_username, list_accounts, Account, AccountPolicy,
@@ -315,6 +316,11 @@ pub fn start(user: &Account, directory: bool, cache: Option<&str>) -> io::Result
     } else {
         confirm(user)?;
     }
+    launch_or_rollback(user, cache)
+}
+
+// The caller holds the session lock and has confirmed the account.
+fn launch_or_rollback(user: &Account, cache: Option<&str>) -> io::Result<()> {
     if let Err(e) = launch(user, cache) {
         if let Err(rollback) = stop().and(cleanup()) {
             eprintln!("finn-login-auth: rollback: {rollback}");

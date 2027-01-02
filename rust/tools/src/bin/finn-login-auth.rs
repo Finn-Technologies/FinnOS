@@ -341,19 +341,8 @@ fn handle_client(
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: finn-login-auth [--logout | --socket TEST_PATH [--service NAME]]");
-        return ExitCode::SUCCESS;
-    }
-
-    if args == ["--logout"] && unsafe { libc::geteuid() } == 0 {
-        return match login::logout(None) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("finn-login-auth: {e}");
-                ExitCode::FAILURE
-            }
-        };
+    if let Some(status) = login::commands::dispatch(&args) {
+        return status;
     }
     let live = args.is_empty();
     let mut sock_path = LOGIN_SOCKET_PATH.to_owned();
