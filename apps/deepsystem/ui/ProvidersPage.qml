@@ -92,6 +92,7 @@ Flickable {
                             { label: "Command Code (MOAT/GOAT+)", url: "https://api.commandcode.ai/provider/v1" },
                             { label: "Groq",        url: "https://api.groq.com/openai/v1" },
                             { label: "Together",    url: "https://api.together.xyz/v1" },
+                            { label: "AI API (aiapi.network)", url: "https://api.aiapi.network/v1" },
                             { label: "Custom", url: null }
                         ]
 

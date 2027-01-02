@@ -17,6 +17,7 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("Command Code", "https://api.commandcode.ai/provider/v1"),
     ("Groq", "https://api.groq.com/openai/v1"),
     ("Together", "https://api.together.xyz/v1"),
+    ("AI API", "https://api.aiapi.network/v1"),
 ];
 
 pub fn endpoint(base: &str) -> Result<(Url, bool), String> {
@@ -237,6 +238,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn presets() {
+        for (name, base) in PRESETS.iter().filter(|p| !p.1.is_empty()) {
+            assert!(endpoint(base).is_ok(), "{name}");
+            let s = Settings {
+                base: base.to_string(),
+                ..Default::default()
+            };
+            assert_eq!(s.provider(), *name);
+        }
+        assert!(PRESETS.contains(&("AI API", "https://api.aiapi.network/v1")));
+    }
     #[test]
     fn privacy() {
         for base in [
