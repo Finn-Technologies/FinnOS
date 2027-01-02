@@ -1,11 +1,15 @@
 """Destructive integration check for a signed-out, disposable FinnOS QEMU guest."""
+import base64
 import json
 import os
 from pathlib import Path
 import pwd
 import runpy
 import secrets
+import signal
 import subprocess
+import sys
+import time
 
 login = runpy.run_path(str(Path(__file__).with_name("check-rust-login.py")))
 shared, run, auth = (login[key] for key in ("shared", "run", "auth"))
@@ -35,7 +39,7 @@ def snapshot():
             if os.path.lexists(p) else None for p in files]
 
 
-def main():
+def main(mode):
     if not __debug__ or os.geteuid() or os.uname().machine != "aarch64":
         raise RuntimeError("root on disposable ARM64 guest required")
     assert run("systemd-detect-virt", "--vm").strip() in ("qemu", "kvm")
@@ -48,6 +52,9 @@ def main():
     assert run("passwd", "-S", "finn").split()[1] == "P"
     rules = [Path("/etc/sudoers.d/finn-oobe"), Path("/etc/polkit-1/rules.d/49-finn-oobe.rules")]
     assert not any(os.path.lexists(p) for p in rules)
+    graphical = mode in ("--graphical", "--recover")
+    dropin = Path("/run/systemd/system/finn-shell.service.d/99-setup-qa.conf")
+    assert not dropin.exists() and not Path("/var/lib/systemd/linger/finn").exists()
     original = snapshot()
     backups = []
     password = secrets.token_urlsafe(24)
@@ -95,7 +102,47 @@ def main():
         assert absent() and snapshot() == before
         assert all(p.is_file() for p in rules)
         print("Read-only sudo policy triggered rollback: user and home gone, original inodes restored", flush=True)
-        run(helper, input=record)
+        if graphical:
+            run("systemctl", "stop", "finn-greeter")
+            run("loginctl", "enable-linger", "finn")
+            run("systemctl", "start", "user@1000.service")
+            dropin.parent.mkdir(exist_ok=True)
+            dropin.write_text("[Service]\nEnvironment=FINN_OOBE_FORCE=1\n")
+            run("systemctl", "daemon-reload")
+            run("systemctl", "start", "finn-session", "finn-shell", "finn-wallpaper")
+
+            def setup_running():
+                return subprocess.run(["pgrep", "-u", "finn", "-x", "finn-oobe"],
+                                      stdout=subprocess.DEVNULL).returncode == 0
+
+            login["wait"](setup_running, "bootstrap shell did not launch setup")
+            print("Graphical setup running under bootstrap account", flush=True)
+            dropin.unlink()
+            if mode == "--recover":
+                dropin.write_text("[Service]\nRestart=no\nExecStartPre=/usr/bin/false\n")
+            run("systemctl", "daemon-reload")
+            # Match the real setup caller's lifetime. Stopping the old shell
+            # must kill this child without taking down the handoff service.
+            group = run("systemctl", "show", "finn-shell", "-p", "ControlGroup", "--value").strip()
+            assert group == "/system.slice/finn-shell.service"
+            child = subprocess.run(["sh", "-ec", 'echo $$ > "$1"; exec "$2"', "setup",
+                                    f"/sys/fs/cgroup{group}/cgroup.procs", helper],
+                                   input=record, text=True, timeout=60)
+            assert child.returncode in (-signal.SIGTERM, -signal.SIGKILL), child.returncode
+            login["wait"](lambda: not login["active"]("finn-oobe-handoff"),
+                          "handoff service did not finish")
+            print("Bootstrap caller stopped; independent handoff service finished")
+        if mode == "--recover":
+            login["wait"](login["signed_out"], "failed handoff did not recover to greeter")
+            assert done.exists() and primary.read_text().strip() == name
+            print("Injected shell failure restored greeter and retained administrator")
+            dropin.unlink()
+            run("systemctl", "daemon-reload")
+            run("systemctl", "reset-failed", "finn-shell")
+        elif not graphical:
+            run(helper, input=record)
+        if graphical:
+            assert not setup_running() and not Path("/var/lib/systemd/linger/finn").exists()
         user = pwd.getpwnam(name)
         assert "wheel" in run("id", "-Gn", name).split()
         assert not any(p.exists() for p in rules)
@@ -111,23 +158,56 @@ def main():
         assert Path("/etc/hostname").read_text() == "finnqa\n"
         reject(record.replace(password, secrets.token_urlsafe(24)))
         print("New administrator, settings, timezone and one-shot guard verified", flush=True)
-        auth("invalid", "ERR auth-failed")
-        auth(password, "OK logged-in")
+        if mode != "--graphical":
+            auth("invalid", "ERR auth-failed")
+            auth(password, "OK logged-in")
+        else:
+            assert not login["active"]("finn-greeter")
+            print("Automatic handoff completed without another sign-in")
         assert marker.read_text() == f"{name}\n{user.pw_uid}\n"
+        for unit in login["units"]:
+            pid = run("systemctl", "show", unit, "-p", "MainPID", "--value").strip()
+            assert Path(f"/proc/{pid}").stat().st_uid == user.pw_uid
+        print("Runtime, broker, shell and wallpaper owned by the administrator")
         rpc = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05",
                 "capabilities": {}, "clientInfo": {"name": "setup", "version": "1"}}},
                {"method": "notifications/initialized"},
                {"id": 2, "method": "tools/call", "params": {"name": "desktop_state", "arguments": {}}}]
-        response = run("runuser", "-u", name, "--", "/usr/local/bin/finn-mcp",
-                       input="".join(json.dumps(dict(item, jsonrpc="2.0")) + "\n" for item in rpc))
-        state = json.loads(json.loads(response.splitlines()[-1])["result"]["content"][0]["text"])
+        def call(tool, **args):
+            rpc[-1]["params"] = {"name": tool, "arguments": args}
+            response = run("runuser", "-u", name, "--", "/usr/local/bin/finn-mcp",
+                           input="".join(json.dumps(dict(item, jsonrpc="2.0")) + "\n" for item in rpc))
+            result = json.loads(response.splitlines()[-1])["result"]
+            assert not result.get("isError"), result
+            return result["content"]
+
+        state = json.loads(call("desktop_state")[0]["text"])
         assert state["width"] > 0 and state["height"] > 0
         print("MCP desktop:", state)
+        if graphical:
+            assert call("launch_app", id="calculator")[0]["text"] == "Launch accepted"
+            login["wait"](lambda: any("calculator" in w["app"].lower() and w["focused"]
+                                      for w in json.loads(call("desktop_state")[0]["text"])["windows"]),
+                          "administrator could not launch and focus Calculator")
+            print("Administrator launched and focused Calculator")
+            # Allow the shell's first frame and window opening transition to finish.
+            time.sleep(3)
+            content = call("screenshot", maxWidth=1280)
+            frame = base64.b64decode(next(c["data"] for c in content if c["type"] == "image"), validate=True)
+            assert frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9")
+            (qa / f"{mode[2:]}.jpg").write_bytes(frame)
+            print("MCP desktop frame:", len(frame), "bytes")
     finally:
         for rule in rules:
             rule.unlink(missing_ok=True)
         if marker.exists() and marker.read_text().splitlines()[0] == name:
             run(qa / "finn-login-auth", "--logout")
+        if graphical:
+            dropin.unlink(missing_ok=True)
+            run("systemctl", "daemon-reload")
+            run("systemctl", "stop", "finn-shell", "finn-session", "finn-wallpaper")
+            run("loginctl", "disable-linger", "finn")
+            run("systemctl", "stop", "user@1000.service")
         for path, copy in reversed(backups):
             os.replace(copy, path)
             copy.unlink(missing_ok=True)
@@ -141,4 +221,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] not in ([], ["--graphical"], ["--recover"]):
+        raise SystemExit("Expected --graphical, --recover or no argument")
+    main(sys.argv[1] if len(sys.argv) > 1 else "")

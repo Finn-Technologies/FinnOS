@@ -26,10 +26,24 @@ helper restores previous files from hard links and runs `userdel -r` for the
 new account. Inspect cleanup diagnostics before retrying. This rollback covers
 ordinary errors; power loss or a killed helper can require manual recovery.
 
-The next sign-in goes through the greeter and PAM. The Rust helper does not
-reuse existing accounts, transfer a package manager prefix, generate locales
-or schedule a graphical session handoff. These differences still need
-resolution before switching the installed setup UI.
+## Graphical handoff
+
+When `finn-shell` is active as the bootstrap user, the helper starts a
+transient `finn-oobe-handoff.service` and passes the records on a pipe. The
+worker requires the system manager's default cgroup v2 service path. This
+keeps it alive when the setup window, shell and original helper exit. With
+the shell inactive, provisioning ends at the ordinary greeter sign-in.
+
+After committing setup, the worker stops the bootstrap desktop, disables
+linger for `finn` and ends that user's runtime. It submits the new credentials
+once through the login socket. The login daemon owns PAM authentication,
+the session marker and all unit overrides. If startup fails and the marker
+is absent, the worker requests the greeter. The administrator and completion
+records remain in place so the user can sign in again without redoing setup.
+
+Keep the Rust helper opt-in. It requires a locked bootstrap account and a
+new username, and does not transfer a package manager prefix or generate
+locales. The installed setup UI and its authorization rules remain unchanged.
 
 ## Installed ARM64 test
 
@@ -54,3 +68,18 @@ random password. It checks sudo access, rejects a second setup attempt and
 a wrong password, and reads `desktop_state` through MCP after PAM login.
 The cleanup restores the guest files, unlocks `finn` and removes the test
 account. Remove the runtime override and staged binaries after verification.
+
+For the graphical cases, run these before removing the override:
+
+```sh
+sudo python3 tests/check-rust-provision.py --graphical
+sudo python3 tests/check-rust-provision.py --recover
+```
+
+Both launch the installed setup app and submit its record format directly
+to the staged helper inside the bootstrap shell cgroup. They check that the
+caller dies, all four desktop units run as the new UID, and the administrator
+can launch and focus Calculator through MCP. The recovery case forces the
+new shell's startup to fail, checks the greeter and retries through PAM.
+Frames are saved under `/run/finn-qa`. These tests do not drive the wizard
+controls or exercise sudo authorization from the UI.

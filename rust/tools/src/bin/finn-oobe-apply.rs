@@ -1,15 +1,18 @@
 //! Opt-in, root-only first boot for a new local administrator.
 use finn_system::accounts::{is_valid_username, AccountPolicy};
+use finn_system::login_protocol::{Reply, LOGIN_SOCKET_PATH};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{symlink, MetadataExt, OpenOptionsExt},
         io::AsRawFd,
+        net::UnixStream,
     },
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
+    time::Duration,
 };
 
 const DONE: &str = env!("kSystemOobeCompletePath");
@@ -395,8 +398,91 @@ impl Changes {
     }
 }
 
-fn provision(text: &str) -> Result<()> {
+fn bootstrap_active() -> Result<bool> {
+    let active = command("systemctl", &["is-active", "--quiet", "finn-shell"]).status()?;
+    if active.code() == Some(3) {
+        return Ok(false);
+    }
+    let owner = command(
+        "systemctl",
+        &["show", "finn-shell", "-p", "User", "--value"],
+    )
+    .output()?;
+    require(
+        active.success() && owner.status.success() && owner.stdout == b"finn\n",
+        "unexpected shell owner or state",
+    )?;
+    Ok(true)
+}
+
+fn authenticate(request: &Request) -> Result<()> {
+    // The setup process and its sudo child belong to the old shell cgroup.
+    // Only the independent system service can safely tear that group down.
+    run(
+        "systemctl",
+        &["stop", "finn-shell", "finn-wallpaper", "finn-session"],
+    )?;
+    run("loginctl", &["disable-linger", "finn"])?;
+    run("loginctl", &["terminate-user", "finn"])?;
+    let socket = Path::new(LOGIN_SOCKET_PATH);
+    let parent = socket.parent().unwrap().symlink_metadata()?;
+    let meta = socket.symlink_metadata()?;
+    use std::os::unix::fs::FileTypeExt;
+    require(
+        parent.is_dir()
+            && parent.uid() == 0
+            && parent.mode() & 0o022 == 0
+            && meta.file_type().is_socket()
+            && meta.uid() == 0,
+        "unsafe login socket",
+    )?;
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let user = request.0["username"];
+    let password = request.0["password"];
+    writeln!(stream, "AUTH {user} {}", password.len())?;
+    stream.write_all(password.as_bytes())?;
+    let mut reply = String::new();
+    BufReader::new(stream.take(128)).read_line(&mut reply)?;
+    require(
+        reply == Reply::LoggedIn.format(0),
+        "login service declined desktop startup",
+    )
+}
+
+fn provision(text: &str, worker: bool) -> Result<()> {
     let request = Request::parse(text)?;
+    if worker {
+        require(
+            fs::read_to_string("/proc/self/cgroup")?
+                .lines()
+                .any(|line| line == "0::/system.slice/finn-oobe-handoff.service"),
+            "graphical worker requires the handoff service",
+        )?;
+    }
+    if !worker && !present(Path::new(DONE))? && bootstrap_active()? {
+        // Pass records on a pipe. Never put a password in the transient
+        // unit definition, argv, journal, environment or a temporary file.
+        let exe = std::env::current_exe()?;
+        let path = exe
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid helper path"))?;
+        return send(
+            "systemd-run",
+            &[
+                "--quiet",
+                "--pipe",
+                "--wait",
+                "--collect",
+                "--unit=finn-oobe-handoff.service",
+                "--service-type=exec",
+                path,
+                "--graphical-worker",
+            ],
+            &[text],
+        );
+    }
     let dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -450,11 +536,27 @@ fn provision(text: &str) -> Result<()> {
         "lock bootstrap account first",
     )?;
     let mut changes = Changes::default();
+    require(bootstrap_active()? == worker, "setup shell changed")?;
     let result = changes.apply(&request);
     if let Err(e) = changes.finish(result.is_ok()) {
         eprintln!("finn-oobe-apply: cleanup requires inspection: {e}");
     }
-    result
+    result?;
+    if worker {
+        // The account is committed. A failed login must retain its credentials
+        // and completion records so the user can retry at the greeter.
+        if let Err(e) = authenticate(&request) {
+            if !present(Path::new(env!("kLoginMarkerPath")))? {
+                run(
+                    "systemctl",
+                    &["stop", "finn-shell", "finn-wallpaper", "finn-session"],
+                )?;
+                run("systemctl", &["start", "finn-greeter"])?;
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -463,7 +565,8 @@ fn main() -> ExitCode {
         println!("Usage: finn-oobe-apply < setup-records");
         return ExitCode::SUCCESS;
     }
-    if !args.is_empty() || unsafe { libc::geteuid() } != 0 {
+    let worker = args == ["--graphical-worker"];
+    if (!args.is_empty() && !worker) || unsafe { libc::geteuid() } != 0 {
         return ExitCode::FAILURE;
     }
     // Avoid retaining a second buffered copy of the password in stdin.
@@ -482,6 +585,7 @@ fn main() -> ExitCode {
         provision(
             std::str::from_utf8(&bytes[..used])
                 .map_err(|_| io::Error::other("invalid encoding"))?,
+            worker,
         )
     })();
     for byte in &mut bytes {
