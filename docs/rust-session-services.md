@@ -104,8 +104,55 @@ password changes, desktop access and logout. The test removes the mounts,
 verifies all original executable hashes and checks login and logout again.
 Remove the guest marker afterwards. A reboot also drops the mounts.
 Use the [wizard test](rust-first-boot.md) for graphical setup. The image
-defaults are unchanged; directory unlock and persistent deployment still
-need separate verification.
+defaults are unchanged. Directory unlock still needs separate work.
+
+### Persistent deployment after setup
+
+Use an already provisioned, signed-out system with the standard service
+paths on one filesystem. Keep an independent administrator connection
+open. Build the three release binaries above from a trusted checkout.
+The installer checks the ELF architecture and records local checksums;
+it cannot establish the provenance of the build. Protect the checkout
+and release files from modification by other users.
+
+```sh
+sudo python3 -I tools/finn-rust-services install
+sudo python3 -I tools/finn-rust-services status
+```
+
+The tool keeps hard links to the original executables in `.finn-services`
+beside the login helper. It links the three installed paths through one
+selector, then atomically switches that selector to the Rust release.
+It restarts the login authority and greeter, checks the running executable
+and requests the account list over the login socket. A failed activation
+attempts to restore the previous services. The selection survives reboot.
+`status` checks the stored hashes and links on disk.
+
+Sign out and roll back **before** running another deployment, package
+upgrade or install that replaces these files:
+
+```sh
+sudo python3 -I tools/finn-rust-services rollback
+```
+
+Rollback restores the original file inodes, starts the services and removes
+the deployment directory. It also handles an interrupted switch or a damaged
+Rust release. If a backup hash fails or a managed link has been replaced,
+the tool refuses to overwrite the files. Inspect them from the administrator
+connection before proceeding.
+
+For the destructive cold-boot test, use a disposable ARM64 QEMU guest as
+above. Run `sudo touch /run/finn-disposable-qa` on each boot and invoke
+`sudo python3 tests/check-rust-coldboot.py PHASE` from the checkout:
+
+1. `install` records the original hashes, installs the release and checks
+   each selected file against the build.
+2. Power off and start the guest. `rust` checks the new boot ID, PAM login,
+   service ownership, refusal of rollback during use, Calculator focus via
+   MCP, broker logout and restoration of the original hashes.
+3. Power off and start again. `original` verifies the original services and
+   repeats the desktop checks. Collect the frames and records from
+   `/root/finn-coldboot-qa` and remove that test directory and the guest marker.
 
 ### Directory login
 

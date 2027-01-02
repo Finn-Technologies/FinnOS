@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Install or roll back the Rust login, provisioning and broker release together."""
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import platform
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = ROOT / "rust/target/release"
+ROOT_UID = 0
+
+
+def shared(key):
+    header = (ROOT / "src/common/paths.hpp").read_text()
+    return Path(header.split(f' {key} = "', 1)[1].split('"', 1)[0])
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def trusted(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    require(kind(info.st_mode) and info.st_uid == ROOT_UID and not info.st_mode & 0o6022,
+            f"unsafe ownership, type or permissions: {path}")
+
+
+def check_elf(path):
+    machine = {"aarch64": 183, "x86_64": 62}.get(platform.machine())
+    with path.open("rb") as stream:
+        header = stream.read(20)
+    require(machine and header[:6] == b"\x7fELF\x02\x01" and len(header) == 20
+            and int.from_bytes(header[18:20], "little") == machine,
+            f"expected a native 64-bit release binary: {path}")
+
+
+def link(target, path):
+    # Stage in the same directory so an interrupted rename never removes
+    # an executable or exposes a partially written selector.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".finn-switch-") as tmp:
+        new = Path(tmp) / "next"
+        new.symlink_to(target)
+        os.replace(new, path)
+    sync_dir(path.parent)
+
+
+class Deployment:
+    def __init__(self, targets):
+        self.targets = targets
+        self.store = next(iter(targets)).parent / ".finn-services"
+        self.current = self.store / "current"
+
+    def verify(self, restoring=False):
+        trusted(self.store, True)
+        require(self.current.is_symlink() and str(self.current.readlink()) in ("original", "rust"),
+                "unknown service selection")
+        for version in (("original",) if restoring else ("original", "rust")):
+            directory = self.store / version
+            trusted(directory, True)
+            for path in self.targets:
+                file = directory / path.name
+                trusted(file)
+                stamp = directory / (path.name + ".sha256")
+                trusted(stamp)
+                require(digest(file) == stamp.read_text(),
+                        f"changed service backup or release: {file}")
+        for path in self.targets:
+            if path.is_symlink():
+                require(path.readlink() == self.current / path.name, f"foreign link: {path}")
+            else:
+                require(self.current.readlink() == Path("original"), f"unexpected direct file: {path}")
+                require(path.samefile(self.store / "original" / path.name),
+                        f"installed file changed outside deployment: {path}")
+        return str(self.current.readlink())
+
+    def stage(self):
+        require(not os.path.lexists(self.store), "deployment exists; inspect status or roll back first")
+        with tempfile.TemporaryDirectory(dir=self.store.parent, prefix=".finn-stage-") as tmp:
+            stage = Path(tmp) / "services"
+            stage.mkdir(mode=0o755)
+            for version in ("original", "rust"):
+                directory = stage / version
+                directory.mkdir(mode=0o755)
+                for path, source in self.targets.items():
+                    dest = directory / path.name
+                    if version == "original":
+                        trusted(path)
+                        require(os.access(path, os.X_OK) and not os.path.ismount(path),
+                                f"invalid installed executable: {path}")
+                        os.link(path, dest)
+                    else:
+                        require(source.is_file() and not source.is_symlink(), f"missing release: {source}")
+                        shutil.copyfile(source, dest)
+                        dest.chmod(0o755)
+                        check_elf(dest)
+                    stamp = directory / (path.name + ".sha256")
+                    stamp.write_text(digest(dest))
+                    for file in (dest, stamp):
+                        with file.open("rb") as stream:
+                            os.fsync(stream.fileno())
+                sync_dir(directory)
+            (stage / "current").symlink_to("original")
+            sync_dir(stage)
+            stage.rename(self.store)
+            sync_dir(self.store.parent)
+
+    def activate(self):
+        require(self.verify() == "original", "already running Rust")
+        for path in self.targets:
+            link(self.current / path.name, path)
+        link("rust", self.current)
+        require(self.verify() == "rust", "activation failed")
+
+    def restore(self):
+        self.verify(restoring=True)
+        link("original", self.current)
+        for path in self.targets:
+            if path.is_symlink():
+                with tempfile.TemporaryDirectory(dir=path.parent, prefix=".finn-restore-") as tmp:
+                    old = Path(tmp) / "original"
+                    os.link(self.store / "original" / path.name, old)
+                    os.replace(old, path)
+                sync_dir(path.parent)
+        self.verify(restoring=True)
+
+    def retire(self):
+        require(self.verify(restoring=True) == "original" and all(not p.is_symlink() for p in self.targets),
+                "originals not fully restored")
+        with tempfile.TemporaryDirectory(dir=self.store.parent, prefix=".finn-retired-") as tmp:
+            self.store.rename(Path(tmp) / "services")
+            sync_dir(self.store.parent)
+
+
+def ctl(*args):
+    return subprocess.check_output(["/usr/bin/systemctl", *args], text=True, timeout=90).strip()
+
+
+def prop(unit, key):
+    return ctl("show", unit, "-p", key, "--value")
+
+
+def idle():
+    require(not os.path.lexists(shared("kLoginMarkerPath")), "sign out before changing services")
+    for unit in ("finn-session", "finn-shell", "finn-wallpaper", "finn-user-runtime",
+                 "finn-oobe-handoff"):
+        require(prop(unit, "ActiveState") == "inactive", f"{unit} is not inactive")
+
+
+def start(authority):
+    ctl("start", "finn-login-auth", "finn-greeter")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        pid = prop("finn-login-auth", "MainPID")
+        if (pid != "0" and Path(f"/proc/{pid}/exe").samefile(authority)
+                and shared("kLoginSocketPath").is_socket()
+                and prop("finn-greeter", "ActiveState") == "active"):
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(3)
+                client.connect(str(shared("kLoginSocketPath")))
+                client.sendall(b"LIST\n")
+                with client.makefile("rb") as stream:
+                    reply = stream.readline(64)
+                require(reply.startswith(b"OK count=") and reply[9:].strip().isdigit(),
+                        "login authority failed account listing")
+                return
+        time.sleep(.2)
+    raise RuntimeError("login authority or greeter unavailable")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["install", "status", "rollback"])
+    action = parser.parse_args().action
+    require(sys.platform == "linux" and os.geteuid() == 0, "requires root on FinnOS")
+    os.umask(0o022)
+    authority = shared("kLoginAuthBinPath")
+    broker = Path((ROOT / "base/finn-session.service").read_text().split("\nExecStart=", 1)[1].splitlines()[0])
+    deployment = Deployment({authority: RELEASE / "finn-login-auth",
+                             shared("kOobeApplyHelperPath"): RELEASE / "finn-oobe-apply",
+                             broker: RELEASE / "finn-session-rs"})
+    for path in deployment.targets:
+        require(path.is_absolute(), "invalid service path")
+        for parent in path.parents:
+            trusted(parent, True)
+    lock = os.open(authority.parent, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action == "status":
+        if os.path.lexists(deployment.store):
+            selection = deployment.verify()
+            print("Rust services installed" if selection == "rust" else "Original services selected; finish rollback")
+        else:
+            print("No managed deployment")
+        return
+    require(shared("kSystemOobeCompletePath").is_file() and shared("kInstalledPath").is_file(),
+            "requires a provisioned installation")
+    idle()
+    if action == "install":
+        for unit, path in (("finn-login-auth", authority), ("finn-session", broker)):
+            require(f"path={path} ;" in prop(unit, "ExecStart"), f"unexpected {unit} executable")
+        deployment.stage()
+    else:
+        deployment.verify(restoring=True)
+    try:
+        ctl("stop", "finn-greeter", "finn-login-auth")
+        idle()
+        if action == "install":
+            deployment.activate()
+        else:
+            deployment.restore()
+        start(authority)
+    except BaseException:
+        if action == "install":
+            ctl("stop", "finn-greeter", "finn-login-auth")
+            deployment.restore()
+            start(authority)
+            deployment.retire()
+        raise
+    if action == "rollback":
+        deployment.retire()
+    print("Rust services installed" if action == "install" else "Original services restored")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"finn-rust-services: {error}")
