@@ -657,6 +657,65 @@ fn write_replies(stream: &mut UnixStream, lines: &[String]) -> io::Result<()> {
     stream.flush()
 }
 
+/// SHARE.V1 FILES or SCREEN opens a chooser. FILES.GRANT passes the authenticated
+/// connection to one picker. Wait for READY before sending one SCM_RIGHTS
+/// message with a count byte and 1..64 readable roots. No path or destination
+/// is accepted on this line. A launch reply never indicates delivery.
+fn sharing_route(request: &str) -> Option<(&'static str, bool)> {
+    match request {
+        "SHARE.V1 FILES" => Some(("--file-sharing", false)),
+        "SHARE.V1 SCREEN" => Some(("--screen-sharing", false)),
+        "SHARE.V1 FILES.GRANT" => Some(("--share-grant-v1", true)),
+        _ => None,
+    }
+}
+
+fn share_picker(broker: &Path) -> io::Result<PathBuf> {
+    let dir = broker.parent().ok_or(ErrorKind::NotFound)?;
+    let picker = dir.join("finn-share-ui-native");
+    // Trust the broker installation, never a caller, registry command or PATH.
+    let owner = fs::metadata(broker)?.uid();
+    for path in dir.ancestors().chain(std::iter::once(picker.as_path())) {
+        let meta = fs::symlink_metadata(path)?;
+        // The filesystem root cannot be substituted via a parent, and a
+        // user namespace may report its unmapped owner as overflowuid.
+        if (path.parent().is_some() && meta.uid() != owner && meta.uid() != 0)
+            || meta.mode() & 0o022 != 0
+        {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        if path == picker && (!meta.is_file() || meta.mode() & 0o111 == 0) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(picker)
+}
+
+fn route_sharing(request: &str, stream: &UnixStream) -> io::Result<bool> {
+    let (arg, grant) = sharing_route(request).ok_or(ErrorKind::InvalidInput)?;
+    for marker in [env!("kSessionLockPath"), env!("kLogoutRequestPath")] {
+        if Path::new(marker).try_exists()? {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+    }
+    let input = if grant {
+        Stdio::from(std::os::fd::OwnedFd::from(stream.try_clone()?))
+    } else {
+        Stdio::null()
+    };
+    let mut child = Command::new(share_picker(&env::current_exe()?)?)
+        .arg(arg)
+        .stdin(input)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let _ = std::thread::Builder::new().name("share-reap".into()).spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(grant)
+}
+
+
 /// Authenticates peer UID and services one line-oriented IPC request.
 pub fn handle_connection(
     mut stream: UnixStream,
@@ -693,6 +752,17 @@ pub fn handle_connection(
         }
     };
 
+    // Only reachable after SO_PEERCRED. This authorizes presentation, never
+    // automatic sending, capture or an asserted application identity.
+    if request.starts_with("SHARE.") {
+        let reply = match route_sharing(&request, &stream) {
+            Ok(true) => return, // the picker now owns the single response
+            Ok(false) => "OK launched",
+            Err(_) => "ERR sharing unavailable",
+        };
+        let _ = write_replies(&mut stream, &[reply.to_owned()]);
+        return;
+    }
     // Logout must still work when the application registry cannot be loaded.
     if request == "LOGOUT" {
         let result = request_logout(expected_uid, Path::new(env!("kLoginMarkerPath")),
@@ -845,6 +915,19 @@ mod tests {
             fs::write(&inst, text).unwrap();
         }
         (reg, inst)
+    }
+
+    #[test]
+    fn sharing_is_an_exact_fixed_chooser_protocol() {
+        assert_eq!(sharing_route("SHARE.V1 FILES"), Some(("--file-sharing", false)));
+        assert_eq!(sharing_route("SHARE.V1 SCREEN"), Some(("--screen-sharing", false)));
+        assert_eq!(sharing_route("SHARE.V1 FILES.GRANT"), Some(("--share-grant-v1", true)));
+        for invalid in [
+            "SHARE.V2 FILES", "SHARE.V1 FILES\t/tmp/a", "SHARE.V1 SCREEN sink",
+            "SHARE.V1 FILES.GRANT --send", "SHARE.V1 CAPTURE", "SHARE.V1 SCREEN.GRANT",
+        ] {
+            assert!(sharing_route(invalid).is_none());
+        }
     }
 
     #[test]
