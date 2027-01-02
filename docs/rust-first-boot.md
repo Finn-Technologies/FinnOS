@@ -14,7 +14,10 @@ are rejected. `--help` is read-only.
 
 Optional fields are `full_name`, `hostname`, `locale`, `region`, `timezone`,
 `kb_layout`, `kb_variant`, `dark`, `avatar_color` and `screen_zoom_enabled`.
-The locale must already be installed. Region is accepted for compatibility;
+For a missing UTF-8 locale such as `en_GB.UTF-8`, the helper requires a
+matching system definition and `localedef`. It generates a standalone
+locale, checks `locale -a` and removes the new directory on rollback.
+The shared locale archive is unchanged. Region is accepted for compatibility;
 the explicit timezone and locale control the configuration. Hostname and
 console changes are written for the next boot.
 
@@ -42,8 +45,8 @@ is absent, the worker requests the greeter. The administrator and completion
 records remain in place so the user can sign in again without redoing setup.
 
 Keep the Rust helper opt-in. It requires a locked bootstrap account and a
-new username, and does not transfer a package manager prefix or generate
-locales. The installed setup UI and its authorization rules remain unchanged.
+new username, and does not transfer a package manager prefix.
+The installed setup UI and its authorization rules remain unchanged.
 
 ## Installed ARM64 test
 
@@ -83,3 +86,29 @@ can launch and focus Calculator through MCP. The recovery case forces the
 new shell's startup to fail, checks the greeter and retries through PAM.
 Frames are saved under `/run/finn-qa`. These tests do not drive the wizard
 controls or exercise sudo authorization from the UI.
+
+## Installed wizard and sudo verification
+
+Use a separate disposable ARM64 QEMU development guest with the original
+services running, a signed-out `finn` primary account, `20-finn-dev`, and
+the builds above. Keep an independent administrator SSH connection open.
+Create `/run/finn-disposable-qa` only in this guest. The fixture temporarily
+replaces the installed helper, disables the broad development sudo rule,
+locks `finn`, and starts the installed wizard with a dedicated setup rule.
+Its backup is under `/root/finn-wizard-qa`. Always restore before rebooting.
+
+1. Run `sudo python3 tests/check-rust-wizard.py start`. The fixture checks
+   that sudo refuses the helper before granting the setup rule.
+2. Use the actual wizard controls. Choose English (UK), United States, US
+   keyboard and Continue offline. Enter a full name, `finnqa` for the
+   account and hostname, and a unique disposable password. Try a mismatched
+   confirmation, verify the error and correct it. Complete appearance and
+   accessibility, acknowledge the privacy choices and press Get started.
+3. If provisioning fails, check that the wizard remains open and no
+   completion marker exists. Correct the missing resource and retry. After
+   automatic sign-in, run `sudo python3 tests/check-rust-wizard.py verify`.
+   It checks sudo journal entries, revocation of the grant, service UIDs,
+   locale and Calculator focus. Copy `/root/finn-wizard-qa/desktop.jpg` out
+   before cleanup.
+4. Run `sudo python3 tests/check-rust-wizard.py restore` even after a failed
+   check. Remove `/run/finn-disposable-qa` after restoring the guest.

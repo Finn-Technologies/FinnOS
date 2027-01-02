@@ -163,6 +163,27 @@ fn present(path: &Path) -> Result<bool> {
 struct Changes {
     files: Vec<(PathBuf, Option<PathBuf>)>,
     created: Option<String>,
+    generated_locale: Option<PathBuf>,
+}
+
+// Only catalogue-style UTF-8 locales map to a system source and destination.
+fn locale_source(locale: &str) -> Option<&str> {
+    let source = locale.strip_suffix(".UTF-8")?;
+    let (language, country) = source.split_once('_')?;
+    ((2..=3).contains(&language.len())
+        && language.bytes().all(|c| c.is_ascii_lowercase())
+        && country.len() == 2
+        && country.bytes().all(|c| c.is_ascii_uppercase()))
+    .then_some(source)
+}
+
+fn installed_locale(locale: &str) -> Result<bool> {
+    let locales = command("locale", &["-a"]).output()?;
+    require(locales.status.success(), "cannot list installed locales")?;
+    let normalize = |s: &str| s.to_ascii_lowercase().replace('-', "");
+    Ok(String::from_utf8_lossy(&locales.stdout)
+        .lines()
+        .any(|l| normalize(l) == normalize(locale)))
 }
 
 impl Changes {
@@ -234,8 +255,40 @@ impl Changes {
             if let Some(name) = self.created {
                 result = result.and(run("userdel", &["-r", &name]));
             }
+            if let Some(dir) = self.generated_locale {
+                result = result.and(fs::remove_dir_all(dir));
+            }
         }
         result
+    }
+
+    fn prepare_locale(&mut self, locale: &str) -> Result<()> {
+        if locale.is_empty() || installed_locale(locale)? {
+            return Ok(());
+        }
+        let source = locale_source(locale).ok_or_else(|| io::Error::other("unsupported locale"))?;
+        require(
+            Path::new("/usr/share/i18n/locales").join(source).is_file(),
+            "missing locale definition",
+        )?;
+        // Keep the shared archive untouched. A failed setup may remove only
+        // the standalone directory created by this invocation.
+        let target = Path::new("/usr/lib/locale").join(format!("{source}.utf8"));
+        fs::create_dir(&target)?;
+        self.generated_locale = Some(target.clone());
+        run(
+            "localedef",
+            &[
+                "--no-archive",
+                "--no-hard-links",
+                "-i",
+                source,
+                "-f",
+                "UTF-8",
+                target.to_str().unwrap(),
+            ],
+        )?;
+        require(installed_locale(locale)?, "locale generation failed")
     }
 
     fn apply(&mut self, request: &Request) -> Result<()> {
@@ -253,17 +306,7 @@ impl Changes {
             File::open(path)?.read_exact(&mut magic)?;
             require(&magic == b"TZif", "unknown timezone")?;
         }
-        if !locale.is_empty() {
-            let locales = command("locale", &["-a"]).output()?;
-            let normalize = |s: &str| s.to_ascii_lowercase().replace('-', "");
-            require(
-                locales.status.success()
-                    && String::from_utf8_lossy(&locales.stdout)
-                        .lines()
-                        .any(|l| normalize(l) == normalize(locale)),
-                "locale must be installed",
-            )?;
-        }
+        self.prepare_locale(locale)?;
         let settings = request.settings(&if present(Path::new(SETTINGS))? {
             fs::read_to_string(SETTINGS)?
         } else {
@@ -597,6 +640,22 @@ fn main() -> ExitCode {
             eprintln!("finn-oobe-apply: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[test]
+fn locale_names_map_only_to_utf8_catalogue_entries() {
+    assert_eq!(locale_source("en_GB.UTF-8"), Some("en_GB"));
+    assert_eq!(locale_source("fil_PH.UTF-8"), Some("fil_PH"));
+    for bad in [
+        "../en_GB.UTF-8",
+        "-i_GB.UTF-8",
+        "en_GB",
+        "en_GB.utf8",
+        "en_US.UTF-8/..",
+        "en_..UTF-8",
+    ] {
+        assert!(locale_source(bad).is_none());
     }
 }
 
