@@ -10,6 +10,13 @@ fn main() {
         "kSessionLockPath",
         "kUnlockRequestPath",
         "kSystemOobeCompletePath",
+        "kPrimaryUserPath",
+        "kSettingsPath",
+        "kInstalledPath",
+        "kRecoverySessionMarkerPath",
+        "kUserSettingsRel",
+        "kUserLocaleRel",
+        "kOobeCompleteRel",
         "kSessionDirectory",
         "kSessionSocket",
     ] {
