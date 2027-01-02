@@ -691,6 +691,27 @@ fn share_picker(broker: &Path) -> io::Result<PathBuf> {
     Ok(picker)
 }
 
+// Bound outstanding chooser processes, including clients that stall after READY.
+// The reaper owns its permit until the child exits, independently of socket EOF.
+struct PickerSlot(&'static std::sync::atomic::AtomicUsize);
+
+impl PickerSlot {
+    fn acquire(counter: &'static std::sync::atomic::AtomicUsize) -> io::Result<Self> {
+        counter
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 4).then_some(n + 1)
+            })
+            .map(|_| Self(counter))
+            .map_err(|_| ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Drop for PickerSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 fn route_sharing(request: &str, stream: &UnixStream) -> io::Result<bool> {
     let (arg, grant) = sharing_route(request).ok_or(ErrorKind::InvalidInput)?;
     for marker in [env!("kSessionLockPath"), env!("kLogoutRequestPath")] {
@@ -698,6 +719,8 @@ fn route_sharing(request: &str, stream: &UnixStream) -> io::Result<bool> {
             return Err(ErrorKind::PermissionDenied.into());
         }
     }
+    static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let slot = PickerSlot::acquire(&ACTIVE)?;
     let input = if grant {
         Stdio::from(std::os::fd::OwnedFd::from(stream.try_clone()?))
     } else {
@@ -709,12 +732,14 @@ fn route_sharing(request: &str, stream: &UnixStream) -> io::Result<bool> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let _ = std::thread::Builder::new().name("share-reap".into()).spawn(move || {
-        let _ = child.wait();
-    });
+    let _ = std::thread::Builder::new()
+        .name("share-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+            drop(slot);
+        });
     Ok(grant)
 }
-
 
 /// Authenticates peer UID and services one line-oriented IPC request.
 pub fn handle_connection(
@@ -915,6 +940,15 @@ mod tests {
             fs::write(&inst, text).unwrap();
         }
         (reg, inst)
+    }
+
+    #[test]
+    fn picker_quota_releases_on_drop() {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut permits: Vec<_> = (0..4).map(|_| PickerSlot::acquire(&COUNT).unwrap()).collect();
+        assert!(PickerSlot::acquire(&COUNT).is_err());
+        permits.pop();
+        assert!(PickerSlot::acquire(&COUNT).is_ok());
     }
 
     #[test]
