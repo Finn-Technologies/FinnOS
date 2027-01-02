@@ -65,8 +65,40 @@ stack. After PAM requires a change, the greeter has ten minutes to send
 `CHPASS` for that username and UID. The daemon authenticates the current
 password again, checks that PAM still requires a change, then calls
 `pam_chauthtok` with `PAM_CHANGE_EXPIRED_AUTHTOK`. A successful change
-requires a fresh login. Directory accounts and the full provisioning CLI
-remain unsupported. Keep the production default in place.
+requires a fresh login. Keep the production default in place until the
+remaining provisioning and unit-condition commands are supported.
+
+### Directory login
+
+The optional Rust daemon uses the [school enrollment policy](directory-login.md)
+and `FINN_DIRECTORY_ACCOUNTS` roster. Listing reads the pinned names and IDs
+without consulting NSS. A malformed roster disables directory choices.
+Local names, UIDs and primary groups take precedence. At sign-in, the daemon
+checks the selected NSS entry in both directions, requires a private home
+owned by the pinned UID and checks the shell. It repeats these checks after
+the `finn-login-directory` PAM stack authenticates the user and approves
+access. Directory password changes remain with the provider.
+
+With `FINN_DIRECTORY_KCM=1`, cleanup targets only a newly observed, unique
+numeric KCM cache for that principal and UID when the collection was empty
+and PAM reported KCM. Failed login attempts trigger cleanup as the user.
+After successful startup the session unit runs cleanup when it stops.
+The cache selection rules have unit coverage. The LDAP test below does
+not verify live Kerberos tickets, Active Directory or directory unlock.
+The installed Qt lock screen still authenticates local passwords only.
+
+Use a signed-out, disposable ARM64 QEMU guest with OpenLDAP, SSSD, OpenSSL
+and the Rust debug build of `finn-login-auth`. The guest must have no
+configured directory provider or existing SSSD cache. From a separate
+administrator connection, create `/run/finn-disposable-qa` and run
+`sudo python3 tests/check-rust-directory.py`. The test temporarily configures
+NSS, the shipped PAM policy, an isolated SSSD domain and a loopback-only
+LDAP server with certificate verification. It checks access denial, identity
+mismatch, home permissions, failed shell startup, rollback, a real application
+launch, broker logout, offline refusal and local login during the outage.
+It restores the installed authority and removes the test identities. Copy
+`/run/finn-directory-qa.jpg` for review, then remove the frame and guest
+marker. Use a fresh guest if interrupted during configuration.
 
 ### Disposable guest integration test
 

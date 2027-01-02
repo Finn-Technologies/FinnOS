@@ -9,6 +9,7 @@ use finn_system::login_protocol::{
     MAX_HEADER_BYTES,
 };
 use finn_tools_rs::pam::{self, AuthOutcome};
+use login::directory;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -145,18 +146,35 @@ fn handle_client(
                 let _ = stream.write_all(Reply::AccountStatusUnknown.format(0).as_bytes());
                 return;
             }
+            let roster = directory::roster(&list);
             let offered: Vec<_> = list.accounts.into_iter().filter(login::supported).collect();
-            let _ = stream.write_all(Reply::Count.format(offered.len() as u32).as_bytes());
+            let _ = stream.write_all(
+                Reply::Count
+                    .format((offered.len() + roster.len()) as u32)
+                    .as_bytes(),
+            );
             for acct in offered {
                 let _ = stream.write_all(format_account_line(&acct, "").as_bytes());
+            }
+            for acct in roster {
+                let _ = stream.write_all(format_account_line(&acct, "blue").as_bytes());
             }
         }
         Verb::Auth => {
             let now = Instant::now();
             let accounts = list_accounts(&policy, "");
-            let user = accounts.accounts.iter().find(|a| {
+            let local = accounts.accounts.iter().find(|a| {
                 accounts.error.is_empty() && a.username == hdr.username && login::supported(a)
             });
+            let pinned = if live && local.is_none() {
+                directory::roster(&accounts)
+                    .into_iter()
+                    .find(|a| a.username == hdr.username)
+            } else {
+                None
+            };
+            let directory = pinned.is_some();
+            let user = local.or(pinned.as_ref());
             // Unknown names share one entry so the limiter stays bounded.
             let key = user.map_or("", |a| a.username.as_str());
             let wait = limiter.retry_after(key, now);
@@ -179,30 +197,49 @@ fn handle_client(
                 let _ = stream.write_all(Reply::AuthFailed.format(0).as_bytes());
                 return;
             };
+            let resolved;
+            let user = if directory {
+                let Some(identity) = directory::resolve(user.clone()) else {
+                    zeroize(&mut pw_bytes);
+                    limiter.note_failure(key, Instant::now());
+                    let _ = stream.write_all(Reply::AuthFailed.format(0).as_bytes());
+                    return;
+                };
+                resolved = identity;
+                &resolved
+            } else {
+                user
+            };
+            let mut ticket = directory::Ticket::new(user, directory);
             let reply = match std::str::from_utf8(&pw_bytes) {
-                Ok(pw) => match pam::authenticate(service, &hdr.username, pw) {
+                Ok(pw) => match if directory {
+                    pam::authenticate_directory(&hdr.username, pw, &mut || ticket.issued())
+                } else {
+                    pam::authenticate(service, &hdr.username, pw)
+                } {
                     Ok(AuthOutcome::Success) => {
                         zeroize(&mut pw_bytes);
                         pending.0.remove(&hdr.username);
                         if !live {
                             Reply::Unavailable
-                        } else if let Err(e) = login::start(user) {
+                        } else if let Err(e) = login::start(user, directory, ticket.cache()) {
                             eprintln!("finn-login-auth: session start: {e}");
                             Reply::SessionStartFailed
                         } else {
+                            ticket.handed_off();
                             limiter.note_success(&hdr.username);
                             Reply::LoggedIn
                         }
                     }
-                    Ok(AuthOutcome::PasswordChangeRequired) if live => {
+                    Ok(AuthOutcome::PasswordChangeRequired) if live && !directory => {
                         pending.prune(Instant::now());
                         pending
                             .0
                             .insert(hdr.username.clone(), (user.uid, Instant::now()));
                         Reply::PasswordChangeRequired
                     }
-                    Ok(AuthOutcome::AuthFailed) => {
-                        limiter.note_failure(&hdr.username, now);
+                    Ok(AuthOutcome::AuthFailed | AuthOutcome::PasswordChangeRequired) => {
+                        limiter.note_failure(&hdr.username, Instant::now());
                         Reply::AuthFailed
                     }
                     Ok(_) => Reply::Unavailable,

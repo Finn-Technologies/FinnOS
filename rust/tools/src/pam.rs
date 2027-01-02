@@ -147,7 +147,17 @@ unsafe extern "C" fn pam_conv_callback(
 /// Authenticate `username` with `password` against PAM service `service`.
 /// Returns `AuthOutcome::Unavailable` if `libpam.so.0` cannot be opened.
 pub fn authenticate(service: &str, username: &str, password: &str) -> Result<AuthOutcome, String> {
-    transaction(service, username, password, None)
+    transaction(service, username, password, None, None)
+}
+
+pub const DIRECTORY_SERVICE: &str = "finn-login-directory";
+
+pub fn authenticate_directory(
+    username: &str,
+    password: &str,
+    issued: &mut dyn FnMut(),
+) -> Result<AuthOutcome, String> {
+    transaction(DIRECTORY_SERVICE, username, password, None, Some(issued))
 }
 
 pub fn change_expired(
@@ -159,7 +169,7 @@ pub fn change_expired(
     if old.is_empty() || new.len() < 8 || old == new {
         return Ok(AuthOutcome::AuthFailed);
     }
-    transaction(service, username, old, Some(new))
+    transaction(service, username, old, Some(new), None)
 }
 
 fn transaction(
@@ -167,6 +177,7 @@ fn transaction(
     username: &str,
     password: &str,
     replacement: Option<&str>,
+    issued: Option<&mut dyn FnMut()>,
 ) -> Result<AuthOutcome, String> {
     let lib = unsafe { Library::new("libpam.so.0") }
         .map_err(|e| format!("libpam.so.0 unavailable (refusing authentication): {e}"))?;
@@ -180,6 +191,9 @@ fn transaction(
     type PamOpFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
     type PamEndFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
     type PamGetItemFn = unsafe extern "C" fn(*const c_void, c_int, *mut *const c_void) -> c_int;
+    type PamGetEnvFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char;
+    let get_env: Symbol<PamGetEnvFn> =
+        unsafe { lib.get(b"pam_getenv\0") }.map_err(|e| format!("missing pam_getenv: {e}"))?;
 
     let pam_start: Symbol<PamStartFn> =
         unsafe { lib.get(b"pam_start\0") }.map_err(|e| format!("missing pam_start symbol: {e}"))?;
@@ -220,6 +234,13 @@ fn transaction(
     }
 
     let rc_auth = unsafe { pam_authenticate(pamh, 0) };
+    if let Some(issued) = issued {
+        // A provider can issue a ticket before account policy denies access.
+        let cache = unsafe { get_env(pamh, c"KRB5CCNAME".as_ptr()) };
+        if !cache.is_null() && unsafe { CStr::from_ptr(cache) } == c"KCM:" {
+            issued();
+        }
+    }
     let outcome = if rc_auth != PAM_SUCCESS {
         (rc_auth, AuthOutcome::AuthFailed)
     } else {

@@ -1,5 +1,6 @@
 //! The marker is the compositor's authority for the signed-in UID. Publish
 //! it last and revoke it before returning to the greeter.
+pub mod directory;
 use finn_system::accounts::{
     account_offered_to_greeter, is_valid_username, list_accounts, Account, AccountPolicy,
 };
@@ -129,7 +130,7 @@ pub fn confirm(user: &Account) -> io::Result<()> {
     Ok(())
 }
 
-fn publish(user: &Account) -> io::Result<()> {
+fn publish(user: &Account, cache: Option<&str>) -> io::Result<()> {
     let (uid, gid, name, home) = (user.uid, user.gid, &user.username, &user.home);
     let body = format!("[Unit]\nAfter=user-runtime-dir@{uid}.service\nWants=user-runtime-dir@{uid}.service\n\n\
         [Service]\nUser={name}\nGroup={gid}\nSupplementaryGroups=finn\nWorkingDirectory={home}\n\
@@ -145,7 +146,13 @@ fn publish(user: &Account) -> io::Result<()> {
         if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
             return Err(io::Error::other("unsafe unit directory"));
         }
-        atomic(&dir.join("10-login-user.conf"), &body)?;
+        let mut unit_body = body.clone();
+        if unit == "finn-session" {
+            if let Some(name) = cache {
+                unit_body.push_str(&format!("ExecStopPost=-/usr/bin/kdestroy -c {name}\n"));
+            }
+        }
+        atomic(&dir.join("10-login-user.conf"), &unit_body)?;
         remove(dir.join("10-oobe-user.conf"))?;
     }
     atomic(Path::new(MARKER), &format!("{name}\n{uid}\n"))
@@ -190,8 +197,8 @@ fn runtime_ready(dir: &Path, uid: u32) -> bool {
         .is_some_and(|m| m.file_type().is_socket() && m.mode() & 0o777 == 0o600)
 }
 
-fn launch(user: &Account) -> io::Result<()> {
-    publish(user)?;
+fn launch(user: &Account, cache: Option<&str>) -> io::Result<()> {
+    publish(user, cache)?;
     clear_lock()?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["restart", "finn-user-runtime", "finn-session"])?;
@@ -298,13 +305,17 @@ pub fn active() -> io::Result<bool> {
     Ok(false)
 }
 
-pub fn start(user: &Account) -> io::Result<()> {
+pub fn start(user: &Account, directory: bool, cache: Option<&str>) -> io::Result<()> {
     let _guard = lock()?;
     if marker()?.is_some() || !Path::new(env!("kSystemOobeCompletePath")).try_exists()? {
         return Err(io::Error::other("desktop unavailable"));
     }
-    confirm(user)?;
-    if let Err(e) = launch(user) {
+    if directory {
+        directory::confirm(user)?;
+    } else {
+        confirm(user)?;
+    }
+    if let Err(e) = launch(user, cache) {
         if let Err(rollback) = stop().and(cleanup()) {
             eprintln!("finn-login-auth: rollback: {rollback}");
         }
