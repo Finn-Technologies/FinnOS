@@ -31,8 +31,9 @@ are never written to preferences. Profile and model preferences are stored
 locally when saved. There is no account sign-in.
 
 Provider presets include [OpenCode Zen](https://opencode.ai/docs/zen/),
-[OpenCode Go](https://opencode.ai/docs/go/), [NVIDIA NIM](https://docs.api.nvidia.com/nim/reference/llm-apis)
-and [Command Code](https://commandcode.ai/docs/provider). Choose a model that supports
+[OpenCode Go](https://opencode.ai/docs/go/), [NVIDIA NIM](https://docs.api.nvidia.com/nim/reference/llm-apis),
+[Command Code](https://commandcode.ai/docs/provider) and
+[AI API (aiapi.network)](https://docs.aiapi.network/quickstart). Choose a model that supports
 chat completions and an account with provider API access.
 
 ## Chat history
